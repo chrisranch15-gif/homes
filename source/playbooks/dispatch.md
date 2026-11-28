@@ -19,7 +19,7 @@ Status: blank = waiting · "Doing" = a run has it · "Done" · "Waiting: <why>" 
      Chris's notes). Ignore its "Schedule" section's fixed times: weekends and holidays still mean urgent items and new
      mutual acceptances only.
    - **seller-question** → seller-answers.md. Quiet hours hold: 8 PM to 8 AM Pacific, leave the row blank for the next run.
-   - **social** → social-posts.md, for that listing and moment (Under contract, Sold, Just listed, or Fresh posts when Chris tapped "Create social posts").
+   - **social** → social-posts.md, for that listing and moment (Under contract, Sold, Just listed, Open house invite, or Fresh posts when Chris tapped "Create social posts").
    - **marketing** → listing-marketing.md: "Pending package" = JOB 1, a change = JOB 2, "Sellers saved upgrades" = JOB 3,
      "Find the settlement statement" = JOB 4.
 3. When a job is finished set Status "Done", G the time, H one plain line of what you did. If it can't finish yet

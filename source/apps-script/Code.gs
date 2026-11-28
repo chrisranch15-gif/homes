@@ -1095,7 +1095,9 @@ function ripple_() {
   tab_('To do', TODO_HEADERS).getDataRange().getValues().slice(1).forEach(r => { seen[r[4]] = 1; });
   const now = {}, put = (k, a) => (now[k] = now[k] || { a: a });
   get('Listings').slice(1).forEach(r => { if (!r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]), o = put(k, String(r[0]));
-    o.status = String(r[3] || ''); o.price = Number(String(r[2] || '').replace(/[^\d.]/g, '')) || 0; });
+    o.status = String(r[3] || ''); o.price = Number(String(r[2] || '').replace(/[^\d.]/g, '')) || 0; o.page = String(r[5] || '').replace(/\/+$/, '').split('/').pop(); });
+  const ohBy = {}; get('Open houses').slice(1).forEach(r => { if (r[0] && !/cancel/i.test(String(r[5] || ''))) (ohBy[String(r[1])] = ohBy[String(r[1])] || []).push(String(r[0]) + '|' + r[2] + ' ' + r[3]); });
+  Object.values(now).forEach(o => { o.oh = (ohBy[o.page] || []).sort(); });
   get('Offers').slice(1).forEach(r => { if (!r[1]) return; const k = homeKey_(r[1]); if (!now[k]) return;
     if (/accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || ''))) now[k].accepted = 1; });
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[0] || r[1]); if (now[k] && /closed|sold/i.test(r.join(' '))) now[k].closed = 1; });
@@ -1122,6 +1124,19 @@ function ripple_() {
       log(a, (p.appt ? 'Photo shoot moved to ' : 'Photos booked for ') + o.appt, where);
     }
     if (o.photos && !p.photos) log(a, 'Photos are in', ['Office: photo preview and launch started', 'Order photos removed']);
+    const isLive = st => /^(active|live|for sale)/i.test(st || '');
+    if (isLive(o.status) && p.status !== undefined && !isLive(p.status) && !o.pending && !o.closed) {   // went live on the market
+      const where = ['Office and Desk'];
+      if (sr) { if (!/^active/i.test(sellers.getRange(sr, 6).getValue())) sellers.getRange(sr, 6).setValue('Active'); if (!sellers.getRange(sr, 5).getValue()) sellers.getRange(sr, 5).setValue(new Date()); where.push('seller portal: Live, day count started'); }
+      if (!hasTl(a, 'live|listed|on the market')) { tl.appendRow([new Date(), a, 'Live on the market', '', 'Done']); where.push('seller timeline'); }
+      todo_('social', a, 'Just listed', 'listed:' + k, seen); where.push('just-listed posts queued');
+      log(a, 'Live on the market', where);
+    }
+    (p.oh ? (o.oh || []).filter(x => p.oh.indexOf(x) < 0) : []).forEach(x => {   // (the first pass after this change only records them)         // a new open house: pages and portal already read it live
+      const when = x.split('|')[1];
+      todo_('social', a, 'Open house invite: ' + when, 'oh:' + x.split('|')[0], seen);
+      log(a, 'Open house added: ' + when, ['public page', 'seller portal', 'open house invite posts queued']);
+    });
     if (o.price && p.price && o.price !== p.price) {                              // price changed in the Sheet, the Office or the Desk
       todo_('marketing', a, 'New price $' + o.price.toLocaleString('en-US') + ': update the public page, the Desk and the portal; draft new-price posts', 'price:' + k + ':' + o.price, seen);
       log(a, 'New price $' + o.price.toLocaleString('en-US') + ' (was $' + p.price.toLocaleString('en-US') + ')', ['Office and Desk', 'public page, portal and new-price posts queued']);

@@ -264,8 +264,9 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!A2:Q300' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC shadow'!A2:L2000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A2:E2000" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K60' }).catch(() => null)
-    ]).then(r => { ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K60' }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null)
+    ]).then(r => { ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -762,4 +763,13 @@ function improveBlock() {
     ${items.length ? items.map(x => `<div style="margin-top:12px"><div class="small" style="font-weight:600">${esc(x.t)}</div><div class="small muted" style="margin:4px 0 8px">${esc(x.s)}</div>${x.acts}</div>`).join('') : '<p class="small muted" style="margin:6px 0 0">Nothing waiting. Sellers ask in their portal (“Ask Chris”); facts from the contract are answered for you, anything else comes here.</p>'}
     ${recent.length ? `<details style="margin-top:12px"><summary class="small muted" style="cursor:pointer">Recent questions (${recent.length})</summary>${recent.map(x => `<p class="small" style="margin:8px 0 0">“${esc(x.r[4])}”<br><span class="muted">${esc(x.r[6] || 'Not answered yet')}</span></p>`).join('')}</details>` : ''}
     ${ImproveUI.tools()}</div>`;
+}
+
+/* ---------- what changed for this home (rule 22): the same feed the Office shows ---------- */
+function whatChangedDesk() {
+  if (!isStaff()) return '';
+  const n = (street().match(/^\d{3,6}/) || [])[0], wk = Date.now() - 14 * 864e5;
+  const r = (ui.whatRows || []).filter(x => n && String(x[1]).indexOf(n) === 0 && (Date.parse(String(x[0]).replace(' ', 'T')) || 0) > wk).slice(-5).reverse();
+  if (!r.length) return '';
+  return `<div class="sharebar"><div class="eyebrow">What changed</div>${r.map(x => `<div class="small" style="margin-top:10px"><b>${esc(x[2])}</b><br><span class="muted">${esc(x[0])} · updated ${esc(x[3])}</span></div>`).join('')}</div>`;
 }

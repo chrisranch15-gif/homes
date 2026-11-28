@@ -176,7 +176,7 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E200', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E200', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
@@ -659,7 +659,7 @@ function render() {
 
   <section aria-label="Up next" data-tone="need" id="needs"><div class="h2row"><h2>Up next</h2><button class="linkbtn" data-act="refresh" ${S.busy.all ? 'disabled' : ''}>${S.busy.all ? 'Refreshing…' : 'Refresh'}</button></div>
     <div class="group">${!S.sheet ? '<div class="empty"><div class="skel"></div><div class="skel" style="width:40%"></div></div>' : n.length ? (S.allUp ? n : n.slice(0, 3)).map(upCard).join('') : '<div class="empty">All caught up. Enjoy the quiet.</div>'}</div>
-    ${n.length > 3 ? `<div class="moreline"><button class="linkbtn" data-act="allup">${S.allUp ? 'Show just the top 3' : 'See all ' + n.length}</button></div>` : ''}</section>
+    ${n.length > 3 ? `<div class="moreline"><button class="linkbtn" data-act="allup">${S.allUp ? 'Show just the top 3' : 'See all ' + n.length}</button></div>` : ''}${whatChanged()}</section>
 
   <section aria-label="Listings" data-tone="list" id="listings"><div class="h2row"><h2>Listings</h2><span style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="linkbtn" data-act="refresh" ${S.busy.all ? 'disabled' : ''}>${S.busy.all ? 'Updating…' : (S.at ? 'Updated ' + new Date(S.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' · Refresh' : 'Refresh')}</button><button class="pill ghost launch" data-act="shoot">${I.cal}<span>Order photos</span></button><button class="pill launch" data-act="launch">${I.plus}<span>Launch a listing</span></button></span></div>
     <div class="group">${listings().length ? '' : '<div class="empty">No listings yet. Launch your first one.</div>'}${listings().map(l => `<button class="lrow" data-act="listing" data-a="${esc(l.address)}">${l.photo ? `<img class="thumb" src="${esc(localPhoto(l.photo))}" alt="" onerror="this.onerror=null;this.src='${esc(l.photo)}'">` : '<span class="thumb" aria-hidden="true"></span>'}<span class="body"><span class="t" style="display:block">${esc(l.address)}</span><span class="s" style="display:block">${esc([l.city, money(l.price), l.listed ? 'Day ' + (Math.floor((Date.now() - l.listed) / 864e5) + 1) : l.page ? '' : 'needs a page', offersFor(l.address).find(offerAccepted) ? (r => 'Accepted · ' + offerWho(r) + ' ' + money(r[5]))(offersFor(l.address).find(offerAccepted)) : offersFor(l.address).length ? offersFor(l.address).length + ' offer' + (offersFor(l.address).length > 1 ? 's' : '') + ' · best ' + money(Math.max(...offersFor(l.address).map(r => +r[5] || 0))) : dealFor(l.address) ? 'Offer / deal email waiting' : '', (shootFor(l.address) || {}).status ? 'Photos: ' + shootFor(l.address).status.toLowerCase() : ''].filter(Boolean).join(' · '))}</span></span>${I.chev}</button>`).join('')}</div></section>
@@ -715,6 +715,12 @@ function render() {
   ${typeof ImproveUI !== 'undefined' ? `<div style="padding-bottom:96px">${ImproveUI.tools()}</div>` : ''}
   <div class="dock"><form id="tell" autocomplete="off"><input id="tellq" placeholder="Ask your Concierge… “who should I call today?”" aria-label="Ask your Concierge"><button aria-label="Go">${I.up}</button></form></div>`;
 }
+
+/* ---------- what changed: one line per action, and every place it reached (rule 22) ---------- */
+function whatChanged(home) { const wk = Date.now() - 7 * 864e5, n = home ? (String(home).match(/^\d{3,6}/) || [])[0] : '';
+  const r = ((S.sheet && S.sheet.whathap) || []).filter(x => x[0] && x[0] !== 'When' && toDate(x[0]) > wk && (!n || String(x[1]).indexOf(n) === 0)).slice(-6).reverse();
+  if (!r.length) return '';
+  return `<h4 class="mini" style="margin-top:16px">What changed</h4><div class="group">${r.map(x => `<div class="row plain"><div class="body"><div class="t" style="font-size:15px">${esc(x[2])}${home ? '' : ' · ' + esc(String(x[1]).split(',')[0])}</div><div class="s">${esc(new Date(toDate(x[0])).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }))} · updated ${esc(x[3])}</div></div></div>`).join('')}</div>`; }
 
 /* ---------- social: newest status first, when it was made, when it last posted, and fresh posts on demand ---------- */
 const SOC_LABEL = { listed: 'Just listed posts', pending: 'Under contract posts', sold: 'Just sold posts' };
@@ -937,6 +943,7 @@ function listingSheet(a) {   // one listing, sorted by where it is: before launc
   const tools = pending ? docs : launched ? `<details style="margin-top:14px"><summary class="linkbtn">More for this listing</summary><div class="group" style="margin-top:8px">${live}${docs}</div></details>` : `<div class="group" style="margin-top:14px">${before}</div>`;
   sheet(`<p class="date">${esc(l.city || '')} · ${money(l.price)} · ${esc(pending ? 'Pending' : l.status || '')}</p><h3>${esc(a)}</h3>
   <div class="group" style="margin-top:6px">${status}</div>
+  ${whatChanged(a)}
   ${forYou ? `<h4 class="mini" style="margin-top:16px">For you</h4><div class="group">${forYou}</div>` : ''}
   ${places ? `<div class="group" style="margin-top:14px">${places}</div>` : ''}
   ${pending ? `<div class="group" style="margin-top:14px">${tools}</div>` : tools}

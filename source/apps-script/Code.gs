@@ -245,6 +245,7 @@ function syncShowings() {
   } finally { lock.releaseLock(); }
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
   try { watch_(); } catch (e) { console.log('watch: ' + e); }
+  try { ripple_(); } catch (e) { console.log('ripple: ' + e); }
 }
 
 /* ---------- Rainier Real Estate Photography (HD Photo Hub): orders and finished photos, from email ---------- */
@@ -1078,3 +1079,61 @@ function buyerPass_(d) {
 }
 /** Run once (optional): adds the buyer tabs and the Agents tab. Safe to run again. */
 function setupBuyers() { tab_('Buyers', BUYER_HEADERS); tab_('Buyer asks', BUYER_ASK_HEADERS); tab_('Buyer answers', BUYER_ANSWER_HEADERS); tab_('Buyer homes', BUYER_HOME_HEADERS); tab_('Buyer updates', BUYER_UPDATE_HEADERS); agents_(); return 'Buyer tabs ready'; }
+
+/* ---------------- one action, everywhere (rule 22) ----------------
+   Runs with the watcher every 15 minutes. It compares each home's facts now (status, price, accepted offer,
+   photo booking, closing) with what it saw last time, and when one changes it updates every place that shows it
+   in the same pass, then writes one line to "What happened" so the Office and the Desk can show it.
+   It changes facts and statuses only; anything a client reads as a message still waits for Chris (rule 1).
+   The first run only remembers what is already true, so old history never floods the feed. */
+const WHAT_HEADERS = ['When', 'Home', 'What happened', 'Updated', 'Started by'];
+function ripple_() {
+  const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
+  const props = PropertiesService.getScriptProperties(), first = !props.getProperty('ripple');
+  let prev = {}; try { prev = JSON.parse(props.getProperty('ripple') || '{}'); } catch (e) { }
+  const tz = 'America/Los_Angeles', today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), seen = {};
+  tab_('To do', TODO_HEADERS).getDataRange().getValues().slice(1).forEach(r => { seen[r[4]] = 1; });
+  const now = {}, put = (k, a) => (now[k] = now[k] || { a: a });
+  get('Listings').slice(1).forEach(r => { if (!r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]), o = put(k, String(r[0]));
+    o.status = String(r[3] || ''); o.price = Number(String(r[2] || '').replace(/[^\d.]/g, '')) || 0; });
+  get('Offers').slice(1).forEach(r => { if (!r[1]) return; const k = homeKey_(r[1]); if (!now[k]) return;
+    if (/accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || ''))) now[k].accepted = 1; });
+  get('Deals').slice(1).forEach(r => { const k = homeKey_(r[0] || r[1]); if (now[k] && /closed|sold/i.test(r.join(' '))) now[k].closed = 1; });
+  get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) now[k].appt = String(r[11]); if (/ready|deliver/i.test(r[2])) now[k].photos = 1; });
+  Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
+  if (first) { props.setProperty('ripple', JSON.stringify(now)); return; }
+  const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow([Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm'), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);
+  const sellers = tab_('Sellers', SELLER_HEADERS), sv = sellers.getDataRange().getValues(), sRow = k => { for (let i = 1; i < sv.length; i++) if (sv[i][2] && homeKey_(sv[i][2]) === k) return i + 1; return 0; };
+  const listingsSh = ss.getSheetByName('Listings'), lv = listingsSh ? listingsSh.getDataRange().getValues() : [], lRow = k => { for (let i = 1; i < lv.length; i++) if (lv[i][0] && homeKey_(lv[i][0]) === k && !/removed/i.test(lv[i][3])) return i + 1; return 0; };
+  const tl = tab_('Seller timeline', TIMELINE_HEADERS), tlv = tl.getDataRange().getValues(), hasTl = (a, m) => tlv.some(r => homeKey_(r[1]) === homeKey_(a) && new RegExp(m, 'i').test(String(r[2])));
+  Object.keys(now).forEach(k => { const o = now[k], p = prev[k] || {}, a = o.a, sr = sRow(k), lr = lRow(k);
+    if (o.pending && !p.pending && !o.closed) {                                   // offer accepted, or marked pending anywhere
+      const where = ['Office and Desk'];
+      if (lr && !/pending|contract|sold|closed/i.test(listingsSh.getRange(lr, 4).getValue())) { listingsSh.getRange(lr, 4).setValue('Pending'); where.push('Listings: Pending'); }
+      if (sr && !/pending|closed/i.test(sellers.getRange(sr, 6).getValue())) { sellers.getRange(sr, 6).setValue('Pending'); where.push('seller portal: Under contract'); }
+      if (!hasTl(a, 'mutual')) { tl.appendRow([new Date(), a, 'Mutual acceptance', '', 'Done']); where.push('seller timeline'); }
+      todo_('marketing', a, 'Public page: mark it under contract', 'page-pending:' + k, seen); where.push('public page queued');
+      where.push('contract tracking, under-contract posts and postcard queued');
+      log(a, 'Under contract', where);
+    }
+    if (o.appt && o.appt !== p.appt) {                                            // Rainier booked or moved the shoot
+      const where = ['Office: Tell the sellers'], m = /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(o.appt), d = m ? new Date(m[1] + ' 12:00') : null;
+      if (sr && d && !isNaN(d)) { sellers.getRange(sr, 7).setValue(d); where.push('seller portal countdown'); }
+      log(a, (p.appt ? 'Photo shoot moved to ' : 'Photos booked for ') + o.appt, where);
+    }
+    if (o.photos && !p.photos) log(a, 'Photos are in', ['Office: photo preview and launch started', 'Order photos removed']);
+    if (o.price && p.price && o.price !== p.price) {                              // price changed in the Sheet, the Office or the Desk
+      todo_('marketing', a, 'New price $' + o.price.toLocaleString('en-US') + ': update the public page, the Desk and the portal; draft new-price posts', 'price:' + k + ':' + o.price, seen);
+      log(a, 'New price $' + o.price.toLocaleString('en-US') + ' (was $' + p.price.toLocaleString('en-US') + ')', ['Office and Desk', 'public page, portal and new-price posts queued']);
+    }
+    if (o.closed && !p.closed) {                                                  // closed
+      const where = ['Office and Desk'];
+      if (lr && !/sold|closed/i.test(listingsSh.getRange(lr, 4).getValue())) { listingsSh.getRange(lr, 4).setValue('Sold'); where.push('Listings: Sold'); }
+      if (sr) { if (!/closed/i.test(sellers.getRange(sr, 6).getValue())) sellers.getRange(sr, 6).setValue('Closed'); if (!sellers.getRange(sr, 8).getValue()) sellers.getRange(sr, 8).setValue(new Date()); where.push('seller portal: Closed'); }
+      if (!hasTl(a, 'closing|closed')) { tl.appendRow([new Date(), a, 'Closing day', '', 'Done']); where.push('seller timeline'); }
+      todo_('marketing', a, 'Public page: mark it sold', 'page-sold:' + k, seen); where.push('public page and just-sold posts queued');
+      log(a, 'Closed', where);
+    }
+  });
+  props.setProperty('ripple', JSON.stringify(now));
+}

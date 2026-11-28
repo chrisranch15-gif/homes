@@ -703,10 +703,10 @@ function signView() {
 function deskShell(tab, body) {
   const l = L();
   const dom = l.history.filter(h => h.to === 'active')[0];
-  const tabs = [['desk', 'Overview'], ['desk-runs', 'How it runs'], ['desk-facts', 'Facts'], ['desk-activity', 'Everything handled'], ['desk-run', 'Run the scenario'], ['desk-kit', 'Print & present'], ['setup', 'Setup'], ['system', 'System & tests']];
+  const tabs = [['desk', 'Overview'], ['desk-facts', 'Facts'], ['desk-activity', 'Everything handled'], ['desk-kit', 'Print & present'], ['setup', 'Setup']];   // the builder tabs (how it runs, the scenario, system and tests) stay reachable from Setup, out of Chris's way
   return `<div class="private desk">${DB.clockOffset ? `<div class="banner" style="text-align:center">Simulated time: <b>${when(E.now())}</b> · <button class="btn text small" data-act="clock-reset">Back to now</button></div>` : ''}<div class="wrap"><div class="top"><span class="mark">THE DESK</span><span class="small">${greeting()}, ${esc(T().agent.name.split(' ')[0])}</span></div>
-  <div class="dhero">${img('front-dusk', '')}<div class="scrim"></div><div class="c"><div><div class="eyebrow">The Desk · ${pendingDeal() ? 'Pending' : dom ? 'Day ' + Math.max(1, Math.ceil((E.now() - dom.at) / 864e5)) + ' on market' : LC.STATES[l.state]}</div><h1>${esc(street())}</h1></div>
-    <div class="small" style="display:flex;gap:8px;align-items:center"><span class="dot" style="color:#B8D4B2"></span>Concierge is running · ${pendingDeal() ? 'Under contract' : esc(LC.STATES[l.state])}</div></div></div>
+  <div class="dhero">${img('front-dusk', '')}<div class="scrim"></div><div class="c"><div><div class="eyebrow">The Desk · ${esc(realStage() || (ui.listRows ? (dom ? 'Day ' + Math.max(1, Math.ceil((E.now() - dom.at) / 864e5)) + ' on market' : LC.STATES[l.state]) : 'Checking status…'))}</div><h1>${esc(street())}</h1></div>
+    <div class="small" style="display:flex;gap:8px;align-items:center"><span class="dot" style="color:#B8D4B2"></span>Concierge is running · ${esc(realStage() || (ui.listRows ? LC.STATES[l.state] : 'checking status…'))}</div></div></div>
   <nav class="tabs" aria-label="Desk">${tabs.map(([h, n]) => `<a href="#${h}" ${tab === h ? 'aria-current="page"' : ''}>${n}</a>`).join('')}</nav>
   ${body}</div></div>`;
 }
@@ -769,7 +769,7 @@ function desk() {
   const todays = acts.filter(a => a.at >= today.getTime());
   const s = l.saved;
   return deskShell('desk', `<div class="narrow" style="padding:0">
-  <p class="say">${pendingDeal() ? 'Under contract' + (pendingDeal()[13] ? ', closing ' + new Date(pendingDeal()[13] + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '') + '.' : esc(lead)} ${n <= 3 ? words[n] : n + ' decisions are yours.'}</p>
+  <p class="say">${pendingDeal() ? 'Under contract' + (pendingDeal()[13] ? ', closing ' + new Date(pendingDeal()[13] + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '') + '.' : realStage() ? esc({ 'Live': 'Live and working.', 'Coming soon': 'Coming soon, quietly building interest.', 'Getting ready': 'Getting ready to launch.', 'Under contract': 'Under contract.', 'Closed': 'Closed.' }[realStage()] || realStage()) : ui.listRows ? esc(lead) : 'Checking where this listing stands.'} ${n <= 3 ? words[n] : n + ' decisions are yours.'}</p>
   ${whatChangedDesk()}${pendingDeal() ? dealBlock() + tcBlock() + offerBlock() + sellerBlock() + improveBlock() + tellBlock() + assetsBlock() + shareBar() + showBlock() + `<div style="opacity:.6">${ohBlock()}</div>` + photoBlock()
     : offerBlock() + tcBlock() + sellerBlock() + improveBlock() + shareBar() + ohBlock() + assetsBlock() + showBlock() + tellBlock() + photoBlock()}
 

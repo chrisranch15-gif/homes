@@ -298,7 +298,7 @@ function dueAt(v) { if (!v) return null; v = String(v).trim(); if (/^\d{4}-\d{2}
 function liveDeals() {
   const out = {}, add = (a, from) => { const k = (String(a).match(/^\d{3,6}/) || [a])[0]; if (!out[k]) out[k] = { address: a, from }; };
   deals().filter(d => /pending|mutual|under contract/i.test(d.status || '')).forEach(d => add(d.address, 'deal'));
-  listings().filter(l => /pending/i.test(l.status || '')).forEach(l => add(l.address, 'listing'));
+  listings().filter(l => stageOf(l.address).key === 'contract').forEach(l => add(l.address, 'listing'));
   shadowRows().filter(r => /^seller date:|^urgent/i.test(r[2] || '')).forEach(r => add(r[1], 'shadow'));   // a contract (or something urgent) makes it a deal; notes about a listing alone don't
   return Object.values(out).map(d => { const rs = shadowRows(d.address), calls = tcCalls(), now = Date.now() - 864e5 / 2;
     const next = rs.map(r => ({ r, t: dueAt(r[3]) })).filter(x => x.t && x.t >= now).sort((x, y) => x.t - y.t)[0];
@@ -515,7 +515,7 @@ function business() {
   const missingPct = ds.filter(d => !d.gci && !d.pct && !/closed/i.test(d.status)).length;
   // True volume from the Listings tab, one row per home (the last row wins, so a re-entered price replaces the old one); pending buy-side deals add to pending
   const num = v => +String(v || '').replace(/[^\d.]/g, '') || 0, homes = {}; listings().forEach(l => { homes[hk(l.address)] = l; });
-  const ls = Object.values(homes), act = ls.filter(l => /active|coming/i.test(l.status)), pend = ls.filter(l => /pending|contract/i.test(l.status));
+  const ls = Object.values(homes), act = ls.filter(l => stageOf(l.address).key === 'live'), pend = ls.filter(l => stageOf(l.address).key === 'contract');
   const pendBuy = pending.filter(d => !ls.some(l => hk(l.address) === hk(d.address)));
   return { ytd: closed.reduce((a, d) => a + gci(d), 0), pending: pending.reduce((a, d) => a + gci(d), 0), soon, active: act, activeVolume: act.reduce((a, l) => a + num(l.price), 0), pendingVolume: pend.reduce((a, l) => a + num(l.price), 0) + pendBuy.reduce((a, d) => a + d.price, 0), pendingCount: pend.length + pendBuy.length, missingPct, any: ds.length };
 }
@@ -578,7 +578,7 @@ function needs() {
         : { ico: I.doc, t: `Offer on ${r[1]} · ${money(r[5])}`, s: [socCheck(r).warn ? '⚠ ' + socCheck(r).text : '', r[13] ? 'closing ' + r[13] : '', r[6], r[8] ? 'asks ' + money(r[8]) + ' toward closing' : '', r[3], r[10] ? 'respond by ' + r[10] : 'waiting on your sellers'].filter(Boolean).join(' · '), acts: `<button class="pill" data-act="offers" data-a="${esc(addr)}">Review offer</button>` }); }); }
   { const nw = inboxView().open.filter(m => m.urgency === 'now' && m.kind !== 'deal'); if (nw.length) out.push({ ico: I.mail, t: `${nw.length} email${nw.length > 1 ? 's' : ''} need${nw.length > 1 ? '' : 's'} you today`, s: nw.slice(0, 3).map(m => m.from.replace(/<.*>/, '').replace(/"/g, '').trim()).join(' · '), acts: `<button class="pill ghost" data-act="goinbox">See inbox</button>` }); }
   (S.cal || []).filter(e => e.invite).forEach(e => out.push({ ico: I.cal, t: 'Invitation · ' + e.title, s: new Date(e.start).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + (e.from ? ' · from ' + e.from : ''), acts: `<button class="pill" data-act="rsvp" data-id="${esc(e.id)}" data-c="${esc(e.cal)}" data-v="accepted">Accept</button><button class="pill ghost" data-act="rsvp" data-id="${esc(e.id)}" data-c="${esc(e.cal)}" data-v="declined">Decline</button>` }));
-  Object.values(shoots()).filter(x => /ready/i.test(x.status) && x.ready && Date.now() - toDate(x.ready) < 4 * 864e5).forEach(x => out.push({ ico: I.check, t: `Photos ready · ${x.address}`, s: 'From Rainier · download all, or ask Claude to bring them into the listing', acts: `<a class="pill" href="${esc(x.page)}" target="_blank" rel="noopener">Open photos</a>` }));
+  Object.values(shoots()).filter(x => /ready/i.test(x.status) && x.ready && Date.now() - toDate(x.ready) < 4 * 864e5 && !((S.sheet && S.sheet.marketing) || []).some(r => hk(r[1]) === hk(x.address) && /photo preview|launch/i.test(String(r[2] || '')))).forEach(x => out.push({ ico: I.check, t: `Photos ready · ${x.address}`, s: 'From Rainier · download them all', acts: `<a class="pill" href="${esc(x.page)}" target="_blank" rel="noopener">Open photos</a>` }));
   const drafts = (S.posts || []).filter(p => p.draft);
   if (drafts.length) out.push({ ico: I.check, t: `Approve ${drafts.length} social post${drafts.length > 1 ? 's' : ''}`, s: 'Drafts in Metricool · nothing posts until you schedule', acts: `<a class="pill" href="${esc(drafts[0].url)}" target="_blank" rel="noopener">Review</a>` });
   const ck = checks(); if (ck && ck.bad.length) out.push({ ico: I.globe, t: `${ck.bad.length} website issue${ck.bad.length > 1 ? 's' : ''}`, s: ck.bad.map(b => b.site + ': ' + b.detail).join(' · ').slice(0, 160), acts: `<a class="pill ghost" href="${esc(ck.bad[0].url)}" target="_blank" rel="noopener">Look</a>` });
@@ -663,11 +663,11 @@ function render() {
     ${n.length > 3 ? `<div class="moreline"><button class="linkbtn" data-act="allup">${S.allUp ? 'Show just the top 3' : 'See all ' + n.length}</button></div>` : ''}${whatChanged()}</section>
 
   <section aria-label="Listings" data-tone="list" id="listings"><div class="h2row"><h2>Listings</h2><span style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="linkbtn" data-act="refresh" ${S.busy.all ? 'disabled' : ''}>${S.busy.all ? 'Updating…' : (S.at ? 'Updated ' + new Date(S.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' · Refresh' : 'Refresh')}</button><button class="pill ghost launch" data-act="shoot">${I.cal}<span>Order photos</span></button><button class="pill launch" data-act="launch">${I.plus}<span>Launch a listing</span></button></span></div>
-    <div class="group">${listings().length ? '' : '<div class="empty">No listings yet. Launch your first one.</div>'}${listings().map(l => `<button class="lrow" data-act="listing" data-a="${esc(l.address)}">${l.photo ? `<img class="thumb" src="${esc(localPhoto(l.photo))}" alt="" onerror="this.onerror=null;this.src='${esc(l.photo)}'">` : '<span class="thumb" aria-hidden="true"></span>'}<span class="body"><span class="t" style="display:block">${esc(l.address)}</span><span class="s" style="display:block">${esc([l.city, money(l.price), l.listed ? 'Day ' + (Math.floor((Date.now() - l.listed) / 864e5) + 1) : l.page ? '' : 'needs a page', offersFor(l.address).find(offerAccepted) ? (r => 'Accepted · ' + offerWho(r) + ' ' + money(r[5]))(offersFor(l.address).find(offerAccepted)) : offersFor(l.address).length ? offersFor(l.address).length + ' offer' + (offersFor(l.address).length > 1 ? 's' : '') + ' · best ' + money(Math.max(...offersFor(l.address).map(r => +r[5] || 0))) : dealFor(l.address) ? 'Offer / deal email waiting' : '', (shootFor(l.address) || {}).status ? 'Photos: ' + shootFor(l.address).status.toLowerCase() : ''].filter(Boolean).join(' · '))}</span></span>${I.chev}</button>`).join('')}</div></section>
+    <div class="group">${listings().length ? '' : '<div class="empty">No listings yet. Launch your first one.</div>'}${listings().map(l => `<button class="lrow" data-act="listing" data-a="${esc(l.address)}">${l.photo ? `<img class="thumb" src="${esc(localPhoto(l.photo))}" alt="" onerror="this.onerror=null;this.src='${esc(l.photo)}'">` : '<span class="thumb" aria-hidden="true"></span>'}<span class="body"><span class="t" style="display:block">${esc(l.address)}</span><span class="s" style="display:block">${esc([stageOf(l.address).label, l.city, money(l.price), l.listed && stageOf(l.address).key === 'live' ? 'Day ' + (Math.floor((Date.now() - l.listed) / 864e5) + 1) : l.page ? '' : 'needs a page', offersFor(l.address).find(offerAccepted) ? (r => 'Accepted · ' + offerWho(r) + ' ' + money(r[5]))(offersFor(l.address).find(offerAccepted)) : offersFor(l.address).length ? offersFor(l.address).length + ' offer' + (offersFor(l.address).length > 1 ? 's' : '') + ' · best ' + money(Math.max(...offersFor(l.address).map(r => +r[5] || 0))) : dealFor(l.address) ? 'Offer / deal email waiting' : '', (shootFor(l.address) || {}).status ? 'Photos: ' + shootFor(l.address).status.toLowerCase() : ''].filter(Boolean).join(' · '))}</span></span>${I.chev}</button>`).join('')}</div></section>
 
 
   <section aria-label="Deals" data-tone="need" id="deals"><div class="h2row"><h2>Deals</h2><span class="note" style="margin:0">Shadow mode · nothing sends</span></div>
-    <div class="group">${!S.sheet ? '<div class="empty"><div class="skel"></div></div>' : liveDeals().length ? liveDeals().map(d => `<button class="lrow" data-act="tc" data-a="${esc(d.address)}"><span class="body"><span class="t" style="display:block">${d.urgent ? '<span class="tag now">Urgent</span>' : ''}${esc(d.address)}</span><span class="s" style="display:block">${esc([d.next ? 'Next: ' + String(d.next.r[2]).slice(0, 60) + ' · ' + new Date(d.next.t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : d.rows.length ? '' : 'Waiting on mutual acceptance', d.waiting ? d.waiting + ' need' + (d.waiting > 1 ? '' : 's') + ' you' : '', d.rows.length ? d.rows.length + ' logged' : ''].filter(Boolean).join(' · '))}</span></span>${I.chev}</button>`).join('') : '<div class="empty">No live deals. When one goes pending, its timeline and your TC’s drafts show up here.</div>'}</div></section>
+    <div class="group">${!S.sheet ? '<div class="empty"><div class="skel"></div></div>' : liveDeals().length ? liveDeals().map(d => `<button class="lrow" data-act="tc" data-a="${esc(d.address)}"><span class="body"><span class="t" style="display:block">${d.urgent ? '<span class="tag now">Urgent</span>' : ''}${esc(d.address)}</span><span class="s" style="display:block">${esc([d.next ? 'Next: ' + String(d.next.r[2]).slice(0, 60) + ' · ' + new Date(d.next.t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : d.rows.length ? '' : (stageOf(d.address).key === 'contract' ? 'Under contract' + (stageOf(d.address).closing ? ' · closing ' + new Date(stageOf(d.address).closing).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '') : 'Waiting on mutual acceptance'), d.waiting ? d.waiting + ' need' + (d.waiting > 1 ? '' : 's') + ' you' : '', d.rows.length ? d.rows.length + ' logged' : ''].filter(Boolean).join(' · '))}</span></span>${I.chev}</button>`).join('') : '<div class="empty">No live deals. When one goes pending, its timeline and your TC’s drafts show up here.</div>'}</div></section>
 
   <section aria-label="Buyers" data-tone="list" id="buyers"><div class="h2row"><h2>Buyers</h2><button class="linkbtn" data-act="buyeradd">Add a buyer</button></div>
     <div class="group">${!S.sheet ? '<div class="empty"><div class="skel"></div></div>' : buyersList().length ? buyersList().map(b => `<button class="lrow" data-act="buyer" data-a="${esc(b.code)}"><span class="body"><span class="t" style="display:block">${esc(b.names)}</span><span class="s" style="display:block">${esc([b.stage, b.areas, b.price, b.agent !== 'Chris' ? 'with ' + b.agent : '', b.answered ? b.answered + ' answer' + (b.answered > 1 ? 's' : '') : '', b.away ? b.away + ' that got away' : ''].filter(Boolean).join(' · '))}</span></span>${I.chev}</button>`).join('') : '<div class="empty">No buyers yet. Add one, or they start a Buyer Pass at your open houses.</div>'}</div>
@@ -915,6 +915,77 @@ async function offerSetStatus(a, acceptRow) { const rs = offersFor(a), ups = [];
   append('Hub done', [[nowStamp(), 'offer-status:' + hk(a), acceptRow ? 'offer accepted' : 'offers reopened', ups.map(u => offerWho(u.r) + ' → ' + u.to).join('; ')]]).catch(() => { });
 }
 const SIGN_SETS = { '19917': [['gallery', 'Gallery'], ['noir', 'Noir'], ['daylight', 'Daylight']] }; // printed by source/print/open_house_signs.py
+
+/* ---------- One status per home (Chris, Nov 28, 2026): every screen reads stageOf(), worked out from what actually happened ----------
+   Closed > Under contract > Live > Getting ready. An accepted offer, a pending or closed deal, or the Listings status all count,
+   so nobody has to say "pending" in more than one place. */
+const STAGES = [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Under contract'], ['closed', 'Closed']];
+function stageOf(a) {
+  const l = listings().find(x => hk(x.address) === hk(a)) || { address: a }, st = String(l.status || ''), d = deals().filter(x => hk(x.address) === hk(a)).slice(-1)[0], acc = offersFor(a).find(offerAccepted);
+  if (/sold|closed/i.test(st) || (d && /closed|sold/i.test(d.status || ''))) return { key: 'closed', label: 'Closed', since: d && d.closing };
+  if (acc || /pending|contract/i.test(st) || (d && /pending|contract|mutual/i.test(d.status || ''))) return { key: 'contract', label: 'Under contract', since: (d && d.contract) || (acc && toDate(acc[0])), closing: d && d.closing };
+  if (l.page && /active|live|coming soon|for sale/i.test(st)) return { key: 'live', label: /coming soon/i.test(st) ? 'Coming soon' : 'Live', since: l.listed };
+  return { key: 'ready', label: 'Getting ready' };
+}
+/* ---------- The Desk: one deal's room, for every listing. Opens from the Office; only the current stage is open. ---------- */
+function deskView(a) {
+  const l = listings().find(x => x.address === a) || { address: a }, num = (String(a).match(/^\d+/) || [''])[0], stg = stageOf(a), sh = shootFor(a), sk = sh && /ready|deliver/i.test(sh.status || '');
+  const mk = ((S.sheet && S.sheet.marketing) || []).filter(r => hk(r[1]) === hk(a)), has = re => mk.some(r => re.test(String(r[2] || '')));
+  const acc = offersFor(a).find(offerAccepted), docsN = ((S.sheet && S.sheet.docs) || []).filter(r => hk(r[1]) === hk(a)).length;
+  const waitingSet = ev => typeof SocialUI !== 'undefined' && SocialUI.waiting(num).some(w => w.set.event === ev), madeSet = ev => setsFor(num).some(x => x.event === ev);
+  const posted = ev => madeSet(ev) && !waitingSet(ev), lp = lastPosted(a), portals = ((S.sheet && S.sheet.portals) || []).some(r => hk(r[1] || r[0]) === hk(a));
+  const srcSet = ((S.sheet && S.sheet.dsources) || []).some(r => String(r[1] || '').indexOf(hk(a)) === 0), day = t => t ? new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
+  const item = (done, t, sub, act) => `<div class="row plain" style="align-items:center"><span style="width:22px;flex:none;font-size:16px;color:${done ? 'var(--ok,#2f6b3a)' : 'var(--muted,#8a8378)'}" aria-label="${done ? 'Done' : 'To do'}">${done ? '✓' : '○'}</span><div class="body"><div class="t" style="font-size:15px;${done ? 'opacity:.6' : ''}">${t}</div>${sub ? `<div class="s">${sub}</div>` : ''}</div>${!done && act ? `<div class="acts">${act}</div>` : ''}</div>`;
+  const btn = (act, t, x) => `<button class="pill ghost" data-act="${act}" data-a="${esc(x || a)}">${t}</button>`;
+  const lists = {
+    ready: [
+      item(!!l.code, 'Seller portal', l.code ? 'Code ' + esc(l.code) : 'Made when you launch', ''),
+      item(has(/title opened/i), 'Open title', '', btn('title', 'Open title')),
+      item(sk, 'Photos', sk ? 'In' : sh && sh.appt ? 'Booked · ' + esc(shootAppt(sh)) : sh ? 'Ordered · waiting for Rainier to confirm' : '', sh && sh.appt && !doneIds().has('phototell:' + hk(a) + ':' + shootDate(sh)) ? btn('phototell', 'Tell the sellers') : !sh ? btn('shoot', 'Order photos') : ''),
+      item(has(/photo preview (ready|sent)/i), 'Sellers’ photo preview', sk ? '' : 'Made when the photos arrive', ''),
+      item(has(/launch ready for your review/i) || stg.key !== 'ready', 'Launch built for your review', '', btn('launch', 'Launch')),
+      item(stg.key !== 'ready', 'Approve and go live', 'Send the MLS number when it’s live; everything goes public together', '')],
+    live: [
+      item(posted('listed'), 'Just-listed posts', madeSet('listed') ? (waitingSet('listed') ? 'Ready for your OK' : 'Scheduled') : 'Being made', madeSet('listed') && waitingSet('listed') ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">Review</button>` : ''),
+      item(has(/agent network email/i), 'Agent-network email', '', ''),
+      item(portals, 'Zillow & Redfin numbers', 'The sellers see these first', btn('portals', 'Add')),
+      item(lp && Date.now() - lp < 10 * 864e5, 'Fresh posts', lp ? 'Last posted ' + shortDay(lp) : 'Nothing posted yet', socialAsked(num) ? '' : btn('socfresh', 'Create social posts')),
+      item(false, 'Open house feedback to the sellers', '', btn('feedback', 'Review'))],
+    contract: [
+      item(!!stg.since, 'Mutual acceptance', stg.since ? day(stg.since) + (acc ? ' · ' + esc(offerWho(acc)) + ' · ' + money(acc[5]) : '') : '', btn('offers', 'Offers')),
+      item(posted('pending'), 'Under-contract posts', madeSet('pending') ? (waitingSet('pending') ? 'Ready for your OK' : 'Scheduled') : 'Being made', madeSet('pending') && waitingSet('pending') ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">Review</button>` : ''),
+      item(docsN > 0, 'Deal documents filed', docsN ? docsN + ' in Drive' : 'Filed from email as they arrive', btn('files', 'Open')),
+      item(false, 'Closing', stg.closing ? day(stg.closing) + ' · ' + Math.max(0, Math.ceil((stg.closing - Date.now()) / 864e5)) + ' days' : 'Add the closing date', stg.closing ? '' : btn('deal', 'Add date'))],
+    closed: [
+      item(posted('sold'), 'Just-sold posts', madeSet('sold') ? (waitingSet('sold') ? 'Ready for your OK' : 'Scheduled') : 'Being made', ''),
+      item(srcSet, 'Where they came from', '', btn('src', 'Answer', (whereFrom().missing.find(x => hk(x.address) === hk(a)) || {}).key || '')),
+      item(false, 'Sellers become past clients', 'Their yearly home value check and touches start on their own', '')] };
+  const at = STAGES.findIndex(x => x[0] === stg.key);
+  const stages = STAGES.map(([k, t], i) => `<details class="dstage" ${i === at ? 'open' : ''} style="margin-top:10px"><summary style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line,rgba(0,0,0,.08))"><span class="t" style="font-size:16px">${i < at ? '✓ ' : ''}${t}</span><span class="s">${i < at ? 'Done' : i === at ? 'Now' : 'Later'}</span></summary><div class="group">${lists[k].join('')}</div></details>`).join('');
+  const rs = shadowRows(a), nowT = Date.now() - 864e5 / 2, next = rs.map(r => ({ r, t: dueAt(r[3]) })).filter(x => x.t && x.t >= nowT).sort((x, y) => x.t - y.t).slice(0, 3);
+  const dates = stg.key === 'contract' ? `<div class="group" style="margin-top:10px">${next.map(x => `<div class="row plain"><div class="body"><div class="t" style="font-size:15px">${esc(String(x.r[2]).replace(/^seller date:\s*/i, '').slice(0, 70))}</div><div class="s">${day(x.t)}</div></div></div>`).join('')}${stg.closing ? `<div class="row plain"><div class="body"><div class="t" style="font-size:15px">Closing</div><div class="s">${day(stg.closing)}</div></div></div>` : ''}</div>` : '';
+  const mine = (typeof upNext === 'function' ? upNext() : []).filter(x => num && String(x.t).indexOf(num) >= 0);
+  const oh = `<details style="margin-top:14px"><summary class="linkbtn">Open houses</summary><div class="group" style="margin-top:8px">${row2('feedback', 'Open house feedback', 'Review and share with the sellers', a)}${SIGN_SETS[num] ? `<div class="lrow" style="display:block"><span class="t" style="display:block">Sign-in signs</span><span class="acts" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${SIGN_SETS[num].map(([k, t]) => `<a class="pill ghost" href="https://homes.ranchpnw.com/print/open-house-signs-${num}-${k}.pdf" target="_blank" rel="noopener">${t}</a>`).join('')}</span></div>` : ''}<p class="note" style="margin:8px 0 0">You can schedule one at any stage, even before it’s live, from the Desk on claude.ai.</p></div></details>`;
+  const desk = l.desk || (/19917/.test(a) ? DESK_19917 : '');
+  const places = [l.page ? `<a class="pill ghost" href="${esc(l.page)}" target="_blank" rel="noopener">Public page</a>` : '', l.code ? `<a class="pill ghost" href="https://homes.ranchpnw.com/sellers#code=${esc(l.code)}" target="_blank" rel="noopener">Seller portal</a>` : '', desk ? `<a class="pill ghost" href="${esc(desk)}" target="_blank" rel="noopener">Marketing studio</a>` : ''].join('');
+  sheet(`<p class="date">Desk · ${esc(l.city || '')}${l.price ? ' · ' + money(l.price) : ''}</p><h3>${esc(a)}</h3>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 4px">${STAGES.map(([k, t], i) => `<span class="pill${i === at ? '' : ' ghost'}" style="pointer-events:none;${i > at ? 'opacity:.45' : ''}">${esc(i === at ? stg.label : t)}</span>`).join('')}</div>
+    ${stg.key === 'live' && l.listed ? `<p class="s" style="margin:4px 0 0">Day ${Math.floor((Date.now() - l.listed) / 864e5) + 1} on the market</p>` : ''}
+    ${mine.length ? `<h4 class="mini" style="margin-top:16px">Waiting on you</h4><div class="group">${mine.map(upCard).join('')}</div>` : ''}
+    ${dates ? `<h4 class="mini" style="margin-top:16px">Next dates</h4>${dates}` : ''}
+    <h4 class="mini" style="margin-top:16px">Checklist</h4>${stages}
+    ${oh}
+    <details style="margin-top:10px"><summary class="linkbtn">Social posts and marketing</summary><div class="group" style="margin-top:8px">${deskSocial(a, num, stg)}</div></details>
+    ${typeof whatChanged === 'function' ? whatChanged(a) : ''}
+    <div class="acts" style="margin-top:16px;flex-wrap:wrap">${places}</div>
+    <div class="acts" style="margin-top:14px;justify-content:space-between"><button class="pill ghost" data-act="close">Done</button><span><button class="linkbtn" data-act="listingold" data-a="${esc(a)}">All tools</button> · <button class="linkbtn" data-act="rmask" data-a="${esc(a)}" style="color:var(--warn)">Remove listing…</button></span></div>`);
+  const c = $('#sheet .card'); if (c) { c.style.maxWidth = '760px'; c.style.width = 'calc(100vw - 24px)'; }
+}
+function row2(act, t, sub, a) { return `<button class="lrow" data-act="${act}" data-a="${esc(a)}"><span class="body"><span class="t" style="display:block">${t}</span>${sub ? `<span class="s" style="display:block">${sub}</span>` : ''}</span>${I.chev}</button>`; }
+function deskSocial(a, num, stg) { const sets = setsFor(num), lp = lastPosted(a);
+  return `<div class="lrow" style="display:block"><span class="s" style="display:block">${lp ? 'Last posted ' + shortDay(lp) + ' (' + Math.max(0, Math.floor((Date.now() - lp) / 864e5)) + ' days ago)' : 'Nothing posted yet'}</span>
+    ${sets.map(st => `<div style="margin-top:10px"><span class="s" style="display:block;font-weight:600">${esc(socLabel(st))}${st.made ? ' · made ' + shortDay(Date.parse(st.made)) : ''}</span><span style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${st.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:56px;height:70px;object-fit:cover;border-radius:6px">`).join('')}</span></div>`).join('')}
+    <span class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${sets.length ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">See them</button>` : ''}${stg.key !== 'ready' ? (socialAsked(num) ? '<span class="s">New posts are being made.</span>' : `<button class="pill" data-act="socfresh" data-a="${esc(a)}">Create social posts</button>`) : ''}</span></div>`; }
 function listingSheet(a) {   // one listing, sorted by where it is: before launch, live, under contract. Only what that stage needs is on top.
   const l = listings().find(x => x.address === a) || { address: a }, num = (String(a).match(/^\d+/) || [''])[0];
   const desk = l.desk || (/19917/.test(a) ? DESK_19917 : ''), offs = offersFor(a), acc = offs.find(offerAccepted);
@@ -1343,7 +1414,8 @@ document.addEventListener('click', async e => {
   else if (a === 'goinbox') { const el = document.getElementById('inbox'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   else if (a === 'logoffer') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) offerSheet(m); }
   else if (a === 'reply') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) replySheet(m); }
-  else if (a === 'listing') listingSheet(x);
+  else if (a === 'listing') deskView(x);
+  else if (a === 'listingold') listingSheet(x);
   else if (a === 'portals') portalsSheet(x);
   else if (a === 'feedback') feedbackSheet(x);
   else if (a === 'prep') prepSheet(x);

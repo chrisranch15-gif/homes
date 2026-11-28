@@ -309,6 +309,11 @@ function photoBlock() {
 }
 
 /* ---------- pending: the deal at the top, the sellers right under it, listing-stage tools sink to the bottom ---------- */
+function realStage() {   // one status per home: the same answer the Office shows (accepted offer, the Listings status), never the demo's own state
+  if (pendingDeal()) return 'Under contract';
+  const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(), st = r ? String(r[3] || '') : '';
+  if (/sold|closed/i.test(st)) return 'Closed'; if (/pending|contract/i.test(st)) return 'Under contract'; if (/coming soon/i.test(st)) return 'Coming soon'; if (/active|live/i.test(st)) return 'Live';
+  return r ? 'Getting ready' : ''; }
 function pendingDeal() { const k = homeKeyJs(street()); return (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && /accept|mutual|pending|contract/i.test(r[9] || '')).pop() || null; }
 function sellerDates() { const k = homeKeyJs(street()), out = {}; (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && /^seller date:/i.test(r[2] || '')).forEach(r => { out[String(r[2]).replace(/^seller date:\s*/i, '')] = { d: r[3], note: r[4] }; }); return out; }
 function dealBlock() {

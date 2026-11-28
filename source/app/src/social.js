@@ -12,11 +12,21 @@ const SocialUI = (() => {
   const S = k => (st[k] = st[k] || {});
   const NET = { instagram: 'Instagram', facebook: 'Facebook', gmb: 'Google Business Profile', 'instagram,facebook': 'Instagram + Facebook stories' };
   const isLocal = () => !(window.claude && window.claude.use);
+  const LS = 'ranch.socdrafts', saved = (() => { try { return JSON.parse(localStorage.getItem(LS) || '{}'); } catch (x) { return {}; } })();
+  Object.keys(saved).forEach(k => Object.assign(S(k), saved[k]));
+  function keep(k) { const s = S(k); saved[k] = { text: s.text, when: s.when }; try { localStorage.setItem(LS, JSON.stringify(saved)); } catch (x) { } }
+  function saveDraft(k) { const [set, p] = find(k), s = S(k); if (!p || !H || isLocal()) return; const now = new Date().toLocaleString('en-US', { timeZone: TZ });
+    if (s.text != null && s.text.trim() !== String(p.caption || '').trim()) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'caption draft', NET[p.network] || p.network, p.caption, s.text, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {});
+    if (s.when && s.when !== p.when) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'post time draft', NET[p.network] || p.network, p.when, s.when, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {}); }
   function scheduled(set, p) { return (log || []).find(r => r[1] === set.key && r[2] === set.event && r[3] === p.id && /^scheduled/i.test(r[6] || '')); }
   let tries = 0;
   async function loadLog() {   // which posts Chris already approved (the Social posts tab); retried while the connection wakes up
     if (!H || isLocal()) return;
-    try { const r = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1:H400` }); log = (r && (r.values || (r.valueRanges && r.valueRanges[0].values))) || []; H.render(); }
+    try { const r = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1:H400` }); log = (r && (r.values || (r.valueRanges && r.valueRanges[0].values))) || [];
+      try { const d = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Edits'!A1:H2000" }), rows = (d && (d.values || (d.valueRanges && d.valueRanges[0].values))) || [];
+        rows.forEach(x => { if (!/draft$/.test(String(x[2] || ''))) return; const k = x[6] + '|' + String(x[7] || '').replace(' \u00b7 ', '|'), s = S(k);   // saved edits come back wherever Chris reopens them
+          if (/^caption/.test(x[2]) && s.text == null) s.text = String(x[5] || ''); if (/^post time/.test(x[2]) && !s.when) s.when = String(x[5] || ''); }); } catch (x) { }
+      H.render(); }
     catch (x) { if (++tries < 6) setTimeout(loadLog, 4000); }
   }
   function sets() { return (typeof SOCIAL !== 'undefined' ? SOCIAL : []) || []; }
@@ -120,13 +130,13 @@ const SocialUI = (() => {
     if (a === 'next') s.idx = Math.min((s.idx || 0) + 1, p.th.length - 1);
     if (a === 'prev') s.idx = Math.max((s.idx || 0) - 1, 0);
     if (a === 'more') s.more = true;
-    if (a === 'edit') s.edit = !s.edit;
+    if (a === 'edit') { if (s.edit) { keep(k); saveDraft(k); H.toast('Saved. It stays this way when you come back.'); } s.edit = !s.edit; }
     if (a === 'approve') return approve(set, p);
     H.render();
   });
   document.addEventListener('input', ev => { const t = ev.target; if (!t.dataset) return;
-    if (t.dataset.socText) S(t.dataset.socText).text = t.value;
-    if (t.dataset.socWhen) S(t.dataset.socWhen).when = t.value; });
+    if (t.dataset.socText) { S(t.dataset.socText).text = t.value; keep(t.dataset.socText); }
+    if (t.dataset.socWhen) { S(t.dataset.socWhen).when = t.value; keep(t.dataset.socWhen); } });
   const CSS = `.socp-set{margin-top:12px}.socp-title{font-weight:600;margin:4px 0 10px}.socp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:16px;align-items:start}
 .socp-card{border:1px solid rgba(128,120,108,.25);border-radius:14px;padding:12px;background:rgba(128,120,108,.05)}.socp-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px}
 .socp-net{font-size:13px;font-weight:600}.socp-when{font-size:12px;opacity:.7;margin-top:2px}.socp-ok{font-size:12px;font-weight:600;color:#2f6b3a;white-space:nowrap}

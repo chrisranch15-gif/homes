@@ -147,7 +147,8 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const money = n => n == null || n === '' || isNaN(Number(n)) ? '—' : '$' + Math.round(Number(n)).toLocaleString('en-US');
 const k$ = n => n == null || isNaN(n) ? '—' : n >= 1e6 ? '$' + (n / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M' : n >= 1e3 ? '$' + Math.round(n / 1e3) + 'K' : '$' + Math.round(n);
 const ago = t => { if (!t) return ''; const s = (Date.now() - t) / 1000; return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; };
-const toDate = v => { if (!v) return null; const t = new Date(String(v).replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/, '$3-$1-$2')).getTime(); return isNaN(t) ? null : t; };
+const toDate = v => { if (!v) return null; let x = String(v).replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/, '$3-$1-$2'); if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(x)) x = x.replace(/-(\d)(?=-|$)/g, '-0$1') + 'T12:00:00';   // a bare date is that day here, not the day before
+  const t = new Date(x).getTime(); return isNaN(t) ? null : t; };
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 2600); }
 function doneIds() { const ids = new Set(((S.sheet && S.sheet.done) || []).map(r => r[1])); try { JSON.parse(store('done') || '[]').forEach(i => ids.add(i)); } catch (e) { } return ids; }
 function markDone(m, how) { try { const l = JSON.parse(store('done') || '[]'); l.push(m.id); store('done', JSON.stringify(l.slice(-300))); } catch (e) { }
@@ -917,7 +918,7 @@ const SIGN_SETS = { '19917': [['gallery', 'Gallery'], ['noir', 'Noir'], ['daylig
 function listingSheet(a) {   // one listing, sorted by where it is: before launch, live, under contract. Only what that stage needs is on top.
   const l = listings().find(x => x.address === a) || { address: a }, num = (String(a).match(/^\d+/) || [''])[0];
   const desk = l.desk || (/19917/.test(a) ? DESK_19917 : ''), offs = offersFor(a), acc = offs.find(offerAccepted);
-  const pending = !!acc || /pending|contract/i.test(l.status || ''), launched = !!l.page, sh = shootFor(a), photos = !!l.photo || (sh && /ready|deliver|done|in\b/i.test(sh.status || ''));
+  const pending = !!acc || /pending|contract/i.test(l.status || ''), launched = !!l.page && !/ready for review|preparing|getting ready|draft/i.test(l.status || ''), sh = shootFor(a), photos = !!l.photo || (sh && /ready|deliver|done|in\b/i.test(sh.status || ''));
   const row = (act, t, sub, extra) => `<button class="lrow" data-act="${act}" data-a="${esc(a)}"${extra || ''}><span class="body"><span class="t" style="display:block">${t}</span>${sub ? `<span class="s" style="display:block">${sub}</span>` : ''}</span>${I.chev}</button>`;
   const link = (u, t, sub) => `<a class="lrow" href="${esc(u)}" target="_blank" rel="noopener"><span class="body"><span class="t" style="display:block">${t}</span>${sub ? `<span class="s" style="display:block">${sub}</span>` : ''}</span>${I.chev}</a>`;
   // 1. Status
@@ -1554,11 +1555,21 @@ const SocialUI = (() => {
   const S = k => (st[k] = st[k] || {});
   const NET = { instagram: 'Instagram', facebook: 'Facebook', gmb: 'Google Business Profile', 'instagram,facebook': 'Instagram + Facebook stories' };
   const isLocal = () => !(window.claude && window.claude.use);
+  const LS = 'ranch.socdrafts', saved = (() => { try { return JSON.parse(localStorage.getItem(LS) || '{}'); } catch (x) { return {}; } })();
+  Object.keys(saved).forEach(k => Object.assign(S(k), saved[k]));
+  function keep(k) { const s = S(k); saved[k] = { text: s.text, when: s.when }; try { localStorage.setItem(LS, JSON.stringify(saved)); } catch (x) { } }
+  function saveDraft(k) { const [set, p] = find(k), s = S(k); if (!p || !H || isLocal()) return; const now = new Date().toLocaleString('en-US', { timeZone: TZ });
+    if (s.text != null && s.text.trim() !== String(p.caption || '').trim()) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'caption draft', NET[p.network] || p.network, p.caption, s.text, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {});
+    if (s.when && s.when !== p.when) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'post time draft', NET[p.network] || p.network, p.when, s.when, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {}); }
   function scheduled(set, p) { return (log || []).find(r => r[1] === set.key && r[2] === set.event && r[3] === p.id && /^scheduled/i.test(r[6] || '')); }
   let tries = 0;
   async function loadLog() {   // which posts Chris already approved (the Social posts tab); retried while the connection wakes up
     if (!H || isLocal()) return;
-    try { const r = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1:H400` }); log = (r && (r.values || (r.valueRanges && r.valueRanges[0].values))) || []; H.render(); }
+    try { const r = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1:H400` }); log = (r && (r.values || (r.valueRanges && r.valueRanges[0].values))) || [];
+      try { const d = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Edits'!A1:H2000" }), rows = (d && (d.values || (d.valueRanges && d.valueRanges[0].values))) || [];
+        rows.forEach(x => { if (!/draft$/.test(String(x[2] || ''))) return; const k = x[6] + '|' + String(x[7] || '').replace(' \u00b7 ', '|'), s = S(k);   // saved edits come back wherever Chris reopens them
+          if (/^caption/.test(x[2]) && s.text == null) s.text = String(x[5] || ''); if (/^post time/.test(x[2]) && !s.when) s.when = String(x[5] || ''); }); } catch (x) { }
+      H.render(); }
     catch (x) { if (++tries < 6) setTimeout(loadLog, 4000); }
   }
   function sets() { return (typeof SOCIAL !== 'undefined' ? SOCIAL : []) || []; }
@@ -1662,13 +1673,13 @@ const SocialUI = (() => {
     if (a === 'next') s.idx = Math.min((s.idx || 0) + 1, p.th.length - 1);
     if (a === 'prev') s.idx = Math.max((s.idx || 0) - 1, 0);
     if (a === 'more') s.more = true;
-    if (a === 'edit') s.edit = !s.edit;
+    if (a === 'edit') { if (s.edit) { keep(k); saveDraft(k); H.toast('Saved. It stays this way when you come back.'); } s.edit = !s.edit; }
     if (a === 'approve') return approve(set, p);
     H.render();
   });
   document.addEventListener('input', ev => { const t = ev.target; if (!t.dataset) return;
-    if (t.dataset.socText) S(t.dataset.socText).text = t.value;
-    if (t.dataset.socWhen) S(t.dataset.socWhen).when = t.value; });
+    if (t.dataset.socText) { S(t.dataset.socText).text = t.value; keep(t.dataset.socText); }
+    if (t.dataset.socWhen) { S(t.dataset.socWhen).when = t.value; keep(t.dataset.socWhen); } });
   const CSS = `.socp-set{margin-top:12px}.socp-title{font-weight:600;margin:4px 0 10px}.socp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:16px;align-items:start}
 .socp-card{border:1px solid rgba(128,120,108,.25);border-radius:14px;padding:12px;background:rgba(128,120,108,.05)}.socp-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px}
 .socp-net{font-size:13px;font-weight:600}.socp-when{font-size:12px;opacity:.7;margin-top:2px}.socp-ok{font-size:12px;font-weight:600;color:#2f6b3a;white-space:nowrap}

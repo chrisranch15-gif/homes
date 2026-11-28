@@ -161,6 +161,7 @@ function doGet(e) {
   if (p.api === 'seller') { freshen_(); return out_(sellerView_(p.code)); }
   if (p.api === 'buyer') { freshen_(); return out_(buyerView_(p.code)); }
   if (p.api === 'openhouses') return out_(openHouses_(p.page));
+  if (p.api === 'status') return out_(pageStatus_(p.page));
   if (p.api === 'layout') return out_(photoLayout_(p.page));
   if (p.api === 'unsub' && p.e && p.t === token_(p.e)) {
     const sh = tab_('Followers', FOLLOWER_HEADERS), rows = sh.getDataRange().getValues();
@@ -179,6 +180,23 @@ function photoLayout_(page) { // the agent's photo order, hidden photos and feat
   const r = rows[rows.length - 1], j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } };
   const res = r ? { ok: true, order: j(r[2]), hidden: j(r[3]), featured: j(r[4]), saved: r[0] } : { ok: true, order: [], hidden: [], featured: [] };
   cache.put(key, JSON.stringify(res), 60); return res;
+}
+// One status per home, for the public pages: they show "Under contract" or "Sold" the moment it's true, without waiting for a rebuild
+function pageStatus_(page) {
+  page = String(page || '').trim().toLowerCase(); if (!page) return { ok: false };
+  const cache = CacheService.getScriptCache(), hit = cache.get('st:' + page); if (hit) return JSON.parse(hit);
+  const ss = book_(), vals = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues().slice(1) : []; };
+  const row = vals('Listings').filter(r => !/removed/i.test(String(r[3] || '')) && String(r[5] || '').replace(/\/+$/, '').split('/').pop().toLowerCase() === page).pop();
+  let stage = 'live', label = '';
+  if (row) { const k = homeKey_(row[0]), st = String(row[3] || '');
+    const acc = vals('Offers').some(r => homeKey_(r[1]) === k && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted/i.test(String(r[9] || '')));
+    const d = vals('Deals').filter(r => homeKey_(r[1]) === k).pop(), ds = d ? String(d[3] || '') : '';
+    if (/sold|closed/i.test(st) || /closed|sold/i.test(ds)) { stage = 'closed'; label = 'Sold'; }
+    else if (acc || /pending|contract/i.test(st) || /pending|contract|mutual/i.test(ds)) { stage = 'contract'; label = 'Under contract'; }
+    else if (/coming soon/i.test(st)) { stage = 'soon'; label = 'Coming soon'; }
+    else if (/active|live|for sale/i.test(st)) { stage = 'live'; label = 'For sale'; }
+    else { stage = 'ready'; label = ''; } }
+  const res = { ok: true, stage, label }; cache.put('st:' + page, JSON.stringify(res), 60); return res;
 }
 function openHouses_(page) {
   page = String(page || '').trim(); const cache = CacheService.getScriptCache(), key = 'oh:' + page, hit = cache.get(key);
@@ -1159,4 +1177,20 @@ function ripple_() {
     }
   });
   props.setProperty('ripple', JSON.stringify(now));
+  try { buyerRipple_(ss, log); } catch (e) { console.log('buyer ripple: ' + e); }
+}
+// A buyer's deal moves their portal: under contract -> "Under contract", closed -> "Keys". Status only; any message to them still waits for Chris.
+// The deal is theirs when a "Buyer homes" row for that address is marked "Our deal", or when only one buyer has that home on their list.
+function buyerRipple_(ss, log) {
+  const sh = ss.getSheetByName('Buyers'), hs = ss.getSheetByName('Buyer homes'), ds = ss.getSheetByName('Deals'); if (!sh || !hs || !ds) return;
+  const bv = sh.getDataRange().getValues(), homes = hs.getDataRange().getValues().slice(1), deals = {};
+  ds.getDataRange().getValues().slice(1).forEach(r => { if (r[1] && !/list|sell/i.test(String(r[2] || ''))) deals[homeKey_(r[1])] = r; });
+  Object.keys(deals).forEach(k => {
+    const d = deals[k], st = String(d[3] || ''), to = /closed|sold/i.test(st) ? 'Keys' : /pending|contract|mutual/i.test(st) ? 'Under contract' : ''; if (!to) return;
+    const rows = homes.filter(r => r[1] && homeKey_(r[2]) === k && !/removed/i.test(String(r[7] || '')));
+    const ours = rows.filter(r => /our deal/i.test(String(r[7] || ''))), codes = [...new Set((ours.length ? ours : rows).map(r => String(r[1])))]; if (codes.length !== 1) return;
+    for (let i = 1; i < bv.length; i++) if (String(bv[i][0]) === codes[0]) {
+      if (BUYER_STAGES.indexOf(String(bv[i][4])) >= BUYER_STAGES.indexOf(to)) return;
+      sh.getRange(i + 1, 5).setValue(to); log(String(d[1]), 'Buyer ' + (bv[i][1] || codes[0]) + ': ' + to, ['Buyers tab', 'buyer portal path']); return; }
+  });
 }

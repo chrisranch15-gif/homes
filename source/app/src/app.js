@@ -212,7 +212,9 @@ function story() {
   const oh = l.openHouses.find(o => o.status === 'scheduled');
   const beds = E.fact(l, 'beds');
   const ch = n => LC.MEDIA.filter(m => m.chapter === n);
-  const ribbon = !live ? `<div class="ribbon">Private preview — this story goes public only after a verified NWMLS activation.</div>`
+  const ls = ui.liveStatus;
+  const ribbon = ls && (ls.stage === 'contract' || ls.stage === 'closed') ? `<div class="ribbon">${ls.stage === 'closed' ? 'Sold' : 'Under contract · backup offers welcome'}</div>`
+    : !live ? `<div class="ribbon">Private preview — this story goes public only after a verified NWMLS activation.</div>`
     : session.attribution === 'qr' && oh ? `<div class="ribbon">Welcome to the open house. <button class="btn text" style="color:#fff" data-act="oh-signin">Sign in (optional)</button></div>`
     : session.attribution === 'qr' ? `<div class="ribbon">Welcome — you scanned our sign. Browse freely; we only ask for details if you ask us for something.</div>` : '';
   return `<div class="story m-${mode}">
@@ -1444,6 +1446,7 @@ if (SITE) {
 } else boot(loadLocal());
 render();
 if (SITE && SITE.api) fetch(SITE.api + '?api=layout&page=' + encodeURIComponent(SITE.page)).then(r => r.json()).then(d => { if (d && d.ok && (d.order.length || d.hidden.length || d.featured.length)) { applyLayout(d); render(); } }).catch(() => {});
+if (SITE && SITE.api) fetch(SITE.api + '?api=status&page=' + encodeURIComponent(SITE.page)).then(r => r.json()).then(d => { if (!d || !d.label) return; ui.liveStatus = d; render(); }).catch(() => {});
 if (SITE && SITE.api) fetch(SITE.api + '?api=openhouses&page=' + encodeURIComponent(SITE.page)).then(r => r.json()).then(d => { if (d && d.rows) { applyOpenHouses(d.rows); render(); } }).catch(() => {});
 if (window.claude && claude.use) connect();
 if (typeof ImproveUI !== 'undefined') ImproveUI.init({ call: callTool, render: () => render(), toast, sheet, close: closeSheet, where: 'Desk', home: street() });

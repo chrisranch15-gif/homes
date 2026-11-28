@@ -70,9 +70,9 @@ const SocialUI = (() => {
     </div>`;
   }
   function html(key) {
-    const all = sets().filter(s => !key || s.key === key);
+    const all = sets().filter(s => !key || s.key === key).slice().sort((a, b) => String(b.made || '').localeCompare(String(a.made || '')));   // newest status first
     if (!all.length) return '';
-    return all.map(set => `<div class="socp-set"><div class="socp-title">${e(set.title)}</div><div class="socp-grid">${set.posts.map(p => card(set, p)).join('')}</div>
+    return all.map(set => `<div class="socp-set"><div class="socp-title">${e(set.title)}${set.made ? ` <span style="font-weight:400;opacity:.65">· made ${e(new Date(set.made).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}</span>` : ''}</div><div class="socp-grid">${set.posts.map(p => card(set, p)).join('')}</div>
       ${set.posts.some(p => !scheduled(set, p)) && !isLocal() && set.posts.filter(p => !scheduled(set, p)).length > 1 ? `<div class="socp-acts" style="margin-top:6px"><button class="socp-btn" data-soc="approve-all" data-k="${e(set.key + '|' + set.event)}">Approve all ${set.posts.filter(p => !scheduled(set, p)).length}</button></div>` : ''}</div>`).join('');
   }
 

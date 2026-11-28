@@ -176,7 +176,7 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E200', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:K200", offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E200', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
@@ -281,7 +281,7 @@ const RAINIER = { name: 'Anthony', sms: '+12539880028', email: 'anthony@rainierr
 const PKGS = ['Essentials: HDR photos, 2D floor plan, aerial, marketing kit', 'HDR photos + 2D floor plan', 'HDR photos only'];
 const ADDONS = ['Aerial photos', 'Twilight photos', 'Video', '3D tour', 'Floor plan'];
 function hk(s) { const m = String(s || '').toLowerCase().replace(/street/g, 'st').replace(/[^a-z0-9 ]/g, ' ').match(/^\s*(\d+)\s+(\S+)(?:\s+(\S+))?/); return m ? m.slice(1).filter(Boolean).join(' ') : ''; }
-function shoots() { const by = {}; ((S.sheet && S.sheet.shoots) || []).slice(1).forEach(r => { if (r[0]) by[r[0]] = { address: r[1], status: r[2], order: r[3], pkg: r[4], total: r[5], ordered: r[6], ready: r[7], page: r[8], photos: r[9] }; }); return by; }
+function shoots() { const by = {}; ((S.sheet && S.sheet.shoots) || []).slice(1).forEach(r => { if (r[0]) by[r[0]] = { address: r[1], status: r[2], order: r[3], pkg: r[4], total: r[5], ordered: r[6], ready: r[7], page: r[8], photos: r[9], appt: r[11] || '' }; }); return by; }
 function shootFor(a) { return shoots()[hk(a)]; }
 const KNOWN = { '19917 145th st': { sqft: 2772, beds: 5, baths: 2.75, city: 'Bonney Lake', zip: '98391' } };
 function dealFor(a) { const n = (String(a).match(/^\d{3,6}/) || [])[0]; return n && (S.inbox || []).find(m => m.kind === 'deal' && !m.replied && (String(m.deal).indexOf(n) === 0 || (m.subject + m.snippet).indexOf(n) >= 0)); }
@@ -531,8 +531,8 @@ function checks() {
 function needs() {
   const out = [], sh = S.sheet || {};
   if (typeof ImproveUI !== 'undefined') ImproveUI.needs().forEach(x => out.unshift(Object.assign({ ico: I.check || I.doc, ask: /^Weekly review/.test(x.t) ? 1 : 0 }, x)));
-  if (typeof SocialUI !== 'undefined') SocialUI.waiting().forEach(w => { const n = w.posts.length;
-    out.unshift({ ask: 1, ico: I.star || I.doc, t: `${w.set.title}: ${n} post${n > 1 ? 's' : ''} ready`, s: `Instagram, Facebook, stories and Google, made in this listing’s look. See each one as it will look, then Approve. Nothing posts until you do.`,
+  if (typeof SocialUI !== 'undefined') SocialUI.waiting().slice().sort((x, y) => String(x.set.made || '').localeCompare(String(y.set.made || ''))).forEach(w => { const n = w.posts.length;
+    out.unshift({ ask: 1, ico: I.star || I.doc, t: `${w.set.title}: ${n} post${n > 1 ? 's' : ''} ready`, s: `${w.set.made ? 'Made ' + shortDay(Date.parse(w.set.made)) + '. ' : ''}Finished posts with this home’s photos: Instagram, Facebook, stories and Google. Look them over, then Approve. Nothing posts until you do.`,
       acts: `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${w.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:64px;height:80px;object-fit:cover;border-radius:6px">`).join('')}</div><button class="pill" data-act="socopen" data-k="${esc(w.set.key)}">Review and approve</button>` }); });
   PENDING_PACKS.forEach(p => { if (doneIds().has('pend:' + p.key) || (typeof SOCIAL !== 'undefined' && SOCIAL.some(x => x.key === p.key && x.event === 'pending'))) return;   // went pending: Chris posts these (nothing posts on its own)
     const look = p.look, its = p.items.filter(a => !a.look || a.look === look);
@@ -547,6 +547,11 @@ function needs() {
     const body = showText('fb', first, showAddr(r[1]), at);
     out.push({ ico: I.phone, t: `Feedback · ${street}`, s: `${r[3] || 'Buyer’s agent'}${r[4] ? ' · ' + r[4] : ''} · showed ${new Date(at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`, acts: `<a class="pill" href="sms:${esc(ph)}?&body=${encodeURIComponent(body)}">Text for feedback</a><a class="pill ghost" href="tel:${esc(ph)}">Call</a><button class="pill ghost" data-act="fbok" data-k="${esc(r[0])}" data-a="${esc(street + ' · ' + (r[3] || 'Agent'))}">Got feedback</button>` });
   });
+  listings().forEach(l => { const sh = shootFor(l.address), d = shootDate(sh); if (!sh || !d || /ready|deliver/i.test(sh.status || '') || d < new Date().toLocaleDateString('en-CA') || doneIds().has('phototell:' + hk(l.address) + ':' + d)) return;
+    out.push({ ico: I.cal || I.doc, t: `Photos booked · ${l.address}`, s: `${shootAppt(sh)}. Tell ${l.sellers || 'the sellers'}; their portal countdown updates too.`, acts: `<button class="pill" data-act="phototell" data-a="${esc(l.address)}">Tell the sellers</button>` }); });
+  listings().filter(l => /active|coming/i.test(l.status || '')).forEach(l => { const num = (String(l.address).match(/^\d{3,6}/) || [])[0] || ''; if (!num || socialAsked(num)) return;
+    const lp = lastPosted(l.address), newest = setsFor(num)[0], madeT = newest ? Date.parse(newest.made || '') || 0 : 0, quiet = Math.floor((Date.now() - Math.max(lp, madeT)) / 864e5);
+    if ((lp || madeT) && quiet >= 10) out.push({ ico: I.star || I.doc, t: `No new posts in ${quiet} days · ${l.address}`, s: lp ? `Last posted ${shortDay(lp)}. I’ll make three fresh posts with new angles and photos for you to approve.` : 'I’ll make three fresh posts with new angles and photos for you to approve.', acts: `<button class="pill" data-act="socfresh" data-a="${esc(l.address)}">Create social posts</button>` }); });
   { const miss = whereFrom().missing.filter(d => !/preparing/i.test(d.status || ''));
     if (miss.length) { const d = miss[0]; out.push({ ico: I.chart || I.doc, t: `How did they find you? · ${d.address}`, s: (d.guess ? `Looks like: ${d.guess}. ` : '') + (miss.length > 1 ? `${miss.length} deals need a source. One tap each.` : 'One tap, so you can see what really brings in your business.'), acts: `${d.guess ? `<button class="pill" data-act="srcset" data-a="${esc(d.key)}" data-v="${esc(d.guess)}">${esc(d.guess)}</button>` : ''}<button class="pill${d.guess ? ' ghost' : ''}" data-act="src" data-a="${esc(d.key)}">${d.guess ? 'Something else' : 'Answer'}</button>` }); } }
   { const B = buyersList(), nm = c => (B.find(x => x.code === String(c).toUpperCase()) || {}).names || 'A buyer';
@@ -709,6 +714,36 @@ function render() {
   </div>
   ${typeof ImproveUI !== 'undefined' ? `<div style="padding-bottom:96px">${ImproveUI.tools()}</div>` : ''}
   <div class="dock"><form id="tell" autocomplete="off"><input id="tellq" placeholder="Ask your Concierge… “who should I call today?”" aria-label="Ask your Concierge"><button aria-label="Go">${I.up}</button></form></div>`;
+}
+
+/* ---------- social: newest status first, when it was made, when it last posted, and fresh posts on demand ---------- */
+const SOC_LABEL = { listed: 'Just listed posts', pending: 'Under contract posts', sold: 'Just sold posts' };
+function socLabel(set) { return SOC_LABEL[set.event] || (/^fresh/.test(set.event) ? 'Fresh posts' : 'Posts'); }
+function shortDay(t) { return t ? new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''; }
+function setsFor(num) { return (typeof SOCIAL !== 'undefined' ? SOCIAL : []).filter(x => x.key === String(num)).slice().sort((a, b) => String(b.made || '').localeCompare(String(a.made || ''))); }
+function lastPosted(address) { const n = (String(address).match(/^\d{3,6}/) || [])[0]; let best = 0;
+  ((S.sheet && S.sheet.social) || []).forEach(r => { if (n && String(r[1] || '').indexOf(n) === 0) { const t = toDate(r[3]); if (t > best) best = t; } }); return best; }
+function socialAsked(num) { return doneIds().has('socfresh:' + num + ':' + new Date().toLocaleDateString('en-CA')); }
+async function freshSocial(address, num) { queueJob('social', address, 'Fresh posts: make new drafts for this listing (three feed posts with different angles, a story and a Google update)');
+  markDone({ id: 'socfresh:' + num + ':' + new Date().toLocaleDateString('en-CA'), subject: address }, 'Fresh social posts asked'); }
+function shootAppt(sh) { if (!sh || !sh.appt) return ''; const m = /([A-Za-z]+),\s+([A-Za-z]+)\s+(\d{1,2}),\s+\d{4}\s*@\s*(\d{1,2}:\d{2}\s*[ap]m)/i.exec(sh.appt); return m ? `${m[1].slice(0, 3)}, ${m[2].slice(0, 3)} ${m[3]} at ${m[4].replace(/\s+/, ' ')}` : sh.appt; }
+function shootDate(sh) { const m = sh && /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(sh.appt || ''); const t = m ? Date.parse(m[1]) : NaN; return isNaN(t) ? '' : new Date(t).toLocaleDateString('en-CA'); }
+async function photoTell(a) {
+  const l = listings().find(x => x.address === a) || { address: a }, sh = shootFor(a), when = shootAppt(sh), first = String(l.sellers || '').split(/\s+(?:and|&)\s+|,\s*/).map(x => x.split(' ')[0]).filter(Boolean);
+  const hi = first.length ? 'Hi ' + (first.length > 1 ? first.slice(0, -1).join(', ') + ' and ' + first.slice(-1) : first[0]) + ',' : 'Hi there,';
+  const body = [hi, '', `Your photos are scheduled for ${when.replace(' at ', ' at ')}. Plan on about an hour.`, '', 'Before then: lights on, blinds open, counters clear, cars out of the driveway, and pets out if you can.' + (l.code ? ' Your checklist in the portal has the rest.' : ''), '', 'I’m so excited for this one!'].join('\n');
+  let to = [];
+  if (!S.officeMode && l.code) { try { const r = await getRaw('Sellers!A1:I300'), row = r.find(x => String(x[0] || '').toUpperCase() === String(l.code).toUpperCase()); to = row ? String(row[8] || '').split(/[,;\s]+/).filter(e => /@/.test(e)) : []; } catch (e) { } }
+  sheet(`<p class="date">Photos ${esc(when)}</p><h3>Tell ${esc(l.sellers || 'the sellers')}</h3><p class="s" style="margin:-4px 0 14px">${l.code ? 'Their portal countdown is set to this date. ' : ''}Edit anything, then send it or save it to your drafts.</p>
+  <form id="ptf"><div class="field"><label for="ptto">To</label><input id="ptto" name="to" value="${esc(to.join(', '))}" placeholder="Their email"></div><div class="field"><label for="ptb">Message</label><textarea id="ptb" name="body" rows="9" style="min-height:200px">${esc(body)}</textarea></div>
+  <div class="acts"><button class="pill" id="ptgo" type="button">Send</button><button type="button" class="pill ghost" id="ptdr">Save to drafts</button><button type="button" class="pill ghost" id="ptcp">Copy text</button></div></form>`);
+  if (l.code && shootDate(sh)) eng({ op: 'photoDay', code: l.code, date: shootDate(sh) }).catch(() => { });
+  const go = async how => { const f = $('#ptf'), tos = f.to.value.split(/[,;\s]+/).filter(e => /@/.test(e)); if (!tos.length) return toast('Add their email, or copy the text.');
+    const b = how === 'send' ? $('#ptgo') : $('#ptdr'); b.disabled = true; b.textContent = how === 'send' ? 'Sending…' : 'Saving…';
+    try { await mail(how, { to: tos, subject: 'Your photo day · ' + a, body: f.body.value }); try { await append('Marketing', [[nowStamp(), a, how === 'send' ? 'Photo day sent to the sellers' : 'Photo day email drafted', when, '']]); } catch (e) { } markDone({ id: 'phototell:' + hk(a) + ':' + shootDate(sh), subject: a }, 'Sellers told: photos ' + when); close(); render(); toast(how === 'send' ? 'Sent.' : 'Saved to your Gmail drafts.'); }
+    catch (err) { b.disabled = false; b.textContent = how === 'send' ? 'Send' : 'Save to drafts'; toast('Not saved. ' + (err.message || 'Try again.')); } };
+  $('#ptgo').onclick = () => go('send'); $('#ptdr').onclick = () => go('draft');
+  $('#ptcp').onclick = async () => { try { await navigator.clipboard.writeText($('#ptb').value); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } };
 }
 
 /* ---------- where the business comes from: one tap per deal ("How did they find you?"), closings and leads by source, optional spend ---------- */
@@ -886,16 +921,17 @@ function listingSheet(a) {   // one listing, sorted by where it is: before launc
   // 2. What this listing needs from you (and its sellers): the Up next items for this home, seller questions, the latest status posts
   const mine = (typeof upNext === 'function' ? upNext() : []).filter(x => num && String(x.t).indexOf(num) >= 0);
   const qs = typeof ImproveUI !== 'undefined' && ImproveUI.questionsFor ? ImproveUI.questionsFor(a).filter(x => /^for chris/i.test(x.r[8] || '')) : [];
-  const set = (typeof SOCIAL !== 'undefined' ? SOCIAL : []).filter(x => x.key === num).slice(-1)[0];
-  const setShown = set && mine.some(x => x.t.indexOf(set.title) === 0);
-  const graphics = set && !setShown ? `<div class="lrow" style="display:block"><span class="t" style="display:block">${esc(set.event === 'pending' ? 'Under contract posts' : 'Just listed posts')}</span><span style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">${set.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:64px;height:80px;object-fit:cover;border-radius:6px">`).join('')}</span><button class="pill ghost" data-act="socopen" data-k="${esc(set.key)}">See them</button></div>` : '';
+  const sets = setsFor(num), lp = lastPosted(a);
+  const graphics = `<div class="lrow" style="display:block"><span class="t" style="display:block">Social posts</span><span class="s" style="display:block">${lp ? 'Last posted ' + shortDay(lp) + ' (' + Math.max(0, Math.floor((Date.now() - lp) / 864e5)) + ' days ago)' : 'Nothing posted yet'}${sets.length ? ' · newest first' : ''}</span>
+    ${sets.map(st => `<div style="margin-top:10px"><span class="s" style="display:block;font-weight:600">${esc(socLabel(st))}${st.made ? ' · made ' + shortDay(Date.parse(st.made)) : ''}</span><span style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${st.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:56px;height:70px;object-fit:cover;border-radius:6px">`).join('')}</span></div>`).join('')}
+    <span class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${sets.length ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">See them</button>` : ''}${launched || pending ? (socialAsked(num) ? '<span class="s">New posts are being made. They’ll show in Up next.</span>' : `<button class="pill" data-act="socfresh" data-a="${esc(a)}">Create social posts</button>`) : ''}</span></div>`;
   const forYou = mine.map(upCard).join('') + (qs.length ? `<div class="row"><div class="body"><div class="t">Seller question${qs.length > 1 ? 's' : ''}: ${qs.length}</div><div class="s">“${esc(String(qs[0].r[4]).slice(0, 90))}”</div></div><div class="acts"><button class="pill" data-imp="questions">Answer</button></div></div>` : '') + graphics;
   // 3. The three places, then only the tools this stage uses
   const places = (desk ? link(desk, 'The Desk', 'Everything for this listing') : '') + (l.page ? link(l.page, 'Public page', esc(l.page.replace('https://', ''))) : '') + (l.code ? link('https://homes.ranchpnw.com/sellers#code=' + l.code, 'Seller portal · ' + esc(l.sellers || ''), 'Code ' + esc(l.code)) : '');
   const signs = SIGN_SETS[num] ? `<div class="lrow" style="display:block"><span class="t" style="display:block">Open house sign-in signs</span><span class="acts" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${SIGN_SETS[num].map(([k, t]) => `<a class="pill ghost" href="https://homes.ranchpnw.com/print/open-house-signs-${num}-${k}.pdf" target="_blank" rel="noopener">${t}</a>`).join('')}</span></div>` : '';
   const docs = row('files', 'Deal documents', (S.sheet && S.sheet.docs || []).filter(r => r[1] === a).length + ' filed in Drive');
   const before = [!launched ? row('launch', 'Launch this listing', photos ? 'Photos are in. Page, Desk, seller portal and posts' : 'Page, Desk, seller portal and posts, once photos are in') : '',
-    !photos ? row('shoot', 'Order photos', sh ? esc([sh.status, sh.pkg && sh.pkg.split(':')[0], sh.total].filter(Boolean).join(' · ')) : 'Rainier · text, email or book') : '',
+    !photos ? (sh && sh.appt ? row('phototell', 'Photos ordered · ' + esc(shootAppt(sh)), doneIds().has('phototell:' + hk(a) + ':' + shootDate(sh)) ? 'Sellers told' : 'Tell the sellers') : sh && /order|request|schedul/i.test(sh.status || '') ? `<div class="lrow" style="display:block"><span class="t" style="display:block">Photos ordered</span><span class="s" style="display:block">Waiting for Rainier to confirm the day and time</span></div>` : row('shoot', 'Order photos', 'Rainier · text, email or book')) : '',
     row('prep', 'Seller checklist &amp; home facts', 'Their progress and your items for this home'), row('title', 'Open title', 'Email ' + esc(TITLE.name) + ', ready to send')].join('');
   const live = [signs, row('feedback', 'Open house feedback', 'Review and publish to the sellers'), row('portals', 'Zillow &amp; Redfin numbers', ''), row('market', 'Market stats for the sellers', '')].join('');
   const tools = pending ? docs : launched ? `<details style="margin-top:14px"><summary class="linkbtn">More for this listing</summary><div class="group" style="margin-top:8px">${live}${docs}</div></details>` : `<div class="group" style="margin-top:14px">${before}</div>`;
@@ -1324,6 +1360,8 @@ document.addEventListener('click', async e => {
   else if (a === 'deal') dealSheet();
   else if (a === 'tc') tcSheet(x);
   else if (a === 'offers') offersSheet(x);
+  else if (a === 'phototell') photoTell(x);
+  else if (a === 'socfresh') { const n = (String(x).match(/^\d{3,6}/) || [])[0] || ''; b.disabled = true; await freshSocial(x, n); toast('On it. Three fresh posts will show in Up next to approve.'); render(); if ($('#sheet') && typeof listingSheet === 'function') { try { listingSheet(x); } catch (e) { } } }
   else if (a === 'src') sourceSheet(x);
   else if (a === 'srcnext') { const m = whereFrom().missing[0]; if (m) sourceSheet(m.key); }
   else if (a === 'srcset') { const d = sourceDeals().find(y => y.key === x); if (!d) return; b.disabled = true; const row = [nowStamp(), d.key, d.address, d.side, d.client || '', b.dataset.v, d.guess && d.guess === b.dataset.v ? 'Matched, confirmed' : 'Chris'];

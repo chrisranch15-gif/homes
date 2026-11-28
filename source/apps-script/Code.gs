@@ -248,7 +248,7 @@ function syncShowings() {
 }
 
 /* ---------- Rainier Real Estate Photography (HD Photo Hub): orders and finished photos, from email ---------- */
-const SHOOT_HEADERS = ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated'];
+const SHOOT_HEADERS = ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment'];
 const SHOOT_PHOTO_HEADERS = ['Key', 'Address', 'N', 'Title', 'Original'];
 const RAINIER = 'https://view.rainierrephoto.com';
 function parseDownloadPage_(html) { // owner-preview page (/h/<id>) embeds every file as JSON; photos are media type 1
@@ -324,6 +324,15 @@ function syncPhotos() {
       const total = (/(?<!SUB-)TOTAL\s*\|?\s*(\$[\d,]+\.\d\d)/.exec(flat) || [])[1] || '';
       const key = homeKey_(addr); const r = row[key];
       put(key, { 1: addr, 2: r && shoots.getRange(r, 3).getValue() === 'Ready' ? '' : 'Ordered', 3: o[1], 4: pkg.slice(0, 200), 5: total, 6: when, 8: id ? RAINIER + '/d/' + id : '' });
+      return;
+    }
+    const appt = /^Appointment Confirmation for (.+)$/i.exec(subj);   // Rainier's booking email: the shoot day and time
+    if (appt) {
+      const at = /Appointment Date\s*(?:&|&amp;|and)\s*Time\s*([A-Za-z]+,\s+[A-Za-z]+\s+\d{1,2},\s+\d{4}\s*@\s*\d{1,2}:\d{2}\s*[ap]m)/i.exec(body.replace(/\s+/g, ' '));
+      if (!at) return;
+      const addr = appt[1].trim(), key = homeKey_(addr), r = row[key], st = r ? String(shoots.getRange(r, 3).getValue()) : '';
+      if (shoots.getRange(1, 12).getValue() !== 'Appointment') shoots.getRange(1, 12).setValue('Appointment');
+      put(key, { 1: r ? '' : addr, 2: /ready/i.test(st) ? '' : 'Scheduled', 11: at[1].replace(/\s+/g, ' ') });
       return;
     }
     const ready = /^(.*?)\s+is ready!?$/i.exec(subj);

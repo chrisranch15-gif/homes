@@ -13,6 +13,7 @@ Naming the launch uses (keep it, and assets appear on their own):
   social/<key>/*.jpg  (19917: social/*.jpg)    social posts and stories
   social/video/<key>-*.mp4                     listing films
 """
+import subprocess, datetime
 import glob, json, os, re, subprocess, sys
 
 R = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -140,7 +141,13 @@ for f in sorted(glob.glob(os.path.join(R, 'marketing', '*', 'social-*.json'))):
                 im = Image.open(src).convert('RGB'); im.thumbnail((720, 720)); im.save(out_t, quality=82)
             p['th'].append('marketing/thumbs/' + name + '.jpg')
         p.pop('images', None); p.pop('look', None)
-    soc.append({'key': d['key'], 'address': d['address'], 'event': d['event'], 'title': d['title'], 'area': d.get('area', ''), 'posts': d['posts']})
+    src = os.path.join(R, 'source', 'marketing', 'social', '%s-%s.json' % (d['key'], d['event']))
+    made = ''
+    try: made = subprocess.run(['git', '-C', R, 'log', '-1', '--format=%cI', '--', src], capture_output=True, text=True).stdout.strip()
+    except Exception: pass
+    if not made: made = datetime.datetime.fromtimestamp(os.path.getmtime(src if os.path.exists(src) else f)).astimezone().isoformat(timespec='seconds')
+    soc.append({'key': d['key'], 'address': d['address'], 'event': d['event'], 'title': d['title'], 'area': d.get('area', ''), 'made': made, 'posts': d['posts']})
+soc.sort(key=lambda x: x['made'])   # oldest first; the Office and the Desk show the newest status first
 open(os.path.join(R, 'source', 'office', 'social.json'), 'w').write(json.dumps(soc, indent=0))
 with open(os.path.join(R, 'source', 'app', 'src', 'assets.js'), 'a') as fa: fa.write('\nconst SOCIAL = ' + json.dumps(soc) + ';\n')
 print('social sets:', len(soc))

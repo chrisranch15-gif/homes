@@ -83,6 +83,12 @@ Photo shoots, Shoot photos, Hub done, …). The Sheet ID and endpoints are not s
 21. One unlock (Chris, Nov 25, 2026): factual answers to a seller's "Ask Chris" question may appear in that seller's
     portal without his approval, per `source/playbooks/seller-answers.md` only. Everything else still waits for him.
 
+**One action, everywhere** (Chris, Nov 28, 2026)
+22. "Every time there's one action, that one action should reverberate throughout the site or the platform to make sure
+    everyone is aware and up to date versus having to manually update things." One tap or one incoming email updates every
+    place that shows it (Office, Desk, seller and buyer portals, listing pages, Sheet tabs, the job queue) in the same pass.
+    Client-facing words still wait for Chris (rule 1); the facts and statuses don't.
+
 ## For plugins and other agents
 - Extend, don't fork: add a new tab, function or plan file rather than rewriting working pieces.
 - Every new automation writes what it did somewhere Chris can see (Sheet row, Desk/Hub line, or the output `.json`).

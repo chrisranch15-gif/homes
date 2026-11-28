@@ -88,6 +88,12 @@ Photo shoots, Shoot photos, Hub done, …). The Sheet ID and endpoints are not s
     everyone is aware and up to date versus having to manually update things." One tap or one incoming email updates every
     place that shows it (Office, Desk, seller and buyer portals, listing pages, Sheet tabs, the job queue) in the same pass.
     Client-facing words still wait for Chris (rule 1); the facts and statuses don't.
+23. One system, every change (Chris, Nov 28, 2026): "This should be a standing rule anytime there's a repair, an update, an addition,
+    or anything like that. It must be responsive... It's one system, not multiple different ones that I need to be the communicating
+    lever." Every repair, update or new feature is built so one change reaches every place that shows it, immediately where possible.
+    How: each fact has one home (one status per home: `stageOf` in the Office, `realStage` in the Desk, `ripple_` in the engine);
+    screens read it rather than keep their own copy; the engine carries changes everywhere (`ripple_`, every 15 minutes, and
+    `freshen_` the moment a portal or the Office opens). Before shipping, check: if this changes, what else shows it, and does it update?
 
 ## For plugins and other agents
 - Extend, don't fork: add a new tab, function or plan file rather than rewriting working pieces.

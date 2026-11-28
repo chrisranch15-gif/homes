@@ -158,8 +158,8 @@ function doPost(e) {
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.api === 'ping') return out_({ ok: true, at: new Date().toISOString() });
-  if (p.api === 'seller') return out_(sellerView_(p.code));
-  if (p.api === 'buyer') return out_(buyerView_(p.code));
+  if (p.api === 'seller') { freshen_(); return out_(sellerView_(p.code)); }
+  if (p.api === 'buyer') { freshen_(); return out_(buyerView_(p.code)); }
   if (p.api === 'openhouses') return out_(openHouses_(p.page));
   if (p.api === 'layout') return out_(photoLayout_(p.page));
   if (p.api === 'unsub' && p.e && p.t === token_(p.e)) {
@@ -910,6 +910,7 @@ function officeAi_(prompt, opts) {
   return JSON.parse(t);
 }
 function officePost_(d) {
+  if (d && d.op && d.op !== 'ping') freshen_();
   if (!officeOk_(d.key)) return { ok: false, reason: 'locked' };
   try {
     if (d.op === 'ping') { const me = Session.getEffectiveUser().getEmail(); let al = []; try { al = GmailApp.getAliases(); } catch (e) { } return { ok: true, me: me, emails: [me].concat(al).map(x => String(x).toLowerCase()), ai: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY') }; }
@@ -1087,6 +1088,13 @@ function setupBuyers() { tab_('Buyers', BUYER_HEADERS); tab_('Buyer asks', BUYER
    It changes facts and statuses only; anything a client reads as a message still waits for Chris (rule 1).
    The first run only remembers what is already true, so old history never floods the feed. */
 const WHAT_HEADERS = ['When', 'Home', 'What happened', 'Updated', 'Started by'];
+/* One system (Chris, Nov 28, 2026): don't wait for the 15-minute timer. Whenever a portal opens or the Office talks to the engine,
+   catch up first (at most once a minute), so whoever is looking sees every change already carried everywhere. */
+function freshen_() {
+  const c = CacheService.getScriptCache(); if (c.get('freshened')) return; c.put('freshened', '1', 60);
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(3000)) return;
+  try { ripple_(); } catch (e) { console.log('freshen: ' + e); } finally { lock.releaseLock(); }
+}
 function ripple_() {
   const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
   const props = PropertiesService.getScriptProperties(), first = !props.getProperty('ripple');

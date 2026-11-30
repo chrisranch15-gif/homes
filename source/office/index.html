@@ -178,7 +178,7 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E200', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E200', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
@@ -659,6 +659,23 @@ function showingRow(x, d) {
     : r[6] ? `<a class="pill ghost" href="mailto:${esc(r[6])}?subject=${encodeURIComponent(street)}&body=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Email agent</a><span class="s" style="align-self:center">No phone in ShowingTime</span>` : '';
   return `<div class="row plain"><div class="timecol" style="width:64px;flex:none;font-size:14px;color:var(--muted)">${when}${t.toDateString() !== d.toDateString() ? '<br>' + t.toLocaleDateString('en-US', { weekday: 'short' }) : ''}</div><div class="body"><div class="t">Showing · ${esc(street)}</div><div class="s">${esc([r[3] || 'Buyer’s agent', r[4], r[7]].filter(Boolean).join(' · '))}</div></div><div class="acts">${sms}</div></div>`;
 }
+// Neighbor notes: homes that just listed or sold near a past client. The engine finds them from his MLS alert emails;
+// he opens each note on his phone (email or text, filled in) and sends it himself. Each tap is one new "Neighbor log" row.
+function nbLogged() { const o = {}; ((S.sheet && S.sheet.nlog) || []).forEach(r => { if (r[1]) o[r[1]] = r[2]; }); return o; }
+function nbOpen() { const done = nbLogged(), gone = {}; ((S.sheet && S.sheet.nlog) || []).forEach(r => { if (/skip this person/i.test(r[2]) && r[3]) gone[String(r[3]).toLowerCase()] = 1; });
+  return ((S.sheet && S.sheet.nmatch) || []).filter(r => r[8] && !done[r[8]] && !gone[String(r[12] || '').toLowerCase()] && Date.now() - (toDate(r[0]) || 0) < 21 * 86400000); }
+function nbCard(r) { const digits = String(r[6] || '').replace(/[^\d+]/g, ''), sub = encodeURIComponent(r[9] || ''), body = encodeURIComponent(r[10] || '');
+  const mail = r[5] && /^[^\s@?&]+@[^\s@?&\/]+\.[a-z]{2,}$/i.test(r[5]) ? `<a class="pill" href="mailto:${esc(r[5])}?subject=${sub}&body=${body}" data-act="nbsent" data-k="${esc(r[8])}" data-how="Opened email">Email</a>` : '';
+  const sms = digits.length >= 10 ? `<a class="pill${mail ? ' ghost' : ''}" href="sms:${esc(digits)}&body=${body}" data-act="nbsent" data-k="${esc(r[8])}" data-how="Opened text">Text</a>` : '';
+  return `<div class="lrow" style="display:block"><span class="t" style="display:block">${esc(r[4] || 'Past client')}</span><span class="s" style="display:block">${esc([r[1] === 'Sold' ? 'Sold near them' : 'Just listed near them', String(r[2] || '').split(',')[0], r[3], r[7] !== '' ? r[7] + ' mi away' : ''].filter(Boolean).join(' · '))}</span>
+  <details style="margin-top:6px"><summary class="linkbtn">Read the note</summary><p class="s" style="white-space:pre-wrap;margin:6px 0">${esc(r[10] || '')}</p></details>
+  <span class="acts" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${mail}${sms}<button class="pill ghost" data-act="nblog" data-k="${esc(r[8])}" data-how="Skipped">Not this one</button><button class="pill ghost" data-act="nblog" data-k="${esc(r[8])}" data-how="Skip this person">Don’t suggest them</button></span></div>`; }
+function neighborsSection() { if (!S.sheet || !S.sheet.nmatch) return ''; const open = nbOpen();
+  return `<section aria-label="Neighbor notes" data-tone="list" id="neighbors"><div class="h2row"><h2>Neighbor notes</h2></div>
+    <div class="group">${open.length ? open.slice(0, 10).map(nbCard).join('') : '<div class="empty">No neighbor notes this week.</div>'}</div>
+    <p class="note">Homes that just listed or sold near a past client, from your MLS alerts. Each person gets one note at most every six weeks. Email and Text open on your phone filled in; nothing sends until you tap Send there.</p></section>`; }
+async function nbLog(k, how) { const r = ((S.sheet && S.sheet.nmatch) || []).find(x => x[8] === k); if (!r) return; const safe = v => { v = String(v || ''); return /^[=+\-@]/.test(v) ? "'" + v : v; }, row = [nowStamp(), safe(k), how, safe(r[12]), safe(r[4])];
+  await append("'Neighbor log'", [row]); (S.sheet.nlog = S.sheet.nlog || []).push(row); }
 function render() {
   document.documentElement.className = 't-' + S.theme;
   const d = new Date(), h = d.getHours();
@@ -673,7 +690,7 @@ function render() {
   <div class="hello"><p class="date">${d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p>
     <h1>${hi}, Chris.</h1>
     <p class="status"><span class="dot${n.length ? '' : ''}"></span>${esc(statusLine)}</p></div>
-  <nav class="jump" aria-label="Jump to">${[['needs','Up next'],['listings','Listings'],['deals','Deals'],['buyers','Buyers'],['kit','Templates'],['sites','Sites'],['today','Today'],['inbox','Inbox']].map(([id, l]) => `<a href="#${id}">${l}</a>`).join('')}</nav>
+  <nav class="jump" aria-label="Jump to">${[['needs','Up next'],['listings','Listings'],['deals','Deals'],['buyers','Buyers'],['neighbors','Neighbors'],['kit','Templates'],['sites','Sites'],['today','Today'],['inbox','Inbox']].map(([id, l]) => `<a href="#${id}">${l}</a>`).join('')}</nav>
   ${!caps.mcp && S.ready && !S.officeMode ? `<section><div class="group"><div class="row"><div class="ico">${I.globe}</div><div class="body"><div class="t">Open Ranch on claude.ai</div><div class="s">Your Gmail, Sheet and social accounts connect there. This view is a preview.</div></div></div></div></section>` : ''}
 
   <section aria-label="Up next" data-tone="need" id="needs"><div class="h2row"><h2>Up next</h2><button class="linkbtn" data-act="refresh" ${S.busy.all ? 'disabled' : ''}>${S.busy.all ? 'Refreshing…' : 'Refresh'}</button></div>
@@ -690,6 +707,8 @@ function render() {
   <section aria-label="Buyers" data-tone="list" id="buyers"><div class="h2row"><h2>Buyers</h2><button class="linkbtn" data-act="buyeradd">Add a buyer</button></div>
     <div class="group">${!S.sheet ? '<div class="empty"><div class="skel"></div></div>' : buyersList().length ? buyersList().map(b => `<button class="lrow" data-act="buyer" data-a="${esc(b.code)}"><span class="body"><span class="t" style="display:block">${esc(b.names)}</span><span class="s" style="display:block">${esc([b.stage, b.areas, b.price, b.agent !== 'Chris' ? 'with ' + b.agent : '', b.answered ? b.answered + ' answer' + (b.answered > 1 ? 's' : '') : '', b.away ? b.away + ' that got away' : ''].filter(Boolean).join(' · '))}</span></span>${I.chev}</button>`).join('') : '<div class="empty">No buyers yet. Add one, or they start a Buyer Pass at your open houses.</div>'}</div>
     <p class="note">Each buyer has a private portal: quick questions, homes you pick, the ones that got away, and Unlisted. Screenshots they send land in your Gmail.</p></section>
+
+  ${neighborsSection()}
 
   <section aria-label="Presentations" data-tone="biz" id="kit"><div class="h2row"><h2>Presentations &amp; templates</h2></div>
     <div class="group">${KIT.map(k => `<div class="row"><div class="ico">${I[k.ico] || I.check}</div><div class="body"><div class="t">${esc(k.t)}</div><div class="s">${esc(k.s)}</div></div><div class="acts">${k.links.map((l, i) => `<a class="pill${i ? ' ghost' : ''}" href="${esc(l[1])}" target="_blank" rel="noopener">${esc(l[0])}</a>`).join('')}</div></div>`).join('')}</div>
@@ -1492,6 +1511,8 @@ document.addEventListener('click', async e => {
     if (new Date(y, mo - 1, d, ...v.e.split(':').map(Number)) < new Date()) return toast('That time has already passed.');
     const label = new Date(y, mo - 1, d, 12).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }), row = [id, ohKey(b.dataset.a), label, hm12(v.s), hm12(v.e), 'Published', nowStamp()];
     b.disabled = true; try { await append('Open houses', [row]); (S.sheet.ohs = S.sheet.ohs || []).push(row); deskView(b.dataset.a); toast('Scheduled: ' + label + ' · ' + row[3] + '–' + row[4]); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
+  else if (a === 'nbsent') { if (b.dataset.busy) return; b.dataset.busy = '1'; let ok = true; try { await nbLog(b.dataset.k, b.dataset.how); } catch (err) { ok = false; delete b.dataset.busy; toast('Opened, but not marked done. ' + (err.message || '')); } if (ok) setTimeout(() => { render(); toast('Marked done. They rest for six weeks.'); }, 400); }
+  else if (a === 'nblog') { b.disabled = true; try { await nbLog(b.dataset.k, b.dataset.how); render(); toast(b.dataset.how === 'Skipped' ? 'Skipped.' : 'Got it. They won’t be suggested again.'); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
   else if (a === 'ohcancel') { const r = ((S.sheet && S.sheet.ohs) || []).filter(x => x[0] === b.dataset.v).pop(); if (!r) return; const row = [r[0], r[1], r[2], r[3], r[4], 'Canceled', nowStamp()];
     b.disabled = true; try { await append('Open houses', [row]); S.sheet.ohs.push(row); deskView(b.dataset.a); toast('Canceled. It’s off the listing page.'); } catch (err) { b.disabled = false; toast('Not canceled. ' + (err.message || 'Try again.')); } }
   else if (a === 'spendgo') { const f = $('#spf'); if (!f.reportValidity()) return; const v = Object.fromEntries(new FormData(f)); b.disabled = true; const row = [v.month, v.src, v.amt.replace(/[^\d.]/g, ''), v.note || ''];

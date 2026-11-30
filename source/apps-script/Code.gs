@@ -267,6 +267,7 @@ function syncShowings() {
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
   try { watch_(); } catch (e) { console.log('watch: ' + e); }
   { const l = LockService.getScriptLock(); if (l.tryLock(20000)) { try { ripple_(); } catch (e) { console.log('ripple: ' + e); } finally { l.releaseLock(); } } }   // never two at once (freshen_ takes the same lock)
+  try { neighborsTick_(); } catch (e) { console.log('neighbors: ' + e); }
 }
 
 /* ---------- Rainier Real Estate Photography (HD Photo Hub): orders and finished photos, from email ---------- */
@@ -1232,4 +1233,118 @@ function buyerRipple_(ss, log) {
       if (BUYER_STAGES.indexOf(String(bv[i][4])) >= BUYER_STAGES.indexOf(to)) return;
       sh.getRange(i + 1, 5).setValue(to); log(String(d[1]), 'Buyer ' + (bv[i][1] || codes[0]) + ': ' + to, ['Buyers tab', 'buyer portal path']); return; }
   });
+}
+
+/* ---------- Neighbor notes: "just listed near you" and "sold near you" for past clients ----------
+ * Chris sets up two MLS saved searches that email him each day: new listings, and solds, for his counties.
+ * Every few hours this reads those alert emails, pulls each address, and finds past clients who live close.
+ * It writes matches to "Neighbor matches" (a short list, capped each week). Nothing is sent: the Office shows
+ * each note with Email and Text buttons that open on his phone, filled in, and he taps Send himself.
+ * Past clients come from his KW Command export, pasted into the "Past clients" tab.
+ * Chris's taps (opened, skipped, skip this person) are kept in "Neighbor log", one row per tap, never edited.
+ * Off until a real alert email has been checked against the parser: Script property NB_ON = yes turns it on. */
+const PAST_CLIENT_HEADERS = ['Name', 'Email', 'Phone', 'Address', 'City', 'Lat', 'Lng', 'Notes'];
+const NEIGHBOR_MATCH_HEADERS = ['Found', 'Kind', 'Home', 'Price', 'Client', 'Client email', 'Client phone', 'Miles', 'Key', 'Subject', 'Note', 'Client address', 'Client id'];
+const NEIGHBOR_LOG_HEADERS = ['When', 'Key', 'Action', 'Client id', 'Client name'];
+const NB = { on: '', miles: 0.5, weekCap: 10, coolDays: 42, clientGeo: 150, homeGeo: 60, query: 'newer_than:3d -in:sent -in:chats (from:matrix OR from:flexmls OR from:nwmls OR from:paragon) (subject:("new listing" OR "new listings" OR "just listed" OR "sold" OR "closed"))' };
+function setupNeighbors() { tab_('Past clients', PAST_CLIENT_HEADERS); tab_('Neighbor matches', NEIGHBOR_MATCH_HEADERS); tab_('Neighbor log', NEIGHBOR_LOG_HEADERS); return 'Neighbor tabs ready'; }
+function nbOpt_(k) { const v = PropertiesService.getScriptProperties().getProperty('NB_' + k.toUpperCase()); return v == null || v === '' ? NB[k] : (typeof NB[k] === 'number' ? Number(v) : v); }   // Chris can change the radius, cap or search without code
+function neighborsTick_() {   // called from the 15-minute trigger; does the work at most every 3 hours, never holding up lead forms
+  if (!/^y/i.test(String(nbOpt_('on')))) return;
+  const p = PropertiesService.getScriptProperties(), c = CacheService.getScriptCache();
+  if (Date.now() - Number(p.getProperty('nbLast') || 0) < 3 * 3600 * 1000 || c.get('nbRunning')) return;
+  c.put('nbRunning', '1', 600);
+  try { neighbors_(); p.setProperty('nbLast', String(Date.now())); } finally { c.remove('nbRunning'); }
+}
+const NB_SKIP = /price (change|reduc|drop|improve)|back on (the )?market|\bpending\b|contingent|expired|withdrawn|cancell?ed|extended/i;
+const NB_FOOT = /unsubscribe|copyright|\(c\)|all rights reserved|privacy|office address|our office|brokerage|this email|manage (your )?(alerts|search)/i;
+// Pull "street, city, WA" addresses (and the price and listed/sold status next to each) out of an alert email.
+function nbParse_(subject, body) {
+  const text = String(body).replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<br\s*\/?>|<\/(p|div|tr|td|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#0?39;|&rsquo;/g, "'").replace(/&copy;/g, '(c)').replace(/[ \t]+/g, ' ');
+  const re = /\b(\d{1,6}[A-Z]?\s+(?:[NSEW]{1,2}\s+)?(?:\d{1,3}(?:st|nd|rd|th)\s+|[A-Za-z.'-]+\s+){1,4}(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Pl|Place|Way|Blvd|Boulevard|Cir|Circle|Ter|Terrace|Loop|Pkwy|Hwy|Trl|Trail|Ridge|Point|Pt)\.?(?:\s+[NSEW]{1,2})?(?:\s*(?:#|Unit|Apt)\s*[\w-]+)?)\s*,?\s*\n?\s*([A-Za-z][A-Za-z .'-]{1,28}?)\s*,\s*(?:WA|Washington)\b(?:\s+(\d{5}))?/gi;
+  const hits = []; let m;
+  while ((m = re.exec(text)) && hits.length < 200) hits.push({ at: m.index, end: re.lastIndex, street: m[1].replace(/\s+/g, ' ').trim(), city: m[2].trim(), zip: m[3] || '' });
+  if (NB_SKIP.test(subject)) return [];
+  const sold = /\b(sold|closed)\b/i.test(subject) && !/\bnew listing|just listed/i.test(subject);
+  return hits.map((h, i) => {
+    const win = text.slice(h.end, i + 1 < hits.length ? hits[i + 1].at : h.end + 600).slice(0, 600);
+    const pm = /\$\s?(\d{1,3}(?:,\d{3}){1,2})(?!\d)/.exec(win); if (!pm) return null;   // a listing always has its price next to it; a bare address is not a listing
+    const own = win.slice(0, pm.index + pm[0].length), before = text.slice(i ? Math.max(hits[i - 1].end, h.at - 160) : Math.max(0, h.at - 160), h.at);
+    if (NB_FOOT.test(before + own) || NB_SKIP.test(own)) return null;   // office/footer addresses, price changes, pendings: not a new home
+    return { street: h.street, city: h.city, zip: h.zip, price: '$' + pm[1], kind: sold || /\b(sold|closed)\b/i.test(win.slice(0, 200)) ? 'Sold' : 'Just listed' };
+  }).filter(Boolean);
+}
+// {lat,lng} | null (no such street address) | 'error' (the lookup service failed or the daily limit was hit: stop and try later)
+function nbGeo_(addr) {
+  const c = CacheService.getScriptCache(), k = 'geo:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, addr.toLowerCase())), hit = c.get(k);
+  if (hit) return hit === 'x' ? null : JSON.parse(hit);
+  let r; try { r = Maps.newGeocoder().setRegion('us').geocode(addr); } catch (e) { console.log('geocode: ' + e); return 'error'; }
+  if (!r || (r.status !== 'OK' && r.status !== 'ZERO_RESULTS')) return 'error';
+  const g = r.status === 'OK' && r.results[0];
+  const out = g && !g.partial_match && /street_address|premise|subpremise/.test((g.types || []).join(' ')) ? { lat: g.geometry.location.lat, lng: g.geometry.location.lng } : null;
+  c.put(k, out ? JSON.stringify(out) : 'x', 21600); return out;
+}
+function nbMiles_(a, b) { const R = 3958.8, t = x => x * Math.PI / 180, dl = t(b.lat - a.lat), dn = t(b.lng - a.lng);
+  const h = Math.sin(dl / 2) * Math.sin(dl / 2) + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dn / 2) * Math.sin(dn / 2); return 2 * R * Math.asin(Math.sqrt(h)); }
+function nbFirst_(name) { let n = String(name || '').trim(); if (/^[^,&]+,\s*[^,&]+$/.test(n) && !/\band\b/i.test(n)) n = n.split(',')[1].trim();   // "Lee, Pat" -> Pat
+  const f = n.split(/\s*(?:&|\band\b|,)\s*/i).map(x => x.split(/\s+/)[0]).filter(Boolean); return f.length > 1 ? f.slice(0, 2).join(' and ') : (f[0] || 'there'); }
+function nbNote_(kind, first, street, price) {
+  const st = street.replace(/^\d+[A-Z]?\s+/, '').replace(/\s*(?:#|Unit|Apt)\s*[\w-]+$/i, ''), me = AGENT_NAME.split(' ')[0];
+  if (kind === 'Sold') return { subject: 'A home near you just sold', note: 'Hi ' + first + ',\n\nA home near you on ' + st + ' just sold' + (price ? ' for ' + price : '') + '. If you\'ve ever wondered what yours would bring today, I\'m happy to pull the numbers for you. No pressure at all.\n\n' + me };
+  return { subject: 'A home just listed near you', note: 'Hi ' + first + ',\n\nA home just came on the market near you on ' + st + (price ? ', listed at ' + price : '') + '. Did you see it? If you know anyone who\'d make a great neighbor, I\'d love to hear.\n\n' + me };
+}
+function nbId_(email, address) { const e = String(email || '').trim().toLowerCase(); return /^[^\s@?&]+@[^\s@?&\/]+\.[a-z]{2,}$/.test(e) ? e : 'home:' + homeKey_(address); }
+function neighbors_() {
+  setupNeighbors();
+  const ss = book_(), pc = ss.getSheetByName('Past clients'), mt = ss.getSheetByName('Neighbor matches'), lg = ss.getSheetByName('Neighbor log');
+  const pv = pc.getDataRange().getValues(); if (pv.length < 2) return 'No past clients yet';
+  const p = PropertiesService.getScriptProperties(), seen = JSON.parse(bigGet_(p, 'nbSeen') || '{}'), now = Date.now();
+  Object.keys(seen).forEach(k => { if (now - seen[k] > 7 * 86400000) delete seen[k]; });   // alerts older than 4 days are ignored anyway
+  // 1. where each past client lives (looked up once, kept in the tab). Homes wait until every client is placed,
+  //    so nobody misses a home just because their address hadn't been looked up yet.
+  let geo = 0, waiting = 0, broke = false; const clients = [], put = [];
+  for (let i = 1; i < pv.length; i++) {
+    const r = pv[i]; if (!r[3] || String(r[5]) === 'not found') continue;   // clear 'not found' after fixing the address to look it up again
+    let lat = Number(r[5]), lng = Number(r[6]);
+    if (!(lat && lng)) {
+      if (broke || geo >= nbOpt_('clientGeo')) { waiting++; continue; }
+      geo++; const g = nbGeo_(String(r[3]) + (r[4] ? ', ' + r[4] : '') + ', WA');
+      if (g === 'error') { broke = true; waiting++; continue; }
+      if (g) { lat = g.lat; lng = g.lng; put.push([i + 1, lat, lng]); } else { put.push([i + 1, 'not found', '']); continue; }
+    }
+    clients.push({ name: String(r[0] || ''), email: String(r[1] || '').trim(), phone: String(r[2] || ''), address: String(r[3]), lat, lng, id: nbId_(r[1], r[3]) });
+  }
+  if (put.length) { const lock = LockService.getScriptLock(); if (lock.tryLock(10000)) { try { put.forEach(x => pc.getRange(x[0], 6, 1, 2).setValues([[x[1], x[2]]])); } finally { lock.releaseLock(); } } }
+  if (waiting) return waiting + ' past clients still to look up';
+  // 2. the homes in the alerts we haven't looked at yet
+  const homes = [];
+  GmailApp.search(nbOpt_('query'), 0, 30).forEach(t => t.getMessages().forEach(msg => {
+    if (now - msg.getDate().getTime() > 4 * 86400000) return;
+    nbParse_(msg.getSubject(), msg.getBody()).forEach(h => { const key = h.kind + '|' + homeKey_(h.street) + '|' + h.city.toLowerCase(); if (!homeKey_(h.street) || seen[key] || homes.some(x => x.key === key)) return; h.key = key; homes.push(h); });
+  }));
+  // 3. who is resting: skipped for good, or offered or sent a note in the last six weeks
+  const cool = nbOpt_('coolDays') * 86400000, skipped = {}, rested = {};
+  lg.getDataRange().getValues().slice(1).forEach(r => { const id = String(r[3] || '').toLowerCase(); if (!id) return; if (/skip this person/i.test(r[2])) skipped[id] = 1; if (/sent|opened/i.test(r[2]) && now - new Date(r[0]).getTime() < cool) rested[id] = 1; });
+  const have = {}; let week = 0;
+  mt.getDataRange().getValues().slice(1).forEach(r => { have[r[8]] = 1; const t = new Date(r[0]).getTime(); if (now - t < 7 * 86400000) week++; if (now - t < cool && r[12]) rested[String(r[12]).toLowerCase()] = 1; });
+  // 4. match: each home's closest past clients, best (closest) first, capped per week
+  const radius = nbOpt_('miles'), cap = nbOpt_('weekCap'), found = []; let hg = 0;
+  for (const h of homes) {
+    if (hg >= nbOpt_('homeGeo')) break;   // the rest wait for the next run (daily lookup limits)
+    hg++; const g = nbGeo_(h.street + ', ' + h.city + ', WA' + (h.zip ? ' ' + h.zip : ''));
+    if (g === 'error') break;              // service trouble: leave this home and the rest for the next run
+    if (g) clients.forEach(c => { const d = nbMiles_(g, c); if (d <= radius && homeKey_(c.address) !== homeKey_(h.street)) found.push({ h, c, d }); });
+    seen[h.key] = now;
+  }
+  found.sort((a, b) => a.d - b.d);
+  const out = [], once = {};
+  found.forEach(f => {
+    const id = f.c.id; if (!id || skipped[id] || rested[id] || once[id] || week + out.length >= cap) return;
+    const key = f.h.key + '|' + id; if (have[key]) return;
+    once[id] = 1; const n = nbNote_(f.h.kind, nbFirst_(f.c.name), f.h.street, f.h.price);
+    out.push([new Date(), f.h.kind, clean_(f.h.street + ', ' + f.h.city, 120), clean_(f.h.price, 20), clean_(f.c.name, 80), /^home:/.test(id) ? '' : clean_(f.c.email, 120), clean_(f.c.phone, 30), Math.round(f.d * 100) / 100, clean_(key, 200), n.subject, clean_(n.note, 1000), clean_(f.c.address, 120), clean_(id, 120)]);
+  });
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return 'Busy; will try again';   // a short hold, only for the writes
+  try { if (out.length) mt.getRange(mt.getLastRow() + 1, 1, out.length, out[0].length).setValues(out); bigPut_(p, 'nbSeen', JSON.stringify(seen)); } finally { lock.releaseLock(); }
+  return out.length + ' neighbor notes ready';
 }

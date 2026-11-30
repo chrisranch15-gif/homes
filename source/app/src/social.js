@@ -25,8 +25,10 @@ const SocialUI = (() => {
     if (!canSheet()) return;
     try { const r = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1:H400` }); log = (r && (r.values || (r.valueRanges && r.valueRanges[0].values))) || [];
       try { const d = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Edits'!A1:H2000" }), rows = (d && (d.values || (d.valueRanges && d.valueRanges[0].values))) || [];
-        rows.forEach(x => { if (!/draft$/.test(String(x[2] || ''))) return; const k = x[6] + '|' + String(x[7] || '').replace(' \u00b7 ', '|'), s = S(k);   // saved edits come back wherever Chris reopens them
-          if (/^caption/.test(x[2]) && s.text == null) s.text = String(x[5] || ''); if (/^post time/.test(x[2]) && !s.when) s.when = String(x[5] || ''); });
+        const latest = {};   // the newest saved edit wins, on every device (rows are in the order they were saved)
+        rows.forEach(x => { if (!/draft$/.test(String(x[2] || ''))) return; const k = x[6] + '|' + String(x[7] || '').replace(' \u00b7 ', '|'), L = (latest[k] = latest[k] || {});
+          if (/^caption/.test(x[2])) L.text = String(x[5] || ''); if (/^post time/.test(x[2])) L.when = String(x[5] || ''); });
+        Object.keys(latest).forEach(k => { const s = S(k), L = latest[k]; if (s.edit) return; if (L.text != null) s.text = L.text; if (L.when) s.when = L.when; if (saved[k]) keep(k); });
         const had = new Set(rows.filter(x => /draft$/.test(String(x[2] || ''))).map(x => x[6] + '|' + String(x[7] || '').replace(' \u00b7 ', '|')));
         Object.keys(saved).forEach(k => { if (!had.has(k)) try { saveDraft(k); } catch (x) { } }); } catch (x) { }   // edits kept only on this device get saved to the Sheet, so every device sees them
       H.render(); }

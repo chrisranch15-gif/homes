@@ -309,6 +309,8 @@ function photoBlock() {
 }
 
 /* ---------- pending: the deal at the top, the sellers right under it, listing-stage tools sink to the bottom ---------- */
+function whenMs(v) { const t = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t) || /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t); if (!m) return 0;   // sheet dates in either shape, read the same on every browser
+  const [y, mo, d] = /\//.test(t) ? [m[3], m[1], m[2]] : [m[1], m[2], m[3]]; return new Date(+y, +mo - 1, +d, +(m[4] || 12), +(m[5] || 0)).getTime(); }
 function realStage() {   // one status per home: the same answer the Office shows (accepted offer, the Listings status), never the demo's own state
   if (pendingDeal()) return 'Under contract';
   const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(), st = r ? String(r[3] || '') : '';
@@ -774,7 +776,7 @@ function improveBlock() {
 function whatChangedDesk() {
   if (!isStaff()) return '';
   const n = (street().match(/^\d{3,6}/) || [])[0], wk = Date.now() - 14 * 864e5;
-  const r = (ui.whatRows || []).filter(x => n && String(x[1]).indexOf(n) === 0 && (Date.parse(String(x[0]).replace(' ', 'T')) || 0) > wk).slice(-5).reverse();
+  const r = (ui.whatRows || []).filter(x => n && String(x[1]).indexOf(n) === 0 && whenMs(x[0]) > wk).slice(-5).reverse();
   if (!r.length) return '';
   return `<div class="sharebar"><div class="eyebrow">What changed</div>${r.map(x => `<div class="small" style="margin-top:10px"><b>${esc(x[2])}</b><br><span class="muted">${esc(x[0])} · updated ${esc(x[3])}</span></div>`).join('')}</div>`;
 }

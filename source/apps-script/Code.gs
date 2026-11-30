@@ -158,8 +158,8 @@ function doPost(e) {
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.api === 'ping') return out_({ ok: true, at: new Date().toISOString() });
-  if (p.api === 'seller') { freshen_(); return out_(sellerView_(p.code)); }
-  if (p.api === 'buyer') { freshen_(); return out_(buyerView_(p.code)); }
+  if (p.api === 'seller') { if (seller_(p.code)) freshen_(); return out_(sellerView_(p.code)); }   // only a real portal code can wake the engine
+  if (p.api === 'buyer') { if (buyer_(p.code)) freshen_(); return out_(buyerView_(p.code)); }
   if (p.api === 'openhouses') return out_(openHouses_(p.page));
   if (p.api === 'status') return out_(pageStatus_(p.page));
   if (p.api === 'layout') return out_(photoLayout_(p.page));
@@ -186,7 +186,7 @@ function pageStatus_(page) {
   page = String(page || '').trim().toLowerCase(); if (!page) return { ok: false };
   const cache = CacheService.getScriptCache(), hit = cache.get('st:' + page); if (hit) return JSON.parse(hit);
   const ss = book_(), vals = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues().slice(1) : []; };
-  const row = vals('Listings').filter(r => !/removed/i.test(String(r[3] || '')) && String(r[5] || '').replace(/\/+$/, '').split('/').pop().toLowerCase() === page).pop();
+  const row = vals('Listings').filter(r => !/removed/i.test(String(r[3] || '')) && String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, '').toLowerCase() === page).pop();
   let stage = 'live', label = '';
   if (row) { const k = homeKey_(row[0]), st = String(row[3] || '');
     const acc = vals('Offers').some(r => homeKey_(r[1]) === k && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted/i.test(String(r[9] || '')));
@@ -263,7 +263,7 @@ function syncShowings() {
   } finally { lock.releaseLock(); }
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
   try { watch_(); } catch (e) { console.log('watch: ' + e); }
-  try { ripple_(); } catch (e) { console.log('ripple: ' + e); }
+  { const l = LockService.getScriptLock(); if (l.tryLock(20000)) { try { ripple_(); } catch (e) { console.log('ripple: ' + e); } finally { l.releaseLock(); } } }   // never two at once (freshen_ takes the same lock)
 }
 
 /* ---------- Rainier Real Estate Photography (HD Photo Hub): orders and finished photos, from email ---------- */
@@ -928,8 +928,8 @@ function officeAi_(prompt, opts) {
   return JSON.parse(t);
 }
 function officePost_(d) {
-  if (d && d.op && d.op !== 'ping') freshen_();
   if (!officeOk_(d.key)) return { ok: false, reason: 'locked' };
+  if (d && d.op && d.op !== 'ping') freshen_();
   try {
     if (d.op === 'ping') { const me = Session.getEffectiveUser().getEmail(); let al = []; try { al = GmailApp.getAliases(); } catch (e) { } return { ok: true, me: me, emails: [me].concat(al).map(x => String(x).toLowerCase()), ai: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY') }; }
     if (d.op === 'tool') return { ok: true, result: officeCall_(d.server, d.name, d.input) };
@@ -1108,6 +1108,10 @@ function setupBuyers() { tab_('Buyers', BUYER_HEADERS); tab_('Buyer asks', BUYER
 const WHAT_HEADERS = ['When', 'Home', 'What happened', 'Updated', 'Started by'];
 /* One system (Chris, Nov 28, 2026): don't wait for the 15-minute timer. Whenever a portal opens or the Office talks to the engine,
    catch up first (at most once a minute), so whoever is looking sees every change already carried everywhere. */
+// A property holds ~9 KB; the ripple memory grows with every listing, so it's kept in numbered pieces
+function bigGet_(props, name) { const n = Number(props.getProperty(name + '#n') || 0); if (!n) return props.getProperty(name); let t = ''; for (let i = 0; i < n; i++) t += props.getProperty(name + '#' + i) || ''; return t; }
+function bigPut_(props, name, text) { const size = 8000, n = Math.ceil(text.length / size) || 1, o = {}; for (let i = 0; i < n; i++) o[name + '#' + i] = text.slice(i * size, (i + 1) * size); o[name + '#n'] = String(n);
+  props.setProperties(o); props.deleteProperty(name); }
 function freshen_() {
   const c = CacheService.getScriptCache(); if (c.get('freshened')) return; c.put('freshened', '1', 60);
   const lock = LockService.getScriptLock(); if (!lock.tryLock(3000)) return;
@@ -1115,13 +1119,13 @@ function freshen_() {
 }
 function ripple_() {
   const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
-  const props = PropertiesService.getScriptProperties(), first = !props.getProperty('ripple');
-  let prev = {}; try { prev = JSON.parse(props.getProperty('ripple') || '{}'); } catch (e) { }
+  const props = PropertiesService.getScriptProperties(), saved = bigGet_(props, 'ripple'), first = !saved;
+  let prev = {}; try { prev = JSON.parse(saved || '{}'); } catch (e) { }
   const tz = 'America/Los_Angeles', today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), seen = {};
   tab_('To do', TODO_HEADERS).getDataRange().getValues().slice(1).forEach(r => { seen[r[4]] = 1; });
   const now = {}, put = (k, a) => (now[k] = now[k] || { a: a });
   get('Listings').slice(1).forEach(r => { if (!r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]), o = put(k, String(r[0]));
-    o.status = String(r[3] || ''); o.price = Number(String(r[2] || '').replace(/[^\d.]/g, '')) || 0; o.page = String(r[5] || '').replace(/\/+$/, '').split('/').pop(); });
+    o.status = String(r[3] || ''); o.price = Number(String(r[2] || '').replace(/[^\d.]/g, '')) || 0; o.page = String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, ''); });
   const ohBy = {}; get('Open houses').slice(1).forEach(r => { if (r[0] && !/cancel/i.test(String(r[5] || ''))) (ohBy[String(r[1])] = ohBy[String(r[1])] || []).push(String(r[0]) + '|' + r[2] + ' ' + r[3]); });
   Object.values(now).forEach(o => { o.oh = (ohBy[o.page] || []).sort(); });
   get('Offers').slice(1).forEach(r => { if (!r[1]) return; const k = homeKey_(r[1]); if (!now[k]) return;
@@ -1129,8 +1133,8 @@ function ripple_() {
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''); if (/closed|sold/i.test(st)) now[k].closed = 1; else if (/pending|contract|mutual/i.test(st)) now[k].accepted = 1; });   // one status per home: a deal marked pending counts too
   get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) now[k].appt = String(r[11]); if (/ready|deliver/i.test(r[2])) now[k].photos = 1; });
   Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
-  if (first) { props.setProperty('ripple', JSON.stringify(now)); return; }
-  const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow([Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm'), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);
+  if (first) { bigPut_(props, 'ripple', JSON.stringify(now)); return; }
+  const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm"), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);
   const sellers = tab_('Sellers', SELLER_HEADERS), sv = sellers.getDataRange().getValues(), sRow = k => { for (let i = 1; i < sv.length; i++) if (sv[i][2] && homeKey_(sv[i][2]) === k) return i + 1; return 0; };
   const listingsSh = ss.getSheetByName('Listings'), lv = listingsSh ? listingsSh.getDataRange().getValues() : [], lRow = k => { for (let i = 1; i < lv.length; i++) if (lv[i][0] && homeKey_(lv[i][0]) === k && !/removed/i.test(lv[i][3])) return i + 1; return 0; };
   const tl = tab_('Seller timeline', TIMELINE_HEADERS), tlv = tl.getDataRange().getValues(), hasTl = (a, m) => tlv.some(r => homeKey_(r[1]) === homeKey_(a) && new RegExp(m, 'i').test(String(r[2])));
@@ -1143,6 +1147,13 @@ function ripple_() {
       todo_('marketing', a, 'Public page: mark it under contract', 'page-pending:' + k, seen); where.push('public page queued');
       where.push('contract tracking, under-contract posts and postcard queued');
       log(a, 'Under contract', where);
+    }
+    if (p.accepted && !o.accepted && !o.closed && lr && /^pending$/i.test(String(listingsSh.getRange(lr, 4).getValue()))) {   // acceptance undone ("Not accepted after all"): back on the market everywhere
+      const where = ['Office and Desk', 'Listings: Active', 'public page'];
+      listingsSh.getRange(lr, 4).setValue('Active'); o.status = 'Active'; o.pending = false;
+      if (sr && /pending/i.test(sellers.getRange(sr, 6).getValue())) { sellers.getRange(sr, 6).setValue('Active'); where.push('seller portal: Active'); }
+      tl.appendRow([new Date(), a, 'Back on the market', '', 'Done']); where.push('seller timeline');
+      log(a, 'Back on the market', where);
     }
     if (o.appt && o.appt !== p.appt) {                                            // Rainier booked or moved the shoot
       const where = ['Office: Tell the sellers'], m = /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(o.appt), d = m ? new Date(m[1] + ' 12:00') : null;
@@ -1176,19 +1187,21 @@ function ripple_() {
       log(a, 'Closed', where);
     }
   });
-  props.setProperty('ripple', JSON.stringify(now));
+  bigPut_(props, 'ripple', JSON.stringify(now));
   try { buyerRipple_(ss, log); } catch (e) { console.log('buyer ripple: ' + e); }
 }
 // A buyer's deal moves their portal: under contract -> "Under contract", closed -> "Keys". Status only; any message to them still waits for Chris.
 // The deal is theirs when a "Buyer homes" row for that address is marked "Our deal", or when only one buyer has that home on their list.
 function buyerRipple_(ss, log) {
+  tab_('Buyer deals', ['When', 'Code', 'Address', 'Status']);
   const sh = ss.getSheetByName('Buyers'), hs = ss.getSheetByName('Buyer homes'), ds = ss.getSheetByName('Deals'); if (!sh || !hs || !ds) return;
   const bv = sh.getDataRange().getValues(), homes = hs.getDataRange().getValues().slice(1), deals = {};
   ds.getDataRange().getValues().slice(1).forEach(r => { if (r[1] && !/list|sell/i.test(String(r[2] || ''))) deals[homeKey_(r[1])] = r; });
   Object.keys(deals).forEach(k => {
     const d = deals[k], st = String(d[3] || ''), to = /closed|sold/i.test(st) ? 'Keys' : /pending|contract|mutual/i.test(st) ? 'Under contract' : ''; if (!to) return;
     const rows = homes.filter(r => r[1] && homeKey_(r[2]) === k && !/removed/i.test(String(r[7] || '')));
-    const ours = rows.filter(r => /our deal/i.test(String(r[7] || ''))), codes = [...new Set((ours.length ? ours : rows).map(r => String(r[1])))]; if (codes.length !== 1) return;
+    const bd = ss.getSheetByName('Buyer deals'), linked = bd ? bd.getDataRange().getValues().slice(1).filter(r => r[1] && homeKey_(r[2]) === k) : [];
+    const ours = linked.length ? linked.map(r => [0, r[1]]) : rows.filter(r => /our deal/i.test(String(r[7] || ''))), codes = [...new Set((ours.length ? ours : rows).map(r => String(r[1])))]; if (codes.length !== 1) return;
     for (let i = 1; i < bv.length; i++) if (String(bv[i][0]) === codes[0]) {
       if (BUYER_STAGES.indexOf(String(bv[i][4])) >= BUYER_STAGES.indexOf(to)) return;
       sh.getRange(i + 1, 5).setValue(to); log(String(d[1]), 'Buyer ' + (bv[i][1] || codes[0]) + ': ' + to, ['Buyers tab', 'buyer portal path']); return; }

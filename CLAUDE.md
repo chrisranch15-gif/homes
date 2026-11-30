@@ -74,6 +74,10 @@ Photo shoots, Shoot photos, Hub done, …). The Sheet ID and endpoints are not s
     to other agents). Every change to `source/office/` or `source/app/` ships with `bash source/office/ship.sh`, then push both
     repos (homes and chrisranch15-gif/office) and publish both claude.ai artifacts. No batching, no separate update cadence.
 
+24. Independent code review before big changes ship (Chris, Nov 29, 2026). A change is big when it touches the engine
+    (`source/apps-script/Code.gs`), anything that writes to the Sheet or sends or drafts messages, the portals, or more
+    than ~100 lines. Run the code-review skill (a reviewer that hasn't seen the work) on the diff, fix what it confirms,
+    then ship. Small copy or style changes skip it.
 **The self-improving loop** (Chris, Nov 25, 2026)
 20. Every recurring agent job follows a playbook in `source/playbooks/` (the scheduled task only points to it), plus
     `source/playbooks/locked-rules.md` and `source/playbooks/improve.md`: file papercuts, save Chris's edits, run the

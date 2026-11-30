@@ -21,7 +21,8 @@ the Undo as an item.
 - **Seller questions**: group by Stage and topic ("3 of the last 4 sellers asked about the appraisal around
   pending day 10"); note answers Chris fixed.
 - **Seller check-ins** (scores and words).
-- **Results**: Metricool post analytics for posts on the "Social posts" tab (reach, engagement, saves);
+- **Results**: run `source/playbooks/results.md` (score every post from Metricool, write the "Post results" tab, update
+  "What's working"). Also: Metricool post analytics for posts on the "Social posts" tab (reach, engagement, saves);
   Leads tab (which pages and posts brought leads); Design usage; listing-page visitors if available.
 - **Usage**: which Office and Desk sections Chris opened and tapped ("Usage" tab), and sections he hasn't
   opened in 3+ weeks.

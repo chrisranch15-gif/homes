@@ -102,6 +102,25 @@ Never: "DM me NOW", "Don't miss out!!", "Call today!", fake urgency, fake scarci
 - **Faces and voice:** Chris on camera or in first person builds trust faster than a logo.
 - **Consistency** of look per listing (the chosen look) so the feed reads as one brand.
 
+## 6b. The story check (Chris, Nov 29, 2026)
+Every caption, carousel and film plan passes these five steps before it reaches Chris (from Tuan Le's "psychology of
+addictive storytelling"; our own best 2026 post already worked this way: a "what would it cost to build this today"
+hook and a "Who do you know who's been waiting for something different?" close earned 17 of the year's 25 shares).
+1. **Stop:** use a shape people already know (a walkthrough, "what $X gets you in [town]", before and after, a
+   question someone would ask). Don't invent new formats; familiar shape, unexpected detail.
+2. **Stay:** the first line opens a question or a "that's me" and holds the answer for later. Never lead with the
+   spec sheet (beds, baths, the address): the moment it reads like an ad, people scroll. Orient fast: where we are,
+   why trust this (a real proof point, not a boast).
+3. **Feel:** write about the buyer's life, not the features. Ask "so what?" until you reach a life: 11.92 acres →
+   room → build exactly what you've pictured → and still make the morning ferry. Words people can picture.
+4. **Finish:** pay off what you opened. Every slide, line or shot adds something new; if it doesn't, cut it. Beats
+   connect with "but" or "therefore", never "and then".
+5. **Send:** easy to retell in one sentence, and gives the sharer something to say about themselves ("I know a
+   place"). End feed posts with a send prompt when it fits ("Who do you know who'd…?").
+The story never stretches the truth: every fact still verified, client still the hero, luxury guardrails still hold.
+Google updates are search answers, not stories: they may lead with the address. Run
+`python3 source/checks/copy_check.py --story` on every set; its notes are warnings to look at, not hard rules.
+
 ## 7. Luxury taste guardrails
 Understated, specific, confident, warm. Never pushy, never hype, no exclamation runs, no emoji strings, no ALL CAPS.
 Let photos breathe. Fewer words, better words. Price talk only when Chris says so. Discretion about clients always.

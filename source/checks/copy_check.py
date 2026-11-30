@@ -5,6 +5,7 @@
     python3 source/checks/copy_check.py --kind client draft.txt
     echo "text" | python3 source/checks/copy_check.py --kind caption -
     python3 source/checks/copy_check.py --social              # every caption in source/marketing/social/*.json
+    python3 source/checks/copy_check.py --story               # the story check (brain.md 6b) on every feed caption
 
 Kinds: caption, client (emails/texts to clients), pro (title, escrow, lenders, agents), portal, print.
 Rules live in source/checks/copy_rules.json (the weekly review can add one, with Chris's approval).
@@ -32,11 +33,32 @@ def check(text, kind):
         if len(s.split()) > n: out.append(('warn', 'long-sentence', s[:60] + '…', f'Sentences over {n} words are hard to read.'))
     return out
 
+
+SPEC = re.compile(r'\b(\w+|\d+) (bed(room)?s?|bath(room)?s?|full baths?)\b|\b\d[\d,]* (sq\.? ?ft|square feet)\b|^(for sale|just listed|new listing)\b', re.I)
+SEND = re.compile(r'\b(who do you know|send this|tag (someone|a friend)|know someone|share this with)\b', re.I)
+def story(caption, address=''):
+    """The story check: warnings only. Feed captions (Instagram, Facebook); Google updates are search answers."""
+    out, first = [], caption.strip().split('\n')[0]
+    if SPEC.search(first): out.append(('warn', 'story-stop', first[:60], 'Opens with the spec sheet. Lead with a question, a life or a surprise; the specs come later.'))
+    num = (re.match(r'\d+', address or '') or [None])[0]
+    if num and num in first: out.append(('warn', 'story-stop', first[:60], 'Opens with the address: it reads like an ad.'))
+    if len(first.split()) > 12: out.append(('warn', 'story-stay', first[:60], 'Hook is over 12 words; it has to land in a glance.'))
+    if '?' not in caption and not SEND.search(caption): out.append(('warn', 'story-send', '(no question or send prompt)', 'Nothing opens a question or gives someone a reason to send it.'))
+    return out
+
 def report(label, items):
     for lvl, rid, hit, why in items: print(f'{lvl.upper():5} {label} · {rid}: "{hit}" · {why}')
     return any(l == 'error' for l, *_ in items)
 
 def main(argv):
+    if '--story' in argv:
+        n = 0
+        for f in sorted(glob.glob(os.path.join(HERE, '..', 'marketing', 'social', '*-*.json'))):
+            d = json.load(open(f))
+            for p in d.get('posts', []):
+                if p.get('network') in ('instagram', 'facebook') and p.get('caption'):
+                    items = story(p['caption'], d.get('address', '')); n += len(items); report(f"{os.path.basename(f)} · {p['id']}", items)
+        print(f'story check: {n} note' + ('s' if n != 1 else '') + ' to look at' if n else 'story check: clean'); return 0
     if '--social' in argv:
         bad = False
         for f in sorted(glob.glob(os.path.join(HERE, '..', 'marketing', 'social', '*-*.json'))):

@@ -23,4 +23,8 @@ scheduled in Metricool. Nothing posts on its own.
 Formats: `feed` 1080×1350, `story` 1080×1920, `gbp` 1200×900. Posts: `trail` (one short hidden line: which brain/voice rules shaped it; never shown to Chris), `id`, `network` (instagram, facebook, gmb, or "instagram,facebook" for stories), `kind`, `format`, `when` (local, YYYY-MM-DDTHH:MM), `slides`, `caption`.
 
 ## What's working
-(Filled in each week by source/playbooks/results.md: the top 3 learnings, with numbers. Empty until the first run.)
+(Filled in each week by source/playbooks/results.md: the top 3 learnings, with numbers.)
+
+Nov 30, 2026: too early for a rule. Only 5 posts in the last 8 weeks (3 with enough reach to judge), and a pattern needs
+at least 3 posts. What we can see: the Renton price change was the most viewed (423); the Adopt-a-Senior carousel
+earned the only save. Until there is more, follow the brain and the deep-study findings in brain/evidence.md.

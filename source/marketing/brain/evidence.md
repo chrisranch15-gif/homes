@@ -76,6 +76,14 @@ Times are converted to Pacific assuming Metricool returns UTC (unconfirmed; see 
   neighbor to ask what recent sales meant for his home (2018), and buyer-search letters to homes not for sale
   (Feb 2023, matching a client's review).
 
+- **Weekly results, Nov 30, 2026 (first results run; "Post results" tab; last 8 weeks, Metricool organic):** 5 posts
+  (3 Instagram, 2 Facebook), all Nov 17–21; none since. Most viewed: Renton price change, Instagram, 423 views on 178
+  reach. 19917 total views so far: 468 (Instagram just listed 340, Facebook open house 128). Best score per 1,000
+  reach: Adopt-a-Senior, Instagram, 48 (1 save, 1 comment on 104 reach); 19917 just listed 33 (1 share on 123); Renton
+  34. Both Facebook posts reached under 100 people (too small to judge), though Adopt-a-Senior drew 14 clicks there.
+  No leads traced to a post (the Leads tab held only a spam entry and a test). The ~4,000 Facebook views Chris saw on
+  the 19917 under-contract post are not in Metricool's data for the business page, so they aren't counted here.
+
 ## Competitor and platform study (deep study, Nov 26, 2026; details and links in library/)
 - **Platforms reward sends, watch time and originality.** Instagram's top signals are watch time, likes per reach and
   sends per reach; since Apr 30, 2026 accounts that mostly repost others' work stop being recommended. Facebook

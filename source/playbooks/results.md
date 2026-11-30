@@ -14,10 +14,13 @@ gather step (weekly-review.md §2, "Results"), and any time Chris asks "what's w
   (listing page, sell page, Unlisted, Buyer Pass). Count conversations, not just clicks.
 
 ## 2. Score each post (write to the Sheet tab "Post results", one row per post, update in place by Post key)
-Post key | Home | Event | Network | Posted | Hook | Send line? | Format (carousel/reel/single/story/gbp) | Reach | Saves |
+Post key | Home | Event | Network | Posted | Hook | Send line? | Format (carousel/reel/single/story/gbp) | Views | Reach | Saves |
 Shares | Comments | Clicks | Leads after | Score | Note
 - **Score** = saves × 3 + shares × 4 + comments × 2 + clicks + leads after × 25, per 1,000 reach (so small and big
   posts compare fairly). Write the formula's inputs, not just the score.
+- **Views** (Chris, Nov 29, 2026: "we're watching the viewer numbers"; 19917's under-contract post passed about 4,000 Facebook views) are
+  tracked for every post and reported on their own: the most-viewed post of the week, and each home's total views across its
+  posts, which also feeds the seller portal's social numbers. Views measure reach; the Score measures what people did.
 - Compare within 2026 and within the same network and format first (a Reel and a GBP update aren't rivals).
 
 ## 3. Turn it into learning (only with evidence)
@@ -31,7 +34,7 @@ Shares | Comments | Clicks | Leads after | Score | Note
   with a before/after example from a real recent post. Rules change only when Chris approves.
 
 ## 4. Tell Chris (inside the weekly review's message, phone-sized)
-"What worked this week": the best post and why in one line, one thing to do more of, one to stop. No charts unless
+"What worked this week": the most-viewed post and its views, the best-scoring post and why in one line, one thing to do more of, one to stop. No charts unless
 he asks. Never credit AI or "the system" in anything a client could see; this is for Chris only.
 
 Never: post, schedule, boost or change anything in Metricool; invent a number; compare posts with fewer than 100

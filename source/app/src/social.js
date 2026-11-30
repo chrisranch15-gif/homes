@@ -12,20 +12,23 @@ const SocialUI = (() => {
   const S = k => (st[k] = st[k] || {});
   const NET = { instagram: 'Instagram', facebook: 'Facebook', gmb: 'Google Business Profile', 'instagram,facebook': 'Instagram + Facebook stories' };
   const isLocal = () => !(window.claude && window.claude.use);
+  const canSheet = () => H && (!isLocal() || H.office);   // the Office outside Claude reaches the Sheet through the engine: edits save and come back there too
   const LS = 'ranch.socdrafts', saved = (() => { try { return JSON.parse(localStorage.getItem(LS) || '{}'); } catch (x) { return {}; } })();
   Object.keys(saved).forEach(k => Object.assign(S(k), saved[k]));
   function keep(k) { const s = S(k); saved[k] = { text: s.text, when: s.when }; try { localStorage.setItem(LS, JSON.stringify(saved)); } catch (x) { } }
-  function saveDraft(k) { const [set, p] = find(k), s = S(k); if (!p || !H || isLocal()) return; const now = new Date().toLocaleString('en-US', { timeZone: TZ });
+  function saveDraft(k) { const [set, p] = find(k), s = S(k); if (!p || !canSheet()) return; const now = new Date().toLocaleString('en-US', { timeZone: TZ });
     if (s.text != null && s.text.trim() !== String(p.caption || '').trim()) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'caption draft', NET[p.network] || p.network, p.caption, s.text, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {});
     if (s.when && s.when !== p.when) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'post time draft', NET[p.network] || p.network, p.when, s.when, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {}); }
   function scheduled(set, p) { return (log || []).find(r => r[1] === set.key && r[2] === set.event && r[3] === p.id && /^scheduled/i.test(r[6] || '')); }
   let tries = 0;
   async function loadLog() {   // which posts Chris already approved (the Social posts tab); retried while the connection wakes up
-    if (!H || isLocal()) return;
+    if (!canSheet()) return;
     try { const r = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1:H400` }); log = (r && (r.values || (r.valueRanges && r.valueRanges[0].values))) || [];
       try { const d = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Edits'!A1:H2000" }), rows = (d && (d.values || (d.valueRanges && d.valueRanges[0].values))) || [];
         rows.forEach(x => { if (!/draft$/.test(String(x[2] || ''))) return; const k = x[6] + '|' + String(x[7] || '').replace(' \u00b7 ', '|'), s = S(k);   // saved edits come back wherever Chris reopens them
-          if (/^caption/.test(x[2]) && s.text == null) s.text = String(x[5] || ''); if (/^post time/.test(x[2]) && !s.when) s.when = String(x[5] || ''); }); } catch (x) { }
+          if (/^caption/.test(x[2]) && s.text == null) s.text = String(x[5] || ''); if (/^post time/.test(x[2]) && !s.when) s.when = String(x[5] || ''); });
+        const had = new Set(rows.filter(x => /draft$/.test(String(x[2] || ''))).map(x => x[6] + '|' + String(x[7] || '').replace(' \u00b7 ', '|')));
+        Object.keys(saved).forEach(k => { if (!had.has(k)) try { saveDraft(k); } catch (x) { } }); } catch (x) { }   // edits kept only on this device get saved to the Sheet, so every device sees them
       H.render(); }
     catch (x) { if (++tries < 6) setTimeout(loadLog, 4000); }
   }

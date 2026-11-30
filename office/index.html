@@ -520,13 +520,21 @@ function business() {
   return { ytd: closed.reduce((a, d) => a + gci(d), 0), pending: pending.reduce((a, d) => a + gci(d), 0), soon, active: act, activeVolume: act.reduce((a, l) => a + num(l.price), 0), pendingVolume: pend.reduce((a, l) => a + num(l.price), 0) + pendBuy.reduce((a, d) => a + d.price, 0), pendingCount: pend.length + pendBuy.length, missingPct, any: ds.length };
 }
 /* ---------- Up next: the top 3 first; each one can be done, put off till tomorrow, declined (with an optional why) or cleared ---------- */
-function nkey(x) { let h = 7; const t = String(x.t || ''); for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return 'nx:' + (h >>> 0).toString(36); }   // a changed item (new count, new title) comes back
+function nkey(x) { let h = 7; const t = String(x.kt || x.t || ''); for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return 'nx:' + (h >>> 0).toString(36); }   // a changed item (new count, new title) comes back
 function upNext() { const ids = doneIds(), day = new Date().toLocaleDateString('en-CA'); return needs().filter(x => { const k = nkey(x); return !ids.has(k) && !ids.has(k + '@' + day); }); }
 // Up next, one line per home: two or more things for the same listing fold into that listing's Desk
 function upGroups(n) { const out = [], by = {}; n.forEach(x => { const l = listings().find(l => { const num = (String(l.address).match(/^\d+/) || [''])[0]; return num && String(x.t).indexOf(num) >= 0; });
     if (!l) return out.push(x); const k = hk(l.address); if (!by[k]) { by[k] = { a: l.address, items: [] }; out.push(by[k]); } by[k].items.push(x); });
   return out.map(g => g.items && g.items.length === 1 ? g.items[0] : g); }
-function upGroupCard(g) { const short = String(g.a).split(',')[0]; return `<button class="lrow" data-act="listing" data-a="${esc(g.a)}"><span class="body"><span class="t" style="display:block">${esc(short)} · ${g.items.length} things waiting</span><span class="s" style="display:block">${esc(g.items.slice(0, 2).map(x => String(x.t).replace(short, '').replace(/\s*·\s*:\s*/, ' · ').replace(/^[\s·:—-]+|[\s·:—-]+$/g, '')).join(' · '))}${g.items.length > 2 ? ' …' : ''}</span></span><span class="s">Open</span></button>`; }
+function upLabel(x) { const t = String(x.t);   // say what kind of task it is, in plain words
+  let m = /(\d+) posts? ready|Social posts to approve.*· (\d+) posts?$/.exec(t); if (m) m[1] = m[1] || m[2]; if (m) return ['Social posts', m[1] + ' ready for your OK'];
+  if (/Zillow|Redfin/.test(t)) return ['Zillow & Redfin views', 'Weekly numbers the sellers see'];
+  if (/photo/i.test(t)) return ['Photos', t.replace(/\s*·.*$/, '')];
+  if (/feedback/i.test(t)) return ['Open house', 'Feedback to share'];
+  if (/offer/i.test(t)) return ['Offer', t.replace(/\s*·.*$/, '')];
+  if (/post it|under contract/i.test(t)) return ['Social posts', 'Under contract package'];
+  return ['To do', t.split(/\s*[·:]\s*/)[0]]; }
+function upGroupCard(g) { const short = String(g.a).split(',')[0].replace(/\s*\(.*?\)/, ''); return `<button class="lrow" data-act="listing" data-a="${esc(g.a)}" style="align-items:flex-start"><span class="body"><span class="t" style="display:block">${esc(short)}</span>${g.items.map(x => { const [k, v] = upLabel(x); return `<span class="s" style="display:block;margin-top:4px"><b style="font-weight:600;color:var(--ink,#1F2A30)">${esc(k)}</b> · ${esc(v)}</span>`; }).join('')}</span><span class="s">Open</span></button>`; }
 function upCard(x) { const k = nkey(x), t = esc(x.t); return `<div class="row"><div class="ico">${x.ico}</div><div class="body"><div class="t">${t}</div>${x.s ? `<div class="s">${esc(x.s)}</div>` : ''}</div><div class="acts">${x.acts}<button class="pill ghost" data-act="nlater" data-k="${k}" data-t="${t}">Later</button>${x.ask ? `<button class="pill ghost" data-act="ndecline" data-k="${k}" data-t="${t}">Decline</button>` : ''}<button class="xbtn" data-act="nclear" data-k="${k}" data-t="${t}" aria-label="Clear: ${t}" title="Clear it">✕</button></div></div>`; }
 function checks() {
   const r = (S.sheet && S.sheet.checks) || []; if (!r.length) return null;
@@ -538,7 +546,7 @@ function needs() {
   const out = [], sh = S.sheet || {};
   if (typeof ImproveUI !== 'undefined') ImproveUI.needs().forEach(x => out.unshift(Object.assign({ ico: I.check || I.doc, ask: /^Weekly review/.test(x.t) ? 1 : 0 }, x)));
   if (typeof SocialUI !== 'undefined') SocialUI.waiting().slice().sort((x, y) => String(x.set.made || '').localeCompare(String(y.set.made || ''))).forEach(w => { const n = w.posts.length;
-    out.unshift({ ask: 1, ico: I.star || I.doc, t: `${w.set.title}: ${n} post${n > 1 ? 's' : ''} ready`, s: `${w.set.made ? 'Made ' + shortDay(Date.parse(w.set.made)) + '. ' : ''}Finished posts with this home’s photos: Instagram, Facebook, stories and Google. Look them over, then Approve. Nothing posts until you do.`,
+    out.unshift({ ask: 1, ico: I.star || I.doc, kt: `${w.set.title}: ${n} post${n > 1 ? 's' : ''} ready`, t: `Social posts to approve · ${w.set.title} · ${n} post${n > 1 ? 's' : ''}`, s: `${w.set.made ? 'Made ' + shortDay(Date.parse(w.set.made)) + '. ' : ''}Finished posts with this home’s photos: Instagram, Facebook, stories and Google. Look them over, then Approve. Nothing posts until you do.`,
       acts: `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${w.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:64px;height:80px;object-fit:cover;border-radius:6px">`).join('')}</div><button class="pill" data-act="socopen" data-k="${esc(w.set.key)}">Review and approve</button>` }); });
   PENDING_PACKS.forEach(p => { if (doneIds().has('pend:' + p.key) || (typeof SOCIAL !== 'undefined' && SOCIAL.some(x => x.key === p.key && x.event === 'pending'))) return;   // went pending: Chris posts these (nothing posts on its own)
     const look = p.look, its = p.items.filter(a => !a.look || a.look === look);
@@ -1649,20 +1657,23 @@ const SocialUI = (() => {
   const S = k => (st[k] = st[k] || {});
   const NET = { instagram: 'Instagram', facebook: 'Facebook', gmb: 'Google Business Profile', 'instagram,facebook': 'Instagram + Facebook stories' };
   const isLocal = () => !(window.claude && window.claude.use);
+  const canSheet = () => H && (!isLocal() || H.office);   // the Office outside Claude reaches the Sheet through the engine: edits save and come back there too
   const LS = 'ranch.socdrafts', saved = (() => { try { return JSON.parse(localStorage.getItem(LS) || '{}'); } catch (x) { return {}; } })();
   Object.keys(saved).forEach(k => Object.assign(S(k), saved[k]));
   function keep(k) { const s = S(k); saved[k] = { text: s.text, when: s.when }; try { localStorage.setItem(LS, JSON.stringify(saved)); } catch (x) { } }
-  function saveDraft(k) { const [set, p] = find(k), s = S(k); if (!p || !H || isLocal()) return; const now = new Date().toLocaleString('en-US', { timeZone: TZ });
+  function saveDraft(k) { const [set, p] = find(k), s = S(k); if (!p || !canSheet()) return; const now = new Date().toLocaleString('en-US', { timeZone: TZ });
     if (s.text != null && s.text.trim() !== String(p.caption || '').trim()) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'caption draft', NET[p.network] || p.network, p.caption, s.text, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {});
     if (s.when && s.when !== p.when) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'post time draft', NET[p.network] || p.network, p.when, s.when, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {}); }
   function scheduled(set, p) { return (log || []).find(r => r[1] === set.key && r[2] === set.event && r[3] === p.id && /^scheduled/i.test(r[6] || '')); }
   let tries = 0;
   async function loadLog() {   // which posts Chris already approved (the Social posts tab); retried while the connection wakes up
-    if (!H || isLocal()) return;
+    if (!canSheet()) return;
     try { const r = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1:H400` }); log = (r && (r.values || (r.valueRanges && r.valueRanges[0].values))) || [];
       try { const d = await H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Edits'!A1:H2000" }), rows = (d && (d.values || (d.valueRanges && d.valueRanges[0].values))) || [];
         rows.forEach(x => { if (!/draft$/.test(String(x[2] || ''))) return; const k = x[6] + '|' + String(x[7] || '').replace(' \u00b7 ', '|'), s = S(k);   // saved edits come back wherever Chris reopens them
-          if (/^caption/.test(x[2]) && s.text == null) s.text = String(x[5] || ''); if (/^post time/.test(x[2]) && !s.when) s.when = String(x[5] || ''); }); } catch (x) { }
+          if (/^caption/.test(x[2]) && s.text == null) s.text = String(x[5] || ''); if (/^post time/.test(x[2]) && !s.when) s.when = String(x[5] || ''); });
+        const had = new Set(rows.filter(x => /draft$/.test(String(x[2] || ''))).map(x => x[6] + '|' + String(x[7] || '').replace(' \u00b7 ', '|')));
+        Object.keys(saved).forEach(k => { if (!had.has(k)) try { saveDraft(k); } catch (x) { } }); } catch (x) { }   // edits kept only on this device get saved to the Sheet, so every device sees them
       H.render(); }
     catch (x) { if (++tries < 6) setTimeout(loadLog, 4000); }
   }
@@ -2006,7 +2017,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (
   }
   S.ready = true;
   if (typeof ImproveUI !== 'undefined') { ImproveUI.init({ call: tool, toast, sheet, close, where: 'Office', office: S.officeMode, render: () => render(), wrap: () => $('#root .wrap') }); const __r = render; render = function () { __r(); ImproveUI.arrange($('#root .wrap')); }; }
-  if (typeof SocialUI !== 'undefined') SocialUI.init({ call: tool, toast, base: ASSET_BASE, where: 'Office', render: () => { const b = $('#socbody'); if (b) b.innerHTML = SocialUI.html(S.socKey); render(); } });
+  if (typeof SocialUI !== 'undefined') SocialUI.init({ call: tool, toast, base: ASSET_BASE, where: 'Office', office: S.officeMode, render: () => { const b = $('#socbody'); if (b) b.innerHTML = SocialUI.html(S.socKey); render(); } });
   if (caps.mcp) loadAll(); else render();
 })();
 </script>

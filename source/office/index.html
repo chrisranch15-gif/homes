@@ -1667,8 +1667,9 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (
     catch (err) { S.ready = true; render(); return unlockSheet(err.message === 'locked' ? '' : 'Couldn’t reach your engine: ' + err.message); }
   }
   S.ready = true;
+  { const sk = /#soc=([^&]+)/.exec(location.hash); if (sk) setTimeout(() => { try { socSheet(decodeURIComponent(sk[1])); } catch (e) { } }, 1500); }   // "Approve in Claude" lands right on that home's posts
   if (typeof ImproveUI !== 'undefined') { ImproveUI.init({ call: tool, toast, sheet, close, where: 'Office', office: S.officeMode, render: () => render(), wrap: () => $('#root .wrap') }); const __r = render; render = function () { __r(); ImproveUI.arrange($('#root .wrap')); }; }
-  if (typeof SocialUI !== 'undefined') SocialUI.init({ call: tool, toast, base: ASSET_BASE, where: 'Office', office: S.officeMode, render: () => { const b = $('#socbody'); if (b) b.innerHTML = SocialUI.html(S.socKey); render(); } });
+  if (typeof SocialUI !== 'undefined') SocialUI.init({ call: tool, toast, base: ASSET_BASE, where: 'Office', office: S.officeMode, claudeUrl: 'https://claude.ai/artifact/Q228GwN6dXQQxY6SZNdfFA', render: () => { const b = $('#socbody'); if (b) b.innerHTML = SocialUI.html(S.socKey); render(); } });
   if (caps.mcp) loadAll(); else render();
 })();
 </script>

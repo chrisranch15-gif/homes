@@ -1721,7 +1721,7 @@ const SocialUI = (() => {
       ${s.edit ? `<label class="socp-lab">Caption${p.network === 'gmb' ? ' (Google allows 1,500 characters)' : ''}<textarea class="socp-ta" data-soc-text="${e(k)}" rows="8">${e(t)}</textarea></label>
         <label class="socp-lab">Goes out<input class="socp-dt" type="datetime-local" data-soc-when="${e(k)}" value="${e(whenVal(set, p))}"></label>` : ''}
       ${s.err ? `<p class="socp-err">${e(s.err)}</p>` : ''}
-      <div class="socp-acts">${local ? `<span class="socp-note">Approve from your Office in the Claude app, where Metricool is connected.</span>` : `<button class="socp-btn" data-soc="approve" data-k="${e(k)}" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Scheduling…' : 'Approve'}</button>`}
+      <div class="socp-acts">${local ? (H && H.claudeUrl ? `<a class="socp-btn" data-soc="inclaude" data-k="${e(k)}" href="${e(H.claudeUrl + '#soc=' + encodeURIComponent(set.key))}" target="_blank" rel="noopener" style="text-decoration:none">Approve in Claude</a>` : `<span class="socp-note">Approve from your Office in the Claude app, where Metricool is connected.</span>`) : `<button class="socp-btn" data-soc="approve" data-k="${e(k)}" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Scheduling…' : 'Approve'}</button>`}
         <button class="socp-btn ghost" data-soc="edit" data-k="${e(k)}">${s.edit ? 'Done editing' : 'Edit'}</button>
         <a class="socp-btn ghost" href="${e(p.urls[0])}" target="_blank" rel="noopener">Full size</a>${typeof ImproveUI !== 'undefined' ? ImproveUI.toneLink((H && H.where) || 'Office', `${set.key} ${set.event} · ${p.id}`, caption(set, p), p.trail) : ''}</div>
       ${!local ? `<p class="socp-note">Approve schedules it for the time above${p.network === 'gmb' ? '' : ''}. Want a different photo or line? Tell the Concierge and it comes back here for your OK.</p>` : ''}`}
@@ -1773,6 +1773,7 @@ const SocialUI = (() => {
   document.addEventListener('click', async ev => {
     const b = ev.target.closest && ev.target.closest('[data-soc]'); if (!b || !H) return;
     ev.preventDefault(); const k = b.dataset.k, a = b.dataset.soc;
+    if (a === 'inclaude') { const [st, pp] = find(k); if (pp && S(k).edit) keep(k); if (st) st.posts.forEach(q => { const kk = pk(st, q); if (S(kk).text != null || S(kk).when) saveDraft(kk); }); window.open(b.href, '_blank', 'noopener'); return; }   // your edits go with you
     if (a === 'approve-all') { for (const set of sets()) if (set.key + '|' + set.event === k) for (const p of set.posts) if (!scheduled(set, p)) await approve(set, p); return; }
     const [set, p] = find(k); if (!p) return; const s = S(k);
     if (a === 'next') s.idx = Math.min((s.idx || 0) + 1, p.th.length - 1);
@@ -2016,8 +2017,9 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (
     catch (err) { S.ready = true; render(); return unlockSheet(err.message === 'locked' ? '' : 'Couldn’t reach your engine: ' + err.message); }
   }
   S.ready = true;
+  { const sk = /#soc=([^&]+)/.exec(location.hash); if (sk) setTimeout(() => { try { socSheet(decodeURIComponent(sk[1])); } catch (e) { } }, 1500); }   // "Approve in Claude" lands right on that home's posts
   if (typeof ImproveUI !== 'undefined') { ImproveUI.init({ call: tool, toast, sheet, close, where: 'Office', office: S.officeMode, render: () => render(), wrap: () => $('#root .wrap') }); const __r = render; render = function () { __r(); ImproveUI.arrange($('#root .wrap')); }; }
-  if (typeof SocialUI !== 'undefined') SocialUI.init({ call: tool, toast, base: ASSET_BASE, where: 'Office', office: S.officeMode, render: () => { const b = $('#socbody'); if (b) b.innerHTML = SocialUI.html(S.socKey); render(); } });
+  if (typeof SocialUI !== 'undefined') SocialUI.init({ call: tool, toast, base: ASSET_BASE, where: 'Office', office: S.officeMode, claudeUrl: 'https://claude.ai/artifact/Q228GwN6dXQQxY6SZNdfFA', render: () => { const b = $('#socbody'); if (b) b.innerHTML = SocialUI.html(S.socKey); render(); } });
   if (caps.mcp) loadAll(); else render();
 })();
 </script>

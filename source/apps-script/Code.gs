@@ -53,7 +53,7 @@ const SOCIAL_HEADERS = ['Checked', 'Home', 'Network', 'Posted', 'Post link', 'Im
 function setupHub() {
   const L = tab_('Listings', ['Address', 'City', 'Price', 'Status', 'Sellers', 'Page', 'Desk', 'Portal code', 'Listed', 'Photo', 'Launch plan']);
   if (L.getLastRow() < 2) {
-    L.appendRow(['19917 145th St E', 'Bonney Lake (Tehaleh)', 775000, 'Active', 'Aaron and Holly', 'https://homes.ranchpnw.com/19917', 'https://claude.ai/artifact/E6iKnuAbJ77ML5sArMqhEq#desk', 'AH-QCRU9E', '2026-11-19', 'https://homes.ranchpnw.com/photos/front-dusk-800.webp']);
+    L.appendRow(['19917 145th St E', 'Bonney Lake (Tehaleh)', 775000, 'Active', 'Aaron and Holly', 'https://homes.ranchpnw.com/19917', 'https://claude.ai/artifact/E6iKnuAbJ77ML5sArMqhEq#desk', '', '2026-11-19', 'https://homes.ranchpnw.com/photos/front-dusk-800.webp']);
     L.appendRow(['11532 SE 173rd St #53', 'Renton', 275000, 'Active', '', '', '', '', '', '']);
   }
   const D = tab_('Deals', ['Updated', 'Address', 'Side', 'Status', 'Price', 'Commission %', 'GCI', 'Contract date', 'Closing date', 'Notes']);
@@ -67,11 +67,11 @@ function setupHub() {
   return 'Hub tabs ready';
 }
 
-/** Run once: adds the seller-portal tabs and Aaron & Holly's access row. Safe to run again. */
+/** Run once: adds the seller-portal tabs. Safe to run again. */
 function setupPortal() {
   tab_('Sellers', SELLER_HEADERS); tab_('Seller updates', UPDATE_HEADERS); tab_('Marketing', MARKETING_HEADERS); tab_('Showings', SHOWING_HEADERS);
   tab_('Portals', PORTAL_HEADERS); tab_('Social', SOCIAL_HEADERS);
-  if (!seller_('AH-QCRU9E')) tab_('Sellers', SELLER_HEADERS).appendRow(['AH-QCRU9E', 'Aaron and Holly', '19917 145th St E', '19917', new Date('2026-11-19T16:00:00-08:00'), 'Active']);
+  // seller rows (and their private codes) are added in the Sheet or the Office, never written into source
   return 'Portal ready: ' + book_().getUrl();
 }
 
@@ -81,6 +81,7 @@ function doPost(e) {
   const type = String(d.type || '');
   if (type === 'office') return out_(officePost_(d));
   if (type === 'visit' || type === 'scan') {
+    { const c = CacheService.getScriptCache(), m = 'act:' + Math.floor(Date.now() / 60000), n = Number(c.get(m) || 0); if (n > 120) return out_({ ok: true }); c.put(m, String(n + 1), 120); }   // a flood can't inflate the sellers' numbers
     tab_('Activity', ACTIVITY_HEADERS).appendRow([new Date(), type === 'scan' ? 'Sign scan' : 'Visit \u00b7 ' + clean_(d.view, 20), clean_(d.page, 30), clean_(d.source, 40), clean_(d.visitor, 20), clean_(d.sign, 20)]);
     return out_({ ok: true });
   }
@@ -88,6 +89,7 @@ function doPost(e) {
     const ok = /^https:\/\/(homes\.ranchpnw\.com|gotehaleh\.com|live\.ranchpnw\.com|script\.google\.com)\//;
     const rows = (Array.isArray(d.rows) ? d.rows : []).slice(0, 60).filter(r => Array.isArray(r) && ok.test(String(r[1])))
       .map(r => [Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), clean_(r[0], 60), clean_(r[1], 200), /^ok$/i.test(r[2]) ? 'OK' : 'Problem', clean_(r[3], 200)]);
+    { const c = CacheService.getScriptCache(), n = Number(c.get('checkRows') || 0); if (n > 300) return out_({ ok: true, saved: 0 }); c.put('checkRows', String(n + rows.length), 3600); }   // a flood can't fill the Checks tab
     if (rows.length) { const sh = tab_('Checks', ['When', 'Site', 'URL', 'Result', 'Detail']); sh.getRange(sh.getLastRow() + 1, 1, rows.length, 5).setValues(rows); }
     return out_({ ok: true, saved: rows.length });
   }
@@ -96,7 +98,7 @@ function doPost(e) {
   if (type === 'seller-prep') return out_(sellerPrep_(d));
   if (type === 'seller-facts') return out_(sellerFacts_(d));
   if (type === 'seller-checkin') {                         // "How are we doing?" from the portal: private to Chris, feeds the weekly review
-    const sel = seller_(d.code); if (!sel) return out_({ ok: false, reason: 'Please sign in again.' });
+    const sel = sellerAuth_(d.code); if (!sel) return out_({ ok: false, reason: 'Please sign in again.' });
     const score = Math.max(1, Math.min(5, Number(d.score) || 0)) || '';
     tab_('Seller check-ins', CHECKIN_HEADERS).appendRow([new Date(), sel.code, sel.home, clean_(d.stage, 40), score, clean_(d.words, 1000)]);
     return out_({ ok: true });
@@ -107,8 +109,9 @@ function doPost(e) {
     const key = 'fb:' + clean_(d.email, 120).toLowerCase() + ':' + home, cache = CacheService.getScriptCache();
     const sh = tab_('Open house feedback', ['When', 'Home', 'Name', 'Email', 'Is this the one', 'Feedback', 'Shared with sellers']);
     const vals = [[new Date(), home, clean_(d.name, 80), clean_(d.email, 120), clean_(d.interest, 20), fb]];
-    const row = Number(cache.get(key) || 0);                // the same guest changing answers updates one row
-    if (row) sh.getRange(row, 1, 1, 6).setValues(vals);
+    const em = clean_(d.email, 120).toLowerCase(), row = em ? Number(cache.get(key) || 0) : 0;   // the same guest changing answers updates one row (only when we know who they are)
+    const same = row && row <= sh.getLastRow() && String(sh.getRange(row, 4).getValue()).toLowerCase() === em && String(sh.getRange(row, 2).getValue()) === home;   // and only if that row is still theirs
+    if (same) sh.getRange(row, 1, 1, 6).setValues(vals);
     else { sh.appendRow(vals[0].concat(['No'])); cache.put(key, String(sh.getLastRow()), 21600); }
     return out_({ ok: true });
   }
@@ -123,7 +126,7 @@ function doPost(e) {
   };
   for (const k of t.needs) if (!v[k]) return out_({ ok: false, reason: 'Please fill in every field.' });
   if (type === 'seller-message') {
-    const sel = seller_(d.code); if (!sel) return out_({ ok: false, reason: 'Please sign in again.' });
+    const sel = sellerAuth_(d.code); if (!sel) return out_({ ok: false, reason: 'Please sign in again.' });
     tab_('Leads', LEAD_HEADERS).appendRow([new Date(), t.label, sel.names, '', '', v.question, sel.home, sel.page, 'seller portal', 'New']);
     tab_('Seller questions', QUESTION_HEADERS).appendRow([new Date(), sel.code, sel.home, '', v.question, '', '', '', 'New', '', '']);   // answered by Chris or, for contract facts, per seller-answers.md
     try { GmailApp.sendEmail(AGENT_EMAIL, 'Message from ' + sel.names + ' \u00b7 ' + sel.home, v.question, { htmlBody: shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">From your seller portal</p><h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(sel.names) + '</h1><p style="font:16px/1.65 Arial">' + esc_(v.question) + '</p>'), name: 'Ranch Leads' }); } catch (err) { console.error(err); }
@@ -158,8 +161,8 @@ function doPost(e) {
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.api === 'ping') return out_({ ok: true, at: new Date().toISOString() });
-  if (p.api === 'seller') { if (seller_(p.code)) freshen_(); return out_(sellerView_(p.code)); }   // only a real portal code can wake the engine
-  if (p.api === 'buyer') { if (buyer_(p.code)) freshen_(); return out_(buyerView_(p.code)); }
+  if (p.api === 'seller') { if (sellerAuth_(p.code)) freshen_(); return out_(sellerView_(p.code)); }   // only a real portal code can wake the engine
+  if (p.api === 'buyer') { if (buyerAuth_(p.code)) freshen_(); return out_(buyerView_(p.code)); }
   if (p.api === 'openhouses') return out_(openHouses_(p.page));
   if (p.api === 'status') return out_(pageStatus_(p.page));
   if (p.api === 'layout') return out_(photoLayout_(p.page));
@@ -189,7 +192,7 @@ function pageStatus_(page) {
   const row = vals('Listings').filter(r => !/removed/i.test(String(r[3] || '')) && String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, '').toLowerCase() === page).pop();
   let stage = 'live', label = '';
   if (row) { const k = homeKey_(row[0]), st = String(row[3] || '');
-    const acc = vals('Offers').some(r => homeKey_(r[1]) === k && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted/i.test(String(r[9] || '')));
+    const acc = vals('Offers').some(r => homeKey_(r[1]) === k && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || '')));
     const d = vals('Deals').filter(r => homeKey_(r[1]) === k).pop(), ds = d ? String(d[3] || '') : '';
     if (/sold|closed/i.test(st) || /closed|sold/i.test(ds)) { stage = 'closed'; label = 'Sold'; }
     else if (acc || /pending|contract/i.test(st) || /pending|contract|mutual/i.test(ds)) { stage = 'contract'; label = 'Under contract'; }
@@ -300,7 +303,7 @@ function watch_() {
     if (/pending|contract/i.test(st)) { live[k] = a; todo_('social', a, 'Under contract', 'pending:' + k, seen); todo_('marketing', a, 'Pending package', 'pending:' + k, seen); }
     if (/sold|closed/i.test(st)) todo_('social', a, 'Sold', 'sold:' + k, seen); });
   offers.filter(r => /received|countered/i.test(String(r[9] || ''))).forEach(r => { live[homeKey_(r[1])] = String(r[1]); });
-  get('Deals').slice(1).forEach(r => { if (r[0] && !/closed|cancel|terminat/i.test(r.join(' '))) live[homeKey_(r[0])] = String(r[0]); });
+  get('Deals').slice(1).forEach(r => { if (r[1] && !/closed|cancel|terminat/i.test(r.join(' '))) live[homeKey_(r[1])] = String(r[1]); });   // column B is the address (A is the date)
   // 3. new email on a live deal or offer -> the TC drafts what to send (matched by street number; HOA board mail never matches)
   const nums = Object.keys(live).map(k => k.split(' ')[0]).filter(n => /^\d{3,6}$/.test(n));
   if (nums.length) GmailApp.search('newer_than:1d -from:me {' + nums.join(' ') + '}', 0, 40).forEach(t => {
@@ -315,7 +318,7 @@ function watch_() {
   get('Seller questions').slice(1).forEach((r, i) => { if (r[4] && /^(new|held)?$/i.test(String(r[8] || '').split(' ')[0])) todo_('seller-question', r[2], r[4], 'q:' + (i + 2), seen); });
   get('Marketing changes').slice(1).forEach((r, i) => { if (r[3] && /^(requested|new)?$/i.test(String(r[4] || ''))) todo_('marketing', r[1], r[2] + ': ' + r[3], 'mc:' + (i + 2), seen); });
   get('Home facts').slice(1).forEach(r => { if (r[0] && String(r[3] || '').trim()) todo_('marketing', r[1], 'Sellers saved upgrades', 'facts:' + r[0] + ':' + r[2], seen); });
-  get('Sellers').slice(1).forEach(r => { if (r[0] && /closed/i.test(r[5]) && !r[9]) todo_('marketing', r[2], 'Find the settlement statement', 'settle:' + r[0] + ':' + day, seen); });
+  get('Sellers').slice(1).forEach(r => { if (r[0] && /closed/i.test(r[5]) && !r[9]) todo_('marketing', r[2], 'Find the settlement statement', 'settle:' + r[0], seen); });
 }
 function syncPhotos() {
   const shoots = tab_('Photo shoots', SHOOT_HEADERS), pics = tab_('Shoot photos', SHOOT_PHOTO_HEADERS);
@@ -426,7 +429,7 @@ function ask_(d) {
   const adapter = { anthropic: anthropicChat_ }[provider];
   if (!adapter) return { ok: false, reason: 'The Concierge provider "' + provider + '" is not set up.' };
   const history = (Array.isArray(d.history) ? d.history : []).slice(-6)
-    .map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: clean_(m.content, 2000) })).filter(m => m.content);
+    .map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content == null ? '' : m.content).slice(0, 2000).trim() })).filter(m => m.content);
   try {
     const r = adapter(tier, history.concat([{ role: 'user', content: q }]), d);
     const model = AI_MODELS[tier], cents = askCost_(model, r.usage);
@@ -521,7 +524,7 @@ function runConciergeTool_(name, input, proposals) {
     const v = sh.getDataRange().getDisplayValues(); return { header: v[0], rows: v.slice(1).slice(-n) };
   }
   if (name === 'search_email') {                         // read-only; nothing is sent, labeled or changed
-    const ts = GmailApp.search(clean_(input.query, 200) || 'newer_than:7d', 0, 5);
+    const ts = GmailApp.search(String(input.query || '').slice(0, 200) || 'newer_than:7d', 0, 5);
     return { threads: ts.map(t => ({ subject: t.getFirstMessageSubject(), messages: t.getMessages().slice(-4).map(m => ({ from: m.getFrom(), date: Utilities.formatDate(m.getDate(), 'America/Los_Angeles', 'EEE MMM d h:mm a'),
       body: m.getPlainBody().replace(/\n>.*$/gm, '').replace(/\n\s*On .{10,120}wrote:[\s\S]*$/, '').slice(0, 1800), attachments: m.getAttachments({ includeInlineImages: false }).map(a => a.getName()) })) })) };
   }
@@ -587,7 +590,7 @@ function prepSet_(code, home, key, patch, onlyFrom) {
   } finally { lock.releaseLock(); }
 }
 function sellerPrep_(d) {
-  const sel = seller_(d.code); if (!sel) return { ok: false, reason: 'Please sign in again.' };
+  const sel = sellerAuth_(d.code); if (!sel) return { ok: false, reason: 'Please sign in again.' };
   const key = clean_(d.key, 40);
   if (d.action === 'tick') { if (!prepSet_(sel.code, sel.home, key, { done: !!d.done })) return { ok: false, reason: 'Not saved' }; }
   else if (d.action === 'add') {
@@ -605,7 +608,7 @@ function factsView_(code) {
   const o = { at: r[2] ? new Date(r[2]).getTime() : null }; FACT_FIELDS.forEach((f, i) => o[f[0]] = String(r[3 + i] || '')); return o;
 }
 function sellerFacts_(d) {
-  const sel = seller_(d.code); if (!sel) return { ok: false, reason: 'Please sign in again.' };
+  const sel = sellerAuth_(d.code); if (!sel) return { ok: false, reason: 'Please sign in again.' };
   const f = d.facts || {}, vals = FACT_FIELDS.map(x => clean_(String(f[x[0]] || '').replace(/\r?\n/g, ' / '), 1000));
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
   try {
@@ -623,6 +626,15 @@ function sellerFacts_(d) {
 }
 
 /* ---------------- seller portal ---------------- */
+// Wrong-code limits: counted per code prefix (the initials), in a fixed 10-minute window, so a stranger can't lock everyone out
+// and guessing one family's code stays impossibly slow. Every place a code is checked goes through here.
+function codeOk_(kind, code, find) {
+  code = String(code || '').trim().toUpperCase(); const c = CacheService.getScriptCache(), k = 'try:' + kind + ':' + code.split('-')[0].slice(0, 4), n = Number(c.get(k) || 0);
+  if (n >= 30) return { limited: true };
+  const hit = find(code); if (!hit) { if (!n) c.put(k + ':t', String(Date.now()), 600); c.put(k, String(n + 1), Math.max(1, 600 - Math.floor((Date.now() - Number(c.get(k + ':t') || Date.now())) / 1000))); }
+  return { hit }; }
+function sellerAuth_(code) { return codeOk_('s', code, seller_).hit || null; }
+function buyerAuth_(code) { return codeOk_('b', code, buyer_).hit || null; }
 function seller_(code) {
   code = String(code || '').trim().toUpperCase(); if (code.length < 6) return null;
   const rows = tab_('Sellers', SELLER_HEADERS).getDataRange().getValues().slice(1);
@@ -630,10 +642,8 @@ function seller_(code) {
   return r ? { code: String(r[0]).toUpperCase(), names: r[1], home: r[2], page: String(r[3]), listed: r[4] ? new Date(r[4]).getTime() : null, status: r[5] || 'Active', photoDay: r[6] instanceof Date ? r[6].getTime() : (r[6] ? new Date(r[6]).getTime() || null : null) } : null;
 }
 function sellerView_(code) {
-  const cache = CacheService.getScriptCache(), tries = Number(cache.get('sellerTries') || 0);
-  if (tries > 60) return { ok: false, reason: 'Too many attempts. Try again in a few minutes.' };
-  const sel = seller_(code);
-  if (!sel) { cache.put('sellerTries', String(tries + 1), 600); return { ok: false, reason: 'That code didn\u2019t match.' }; }
+  const chk = codeOk_('s', code, seller_); if (chk.limited) return { ok: false, reason: 'Too many attempts. Try again in a few minutes.' };
+  const sel = chk.hit; if (!sel) return { ok: false, reason: 'That code didn\u2019t match.' };
   const now = Date.now(), week = 7 * 864e5;
   const act = tab_('Activity', ACTIVITY_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[2]) === sel.page);
   const visits = act.filter(r => /^Visit/.test(r[1])), seen = {}, seen7 = {};
@@ -707,12 +717,15 @@ function notifyAgent_(type, label, v) {
 }
 
 function confirm_(type, v) {
+  { const c = CacheService.getScriptCache(), h = 'confh:' + Math.floor(Date.now() / 3600000), n = Number(c.get(h) || 0), once = 'conf1:' + type + ':' + v.email;
+    if (n >= 60 || c.get(once)) return false;   // at most 25 thank-yous an hour and one per person per kind a day: the form can't be used to spam from Chris's Gmail
+    c.put(h, String(n + 1), 3700); c.put(once, '1', 21600); }
   const first = v.name.split(' ')[0], home = v.listing || 'the home';
   const copy = {
     'tour': ['Your tour of ' + home, 'Thank you for asking to see ' + home + '. I\u2019ll confirm a time with you personally' + (v.when ? ' \u2014 you mentioned ' + v.when + '.' : '.') + ' If anything changes, just reply to this email.'],
     'valuation': ['Your home value request', 'Thank you for asking. I prepare every valuation personally \u2014 real recent sales, your home\u2019s upgrades and today\u2019s buyers, never an automated estimate. I\u2019ll be in touch shortly about ' + v.address + '.'],
     'follow': ['You\u2019re following ' + home, 'You\u2019ll hear from me the moment the price changes, an open house is set, or the status changes. Nothing else.'],
-    'question': ['Your question about ' + home, 'Thanks for asking: \u201c' + v.question + '\u201d I\u2019ll reply personally, usually the same day.'],
+    'question': ['Your question about ' + home, 'Thanks for your question. I\u2019ll reply personally, usually the same day.'],   // never repeats what a stranger typed
     'alerts': ['New Tehaleh listings', 'You\u2019re on the list for new homes in Tehaleh \u2014 you\u2019ll hear before the weekend rush.'],
     'updates': ['The Retreat at Glacier Pointe', 'I\u2019ll write when there\u2019s real news on the clubhouse opening \u2014 and only then.'],
     'community-tour': ['Your Tehaleh tour', 'I\u2019d love to show you around \u2014 trails, parks and neighborhoods. I\u2019ll reach out to plan a time.'],
@@ -725,6 +738,7 @@ function confirm_(type, v) {
   const html = shell_('<h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 16px">Thank you, ' + esc_(first) + '.</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(copy[1]) + '</p>' +
     '<p style="font:16px/1.65 Arial;margin:0">\u2014 ' + AGENT_NAME + '</p>' + unsub);
   GmailApp.sendEmail(v.email, copy[0], copy[1] + '\n\n\u2014 ' + AGENT_NAME + '\n' + BRAND + ' \u00b7 ' + AFFILIATION, { htmlBody: html, replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
+  return true;
 }
 
 /* ---------------- open house sign-in: changes after signing in ----------------
@@ -738,15 +752,19 @@ function queueConfirm_(type, v) {
   } catch (err) { console.error('timer', err); flushConfirms_(true); }   // no timer allowed: send now rather than never
 }
 function flushConfirms_(all) {
+  const lk = LockService.getScriptLock();
+  if (!lk.tryLock(10000)) { try { ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'flushConfirms_').forEach(t => ScriptApp.deleteTrigger(t)); ScriptApp.newTrigger('flushConfirms_').timeBased().after(60 * 1000).create(); } catch (e) { } return; }   // busy: try again in a minute
+  try { flushConfirmsLocked_(all); } finally { lk.releaseLock(); } }
+function flushConfirmsLocked_(all) {
   const p = PropertiesService.getScriptProperties(), props = p.getProperties(), now = Date.now(); let left = 0;
   try { ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'flushConfirms_').forEach(t => ScriptApp.deleteTrigger(t)); } catch (e) {}
   Object.keys(props).filter(k => k.indexOf('pend:') === 0).forEach(k => {
     let x; try { x = JSON.parse(props[k]); } catch (e) { p.deleteProperty(k); return; }
     if (all !== true && now - x.at < 100000) { left++; return; }
     p.deleteProperty(k);
-    try { confirm_(x.type, x.v); CacheService.getScriptCache().put('sent:' + x.v.email, JSON.stringify({ offmarket: !!x.v.offmarket, value: !!x.v.value }), 21600); } catch (err) { console.error('confirmation', err); }
+    try { if (confirm_(x.type, x.v)) CacheService.getScriptCache().put('sent:' + x.v.email, JSON.stringify({ offmarket: !!x.v.offmarket, value: !!x.v.value }), 21600); } catch (err) { console.error('confirmation', err); }
   });
-  if (left) try { ScriptApp.newTrigger('flushConfirms_').timeBased().after(60 * 1000).create(); } catch (e) { flushConfirms_(true); }
+  if (left) try { ScriptApp.newTrigger('flushConfirms_').timeBased().after(60 * 1000).create(); } catch (e) { flushConfirmsLocked_(true); }
 }
 function openHouseUpdate_(v, d) {
   const prev = clean_(d.prevEmail, 120).toLowerCase() || v.email, emails = [prev, v.email], day = 864e5, now = Date.now();
@@ -787,9 +805,10 @@ function changeNote_(v, was) {
     { htmlBody: shell_('<h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 16px">Got it, ' + esc_(first) + '.</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(text) + '</p><p style="font:16px/1.65 Arial;margin:0">\u2014 ' + AGENT_NAME + '</p>'), replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
 }
 
-/* Run from the editor when something changes, e.g. notifyFollowers('New price', '19917 145th St E is now $760,000.') */
-function notifyFollowers(title, message) {
-  const rows = tab_('Followers', FOLLOWER_HEADERS).getDataRange().getValues().slice(1).filter(r => r[3] && !r[5]);
+/* Run from the editor when something changes, e.g. notifyFollowers('19917 145th St E', 'New price', '19917 145th St E is now $760,000.') */
+function notifyFollowers(listing, title, message) {   // run by hand for one home: only that home's followers hear about it
+  if (!listing || !title || !message) return 'Name the home, a title and a message.';
+  const rows = tab_('Followers', FOLLOWER_HEADERS).getDataRange().getValues().slice(1).filter(r => r[3] && !r[5] && homeKey_(r[4]) === homeKey_(listing));
   const seen = {};
   rows.forEach(r => {
     const email = String(r[3]).toLowerCase(); if (seen[email]) return; seen[email] = 1;
@@ -844,7 +863,7 @@ function shell_(inner) {
   return '<div style="background:#F7F5F1;padding:28px 12px"><div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #D9D2C6;padding:30px 28px;color:#1E2327">' + inner +
     '<div style="border-top:1px solid #EFEBE4;margin-top:26px;padding-top:14px;font:11px Arial;letter-spacing:.16em;color:#8C6A43">' + BRAND.toUpperCase() + ' &nbsp;|&nbsp; <span style="letter-spacing:0;color:#5E584E">' + AFFILIATION + '</span></div></div></div>';
 }
-function clean_(s, n) { return String(s == null ? '' : s).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n); }
+function clean_(s, n) { const t = String(s == null ? '' : s).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n); return /^([=+@]|-\S)/.test(t) ? "'" + t : t; }   // a typed value can never become a Sheet formula (the ' is hidden in the cell)
 function esc_(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 /* ---------- office.ranchpnw.com: the Hub outside Claude. Runs as Chris; every call needs his private office key. ---------- */
@@ -858,10 +877,9 @@ function setupOffice() { // run once from the editor; copy the key from the log 
 }
 function officeOk_(k) { // Chris's office password (Script property OFFICE_KEY); 8 wrong tries locks the office for an hour
   const key = PropertiesService.getScriptProperties().getProperty('OFFICE_KEY'), cache = CacheService.getScriptCache();
-  const fails = Number(cache.get('officeFails') || 0); if (fails >= 8 || !key) return false;
-  const ok = typeof k === 'string' && k.length === key.length && k === key;
-  if (!ok) cache.put('officeFails', String(fails + 1), 3600);
-  return ok;
+  if (!key) return false; const ok = typeof k === 'string' && k.length === key.length && k === key; if (ok) return true;   // the right key always works: strangers can't lock Chris out
+  const fails = Number(cache.get('officeFails') || 0); cache.put('officeFails', String(fails + 1), 3600); if (fails >= 8) Utilities.sleep(3000);   // wrong guesses just get slow
+  return false;
 }
 function threadOut_(t) {
   const ms = t.getMessages(), last = ms[ms.length - 1], first = ms[0], url = 'https://mail.google.com/mail/u/0/#all/' + t.getId();
@@ -876,8 +894,10 @@ function calOut_(c, ev) {
 }
 // the Office sends HTML with the branded signature; its headshot arrives as inline attachment 0 (cid:att0)
 function mailOpts_(a) {
-  if (!a.htmlBody) return {};
-  const o = { htmlBody: String(a.htmlBody) }, att = (a.attachments || [])[0];
+  const o = {}, list = x => (Array.isArray(x) ? x : [x]).filter(y => /@/.test(String(y || ''))).join(',');
+  if (list(a.cc)) o.cc = list(a.cc); if (list(a.bcc)) o.bcc = list(a.bcc);   // CC and BCC go out as typed
+  if (!a.htmlBody) return o;
+  o.htmlBody = String(a.htmlBody); const att = (a.attachments || [])[0];
   if (att && att.inline && att.content) o.inlineImages = { att0: Utilities.newBlob(Utilities.base64Decode(att.content), att.mimeType || 'image/jpeg', att.filename || 'photo.jpg') };
   return o;
 }
@@ -885,12 +905,13 @@ function officeCall_(server, name, a) {
   a = a || {};
   if (server === 'Google Sheets') {
     const ss = book_();
-    if (name === 'get_values') return { values: ss.getRange(a.range).getDisplayValues().filter(r => r.some(v => v !== '')) };
+    if (name === 'get_values') { const v = ss.getRange(a.range).getDisplayValues(); while (v.length && !v[v.length - 1].some(x => x !== '')) v.pop(); return { values: v }; }   // blank rows in the middle stay, like the Sheets API, so row numbers line up
     if (name === 'update_values') { const v = a.values || [[]], r = ss.getRange(a.range); r.offset(0, 0, v.length, Math.max.apply(null, v.map(x => x.length))).setValues(v.map(x => x.concat(Array(Math.max.apply(null, v.map(y => y.length)) - x.length).fill('')))); return { ok: true }; }
     if (name === 'append_values') { const sh = ss.getSheetByName(String(a.range).split('!')[0].replace(/'/g, '')); (a.values || []).forEach(r => sh.appendRow(r)); return { ok: true }; }
   }
   if (server === 'Gmail') {
     if (name === 'send_message') {                        // only ever called by the agent's own Send tap in the Office
+      if (a.draftId) { GmailApp.getDraft(String(a.draftId)).send(); return { ok: true, viewUrl: 'https://mail.google.com/mail/u/0/#sent' }; }   // his tap on a draft he saw sends that draft
       const to = (a.to || []).filter(x => /@/.test(x)).join(','); if (!to) throw new Error('No recipient');
       GmailApp.sendEmail(to, String(a.subject || ''), String(a.body || ''), mailOpts_(a));
       return { ok: true, viewUrl: 'https://mail.google.com/mail/u/0/#sent' };
@@ -957,7 +978,7 @@ function officePost_(d) {
       return { ok: true, sellers: rows.map(r => { const sel = seller_(r[0]); return { code: sel.code, names: sel.names, home: sel.home, status: sel.status, photoDay: sel.photoDay, prep: prepView_(sel.code), facts: factsView_(sel.code) }; }) };
     }
     if (d.op === 'prepItem') {                               // Chris's own items for one seller: add, edit, remove
-      const sel = seller_(d.code); if (!sel) return { ok: false, reason: 'No seller with that code' };
+      const sel = sellerAuth_(d.code); if (!sel) return { ok: false, reason: 'No seller with that code' };
       const text = clean_(d.text, 200);
       if (d.action === 'add') { if (!text) return { ok: false, reason: 'Empty item' }; prepSet_(sel.code, sel.home, 'c-' + Date.now().toString(36), { item: text, from: 'Chris' }); }
       else if (d.action === 'edit') { if (!text) return { ok: false, reason: 'Empty item' }; prepSet_(sel.code, sel.home, clean_(d.key, 40), { item: text }, 'Chris'); }
@@ -1027,10 +1048,8 @@ function buyerAsks_(b) {
   return { open: all.filter(a => !done[a.key]), total: all.length, answered: all.filter(a => done[a.key]).length };
 }
 function buyerView_(code) {
-  const cache = CacheService.getScriptCache(), tries = Number(cache.get('buyerTries') || 0);
-  if (tries > 60) return { ok: false, reason: 'Too many attempts. Try again in a few minutes.' };
-  const b = buyer_(code);
-  if (!b) { cache.put('buyerTries', String(tries + 1), 600); return { ok: false, reason: 'That code didn\u2019t match.' }; }
+  const chk = codeOk_('b', code, buyer_); if (chk.limited) return { ok: false, reason: 'Too many attempts. Try again in a few minutes.' };
+  const b = chk.hit; if (!b) return { ok: false, reason: 'That code didn\u2019t match.' };
   const ag = agents_(), agent = ag[b.agent] || ag.Chris, mine = (name, H) => tab_(name, H).getDataRange().getValues().slice(1).filter(r => String(r[1]).toUpperCase() === b.code);
   return { ok: true, code: b.code, names: b.names, agent, stage: b.stage, stages: BUYER_STAGES, top3: b.top3, areas: b.areas, price: b.price, unlisted: b.unlisted,
     asks: buyerAsks_(b),
@@ -1042,9 +1061,13 @@ function buyerView_(code) {
 function buyerFiles_(b, what, files) {
   const list = (Array.isArray(files) ? files : []).slice(0, 4), blobs = [];
   let total = 0;
+  if (!list.length) return '';
+  const c = CacheService.getScriptCache(), dk = 'files:' + b.code + ':' + new Date().toDateString(), today = Number(c.get(dk) || 0); if (today >= 20) return 'Files not sent: daily limit reached';   // no one can flood the inbox
   list.forEach((f, i) => { const data = String(f && f.data || ''); total += data.length; if (!data || total > 24e6) return;
-    const type = /^(image\/(jpeg|png|webp|heic|heif|gif)|application\/pdf)$/.test(String(f.type)) ? String(f.type) : 'application/octet-stream';
-    try { blobs.push(Utilities.newBlob(Utilities.base64Decode(data), type, clean_(f.name, 80) || ('file-' + (i + 1)))); } catch (e) {} });
+    const m = /^(image\/(jpeg|png|webp|heic|heif|gif)|application\/pdf)$/.exec(String(f.type)); if (!m) return;   // photos and PDFs only
+    const ext = m[0] === 'application/pdf' ? 'pdf' : m[2].replace('jpeg', 'jpg'), base = clean_(f.name, 60).replace(/^'/, '').replace(/\.[^.]*$/, '').replace(/[^\w .-]/g, '') || ('file-' + (i + 1));
+    try { blobs.push(Utilities.newBlob(Utilities.base64Decode(data), m[0], base + '.' + ext)); } catch (e) {} });
+  c.put(dk, String(today + blobs.length), 21600);
   if (!blobs.length) return '';
   const subject = 'Buyer portal \u00b7 ' + b.names + ' \u00b7 ' + clean_(what, 80) + ' \u00b7 ' + b.code;
   try { GmailApp.sendEmail(AGENT_EMAIL, subject, b.names + ' sent ' + blobs.length + ' file(s) from their buyer portal: ' + what, { attachments: blobs, name: 'Ranch buyer portal' }); }
@@ -1053,7 +1076,7 @@ function buyerFiles_(b, what, files) {
 }
 function buyerPost_(type, d) {
   if (type === 'buyer-pass') return buyerPass_(d);
-  const b = buyer_(d.code); if (!b) return { ok: false, reason: 'Please sign in again.' };
+  const b = buyerAuth_(d.code); if (!b) return { ok: false, reason: 'Please sign in again.' };
   const lock = LockService.getScriptLock(); if (!lock.tryLock(15000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
   try {
     if (type === 'buyer-answer') {
@@ -1088,7 +1111,9 @@ function buyerPass_(d) {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(15000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
   try {
     const sh = tab_('Buyers', BUYER_HEADERS), rows = sh.getDataRange().getValues();
-    for (let i = 1; i < rows.length; i++) if (String(rows[i][10]).toLowerCase() === email) return { ok: true, code: String(rows[i][0]).toUpperCase(), again: true };
+    for (let i = 1; i < rows.length; i++) if (String(rows[i][10]).toLowerCase() === email) {   // never hand an existing code to whoever types that email: Chris sends it himself
+      tab_('Leads', LEAD_HEADERS).appendRow([new Date(), 'Buyer Pass asked again', name, phone, email, 'Already has a Buyer Pass (code ' + String(rows[i][0]).toUpperCase() + '). Send them their link.', clean_(d.listing, 160), clean_(d.page, 30), clean_(d.source, 40), 'New']);
+      return { ok: true, again: true }; }
     const code = newBuyerCode_(name), home = clean_(d.listing, 160);
     sh.appendRow([code, name, 'Chris', new Date(), 'Getting started', '', '', '', d.offmarket ? 'Consult requested' : '', phone, email, 'Open house \u00b7 ' + home, clean_(d.verdict, 200)]);
     if (home) tab_('Buyer homes', BUYER_HOME_HEADERS).appendRow([new Date(), code, home, '', 'Toured at the open house', clean_(d.verdict, 40), 'Open house', 'Toured']);
@@ -1201,7 +1226,8 @@ function buyerRipple_(ss, log) {
     const d = deals[k], st = String(d[3] || ''), to = /closed|sold/i.test(st) ? 'Keys' : /pending|contract|mutual/i.test(st) ? 'Under contract' : ''; if (!to) return;
     const rows = homes.filter(r => r[1] && homeKey_(r[2]) === k && !/removed/i.test(String(r[7] || '')));
     const bd = ss.getSheetByName('Buyer deals'), linked = bd ? bd.getDataRange().getValues().slice(1).filter(r => r[1] && homeKey_(r[2]) === k) : [];
-    const ours = linked.length ? linked.map(r => [0, r[1]]) : rows.filter(r => /our deal/i.test(String(r[7] || ''))), codes = [...new Set((ours.length ? ours : rows).map(r => String(r[1])))]; if (codes.length !== 1) return;
+    const ours = linked.length ? linked.map(r => [0, r[1]]) : rows.filter(r => /our deal/i.test(String(r[7] || ''))); if (!ours.length) return;   // only a home Chris marked as their deal; never a guess
+    const codes = [...new Set(ours.map(r => String(r[1])))]; if (codes.length !== 1) return;
     for (let i = 1; i < bv.length; i++) if (String(bv[i][0]) === codes[0]) {
       if (BUYER_STAGES.indexOf(String(bv[i][4])) >= BUYER_STAGES.indexOf(to)) return;
       sh.getRange(i + 1, 5).setValue(to); log(String(d[1]), 'Buyer ' + (bv[i][1] || codes[0]) + ': ' + to, ['Buyers tab', 'buyer portal path']); return; }

@@ -287,13 +287,14 @@ function shoots() { const by = {}; ((S.sheet && S.sheet.shoots) || []).slice(1).
 function shootFor(a) { return shoots()[hk(a)]; }
 const KNOWN = { '19917 145th st': { sqft: 2772, beds: 5, baths: 2.75, city: 'Bonney Lake', zip: '98391' } };
 function dealFor(a) { const n = (String(a).match(/^\d{3,6}/) || [])[0]; return n && (S.inbox || []).find(m => m.kind === 'deal' && !m.replied && (String(m.deal).indexOf(n) === 0 || (m.subject + m.snippet).indexOf(n) >= 0)); }
-function offersFor(a) { const n = (String(a).match(/^\d{3,6}/) || [])[0]; return ((S.sheet && S.sheet.offers) || []).filter(r => n && String(r[1]).indexOf(n) === 0 && !/withdrawn|rejected|expired/i.test(r[9] || '')); }
+function sameHome(x, a) { const n = (String(a || '').match(/^\d{1,6}/) || [])[0]; return n ? new RegExp('^\\s*' + n + '(?!\\d)').test(String(x || '')) : !!a && hk(x) === hk(a); }   // "100 Main" never matches "1001 Elm"
+function offersFor(a) { return ((S.sheet && S.sheet.offers) || []).filter(r => sameHome(r[1], a) && !/withdrawn|rejected|expired/i.test(r[9] || '')); }
 function listings() { const rows = (S.sheet && S.sheet.listings || []).filter(r => r[0] && r[0] !== 'Address' && !/^removed$/i.test(r[3] || '')), last = {}; rows.forEach(r => { last[hk(r[0]) || r[0]] = r; });   // one row per home: a re-entered row replaces the older one
   return rows.filter(r => last[hk(r[0]) || r[0]] === r).map(r => ({ address: r[0], city: r[1], price: r[2], status: r[3] || 'Active', sellers: r[4], page: r[5], desk: r[6], code: r[7], listed: toDate(r[8]), photo: r[9] })); }
 function deals() { return latestBy(S.sheet && S.sheet.deals, 1).map(r => ({ address: r[1], side: r[2], status: r[3], price: Number(String(r[4]).replace(/[^\d.]/g, '')) || 0, pct: Number(String(r[5]).replace(/[^\d.]/g, '')) || 0, gci: Number(String(r[6]).replace(/[^\d.]/g, '')) || 0, contract: toDate(r[7]), closing: toDate(r[8]), notes: r[9] })); }
 /* ---------- TC shadow mode: what the TC would have done, side by side with what happened. Nothing here sends. ---------- */
 function shadowKey(r) { return [r[0], r[1], String(r[2] || '').slice(0, 60)].join(' · '); }
-function shadowRows(a) { const n = (String(a || '').match(/^\d{3,6}/) || [])[0]; return ((S.sheet && S.sheet.shadow) || []).filter(r => r[1] && (!a || (n ? String(r[1]).indexOf(n) === 0 : r[1] === a))); }
+function shadowRows(a) { return ((S.sheet && S.sheet.shadow) || []).filter(r => r[1] && (!a || sameHome(r[1], a))); }
 function tcCalls() { const m = {}; ((S.sheet && S.sheet.tcfb) || []).forEach(r => { if (r[2] && !/^edited$/i.test(r[3] || '')) m[r[2]] = { call: r[3], note: r[4] }; }); return m; }
 function dueAt(v) { if (!v) return null; v = String(v).trim(); if (/^\d{4}-\d{2}-\d{2}$/.test(v)) v += 'T12:00'; let t = Date.parse(v); if (isNaN(t)) t = Date.parse(String(v).replace(/(\d)(am|pm)/i, '$1 $2') + ' ' + new Date().getFullYear()); return isNaN(t) ? null : t; }
 function liveDeals() {
@@ -427,16 +428,17 @@ function tcCheckinHtml(r, k) { const c = checkinParts(r), ed = (S.tcCi || {})[k]
     <div class="field" style="margin:0 0 8px"><label>CC</label><input name="cc" value="${esc(ed.cc)}" placeholder="Optional"></div>
     <div class="field" style="margin:0 0 8px"><label>Subject</label><input name="subject" value="${esc(ed.subject)}"></div>
     <div class="field" style="margin:0 0 6px"><label>Message</label><textarea name="body" rows="10" style="min-height:220px">${esc(ed.body)}</textarea></div>
-    <p class="s" style="margin:0 0 8px">Your Gmail signature is added when it sends.</p>
+    <p class="s" style="margin:0 0 8px">${S.officeMode ? 'Sends from your Gmail. Add your sign-off in the message.' : 'Your Gmail signature is added when it sends.'}</p>
     <div class="acts"><button class="pill" type="button" data-act="tccisend" data-k="${esc(k)}">${S.tcSure === k ? 'Tap again to send to ' + esc(emailsIn(ed.to).join(', ')) : 'Approve & send'}</button><button class="pill ghost" type="button" data-act="tccall" data-k="${esc(k)}" data-v="Skipped">Skip</button><button class="pill ghost" type="button" data-act="tcfix" data-k="${esc(k)}">Change it</button>${typeof ImproveUI !== 'undefined' ? ImproveUI.toneLink('Office', 'TC check-in · ' + (r[1] || ''), ed.body, '') : ''}</div></form></div>`; }
 async function tcCheckinSend(k) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return;
   const c = checkinParts(r), ed = (S.tcCi || {})[k] || c, to = emailsIn(ed.to), cc = emailsIn(ed.cc);
   if (!to.length) { S.tcSure = null; tcSheet(r[1]); return toast('Add who it goes to first.'); }
   if (/\[\s*chris\s*:/i.test(ed.subject + ' ' + ed.body)) { S.tcSure = null; tcSheet(r[1]); return toast('Fill in the [Chris: …] spot first.'); }
+  if ((S.tcSent || {})[k]) return toast('Already sent.');
   if (S.tcSure !== k) { S.tcSure = k; return tcSheet(r[1]); }
   S.tcSure = null; toast('Sending…');
   try { const msg = { to, subject: ed.subject, body: ed.body, htmlBody: textToHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc;
-    await tool('Gmail', 'send_message', msg);
+    await tool('Gmail', 'send_message', msg); (S.tcSent = S.tcSent || {})[k] = 1;   // sent once: a failed log write can't make it send again
     const orig = 'To: ' + c.to + (c.cc ? ' | CC: ' + c.cc : '') + '\nSubject: ' + c.subject + '\n\n' + c.body, sent = 'To: ' + to.join(', ') + (cc.length ? ' | CC: ' + cc.join(', ') : '') + '\nSubject: ' + ed.subject + '\n\n' + ed.body.trim();
     await append('TC feedback', [[nowStamp(), r[1], k, 'Sent', ('Chris approved and sent this check-in from the Office' + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 45000)]]).catch(() => { });
     if (S.tcCi) delete S.tcCi[k]; toast('Sent.'); await loadSheet(); render(); tcSheet(r[1]);
@@ -487,7 +489,7 @@ async function sellerDatesSheet(a) {
     if (!d && /closing day/i.test(m) && off && /^\d{4}-\d\d-\d\d$/.test(off[13] || '')) d = off[13];
     return { m, d, note, done: /mutual/i.test(m) && d && d <= today }; });
   let cur = []; try { cur = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Seller timeline'!A1:E300" })).values || []; } catch (e) { }
-  cur.slice(1).filter(r => String(r[1]).indexOf(n) === 0).forEach(r => { const x = pre.find(p => p.m === r[2]); if (x) { x.d = String(r[0]).slice(0, 10) || x.d; x.done = /done/i.test(r[4] || ''); x.note = r[3] || x.note; } });
+  cur.slice(1).filter(r => sameHome(r[1], a)).forEach(r => { const x = pre.find(p => p.m === r[2]); if (x) { x.d = String(r[0]).slice(0, 10) || x.d; x.done = /done/i.test(r[4] || ''); x.note = r[3] || x.note; } });
   sheet(`<p class="date">${esc(a)}</p><h3>Seller portal · pending view</h3><p class="s" style="margin:-4px 0 14px">Filled in from the signed contract by your TC. Check them, then tap Publish. Nothing changes for your sellers until you do. A step with no date yet still shows on their road as “date to come”; clear its note and date to hide it.</p>
   <form class="form" id="sdf">${pre.map((x, i) => `<div class="fl" style="display:grid;grid-template-columns:1fr 150px;gap:8px;align-items:center"><span>${esc(x.m)}<label style="display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted);margin-top:4px"><input type="checkbox" name="done${i}" ${x.done ? 'checked' : ''}> done</label></span><input type="date" name="d${i}" value="${esc(x.d)}"></div><input name="n${i}" placeholder="Note for the sellers (optional)" value="${esc(x.note || '')}" style="width:100%;margin:6px 0 14px">`).join('')}
   <label style="display:flex;gap:8px;align-items:center;margin:6px 0 6px"><input type="checkbox" name="pend" checked> Switch their portal to the pending view</label>
@@ -496,11 +498,13 @@ async function sellerDatesSheet(a) {
   <p class="s" style="margin-top:12px">Dates come from the signed contract as your TC logged them. Check them before you publish.</p>`);
   $('#sdf').onsubmit = async e => { e.preventDefault(); const f = new FormData(e.target), b = e.target.querySelector('[type=submit]'); b.disabled = true; b.textContent = 'Publishing…';
     try { const st = (n || a), rows = pre.map((x, i) => [f.get('d' + i) || (/closing day|mutual/i.test(x.m) ? x.d : ''), a, x.m, f.get('n' + i) || '', f.get('done' + i) ? 'Done' : '']);
-      const keep = cur.slice(1).filter(r => String(r[1]).indexOf(n) !== 0);
-      const all = [['Date', 'Home', 'Milestone', 'Note', 'Status']].concat(keep, rows.filter(r => r[0] || r[3])); while (all.length < cur.length) all.push(['', '', '', '', '']);   // blank out rows left over from before
-      await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Seller timeline'!A1:E" + all.length, values: all });
+      const now2 = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Seller timeline'!A1:E1000" })).values || [];   // read fresh: rows the engine or TC added since the form opened stay
+      const mine = []; now2.forEach((r, i) => { if (i > 0 && sameHome(r[1], a)) mine.push(i + 1); });
+      const want = rows.filter(r => r[0] || r[3]);
+      for (let j = 0; j < mine.length; j++) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Seller timeline'!A" + mine[j] + ':E' + mine[j], values: [want[j] || ['', '', '', '', '']] });   // this home's rows only, in place
+      if (want.length > mine.length) await append('Seller timeline', want.slice(mine.length));
       const ci = pre.findIndex(x => x.m === 'Closing day'), closed = ci >= 0 && f.get('done' + ci) && f.get('d' + ci);
-      if (f.get('pend') || closed) { const sel = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Sellers!A1:F300' })).values || [], i = sel.findIndex(r => String(r[2] || '').indexOf(n) === 0 || String(r[3] || '').indexOf(n) >= 0);
+      if (f.get('pend') || closed) { const sel = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Sellers!A1:H300' })).values || [], i = sel.findIndex((r, j) => j > 0 && sameHome(r[2], a));
         if (i > 0) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: closed ? 'Sellers!F' + (i + 1) + ':H' + (i + 1) : 'Sellers!F' + (i + 1), values: closed ? [['Closed', sel[i][6] || '', f.get('d' + ci)]] : [['Pending']] }); }
       if (f.get('pend') || closed) runSocialNow(a, closed ? 'sold' : 'pending');
       close(); toast(closed ? 'Closed. Their portal now shows the thank-you view.' : 'Published. Their portal shows it the next time they open it.'); } catch (err) { b.disabled = false; b.textContent = 'Publish to the sellers’ portal'; toast('Didn’t publish: ' + (err.message || 'try again')); } };
@@ -553,8 +557,8 @@ function needs() {
     const look = p.look, its = p.items.filter(a => !a.look || a.look === look);
     out.unshift({ ask: 1, ico: I.star || I.doc, t: `Under contract · ${p.address}: post it`, s: `Your pending package is ready: ${its.filter(a => a.kind === 'Pending').length} social graphics and the under contract postcard for the neighbors. Post them on Instagram and Facebook.`,
       acts: `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${its.map(a => `<a href="${esc(a.u)}" target="_blank" rel="noopener" title="${esc(a.t)}"><img src="${esc(ASSET_BASE + a.th)}" alt="${esc(a.t)}" style="width:72px;height:90px;object-fit:cover;border-radius:6px"></a>`).join('')}</div><button class="pill" data-act="pendposted" data-k="${esc(p.key)}">I posted them</button>` }); });
-  (sh.mchanges || []).forEach((r, i) => { if (i === 0 || !/^ready/i.test(r[4] || '')) return;   // a marketing change made and waiting for Chris's OK
-    out.push({ ico: I.doc, t: `Change ready · ${r[1]}`, s: `${r[2] ? r[2] + ': ' : ''}${r[3]}${r[6] ? ' · ' + r[6] : ''}`, acts: `${r[5] ? `<a class="pill ghost" href="${esc(r[5])}" target="_blank" rel="noopener">See it</a>` : ''}<button class="pill" data-act="mchg" data-row="${i + 1}" data-v="Approved">Approve</button><button class="pill ghost" data-act="mchg" data-row="${i + 1}" data-v="Redo">Not quite</button>` }); });
+  (sh.mchanges || []).forEach((r, i) => { if (!/^ready/i.test(r[4] || '')) return;   // a marketing change made and waiting for Chris's OK
+    out.push({ ico: I.doc, t: `Change ready · ${r[1]}`, s: `${r[2] ? r[2] + ': ' : ''}${r[3]}${r[6] ? ' · ' + r[6] : ''}`, acts: `${r[5] ? `<a class="pill ghost" href="${/^https?:\/\//.test(r[5] || '') ? esc(r[5]) : '#'}" target="_blank" rel="noopener">See it</a>` : ''}<button class="pill" data-act="mchg" data-row="${i + 2}" data-v="Approved">Approve</button><button class="pill ghost" data-act="mchg" data-row="${i + 2}" data-v="Redo">Not quite</button>` }); });
   (sh.showings || []).forEach(r => {
     const at = toDate(r[2]), ph = String(r[5] || '').replace(/[^\d]/g, '').replace(/^1?(\d{10})$/, '+1$1');
     if (!at || !ph || /cancel|declin/i.test(r[7] || '') || Date.now() - at < 3600e3 || Date.now() - at > 3 * 864e5 || doneIds().has('fb:' + r[0])) return;
@@ -815,7 +819,7 @@ function spendSheet() { const m = new Date().toLocaleDateString('en-CA').slice(0
 const BUYER_PORTAL = 'https://homes.ranchpnw.com/buyers.html';
 const BUYER_STAGES = ['Getting started', 'Consult', 'Pre-approved', 'Searching', 'Touring', 'Offer', 'Under contract', 'Keys'];
 function buyersList() { const sh = S.sheet || {}, ans = sh.banswers || [], hm = sh.bhomes || [];
-  return (sh.buyers || []).filter(r => r[0]).map((r, i) => { const code = String(r[0]).toUpperCase();
+  return (sh.buyers || []).map((r, i) => [r, i]).filter(([r]) => r[0]).map(([r, i]) => { const code = String(r[0]).toUpperCase();
     return { row: i + 2, code, names: String(r[1] || ''), agent: String(r[2] || 'Chris'), stage: String(r[4] || 'Getting started'), areas: String(r[5] || ''), price: String(r[6] || ''), top3: String(r[7] || ''), unlisted: String(r[8] || ''), phone: String(r[9] || ''), email: String(r[10] || ''), from: String(r[11] || ''),
       answered: ans.filter(a => String(a[1]).toUpperCase() === code && a[4] !== '(skipped)').length, away: hm.filter(h => String(h[1]).toUpperCase() === code && h[7] === 'Got away').length }; }); }
 function buyerSheet(code) {
@@ -908,7 +912,7 @@ function offerCompare(rs, money, esc, soc) {
 /* Accepted offer: the side-by-side folds into a summary; the other offers stay saved and open on tap. */
 function offerAccepted(r) { const st = String(r[9] || ''); return /accept|mutual|pending|under contract/i.test(st) && !/not accepted|unaccepted/i.test(st); }
 function offerWho(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
-function offerRowNo(r) { const i = ((S.sheet && S.sheet.offers) || []).indexOf(r); return i > 0 ? i + 1 : 0; }
+function offerRowNo(r) { const i = ((S.sheet && S.sheet.offers) || []).indexOf(r); return i >= 0 ? i + 2 : 0; }   // loaded rows skip the header, so row 0 is Sheet row 2
 function offersSheet(a, openOthers) { const l = listings().find(x => x.address === a) || {}, rs = offersFor(a), acc = rs.find(offerAccepted), others = acc ? rs.filter(r => r !== acc) : rs;
   const pick = rs.length && !acc ? `<div class="acts" style="margin-top:12px;flex-wrap:wrap">${rs.map(r => `<button class="pill ghost" data-act="offeraccept" data-a="${esc(a)}" data-r="${offerRowNo(r)}">${esc(offerWho(r))} accepted</button>`).join('')}</div><p class="s" style="margin:6px 2px 0;font-size:13px">Once your sellers sign, tap the accepted one. The comparison folds into a summary, and the other offers stay saved here.</p>` : '';
   const compare = others.length + (acc ? 1 : 0) > 1 ? `<h4 class="mini">Side by side · ${rs.length} offers</h4><div class="group" style="padding:6px 6px 12px">${offerCompare(rs.slice(), money, esc, socCheck)}</div>` : '';
@@ -1209,7 +1213,7 @@ function filesSheet(a) {
   const docs = (S.sheet && S.sheet.docs || []).filter(r => r[1] === a);
   sheet(`<p class="date">${esc(a)}</p><h3>Deal documents</h3>
   <p class="s" style="margin:-4px 0 14px">Every night, PDFs about this address that arrive by email are saved to Google Drive → Ranch Deals → ${esc(a)}. With Google Drive for desktop, that folder is on your computer too.</p>
-  <div class="group">${docs.length ? docs.slice(-20).reverse().map(r => `<a class="lrow" href="${esc(r[5])}" target="_blank" rel="noopener"><span class="ico">${I.doc}</span><span class="body"><span class="t" style="display:block">${esc(r[2])}</span><span class="s" style="display:block">${esc(r[3])} · ${esc(r[4])}</span></span>${I.chev}</a>`).join('') : '<div class="empty">Nothing filed yet.</div>'}</div>
+  <div class="group">${docs.length ? docs.slice(-20).reverse().map(r => `<a class="lrow" href="${/^https?:\/\//.test(r[5] || '') ? esc(r[5]) : '#'}" target="_blank" rel="noopener"><span class="ico">${I.doc}</span><span class="body"><span class="t" style="display:block">${esc(r[2])}</span><span class="s" style="display:block">${esc(r[3])} · ${esc(r[4])}</span></span>${I.chev}</a>`).join('') : '<div class="empty">Nothing filed yet.</div>'}</div>
   <div class="acts" style="margin-top:18px"><button class="pill ghost" data-act="close">Done</button></div>`);
 }
 function kitSheet(a) {
@@ -1289,7 +1293,7 @@ async function loadPrepList() {
 const getRaw = async range => rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range }));
 const FACTKEYS = ['updates', 'systems', 'utilities', 'hoa', 'love', 'life', 'community', 'know'];
 const isYes = v => v === true || /^(yes|true)$/i.test(String(v || ''));
-function pdTime(v) { if (!v) return null; const t = Date.parse(v); return isNaN(t) ? null : t; }
+function pdTime(v) { return toDate(v); }   // Safari-safe
 async function eng(body) {
   if (S.officeMode) return engine(body);
   const code = String(body.code || '').toUpperCase(), now = nowStamp();
@@ -1494,7 +1498,7 @@ document.addEventListener('click', async e => {
     try { await append('Buyers', [r]); (S.sheet.buyers = S.sheet.buyers || []).push(r); render(); buyerSheet(code); toast('Portal ready. Code ' + code); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
   else if (a === 'leaddone') { const id = b.dataset.k; try { const l = JSON.parse(store('done') || '[]'); l.push(id); store('done', JSON.stringify(l.slice(-300))); } catch (err) { } render(); toast('Handled. It’s off your list.'); append('Hub done', [[nowStamp(), id, 'Handled by call or text', x || '']]).catch(() => { }); }
   else if (a === 'sellerdates') sellerDatesSheet(x);
-  else if (a === 'offeraccept') { const n = +b.dataset.r, r = ((S.sheet && S.sheet.offers) || [])[n - 1];
+  else if (a === 'offeraccept') { const n = +b.dataset.r, r = ((S.sheet && S.sheet.offers) || [])[n - 2];
     if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again: ' + offerWho(r || []) + ' accepted'; b.classList.remove('ghost'); return; }
     b.disabled = true; b.textContent = 'Saving…'; try { await offerSetStatus(x, n); toast('Marked accepted. The other offers stay saved.'); offersSheet(x); render(); } catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
   else if (a === 'offerreopen') { b.disabled = true; try { await offerSetStatus(x, 0); toast('Back to comparing offers.'); offersSheet(x); render(); } catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
@@ -1665,7 +1669,10 @@ const SocialUI = (() => {
   function saveDraft(k) { const [set, p] = find(k), s = S(k); if (!p || !canSheet()) return; const now = new Date().toLocaleString('en-US', { timeZone: TZ });
     if (s.text != null && s.text.trim() !== String(p.caption || '').trim()) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'caption draft', NET[p.network] || p.network, p.caption, s.text, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {});
     if (s.when && s.when !== p.when) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'post time draft', NET[p.network] || p.network, p.when, s.when, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {}); }
-  function scheduled(set, p) { return (log || []).find(r => r[1] === set.key && r[2] === set.event && r[3] === p.id && /^scheduled/i.test(r[6] || '')); }
+  const SL = 'ranch.socsched', sched = (() => { try { return JSON.parse(localStorage.getItem(SL) || '{}'); } catch (x) { return {}; } })();
+  function keepSched(k, v) { sched[k] = v; try { localStorage.setItem(SL, JSON.stringify(sched)); } catch (x) { } }
+  Object.keys(sched).forEach(k => { if (typeof sched[k] === 'number') S(k).frames = sched[k]; });
+  function scheduled(set, p) { if (sched[pk(set, p)] === 'done' && !(log || []).some(r => r[1] === set.key && r[2] === set.event && r[3] === p.id)) return ['', set.key, set.event, p.id, p.network, whenVal(set, p), 'Scheduled', '']; return (log || []).find(r => r[1] === set.key && r[2] === set.event && r[3] === p.id && /^scheduled/i.test(r[6] || '')); }
   let tries = 0;
   async function loadLog() {   // which posts Chris already approved (the Social posts tab); retried while the connection wakes up
     if (!canSheet()) return;
@@ -1752,20 +1759,23 @@ const SocialUI = (() => {
   }
   async function approve(set, p) {
     const k = pk(set, p), s = S(k), text = caption(set, p), when = whenVal(set, p);
+    if (s.busy || scheduled(set, p)) return;   // one tap, one post: never schedules twice
     if (new Date(when) < new Date(Date.now() + 5 * 60e3)) { s.err = 'That time has passed. Tap Edit and pick a new time.'; H.render(); return; }
     if (p.network === 'gmb' && text.length > 1500) { s.err = `Google allows 1,500 characters; this is ${text.length}.`; H.render(); return; }
     s.busy = true; s.err = ''; H.render();
     try {
       const jobs = p.format === 'story' ? p.urls.map((u, i) => [addMin(when, i * 5), [u]]) : [[when, p.urls]];
       let link = '';
-      for (const [w, media] of jobs) {
+      s.frames = s.frames || 0;
+      for (const [w, media] of jobs.slice(s.frames)) {   // a story retry picks up after the frames already scheduled
         const r = await H.call(MC, 'createScheduledPost', { blogId: BRAND, date: iso(w), info: JSON.stringify(infoFor(p, text, w, media)) });
         const j = typeof r === 'string' ? (() => { try { return JSON.parse(r); } catch (x) { return { raw: r }; } })() : r;
+        s.frames++; keepSched(k, s.frames);
         link = link || (j && (j.plannerUrl || (j.data && j.data.plannerUrl) || (Array.isArray(j) && j[0] && j[0].plannerUrl))) || 'https://app.metricool.com/planner';
       }
       const row = [new Date().toLocaleString('en-US', { timeZone: TZ }), set.key, set.event, p.id, p.network, when, 'Scheduled · approved by Chris in the ' + (H.where || 'Office'), link];
-      (log = log || []).push(row); s.busy = false; s.edit = false;
-      H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1`, values: [row] }).catch(() => {});
+      (log = log || []).push(row); s.busy = false; s.edit = false; keepSched(k, 'done');
+      H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1`, values: [row] }).catch(() => H.toast('Scheduled. The log didn\u2019t save, but this post is marked done here, so it won\u2019t go twice.'));
       if (text.trim() !== String(p.caption || '').trim()) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[row[0], H.where || 'Office', 'caption', NET[p.network] || p.network, p.caption, text, set.key, set.event + ' · ' + p.id]] }).catch(() => {});
       if (when !== p.when) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[row[0], H.where || 'Office', 'post time', NET[p.network] || p.network, p.when, when, set.key, set.event + ' · ' + p.id]] }).catch(() => {});
       H.toast(`${NET[p.network] || p.network}: scheduled for ${nice(when)}.`);
@@ -1773,11 +1783,12 @@ const SocialUI = (() => {
     H.render();
   }
   function find(k) { for (const set of sets()) for (const p of set.posts) if (pk(set, p) === k) return [set, p]; return []; }
+  const allBusy = {};
   document.addEventListener('click', async ev => {
     const b = ev.target.closest && ev.target.closest('[data-soc]'); if (!b || !H) return;
     ev.preventDefault(); const k = b.dataset.k, a = b.dataset.soc;
     if (a === 'inclaude') { const [st, pp] = find(k); if (pp && S(k).edit) keep(k); if (st) st.posts.forEach(q => { const kk = pk(st, q); if (S(kk).text != null || S(kk).when) saveDraft(kk); }); window.open(b.href, '_blank', 'noopener'); return; }   // your edits go with you
-    if (a === 'approve-all') { for (const set of sets()) if (set.key + '|' + set.event === k) for (const p of set.posts) if (!scheduled(set, p)) await approve(set, p); return; }
+    if (a === 'approve-all') { if (allBusy[k]) return; allBusy[k] = 1; try { for (const set of sets()) if (set.key + '|' + set.event === k) for (const p of set.posts) if (!scheduled(set, p)) await approve(set, p); } finally { delete allBusy[k]; } return; }
     const [set, p] = find(k); if (!p) return; const s = S(k);
     if (a === 'next') s.idx = Math.min((s.idx || 0) + 1, p.th.length - 1);
     if (a === 'prev') s.idx = Math.max((s.idx || 0) - 1, 0);
@@ -1818,6 +1829,7 @@ const SocialUI = (() => {
    section usage counts, and Arrange (move or hide sections). Playbooks: source/playbooks/.
    Host hooks: ImproveUI.init({ call, render, toast, sheet, close, where, home }) */
 const ImproveUI = (() => {
+  function sheetMs(v) { const t = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4}),? (\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i.exec(t); if (!m) return Date.parse(t) || 0; let h = +m[4] % 12; if (/pm/i.test(m[6] || '')) h += 12; else if (!m[6]) h = +m[4]; return new Date(+m[3], +m[1] - 1, +m[2], h, +m[5]).getTime(); }   // Sheet dates read the same on Safari
   const SHEET = '1ROkc-18VbSn7kkLZYrTyJYiooMDLbBxYR0SSWItll2E', REVIEW_TASK = 'trig_01NP2yrTmhZpkDmgF4K5tv4K';
   let H = null, review = null, qs = null, busy = {}, tries = 0;
   const e = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -1870,7 +1882,7 @@ const ImproveUI = (() => {
 
   /* ---- seller questions ---- */
   const forChris = () => (qs || []).filter(x => /^for chris/i.test(x.r[8] || '') && (!(H && H.home) || homeNum(x.r[2]) === homeNum(H.home)));
-  const autoRecent = () => (qs || []).filter(x => /^auto/i.test(x.r[7] || '') && /^answered/i.test(x.r[8] || '') && (!(H && H.home) || homeNum(x.r[2]) === homeNum(H.home)) && (Date.now() - new Date(x.r[9] || x.r[0]).getTime()) < 4 * 864e5);
+  const autoRecent = () => (qs || []).filter(x => /^auto/i.test(x.r[7] || '') && /^answered/i.test(x.r[8] || '') && (!(H && H.home) || homeNum(x.r[2]) === homeNum(H.home)) && (Date.now() - new Date(sheetMs(x.r[9] || x.r[0])).getTime()) < 4 * 864e5);
   function questionHtml(x, mode) {
     const r = x.r, b = busy['q' + x.row];
     return `<div class="imp-card"><div class="imp-t">${e(r[2])}${r[3] ? ` <span class="imp-s">· ${e(r[3])}</span>` : ''}</div><p class="imp-q">“${e(r[4])}”</p>

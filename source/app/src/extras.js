@@ -239,7 +239,7 @@ function deskJob(job, why) {
     .then(() => callTool('Claude Code Remote', 'fire_trigger', { trigger_id: 'trig_01HavDAbqKXYeY9L2VnxYPoi', text: 'From the Desk, do this now: ' + job + ' · ' + street() + ' · ' + why }).catch(() => { }));
 }
 const PORTAL_URL = 'https://homes.ranchpnw.com/sellers';
-const PORTAL_CODE = 'AH-QCRU9E';
+function portalCode() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(); return r ? String(r[7] || '') : ''; }   // read from the Listings tab at run time: a portal code never sits in page source
 const MARKETING_PRESETS = [
   ['Agent network email — all 10 offices', '~600 agents'],
   ['Local agent calls', ''],
@@ -312,11 +312,10 @@ function photoBlock() {
 function whenMs(v) { const t = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t) || /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t); if (!m) return 0;   // sheet dates in either shape, read the same on every browser
   const [y, mo, d] = /\//.test(t) ? [m[3], m[1], m[2]] : [m[1], m[2], m[3]]; return new Date(+y, +mo - 1, +d, +(m[4] || 12), +(m[5] || 0)).getTime(); }
 function realStage() {   // one status per home: the same answer the Office shows (accepted offer, the Listings status), never the demo's own state
-  if (pendingDeal()) return 'Under contract';
   const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(), st = r ? String(r[3] || '') : '';
-  if (/sold|closed/i.test(st)) return 'Closed'; if (/pending|contract/i.test(st)) return 'Under contract'; if (/coming soon/i.test(st)) return 'Coming soon'; if (/active|live/i.test(st)) return 'Live';
+  if (/sold|closed/i.test(st)) return 'Closed'; if (pendingDeal() || /pending|contract/i.test(st)) return 'Under contract'; if (/coming soon/i.test(st)) return 'Coming soon'; if (/active|live/i.test(st)) return 'Live';   // closed wins, like the Office and the engine
   return r ? 'Getting ready' : ''; }
-function pendingDeal() { const k = homeKeyJs(street()); return (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && /accept|mutual|pending|contract/i.test(r[9] || '')).pop() || null; }
+function pendingDeal() { const k = homeKeyJs(street()); return (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && /accept|mutual|pending|contract/i.test(r[9] || '') && !/not accepted|unaccepted|rejected|withdrawn/i.test(r[9] || '')).pop() || null; }
 function sellerDates() { const k = homeKeyJs(street()), out = {}; (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && /^seller date:/i.test(r[2] || '')).forEach(r => { out[String(r[2]).replace(/^seller date:\s*/i, '')] = { d: r[3], note: r[4] }; }); return out; }
 function dealBlock() {
   const o = pendingDeal(); if (!o || !isStaff()) return '';
@@ -329,8 +328,8 @@ function dealBlock() {
 function sellerBlock() {
   if (!isStaff()) return '';
   return `<div style="margin-top:28px">
-  <div class="decision" style="margin-top:28px"><div class="eyebrow">Seller portal · Aaron and Holly</div><div class="t" style="margin-top:6px"><a href="${PORTAL_URL}" target="_blank" rel="noopener">${PORTAL_URL.replace('https://', '')}</a> · code <b>${PORTAL_CODE}</b></div><div class="d">${pendingDeal() ? 'They see the road to closing, their key dates and your updates.' : 'They see live visits, shares, scans, tour and follow counts (never names), your updates, the marketing log and showing feedback.'}</div>
-    <div class="chips" style="margin-top:12px"><button class="chip" data-act="portal-copy">Copy their invite</button><a class="chip" href="${PORTAL_URL}#code=${PORTAL_CODE}" target="_blank" rel="noopener">Open it as them</a></div></div>
+  <div class="decision" style="margin-top:28px"><div class="eyebrow">Seller portal · Aaron and Holly</div><div class="t" style="margin-top:6px"><a href="${PORTAL_URL}" target="_blank" rel="noopener">${PORTAL_URL.replace('https://', '')}</a> · code <b>${portalCode()}</b></div><div class="d">${pendingDeal() ? 'They see the road to closing, their key dates and your updates.' : 'They see live visits, shares, scans, tour and follow counts (never names), your updates, the marketing log and showing feedback.'}</div>
+    <div class="chips" style="margin-top:12px"><button class="chip" data-act="portal-copy">Copy their invite</button><a class="chip" href="${PORTAL_URL}#code=${portalCode()}" target="_blank" rel="noopener">Open it as them</a></div></div>
   ${caps.mcp ? `<details style="margin-top:22px"><summary class="btn ghost" style="display:inline-flex">Post an update to the sellers</summary>
     <form data-form="live-update" style="margin-top:16px"><div class="field"><label for="lu-t">Headline</label><input id="lu-t" name="headline" required placeholder="A strong first weekend"></div><div class="field"><label for="lu-m">Message</label><textarea id="lu-m" name="msg" required placeholder="Three showings booked for Saturday…"></textarea></div><button class="btn">Post to their portal</button></form></details>
 ${pendingDeal() ? `<details style="margin-top:12px"><summary class="btn ghost" style="display:inline-flex">Zillow &amp; Redfin numbers</summary><div style="margin-top:12px">` : ''}  <details style="margin-top:12px"><summary class="btn ghost" style="display:inline-flex">Update Zillow &amp; Redfin numbers</summary>
@@ -737,7 +736,7 @@ Object.assign(A, {
       ui.fbDone = Object.assign({}, ui.fbDone, { [x.key]: 1 }); toast('Draft saved in Gmail. Review and send.'); render(); }
     catch (e) { toast('Couldn’t save the draft. Try again.'); }
   },
-  'portal-copy': () => copy(`Aaron and Holly — your seller portal is live: ${PORTAL_URL}\nYour code: ${PORTAL_CODE}\nYou'll see visits, interest, everything we're doing to market the home, and showing feedback as it comes in. Your share link for social media is on the page too.`)
+  'portal-copy': () => copy(`Aaron and Holly — your seller portal is live: ${PORTAL_URL}\nYour code: ${portalCode()}\nYou'll see visits, interest, everything we're doing to market the home, and showing feedback as it comes in. Your share link for social media is on the page too.`)
 });
 Object.assign(FORMS, {
   'live-update': async f => { const b = f.querySelector('button'); b.disabled = true; if (await liveAppend('Seller updates', [liveNow(), '19917 145th St E', f.headline.value.trim(), f.msg.value.trim(), T().agent.name], 'Posted. Aaron and Holly will see it on their portal.')) f.reset(); b.disabled = false; },

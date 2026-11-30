@@ -1,65 +1,101 @@
 User-agent: GPTBot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: OAI-SearchBot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: ChatGPT-User
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: ClaudeBot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: Claude-SearchBot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: Claude-User
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: PerplexityBot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: Perplexity-User
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: Google-Extended
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: Googlebot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: Bingbot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: Applebot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: Applebot-Extended
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: facebookexternalhit
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: meta-externalagent
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: Twitterbot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: LinkedInBot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: DuckDuckBot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: CCBot
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 User-agent: *
 Allow: /
+Disallow: /plan/
+Disallow: /office/
 
 Sitemap: https://homes.ranchpnw.com/sitemap.xml
-
-User-agent: *
-Disallow: /office/
-Disallow: /plan/

@@ -4,6 +4,7 @@
    section usage counts, and Arrange (move or hide sections). Playbooks: source/playbooks/.
    Host hooks: ImproveUI.init({ call, render, toast, sheet, close, where, home }) */
 const ImproveUI = (() => {
+  function sheetMs(v) { const t = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4}),? (\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i.exec(t); if (!m) return Date.parse(t) || 0; let h = +m[4] % 12; if (/pm/i.test(m[6] || '')) h += 12; else if (!m[6]) h = +m[4]; return new Date(+m[3], +m[1] - 1, +m[2], h, +m[5]).getTime(); }   // Sheet dates read the same on Safari
   const SHEET = '1ROkc-18VbSn7kkLZYrTyJYiooMDLbBxYR0SSWItll2E', REVIEW_TASK = 'trig_01NP2yrTmhZpkDmgF4K5tv4K';
   let H = null, review = null, qs = null, busy = {}, tries = 0;
   const e = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -56,7 +57,7 @@ const ImproveUI = (() => {
 
   /* ---- seller questions ---- */
   const forChris = () => (qs || []).filter(x => /^for chris/i.test(x.r[8] || '') && (!(H && H.home) || homeNum(x.r[2]) === homeNum(H.home)));
-  const autoRecent = () => (qs || []).filter(x => /^auto/i.test(x.r[7] || '') && /^answered/i.test(x.r[8] || '') && (!(H && H.home) || homeNum(x.r[2]) === homeNum(H.home)) && (Date.now() - new Date(x.r[9] || x.r[0]).getTime()) < 4 * 864e5);
+  const autoRecent = () => (qs || []).filter(x => /^auto/i.test(x.r[7] || '') && /^answered/i.test(x.r[8] || '') && (!(H && H.home) || homeNum(x.r[2]) === homeNum(H.home)) && (Date.now() - new Date(sheetMs(x.r[9] || x.r[0])).getTime()) < 4 * 864e5);
   function questionHtml(x, mode) {
     const r = x.r, b = busy['q' + x.row];
     return `<div class="imp-card"><div class="imp-t">${e(r[2])}${r[3] ? ` <span class="imp-s">· ${e(r[3])}</span>` : ''}</div><p class="imp-q">“${e(r[4])}”</p>

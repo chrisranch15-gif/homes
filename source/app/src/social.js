@@ -19,7 +19,10 @@ const SocialUI = (() => {
   function saveDraft(k) { const [set, p] = find(k), s = S(k); if (!p || !canSheet()) return; const now = new Date().toLocaleString('en-US', { timeZone: TZ });
     if (s.text != null && s.text.trim() !== String(p.caption || '').trim()) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'caption draft', NET[p.network] || p.network, p.caption, s.text, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {});
     if (s.when && s.when !== p.when) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[now, H.where || 'Office', 'post time draft', NET[p.network] || p.network, p.when, s.when, set.key, set.event + ' \u00b7 ' + p.id]] }).catch(() => {}); }
-  function scheduled(set, p) { return (log || []).find(r => r[1] === set.key && r[2] === set.event && r[3] === p.id && /^scheduled/i.test(r[6] || '')); }
+  const SL = 'ranch.socsched', sched = (() => { try { return JSON.parse(localStorage.getItem(SL) || '{}'); } catch (x) { return {}; } })();
+  function keepSched(k, v) { sched[k] = v; try { localStorage.setItem(SL, JSON.stringify(sched)); } catch (x) { } }
+  Object.keys(sched).forEach(k => { if (typeof sched[k] === 'number') S(k).frames = sched[k]; });
+  function scheduled(set, p) { if (sched[pk(set, p)] === 'done' && !(log || []).some(r => r[1] === set.key && r[2] === set.event && r[3] === p.id)) return ['', set.key, set.event, p.id, p.network, whenVal(set, p), 'Scheduled', '']; return (log || []).find(r => r[1] === set.key && r[2] === set.event && r[3] === p.id && /^scheduled/i.test(r[6] || '')); }
   let tries = 0;
   async function loadLog() {   // which posts Chris already approved (the Social posts tab); retried while the connection wakes up
     if (!canSheet()) return;
@@ -106,20 +109,23 @@ const SocialUI = (() => {
   }
   async function approve(set, p) {
     const k = pk(set, p), s = S(k), text = caption(set, p), when = whenVal(set, p);
+    if (s.busy || scheduled(set, p)) return;   // one tap, one post: never schedules twice
     if (new Date(when) < new Date(Date.now() + 5 * 60e3)) { s.err = 'That time has passed. Tap Edit and pick a new time.'; H.render(); return; }
     if (p.network === 'gmb' && text.length > 1500) { s.err = `Google allows 1,500 characters; this is ${text.length}.`; H.render(); return; }
     s.busy = true; s.err = ''; H.render();
     try {
       const jobs = p.format === 'story' ? p.urls.map((u, i) => [addMin(when, i * 5), [u]]) : [[when, p.urls]];
       let link = '';
-      for (const [w, media] of jobs) {
+      s.frames = s.frames || 0;
+      for (const [w, media] of jobs.slice(s.frames)) {   // a story retry picks up after the frames already scheduled
         const r = await H.call(MC, 'createScheduledPost', { blogId: BRAND, date: iso(w), info: JSON.stringify(infoFor(p, text, w, media)) });
         const j = typeof r === 'string' ? (() => { try { return JSON.parse(r); } catch (x) { return { raw: r }; } })() : r;
+        s.frames++; keepSched(k, s.frames);
         link = link || (j && (j.plannerUrl || (j.data && j.data.plannerUrl) || (Array.isArray(j) && j[0] && j[0].plannerUrl))) || 'https://app.metricool.com/planner';
       }
       const row = [new Date().toLocaleString('en-US', { timeZone: TZ }), set.key, set.event, p.id, p.network, when, 'Scheduled · approved by Chris in the ' + (H.where || 'Office'), link];
-      (log = log || []).push(row); s.busy = false; s.edit = false;
-      H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1`, values: [row] }).catch(() => {});
+      (log = log || []).push(row); s.busy = false; s.edit = false; keepSched(k, 'done');
+      H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: `'${TAB}'!A1`, values: [row] }).catch(() => H.toast('Scheduled. The log didn\u2019t save, but this post is marked done here, so it won\u2019t go twice.'));
       if (text.trim() !== String(p.caption || '').trim()) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[row[0], H.where || 'Office', 'caption', NET[p.network] || p.network, p.caption, text, set.key, set.event + ' · ' + p.id]] }).catch(() => {});
       if (when !== p.when) H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: "'Edits'!A1", values: [[row[0], H.where || 'Office', 'post time', NET[p.network] || p.network, p.when, when, set.key, set.event + ' · ' + p.id]] }).catch(() => {});
       H.toast(`${NET[p.network] || p.network}: scheduled for ${nice(when)}.`);
@@ -127,11 +133,12 @@ const SocialUI = (() => {
     H.render();
   }
   function find(k) { for (const set of sets()) for (const p of set.posts) if (pk(set, p) === k) return [set, p]; return []; }
+  const allBusy = {};
   document.addEventListener('click', async ev => {
     const b = ev.target.closest && ev.target.closest('[data-soc]'); if (!b || !H) return;
     ev.preventDefault(); const k = b.dataset.k, a = b.dataset.soc;
     if (a === 'inclaude') { const [st, pp] = find(k); if (pp && S(k).edit) keep(k); if (st) st.posts.forEach(q => { const kk = pk(st, q); if (S(kk).text != null || S(kk).when) saveDraft(kk); }); window.open(b.href, '_blank', 'noopener'); return; }   // your edits go with you
-    if (a === 'approve-all') { for (const set of sets()) if (set.key + '|' + set.event === k) for (const p of set.posts) if (!scheduled(set, p)) await approve(set, p); return; }
+    if (a === 'approve-all') { if (allBusy[k]) return; allBusy[k] = 1; try { for (const set of sets()) if (set.key + '|' + set.event === k) for (const p of set.posts) if (!scheduled(set, p)) await approve(set, p); } finally { delete allBusy[k]; } return; }
     const [set, p] = find(k); if (!p) return; const s = S(k);
     if (a === 'next') s.idx = Math.min((s.idx || 0) + 1, p.th.length - 1);
     if (a === 'prev') s.idx = Math.max((s.idx || 0) - 1, 0);

@@ -1421,7 +1421,7 @@ const FORMS = {
   tell: f => { const q = f.q.value.trim(); if (!q) return; caps.sample ? tell(q) : tellOffline(q); },
   brokerage: f => { E.setTenantSettings({ name: f.name.value, affiliation: f.affiliation.value, agentName: f.agentName.value, agentEmail: f.agentEmail.value }); toast('Saved — your name updates everywhere.'); },
   'seller-setup': f => { const s = L().sellers[0]; s.name = f.elements.name.value.trim() || 'Seller'; s.email = f.email.value.trim(); s.authorized.launch_comms = f.launch.checked; s.tone = f.tone.value; dirty = true; scheduleSave(); render(); toast('Seller saved.'); },
-  'seller-note': f => { const r = E.emit(LID, 'seller.note', { text: f.text.value }); closeSheet(); toast(r.pending ? 'Waiting for your approval, per your rule.' : 'Sent to your seller.'); },
+  'seller-note': f => { const r = E.emit(LID, 'seller.note', { text: f.text.value }); closeSheet(); toast(r.pending ? 'Waiting for your approval, per your rule.' : 'Saved as a draft for you to send.'); },
   intake: f => { const t = f.text.value.trim(); if (t) readNotes(t); },
   reply: f => { E.approve(LID, f.dataset.id, 'approve', { text: f.text.value }); toast('Reply sent to your seller.'); },
   'schedule-oh': f => { const d = new Date(f.date.value + 'T12:00:00'); const label = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ' · ' + f.time.value;

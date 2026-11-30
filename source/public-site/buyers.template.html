@@ -158,7 +158,7 @@ function read(f){return new Promise(function(res){var r=new FileReader();r.onloa
 function addFiles(list,arr,box){
   var fs=[].slice.call(list||[]).filter(function(f){return /^image\/|pdf$/.test(f.type)});
   if(!fs.length)return toast('Photos, screenshots or PDFs work best.');
-  fs.slice(0,4-arr.length).forEach(function(f){if(f.size>15e6)return toast(f.name+' is too large.');shrink(f).then(function(x){arr.push(x);thumbs(arr,box)})});
+  fs.slice(0,4-arr.length).forEach(function(f){if(f.size>8e6)return toast(f.name+' is too large (8 MB max).');if(!/^image\/|^application\/pdf$/.test(f.type))return toast('Photos and PDFs only.');shrink(f).then(function(x){arr.push(x);thumbs(arr,box)})});
 }
 function thumbs(arr,box){
   var el=document.getElementById(box);if(!el)return;

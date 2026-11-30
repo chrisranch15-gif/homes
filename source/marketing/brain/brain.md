@@ -119,8 +119,8 @@ hook and a "Who do you know who's been waiting for something different?" close e
    place"). End feed posts with a send prompt when it fits ("Who do you know who'd…?").
 **By moment (Chris, Nov 29, 2026: stand out after the listing too):**
 - *Listed:* the buyer is the hero. Open with the life the home gives, not the specs.
-- *Pending:* the sellers are the hero and the plan is the story. Open the question "how?" ("Five days. Here's what the
-  sellers did first."), pay it off with the day-by-day timeline (live, open house, under contract) and the one or two
+- *Pending:* the sellers and us are partners, and the plan is the story: say "we" (Chris, Nov 29, 2026: "Sellers and
+  us are partners on this"). Open the question "how?" ("Five days. Here's what we did first."), pay it off with the day-by-day timeline (live, open house, under contract) and the one or two
   decisions that made it work (verified: upgrades, prep, the launch). Send line to neighbors who are thinking about it.
   Offer counts, terms or buyer details only when Chris says so.
 - *Sold:* the finish and the lesson. The sellers' next chapter (only with their OK), the keys moment, the result only

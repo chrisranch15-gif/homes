@@ -117,6 +117,16 @@ hook and a "Who do you know who's been waiting for something different?" close e
    connect with "but" or "therefore", never "and then".
 5. **Send:** easy to retell in one sentence, and gives the sharer something to say about themselves ("I know a
    place"). End feed posts with a send prompt when it fits ("Who do you know who'd…?").
+**By moment (Chris, Nov 29, 2026: stand out after the listing too):**
+- *Listed:* the buyer is the hero. Open with the life the home gives, not the specs.
+- *Pending:* the sellers are the hero and the plan is the story. Open the question "how?" ("Five days. Here's what the
+  sellers did first."), pay it off with the day-by-day timeline (live, open house, under contract) and the one or two
+  decisions that made it work (verified: upgrades, prep, the launch). Send line to neighbors who are thinking about it.
+  Offer counts, terms or buyer details only when Chris says so.
+- *Sold:* the finish and the lesson. The sellers' next chapter (only with their OK), the keys moment, the result only
+  if public and approved, and "what I'd tell a neighbor about selling here now". Close with a soft offer to the
+  street (what this sale means for their home's value).
+- *All three:* a 20-second vertical of Chris talking to camera is the strongest format we have; give him the script.
 The story never stretches the truth: every fact still verified, client still the hero, luxury guardrails still hold.
 Google updates are search answers, not stories: they may lead with the address. Run
 `python3 source/checks/copy_check.py --story` on every set; its notes are warnings to look at, not hard rules.

@@ -27,6 +27,9 @@ Photo shoots, Shoot photos, Hub done, …). The Sheet ID and endpoints are not s
 1. Nothing goes out without Chris: emails and texts are drafts or prefilled messages he sends himself (a Send button
    in the Office counts: he sees the exact message and recipient and taps Send; nothing ever sends on a schedule or on its own);
    social posts are drafts until he schedules them; photo shoots and anything paid are confirmed by him first.
+   One exception (Chris, Nov 29, 2026): the instant receipt a person gets right after they submit a form on our pages
+   ("thanks, I got your request") is fine: "it is not outreach, just a notice to let them know we've heard their request."
+   Receipts use our own wording only (never what the person typed), and are capped per hour and per person.
 2. Never claim something is connected or automatic when it is manual.
 3. Never put passwords, API keys or tokens in code or chat. Keys live in GitHub Secrets
    (`RUNWAYML_API_SECRET`) or the owner's own accounts, pasted by Chris himself.

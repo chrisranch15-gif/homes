@@ -158,6 +158,7 @@ function load(code,fresh){
     tries++;
     var ctl=window.AbortController?new AbortController():null,tm=setTimeout(function(){if(ctl)ctl.abort()},25000);
     fetch(API+'?api=seller&code='+encodeURIComponent(code),ctl?{signal:ctl.signal}:{}).then(function(r){clearTimeout(tm);return r.json()}).then(function(d){
+      if(d.maint){var lm=null;try{lm=JSON.parse(localStorage.getItem(KEY+'.last')||'null')}catch(x){}if(lm&&lm.ok&&get(KEY)===code){render(lm,code);var nm=document.createElement('p');nm.className='note';nm.style.cssText='text-align:center;margin:12px auto';nm.textContent='We’re doing a little maintenance on your portal. Please try again in a few minutes. This is the last version we loaded.';app.insertBefore(nm,app.firstChild);return}return login('We’re doing a little maintenance on your portal. Please try again in a few minutes.')}   // the engine is down for a moment: never say the code is wrong, never forget it
       if(!d.ok){put(KEY,null);put(KEY+'.last',null);return login(d.reason||'That code didn’t match.')}
       put(KEY,code);try{localStorage.setItem(KEY+'.last',JSON.stringify(d))}catch(e){}
       if(location.hash)history.replaceState(null,'',location.pathname);render(d,code);

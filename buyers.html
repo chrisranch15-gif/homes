@@ -135,6 +135,7 @@ function load(code){
   if(code==='DEMO'){D=DEMO;return render()}
   app.innerHTML='<div class="login"><div class="card"><p class="eyebrow">One moment</p><h1>Opening your portal…</h1></div></div>';
   fetch(API+'?api=buyer&code='+encodeURIComponent(code)).then(function(r){return r.json()}).then(function(d){
+    if(d.maint)return login('We’re doing a little maintenance on your portal. Please try again in a few minutes.');   // down for a moment: keep their code
     if(!d.ok){put(KEY,null);return login(d.reason)}
     put(KEY,code);if(location.hash)history.replaceState(null,'',location.pathname);D=d;render();
   }).catch(function(){login('We couldn’t reach the portal. Check your connection and try again.')});

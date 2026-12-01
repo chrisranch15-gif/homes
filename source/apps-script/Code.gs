@@ -77,6 +77,9 @@ function setupPortal() {
 }
 
 function doPost(e) {
+  try { return doPost_(e); } catch (err) { console.log('doPost: ' + err); return out_({ ok: false, maint: true, reason: 'Down for a few minutes of maintenance.' }); }
+}
+function doPost_(e) {
   let d;
   try { d = JSON.parse(e.postData.contents); } catch (err) { return out_({ ok: false, reason: 'Bad request' }); }
   const type = String(d.type || '');
@@ -160,7 +163,12 @@ function doPost(e) {
   return out_({ ok: true });
 }
 
-function doGet(e) {
+function doGet(e) {   // a broken moment shows "maintenance" on the portals, never "wrong code"
+  try { return doGet_(e); } catch (err) { console.log('doGet: ' + err);
+    if (e && e.parameter && e.parameter.api === 'unsub') return HtmlService.createHtmlOutput('<div style="font:17px/1.6 Georgia,serif;max-width:480px;margin:80px auto;padding:0 24px;color:#1E2327"><p>We\u2019re doing a little maintenance. Please try the link again in a few minutes.</p></div>');
+    return out_({ ok: false, maint: true, reason: 'Down for a few minutes of maintenance.' }); }
+}
+function doGet_(e) {
   const p = (e && e.parameter) || {};
   if (p.api === 'ping') return out_({ ok: true, at: new Date().toISOString() });
   if (p.api === 'seller') { if (sellerAuth_(p.code)) freshen_(); return out_(sellerView_(p.code)); }   // only a real portal code can wake the engine
@@ -1144,10 +1152,21 @@ function details_(type, v) {
 }
 function book_() {   // the engine's one Sheet. Never makes a new one when an ID is set: a passing Google error used to swap in an empty Sheet (Dec 1, 2026)
   if (book_.ss) return book_.ss;
-  const props = PropertiesService.getScriptProperties(), id = props.getProperty('SHEET_ID');
-  if (id) { let err = null;
-    for (let i = 0; i < 3; i++) { try { return (book_.ss = SpreadsheetApp.openById(id)); } catch (e) { err = e; Utilities.sleep(1500 * (i + 1)); } }
-    throw new Error('The engine could not open its Sheet (' + err + '). Nothing was written.'); }
+  const props = PropertiesService.getScriptProperties(), id = props.getProperty('SHEET_ID'), good = props.getProperty('SHEET_ID_OK');
+  const open = x => { let err = null; for (let i = 0; i < 3; i++) { try { return SpreadsheetApp.openById(x); } catch (e) { err = e; if (i < 2) Utilities.sleep(1500 * (i + 1)); } } throw new Error('The engine could not open its Sheet (' + err + '). Nothing was written.'); };
+  const rows = (ss, n) => { const t = ss.getSheetByName(n); return t ? t.getLastRow() : 0; };
+  if (id) { const ss = open(id);
+    if (rows(ss, 'Sellers') > 1) { if (good !== id) props.setProperty('SHEET_ID_OK', id); return (book_.ss = ss); }
+    // Self-heal (Dec 1, 2026): SHEET_ID points at a Sheet with no data at all, and the last Sheet that had sellers still opens: go back to it.
+    // A deliberate move to a new Sheet must also delete SHEET_ID_OK (DEPLOY.md), or the engine switches back.
+    const cache = CacheService.getScriptCache(), empty = rows(ss, 'Sellers') <= 1 && rows(ss, 'Listings') <= 1 && rows(ss, 'Leads') <= 1;
+    if (empty && good && good !== id && !cache.get('heal-tried')) {
+      let back = null; try { back = SpreadsheetApp.openById(good); } catch (e) { back = null; }
+      if (back && rows(back, 'Sellers') > 1) { props.setProperty('SHEET_ID', good); book_.ss = back;
+        try { back.getSheetByName('Checks') && back.getSheetByName('Checks').appendRow([new Date(), 'Engine', '', 'Fixed itself', 'The engine was pointed at an empty Sheet and switched back to your real one. Nothing for you to do.']); } catch (e) { }   // Chris sees it in Needs you
+        return back; }
+      cache.put('heal-tried', '1', 3600); }   // couldn't heal: don't pay for it again for an hour
+    return (book_.ss = ss); }
   const ss = SpreadsheetApp.create(SHEET_NAME); props.setProperty('SHEET_ID', ss.getId()); return (book_.ss = ss);
 }
 function tab_(name, headers) {

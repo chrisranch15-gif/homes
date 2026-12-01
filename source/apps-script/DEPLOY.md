@@ -30,3 +30,6 @@ address stays the same (it publishes a new version of the existing deployment).
    `ANTHROPIC_API_KEY` = the key. Save. (Only here. Never in chat, email or code.)
 4. Optional settings in the same place: `AI_DAILY_CAP_CENTS` (default 100 = $1 a day per agent),
    `AI_PROVIDER` (default `anthropic`; another provider is one adapter function in Code.gs).
+
+## Moving the engine to a different Sheet (rare)
+The engine remembers the last Sheet that had sellers on it (Script property `SHEET_ID_OK`). If `SHEET_ID` ever points at an empty Sheet, it switches back to that one on its own and notes it on the Checks tab (Dec 1, 2026). So when you move to a new Sheet on purpose, change `SHEET_ID` **and delete `SHEET_ID_OK`**, or the engine will switch back.

@@ -21,11 +21,15 @@ def build(key):
     facts = [f for f in facts if f]
     spec = (''.join(f'<div><b>{E(str(v))}</b><span>{E(k)}</span></div>' for k, v in L['spec']) if land else
             f"<div><b>{L['beds']}</b><span>Bedrooms</span></div><div><b>{E(str(L['baths']))}</b><span>Baths</span></div>" + (f"<div><b>{'{:,}'.format(sq)}</b><span>Square feet</span></div>" if sq else '')) + f"<div><b>{price}</b><span>{'Coming soon' if soon else 'MLS #' + E(L['mls'])}</span></div>"
-    story = ''.join(f'<p>{E(x)}</p>' for x in L.get('story', []))
+    # Page words publish only when final (Chris, Nov 30, 2026): written from the sellers' own story or by Chris himself.
+    # Until then ("words": "draft") the page shows the photos and the facts grid only, no lede or story.
+    final = L.get('words', 'final') == 'final'
+    lede = L['lede'] if final else ''
+    story = ''.join(f'<p>{E(x)}</p>' for x in L.get('story', [])) if final else ''
     details = ''.join(f'<div><dt>{E(k)}</dt><dd>{E(v)}</dd></div>' for k, v in L.get('details', []))
     more = (f'<div class="story">{story}</div>' if story else '') + (f'<dl class="dets">{details}</dl>' if details else '')
     url = f"{A['origin']}/{key}"
-    desc = f"{addr}, {place}: {', '.join(facts)}, listed at {price}. {L['lede']} Presented by {A['name']}, {A['team']}."
+    desc = f"{addr}, {place}: {', '.join(facts)}, listed at {price}. {lede + ' ' if lede else ''}Presented by {A['name']}, {A['team']}."
     order = [s for _, g in L['groups'] for s in g if s in P]
     gal = ''.join(f'<section class="g"><h3>{E(name)}</h3><div class="grid">' + ''.join(
         f'<button type="button" class="ph" data-i="{order.index(s)}" aria-label="Open photo: {E(title_of(s))}"><img loading="lazy" src="{ph(s, 1)}" alt="{E(title_of(s))}"></button>'
@@ -95,7 +99,7 @@ input,select,textarea{{font:inherit;font-size:16px;padding:12px 14px;border-radi
 <div class="row"><span class="price">{price}</span><span class="facts">{' · '.join(facts)}</span></div>
 <div class="ctas"><a class="btn gold" href="#tour">Request a tour</a><a class="btn line" href="#photos">See all {len(order)} photos</a></div></div></div></header>
 <main>
-<section class="s"><div class="wrap"><p class="eb">{E(L.get('eyebrow', 'The home'))}</p><p class="lede">{E(L['lede'])}</p>
+<section class="s"><div class="wrap"><p class="eb">{E(L.get('eyebrow', 'The home'))}</p>{'<p class="lede">' + E(lede) + '</p>' if lede else ''}
 <div class="spec">{spec}</div>{more}
 <ul class="feats{" n4" if len(L["features"]) == 4 else ""}">{feats}</ul></div></section>
 <section class="s" id="photos"><div class="wrap"><p class="eb">Every photo</p><h2 style="font-size:clamp(30px,4vw,44px);margin-top:10px">Take the tour from here</h2>{gal}{credit}</div></section>

@@ -42,8 +42,11 @@ can be done, and leave clear notes in the Office for anything that's waiting on 
    own story (the "Home facts" tab: favorite thing, a day here, what only locals know), per the brain (the client is the
    hero; specific beats superlative; Fair Housing). The lede and story pass the story check (brain.md 6b): open with the
    life the home gives, never the spec sheet; the specs live in the facts grid below it. A page written only from public
-   record and photos is a first draft: when the sellers save their story, the engine adds a "rewrite the page words"
-   to-do, and the page is rewritten before it goes live (Chris, Nov 30, 2026: "very factual, does not paint any picture").
+   record and photos is a first draft, and it does not publish: set `"words": "draft"` in the listing file and the page shows photos
+   and the facts grid only, no lede or story (Chris, Nov 30, 2026: the remarks "don't really get posted until her stuff
+   gets done or until I actually do it myself"). When the sellers save their story, the engine adds a "rewrite the page
+   words" to-do: write them from it, show Chris, and set `"words": "final"` only after he approves, or when he writes them
+   himself. Same for the MLS marketing remarks: draft them for Chris; he posts them.
    Run the copy checker (`--kind print`) and `--story` on the lede.
 5. **Build:** `python3 source/public-site/listing.py <key>` (a listing with no MLS number builds as a private preview:
    noindex, "Coming soon"), `python3 source/marketing/pieces.py <key> og`, add `source/marketing/pieces/<key>.json`

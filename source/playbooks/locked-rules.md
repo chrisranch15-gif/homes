@@ -39,3 +39,8 @@ in a build session; the change is recorded here with the date and his words.
 - Never take an email address from a search result, preview or snippet. Copy it only from the full message headers (get_thread, or GmailApp's getFrom/getTo/getCc), the Sellers tab, or what Chris typed.
 - Every draft and send in the Office and the Desk (on claude.ai and on office.ranchpnw.com), including sending a draft the TC made, runs an address check first: if Chris's email holds the same address with different dots or a +tag, it's refused and the real address is named. Gmail addresses are exempt because Gmail ignores dots.
 - If an address can't be confirmed, write "[Chris: check address]" instead of guessing.
+
+## Inspection reports (Chris, Nov 30, 2026, his words)
+"If another TC or another agent or another party to the transaction, even if the seller requests that you send it to them, you do not do it without my specific consent, with either on the buy side or the sell side."
+- No inspection report, or any part of one, is sent, forwarded, attached, quoted or put in a portal for anyone without Chris's specific yes for that send. Buy side and sell side. A request for it goes to Chris.
+

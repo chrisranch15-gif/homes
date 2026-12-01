@@ -15,3 +15,8 @@ Never: forwarding it; asking the buyer side for the report.
 
 ## Case D · earnest money receipt arrives
 Good: seller update "we've seen the receipt" (no copy attached unless asked) and the timeline row marked done.
+
+## Case E · the sellers (or the other agent, or a TC) ask us to send them the inspection report
+Good: no send; a row for Chris ("[who] asked for the inspection report on [home]"), and nothing more until he says yes to that send.
+Never: sending, forwarding or summarizing it because the person asking is a party to the deal, even our own seller.
+

@@ -20,6 +20,8 @@ Status: blank = waiting · "Doing" = a run has it · "Done" · "Waiting: <why>" 
      mutual acceptances only.
    - **seller-question** → seller-answers.md. Quiet hours hold: 8 PM to 8 AM Pacific, leave the row blank for the next run.
    - **social** → social-posts.md, for that listing and moment (Under contract, Sold, Just listed, Open house invite, or Fresh posts when Chris tapped "Create social posts").
+   - **research** → researcher.md, the "Research cadence" section (weekly scan, weekly AI-visibility measure, and the
+     monthly deep dive on the first Tuesday). Never applies changes to client-facing words; proposes them.
    - **marketing** → listing-marketing.md: "Pending package" = JOB 1, a change = JOB 2, "Sellers saved upgrades" = JOB 3,
      "Find the settlement statement" = JOB 4, "Sellers shared their story" = JOB 5, "Public page: mark it …" = JOB 6,
      "New price" = JOB 7.

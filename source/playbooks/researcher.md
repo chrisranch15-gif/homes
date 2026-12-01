@@ -29,3 +29,30 @@ Never sign up for anything, buy anything, connect anything or change any system 
 
 If an earlier row has Chris's call "Approve", note it in the weekly review's gather step so a build session
 picks it up. Finish with a push notification: "Research: one idea for you this month: <idea>."
+
+## Research cadence: marketing knowledge (Chris, Dec 1, 2026: "once a month doesn't seem like much with the rate of information")
+The knowledge bases live in `source/marketing/brain/library/` (seo-aeo.md, fox-island.md, platforms.md, frameworks.md,
+compliance.md, luxury-accounts.md, and new disciplines as they're added: copywriting.md, offers.md, outreach.md,
+audience.md). They are written for the jobs to follow, in plain words, sourced, paraphrased (never copied).
+
+**Weekly scan (every Tuesday; cheap).** For each discipline, check only its source list for anything new since last
+week: Google Search Central blog and docs changelog, Search Engine Land and Search Engine Journal local and AI news,
+Whitespark and BrightLocal research, Instagram/Meta/YouTube/Google Business newsrooms, Inman, HousingWire and Real
+Estate News on AI search and agent marketing, NWMLS legal bulletins and form changes. If something changes a rule,
+update the library file (date it, cite it) and, when it changes what we make, add a weekly-review item with a
+before/after. Most weeks: "nothing changed" is a fine answer.
+**Weekly measure.** Ask ChatGPT, Perplexity, Gemini and Google AI Mode every question in checks/aeo-questions.json
+and record who is named and which sources they cite (checks/aeo-results.json). This is our own evidence and it beats
+anyone's opinion: when our numbers disagree with an article, our numbers win.
+**Monthly deep dive (one discipline, rotating).** Go past the headlines: the primary source, the large studies
+(hundreds of thousands of answers or a big expert panel), the best practitioners with real data, and the books
+where a book is the deep source (offers, copy, positioning, farming). Rewrite that library file and propose up to
+three changes to how we work, each tied to our own numbers. Rotation: SEO/AEO, market entry (Fox Island), copywriting,
+offers, outreach, audience/content, then repeat.
+**Quarterly.** Re-check every rule in every library file against its source; drop what's stale.
+**Deeper, when a question matters:** run our own small tests (two versions of a page heading or a post hook, a
+month each) and keep the winner. Evidence goes to brain/evidence.md.
+
+Never: link schemes, parasite SEO, fake reviews, scraping and cold-texting people who never raised a hand, anything
+that would embarrass Chris if a client saw how it was done.
+

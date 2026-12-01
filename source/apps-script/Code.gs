@@ -322,6 +322,7 @@ function watch_() {
   // 4. deadlines: a TC deadline check three times a weekday while a deal is live (8 AM, noon, 4 PM); once at noon on weekends
   const wk = /Sat|Sun/.test(Utilities.formatDate(new Date(), tz, 'EEE'));
   if (Object.keys(live).length && (wk ? [12] : [8, 12, 16]).indexOf(hour) >= 0) todo_('tc', 'All live deals', 'Deadline check', 'deadlines:' + day + ':' + hour, seen);
+  if (Utilities.formatDate(new Date(), tz, 'u') === '2' && hour >= 13) todo_('research', 'All', 'Weekly marketing research scan (researcher.md, Research cadence)', 'research:' + day, seen);   // Chris, Dec 1, 2026: monthly is too slow
   // 5. Chris's notes on TC drafts, sellers' questions, marketing changes, sellers' upgrades, settlement statements
   get('TC feedback').slice(1).forEach((r, i) => { if (r[0] && /change it/i.test(r[3])) todo_('tc', r[1], 'Your note: ' + r[3], 'fb:' + (i + 2) + ':' + r[0], seen); });
   get('Seller questions').slice(1).forEach((r, i) => { if (r[4] && /^(new|held)?$/i.test(String(r[8] || '').split(' ')[0])) todo_('seller-question', r[2], r[4], 'q:' + (i + 2), seen); });

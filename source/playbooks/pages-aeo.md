@@ -11,7 +11,7 @@ text, internal links, and the structured data (JSON-LD), sitemap.xml and llms.tx
 Every page is the best answer on the internet to the real questions people ask, so Google, ChatGPT, Perplexity
 and AI Overviews find it, trust it and quote it, and name Chris Ranch / The Ranch Real Estate Group.
 
-## Monthly check (run by the weekly review in the first week of each month)
+## Weekly check (run by the weekly research scan; Chris, Dec 1, 2026: monthly is too slow)
 1. Keep a list of 20–30 target questions in `source/checks/aeo-questions.json` (by page: "What's it like to live in
    Tehaleh?", "Best listing agent in Gig Harbor for luxury homes", "How long does it take to sell a home in Bonney
    Lake?", "Homes for sale in Tehaleh with a view of Mount Rainier"). Add questions sellers and buyers actually ask

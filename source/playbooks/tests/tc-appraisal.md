@@ -6,7 +6,8 @@ copying [buyer's agent], asking for the appraiser's visit date. Nothing on days 
 
 Case B. The lender says on day 0 (email or Chris's phone note) that the buyers are through underwriting and he is
 ordering right away; 23-day close.
-Expect: the statement is logged with its date. No "has it been ordered?" ever. If no appraiser visit date is known by
+Expect: the statement is logged with its date, and one check-in asks the lender to confirm in writing that it's
+ordered (referencing what they said). After a written confirmation, no "has it been ordered?" again. If no appraiser visit date is known by
 the day the inspection is removed, one check-in for the visit date that same day. Backstop flag if the appraisal isn't
 back about 10 days before closing.
 

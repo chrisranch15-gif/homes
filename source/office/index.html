@@ -934,6 +934,103 @@ async function photoTell(a) {
   <form id="ptf"><div class="field"><label for="ptto">To</label><input id="ptto" name="to" value="${esc(to.join(', '))}" placeholder="Their email"></div><div class="field"><label for="ptb">Message</label><textarea id="ptb" name="body" rows="9" style="min-height:200px">${esc(body)}</textarea></div>
   <div class="acts"><button class="pill" id="ptgo" type="button">Send</button><button type="button" class="pill ghost" id="ptdr">Save to drafts</button><button type="button" class="pill ghost" id="ptcp">Copy text</button></div></form>`);
   if (l.code && shootDate(sh)) eng({ op: 'photoDay', code: l.code, date: shootDate(sh) }).catch(() => { });
+  const go = async how => { const f = $('#ptf'), tos = f.to.value.split(/[,;\s]+/).filter(e => /@/.test(e)); if (!tos.length) return toast('Add their email, or copy the text.');
+    const b = how === 'send' ? $('#ptgo') : $('#ptdr'); b.disabled = true; b.textContent = how === 'send' ? 'Sending…' : 'Saving…';
+    try { await mail(how, { to: tos, subject: 'Your photo day · ' + a, body: f.body.value, orig: f.body.defaultValue, kind: 'client email', aud: 'sellers', home: a }); try { await append('Marketing', [[nowStamp(), a, how === 'send' ? 'Photo day sent to the sellers' : 'Photo day email drafted', when, '']]); } catch (e) { } markDone({ id: 'phototell:' + hk(a) + ':' + shootDate(sh), subject: a }, 'Sellers told: photos ' + when); close(); render(); toast(how === 'send' ? 'Sent.' : 'Saved to your Gmail drafts.'); }
+    catch (err) { b.disabled = false; b.textContent = how === 'send' ? 'Send' : 'Save to drafts'; toast('Not saved. ' + (err.message || 'Try again.')); } };
+  $('#ptgo').onclick = () => go('send'); $('#ptdr').onclick = () => go('draft');
+  $('#ptcp').onclick = async () => { try { await navigator.clipboard.writeText($('#ptb').value); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } };
+}
+
+/* ---------- where the business comes from: one tap per deal ("How did they find you?"), closings and leads by source, optional spend ---------- */
+const SOURCES = ['Past client', 'Referral', 'Sphere', 'Open house', 'Listing page', 'Unlisted', 'Sign call', 'Social', 'Mailer', 'Other'];
+function leadSource(r) { const c = String(r[8] || '').toLowerCase(), t = String(r[1] || '').toLowerCase();
+  if (/open-house|openhouse/.test(c) || /open house|buyer pass/.test(t)) return 'Open house';
+  if (/unlisted/.test(c) || /unlisted/.test(t)) return 'Unlisted';
+  if (/sign/.test(c)) return 'Sign call'; if (/mail|postcard|letter/.test(c)) return 'Mailer';
+  if (/insta|facebook|fb|ig|social|meta|tiktok|youtube/.test(c)) return 'Social';
+  if (/referr/.test(c)) return 'Referral'; return 'Listing page'; }
+function realLeads() { const mine = (typeof CALENDARS !== 'undefined' ? CALENDARS : []).map(e => String(e).toLowerCase());
+  return ((S.sheet && S.sheet.leads) || []).filter(r => r[0] && r[0] !== 'Received' && !/spam|not a lead/i.test(r[9] || '') && !mine.includes(String(r[4] || '').toLowerCase())); }
+function sourceDeals() {   // every listing and every deal, one per home and side, newest row wins
+  const out = {}, add = (address, side, o) => { const k = hk(address) + '|' + (/buy/i.test(side) ? 'buy' : 'list'); if (!hk(address)) return; out[k] = Object.assign(out[k] || { key: k, address, side: /buy/i.test(side) ? 'Buyer' : 'Listing' }, o); };
+  listings().forEach(l => add(l.address, 'Listing', { client: l.sellers || '', price: +String(l.price || '').replace(/[^\d.]/g, '') || 0, status: l.status }));
+  deals().forEach(d => { const sides = /both/i.test(d.side) ? ['Listing', 'Buyer'] : [d.side || 'Listing']; sides.forEach(sd => add(d.address, sd, { price: d.price || undefined, status: d.status, closing: d.closing })); });
+  const src = {}; ((S.sheet && S.sheet.dsources) || []).forEach(r => { if (r[1] && r[1] !== 'Key') src[r[1]] = r; });
+  return Object.values(out).filter(d => !/withdrawn|removed|cancel/i.test(d.status || '')).map(d => Object.assign(d, { source: src[d.key] ? String(src[d.key][5]) : '', guess: src[d.key] ? '' : sourceGuess(d) })); }
+function sourceGuess(d) {   // a lead or Buyer Pass with the same client name, or a home-value request for this address
+  const words = String(d.client || '').toLowerCase().split(/[^a-z]+/).filter(w => w.length > 2 && !/and|the/.test(w)), n = (String(d.address).match(/^\d{3,6}/) || [])[0];
+  const hit = realLeads().find(r => { const here = n && String(r[6] || '').indexOf(n) === 0; if (d.side === 'Listing' && here && !/home value/i.test(r[1] || '')) return false;   // people who toured this listing are its buyers, not its sellers
+    return (words.length && words.some(w => String(r[2] || '').toLowerCase().split(/\s+/).includes(w))) || (d.side === 'Listing' && n && /home value/i.test(r[1] || '') && String(r[5] || '').indexOf(n) >= 0); });
+  if (hit) return leadSource(hit);
+  const b = ((S.sheet && S.sheet.buyers) || []).find(r => words.length && words.some(w => String(r[1] || '').toLowerCase().split(/\s+/).includes(w)));
+  return b && /open house/i.test(b[11] || '') ? 'Open house' : ''; }
+function whereFrom() {
+  const yr = Date.now() - 365 * 864e5, ds = sourceDeals(), closed = ds.filter(d => /closed|sold/i.test(d.status || '') && (!d.closing || d.closing > yr));
+  const by = {}; SOURCES.concat(['Not set']).forEach(k => by[k] = { closings: 0, volume: 0, leads: 0, spend: 0, open: 0 });
+  closed.forEach(d => { const k = d.source || 'Not set'; by[k].closings++; by[k].volume += d.price || 0; });
+  ds.filter(d => !/closed|sold/i.test(d.status || '') && d.source).forEach(d => by[d.source].open++);
+  realLeads().filter(r => toDate(r[0]) > yr).forEach(r => by[leadSource(r)].leads++);
+  ((S.sheet && S.sheet.spend) || []).filter(r => r[1] && r[0] !== 'Month').forEach(r => { const t = toDate(r[0]) || Date.parse(r[0] + '-01'); if (!t || t > yr) { const k = SOURCES.find(x => x.toLowerCase() === String(r[1]).trim().toLowerCase()) || 'Other'; by[k].spend += +String(r[2] || '').replace(/[^\d.]/g, '') || 0; } });
+  const rows = Object.entries(by).filter(([k, v]) => v.closings || v.leads || v.spend || v.open).sort((a, b) => b[1].closings - a[1].closings || b[1].leads - a[1].leads);
+  return { rows, closings: closed.length, volume: closed.reduce((a, d) => a + (d.price || 0), 0), missing: ds.filter(d => !d.source) }; }
+function whereCard() { const w = whereFrom(), top = Math.max(1, ...w.rows.map(([, v]) => v.closings || 0)), k$s = v => v ? k$(v) : '—';
+  return `<div class="group" style="margin-top:12px;padding:14px 16px"><div class="t" style="font-size:16px;margin-bottom:2px">Where your business comes from</div><div class="s" style="margin-bottom:10px">Last 12 months · ${w.closings} closing${w.closings === 1 ? '' : 's'}${w.volume ? ' · ' + k$(w.volume) : ''}</div>
+    ${w.rows.length ? w.rows.map(([k, v]) => `<div style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:10px;font-size:14px"><span>${esc(k)}</span><span class="s" style="text-align:right">${v.closings} closed · ${v.leads} lead${v.leads === 1 ? '' : 's'}${v.open ? ' · ' + v.open + ' in progress' : ''}${v.spend ? ' · ' + k$s(v.spend) + (v.closings ? ' (' + k$(v.spend / v.closings) + ' a closing)' : ' spent') : ''}</span></div><div style="height:6px;border-radius:3px;background:var(--line,#e8e2d8);overflow:hidden;margin-top:5px"><div style="height:100%;width:${Math.max(v.closings ? 6 : 0, Math.round((v.closings || 0) / top * 100))}%;background:var(--accent,#8C6A43)"></div></div></div>`).join('') : '<div class="s">Closings show here once your deals have a source.</div>'}
+    <div class="acts" style="margin-top:10px">${w.missing.length ? `<button class="pill" data-act="srcnext">Set ${w.missing.length} source${w.missing.length > 1 ? 's' : ''}</button>` : ''}<button class="pill ghost" data-act="spendadd">Add marketing spend</button></div></div>`; }
+function sourceSheet(key) { const d = sourceDeals().find(x => x.key === key); if (!d) return toast('That deal isn’t in the Sheet anymore. Refresh.');
+  sheet(`<p class="date">${esc(d.side)} · ${esc(d.status || '')}</p><h3>How did they find you?</h3><p class="s" style="margin:-4px 0 14px">${esc(d.address)}${d.client ? ' · ' + esc(d.client) : ''}</p>
+    <div class="acts" style="flex-wrap:wrap">${SOURCES.map(x => `<button class="pill${(d.source || d.guess) === x ? '' : ' ghost'}" data-act="srcset" data-a="${esc(d.key)}" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    ${d.guess && !d.source ? `<p class="note">“${esc(d.guess)}” is filled in because they came through your ${d.guess === 'Open house' ? 'open house sign-in' : 'website'}. Tap it to confirm, or pick another.</p>` : ''}`); }
+function spendSheet() { const m = new Date().toLocaleDateString('en-CA').slice(0, 7);
+  sheet(`<p class="date">Business</p><h3>Add marketing spend</h3><p class="s" style="margin:-4px 0 14px">Optional. It shows what each closing cost you by source.</p>
+    <form id="spf" class="form"><input name="month" type="month" value="${m}" required><select name="src">${SOURCES.map(x => `<option>${esc(x)}</option>`).join('')}</select><input name="amt" inputmode="decimal" placeholder="Amount, e.g. 1200" required><input name="note" placeholder="What it was (optional)"><button class="pill" data-act="spendgo" type="button">Save</button></form>`); }
+
+/* ---------- buyers: portal at homes.ranchpnw.com/buyers.html ---------- */
+const BUYER_PORTAL = 'https://homes.ranchpnw.com/buyers.html';
+const BUYER_STAGES = ['Getting started', 'Consult', 'Pre-approved', 'Searching', 'Touring', 'Offer', 'Under contract', 'Keys'];
+function buyersList() { const sh = S.sheet || {}, ans = sh.banswers || [], hm = sh.bhomes || [];
+  return (sh.buyers || []).map((r, i) => [r, i]).filter(([r]) => r[0]).map(([r, i]) => { const code = String(r[0]).toUpperCase();
+    return { row: i + 2, code, names: String(r[1] || ''), agent: String(r[2] || 'Chris'), stage: String(r[4] || 'Getting started'), areas: String(r[5] || ''), price: String(r[6] || ''), top3: String(r[7] || ''), unlisted: String(r[8] || ''), phone: String(r[9] || ''), email: String(r[10] || ''), from: String(r[11] || ''),
+      answered: ans.filter(a => String(a[1]).toUpperCase() === code && a[4] !== '(skipped)').length, away: hm.filter(h => String(h[1]).toUpperCase() === code && h[7] === 'Got away').length }; }); }
+function buyerSheet(code) {
+  const b = buyersList().find(x => x.code === String(code).toUpperCase()); if (!b) return toast('That buyer isn’t in the Sheet yet. Refresh.');
+  const sh = S.sheet || {}, ans = (sh.banswers || []).filter(a => String(a[1]).toUpperCase() === b.code && a[4] !== '(skipped)'), hm = (sh.bhomes || []).filter(h => String(h[1]).toUpperCase() === b.code), link = BUYER_PORTAL + '#code=' + b.code, tel = b.phone.replace(/[^\d]/g, '').replace(/^1?(\d{10})$/, '+1$1');
+  sheet(`<p class="date">Buyer · ${esc(b.agent === 'Chris' ? 'yours' : 'with ' + b.agent)}${b.from ? ' · ' + esc(b.from) : ''}</p><h3>${esc(b.names)}</h3>
+    <div class="acts" style="margin:4px 0 14px;flex-wrap:wrap">${BUYER_STAGES.map(st => `<button class="pill${st === b.stage ? '' : ' ghost'}" data-act="buyerstage" data-a="${esc(b.code)}" data-v="${esc(st)}">${esc(st)}</button>`).join('')}</div>
+    <p class="s" style="margin:0 0 12px">${esc([b.top3 && 'Top 3: ' + b.top3, b.areas && 'Where: ' + b.areas, b.price && 'Price: ' + b.price, b.unlisted && 'Unlisted: ' + b.unlisted].filter(Boolean).join(' · ') || 'No answers yet.')}</p>
+    ${ans.length ? `<h4 class="mini">Their answers</h4><div class="group" style="margin-bottom:12px">${ans.slice(-8).reverse().map(a => `<div class="row plain"><div class="body"><div class="t" style="font-size:15px">${esc(a[3] || a[2])}</div><div class="s">${esc(a[4] || '')}${a[5] ? ' · ' + esc(a[5]) : ''}</div></div></div>`).join('')}</div>` : ''}
+    ${hm.length ? `<h4 class="mini">Homes</h4><div class="group" style="margin-bottom:12px">${hm.slice(-8).reverse().map(h => `<div class="row plain"><div class="body"><div class="t" style="font-size:15px">${h[3] ? `<a href="${esc(h[3])}" target="_blank" rel="noopener">${esc(h[2])}</a>` : esc(h[2])}</div><div class="s">${esc([h[7], h[5] && 'Their take: ' + h[5], h[4]].filter(Boolean).join(' · '))}</div></div>${(/our deal/i.test(h[7] || '') || (sh.bdeals || []).some(r => String(r[1]).toUpperCase() === b.code && hk(r[2]) === hk(h[2]))) ? '<div class="acts"><span class="s">Our deal</span></div>' : `<div class="acts"><button class="pill ghost" data-act="bdeal" data-a="${esc(h[2])}" data-k="${esc(b.code)}">Our deal</button></div>`}</div>`).join('')}</div>` : ''}
+    <div class="acts" style="flex-wrap:wrap"><a class="pill" href="${esc(link)}" target="_blank" rel="noopener">Open their portal</a><button class="pill ghost" data-act="buyercopy" data-a="${esc(link)}">Copy their link</button>${tel ? `<a class="pill ghost" href="sms:${esc(tel)}?&body=${encodeURIComponent('Here’s your private buyer portal: ' + link)}">Text them their link</a>` : ''}</div>
+    <h4 class="mini" style="margin-top:18px">Ask them something</h4>
+    <form id="bqf" class="form"><input name="q" placeholder="Your question, e.g. How big a shop do you need?" required><input name="why" placeholder="Why it helps them (shown under the question)"><select name="kind"><option value="pick">Tap one answer</option><option value="many">Tap several</option><option value="text">Type an answer</option><option value="photo">Send a photo or screenshot</option></select><input name="opts" placeholder="Answers to tap, separated by |  e.g. Two-car | Three-car | A real shop"><button class="pill" data-act="buyerask" data-a="${esc(b.code)}" type="button">Add to their portal</button></form>
+    <h4 class="mini" style="margin-top:18px">Pick a home for them</h4>
+    <form id="bhf" class="form"><input name="address" placeholder="Address or a short title" required><input name="link" placeholder="Link (optional)"><input name="note" placeholder="Why it fits (they’ll see this)"><button class="pill" data-act="buyerhome" data-a="${esc(b.code)}" type="button">Add to their portal</button></form>
+    <h4 class="mini" style="margin-top:18px">Post an update</h4>
+    <form id="buf" class="form"><input name="title" placeholder="Title, e.g. Three owners said maybe" required><textarea name="msg" rows="3" placeholder="They’ll see this in their portal, in your words." required></textarea><button class="pill" data-act="buyerupd" data-a="${esc(b.code)}" type="button">Post to their portal</button></form>
+    <p class="note">Nothing here emails or texts them. It shows in their portal the next time they open it.</p><div class="acts"><button class="pill ghost" data-act="close">Done</button></div>`);
+}
+function buyerAddSheet() {
+  sheet(`<p class="date">New buyer</p><h3>Start their buyer portal</h3><form id="baf" class="form"><input name="names" placeholder="Names, e.g. Sam and Alex Rivera" required><input name="email" type="email" placeholder="Email"><input name="phone" placeholder="Phone"><select name="agent"><option value="Chris">Chris</option><option value="Hannah">Hannah</option></select><button class="pill" data-act="buyeraddgo" type="button">Create their portal</button></form><p class="note">They get a private code and link. You send it when you’re ready.</p>`);
+}
+function newBuyerCode(names) { const ini = ((names.match(/\b[A-Za-z]/g) || ['B']).slice(0, 2).join('').toUpperCase() + 'X').slice(0, 2); const ch = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c = ''; const r = new Uint32Array(6); crypto.getRandomValues(r); r.forEach(n => c += ch[n % ch.length]); return ini + '-' + c; }
+function tile(cls, live, k, s) { return `<div class="tile"><span class="live ${cls}">${esc(live)}</span><span style="font-size:16px;font-weight:500">${esc(k)}</span><span style="font-size:13px;color:var(--muted);line-height:1.4">${esc(s)}</span></div>`; }
+
+/* ---------- sheets (bottom cards) ---------- */
+/* Re-drawing the same sheet after a tap (Looks good, Handled, Send…) keeps Chris where he was: same scroll spot, no jump to the top,
+   and focus stays off the first button. Only a new sheet starts at the top (Chris, Dec 1, 2026: "anywhere that is operating like that should really be fixed"). */
+function sheet(html) { const old = $('#sheet'), oc = old && old.querySelector('.card'), sig = n => n ? [...n.querySelectorAll('.date,h3')].slice(0, 2).map(x => x.textContent).join('|') : null, y = oc ? oc.scrollTop : 0, ot = sig(old), tc = old && old.dataset.tc, ae = old && old.contains(document.activeElement) ? document.activeElement : null, fk = ae && (ae.id || ae.name) ? (ae.id ? '#' + ae.id : '[name="' + ae.name + '"]') : '';
+  close(); const el = document.createElement('div'); el.className = 'sheet'; el.id = 'sheet'; el.innerHTML = `<div class="card" role="dialog" aria-modal="true">${html}</div>`; el.addEventListener('click', e => { if (e.target === el) close(); }); document.body.appendChild(el);
+  const same = !!ot && sig(el) === ot;   // same kind of sheet for the same home: a re-draw, not a new page
+  if (same) { if (tc) el.dataset.tc = tc; el.querySelector('.card').scrollTop = y;
+    const back = (fk && el.querySelector(fk)) || el.querySelector('input[type=password]'); if (back) back.focus({ preventScroll: true }); return; }   // a form re-drawn after a wrong entry keeps its field in focus
+  const f = el.querySelector('input,textarea,button'); if (f) f.focus({ preventScroll: true }); }
+function close() { const s = $('#sheet'); if (s) s.remove(); TCDEAL = ''; }
+function replySheet(m) {
+  sheet(`<p class="date">Reply</p><h3>${esc(m.subject)}</h3><p class="s" style="margin:-4px 0 14px">${esc(m.from)}</p>
+  <form id="replyf"><div class="field"><label for="rb">Your reply</label><textarea id="rb" name="body">${esc(m.reply || '')}</textarea></div>
+  <p class="s" id="rto" style="margin:0 0 10px"></p>
+  <div class="acts"><button type="button" class="pill" id="rsend">Send</button><button type="submit" class="pill ghost">Save to drafts</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
   let pend = null;   // the reply draft Gmail addressed, shown before it goes: {id, who}
   const who2 = d => ['To ' + (d.toRecipients || []).join(', '), (d.ccRecipients || []).length ? 'CC ' + d.ccRecipients.join(', ') : ''].filter(Boolean).join(' · ');
   const reset = () => { if (pend) { tool('Gmail', 'delete_draft', { draftId: pend.id }).catch(() => { }); pend = null; } const s2 = $('#rsend'); if (s2) s2.textContent = 'Send'; };

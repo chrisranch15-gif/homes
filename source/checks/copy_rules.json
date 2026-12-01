@@ -127,6 +127,40 @@
    "pattern": "\\b(perfect for (a )?famil(y|ies)|family[- ]friendly (neighborhood|community)|ideal for (young|a young|empty|retirees|singles|couples|professionals)|empty[- ]nesters?|young professionals|bachelor pad|adults? only|no (kids|children)|exclusive (neighborhood|community|area)|(safe|crime[- ]free) (neighborhood|area|community)|christian|near (the )?church|integrated neighborhood|ethnic|handicapped|able[- ]bodied|mature (persons?|adults?|couples?|individuals?)|adult (community|building|living|neighborhood)|singles only|no (wheelchairs|section 8)|physically fit|crippled|mentally ill|caucasian|oriental|hispanic (neighborhood|area|community|residence)|jewish (home|neighborhood|area)|catholic (home|neighborhood|area)|restricted (community|neighborhood|area)|perfect for (a )?(young )?(couples?|singles|retirees|empty[- ]nesters?|newlyweds))\\b",
    "flags": "i",
    "why": "Fair Housing (HUD 24 CFR 100.75, the 1989 HUD word list, the 1995 HUD advertising memo; WA RCW 49.60.222): describe the property, never the people who should live there (brain.md §8, library/compliance.md)."
+  },
+  {
+   "id": "ai-punctuation",
+   "level": "error",
+   "kinds": [
+    "client",
+    "portal",
+    "pro"
+   ],
+   "pattern": "(\\b[A-Za-z][A-Za-z ']{0,24}:\\s|\\u2014|\\u2013| - |\\u2026|\\.\\.\\.)",
+   "flags": "",
+   "why": "Chris (Nov 30, 2026): no \"Good news: ...\" colons, dashes or ellipses in emails and portal notes; it reads like AI. Use a comma or a new sentence (\"Great news, the appraisal has been ordered.\")."
+  },
+  {
+   "id": "process-detail",
+   "level": "warn",
+   "kinds": [
+    "client",
+    "portal"
+   ],
+   "pattern": "\\b(lottery|accepted by an appraiser|appraiser accept|AMC|appraisal management)\\b",
+   "flags": "i",
+   "why": "Sellers get the step and the next step, not the back-office mechanics (like the appraisal lottery) unless they ask."
+  },
+  {
+   "id": "guess-timing",
+   "level": "warn",
+   "kinds": [
+    "client",
+    "portal"
+   ],
+   "pattern": "\\bshould (happen|be) (by )?(tomorrow|today|tonight)\\b",
+   "flags": "i",
+   "why": "Don't promise timing we don't control; say what we'll do when it happens."
   }
  ],
  "require": [

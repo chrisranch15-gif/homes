@@ -11,6 +11,8 @@ HOMES=$(cd "$(dirname "$0")/../.." && pwd)
 OFFICE=${1:-/home/claude/office}
 DESK_URL=https://claude.ai/artifact/E6iKnuAbJ77ML5sArMqhEq
 [ -d "$OFFICE/.git" ] || { echo "Clone chrisranch15-gif/office to $OFFICE first"; exit 1; }
+# Fresh cloud computers start empty: install what the builders need first (source/requirements.txt)
+pip install -q --break-system-packages -r "$HOMES/source/requirements.txt" 2>/dev/null || pip install -q -r "$HOMES/source/requirements.txt"
 
 # Marketing assets + Sites gallery data (thumbnails, ASSETS for the Desk, sites.json for the Office)
 # Link preview image (photos/og-<key>.jpg) for every listing page that doesn't have one yet

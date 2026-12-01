@@ -1,0 +1,5 @@
+# Outside software the builders need (pieces.py, social.py, build_assets.py).
+# ship.sh installs these first, so a fresh cloud computer never stops on a missing piece.
+# Playwright and its browser come pre-installed on the cloud computer; never reinstall them.
+segno==1.6.6
+Pillow

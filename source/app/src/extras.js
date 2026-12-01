@@ -239,6 +239,7 @@ function deskJob(job, why) {
     .then(() => callTool('Claude Code Remote', 'fire_trigger', { trigger_id: 'trig_01HavDAbqKXYeY9L2VnxYPoi', text: 'From the Desk, do this now: ' + job + ' · ' + street() + ' · ' + why }).catch(() => { }));
 }
 const PORTAL_URL = 'https://homes.ranchpnw.com/sellers';
+function sellerNames() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(); return (r && String(r[4] || '').trim()) || 'your sellers'; }   // from the Listings tab, never baked into the public page
 function portalCode() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(); return r ? String(r[7] || '') : ''; }   // read from the Listings tab at run time: a portal code never sits in page source
 const MARKETING_PRESETS = [
   ['Agent network email — all 10 offices', '~600 agents'],
@@ -328,7 +329,7 @@ function dealBlock() {
 function sellerBlock() {
   if (!isStaff()) return '';
   return `<div style="margin-top:28px">
-  <div class="decision" style="margin-top:28px"><div class="eyebrow">Seller portal · Aaron and Holly</div><div class="t" style="margin-top:6px"><a href="${PORTAL_URL}" target="_blank" rel="noopener">${PORTAL_URL.replace('https://', '')}</a> · code <b>${portalCode()}</b></div><div class="d">${pendingDeal() ? 'They see the road to closing, their key dates and your updates.' : 'They see live visits, shares, scans, tour and follow counts (never names), your updates, the marketing log and showing feedback.'}</div>
+  <div class="decision" style="margin-top:28px"><div class="eyebrow">Seller portal · ${esc(sellerNames())}</div><div class="t" style="margin-top:6px"><a href="${PORTAL_URL}" target="_blank" rel="noopener">${PORTAL_URL.replace('https://', '')}</a> · code <b>${portalCode()}</b></div><div class="d">${pendingDeal() ? 'They see the road to closing, their key dates and your updates.' : 'They see live visits, shares, scans, tour and follow counts (never names), your updates, the marketing log and showing feedback.'}</div>
     <div class="chips" style="margin-top:12px"><button class="chip" data-act="portal-copy">Copy their invite</button><a class="chip" href="${PORTAL_URL}#code=${portalCode()}" target="_blank" rel="noopener">Open it as them</a></div></div>
   ${caps.mcp ? `<details style="margin-top:22px"><summary class="btn ghost" style="display:inline-flex">Post an update to the sellers</summary>
     <form data-form="live-update" style="margin-top:16px"><div class="field"><label for="lu-t">Headline</label><input id="lu-t" name="headline" required placeholder="A strong first weekend"></div><div class="field"><label for="lu-m">Message</label><textarea id="lu-m" name="msg" required placeholder="Three showings booked for Saturday…"></textarea></div><button class="btn">Post to their portal</button></form></details>
@@ -736,10 +737,10 @@ Object.assign(A, {
       ui.fbDone = Object.assign({}, ui.fbDone, { [x.key]: 1 }); toast('Draft saved in Gmail. Review and send.'); render(); }
     catch (e) { toast((e && e.message && /address/i.test(e.message)) ? e.message : 'Couldn’t save the draft. Try again.'); }
   },
-  'portal-copy': () => copy(`Aaron and Holly — your seller portal is live: ${PORTAL_URL}\nYour code: ${portalCode()}\nYou'll see visits, interest, everything we're doing to market the home, and showing feedback as it comes in. Your share link for social media is on the page too.`)
+  'portal-copy': () => copy(`${sellerNames()} — your seller portal is live: ${PORTAL_URL}\nYour code: ${portalCode()}\nYou'll see visits, interest, everything we're doing to market the home, and showing feedback as it comes in. Your share link for social media is on the page too.`)
 });
 Object.assign(FORMS, {
-  'live-update': async f => { const b = f.querySelector('button'); b.disabled = true; if (await liveAppend('Seller updates', [liveNow(), '19917 145th St E', f.headline.value.trim(), f.msg.value.trim(), T().agent.name], 'Posted. Aaron and Holly will see it on their portal.')) f.reset(); b.disabled = false; },
+  'live-update': async f => { const b = f.querySelector('button'); b.disabled = true; if (await liveAppend('Seller updates', [liveNow(), '19917 145th St E', f.headline.value.trim(), f.msg.value.trim(), T().agent.name], 'Posted. ' + sellerNames() + ' will see it on their portal.')) f.reset(); b.disabled = false; },
   'live-mk': async f => { const b = f.querySelector('button'); b.disabled = true; if (await liveAppend('Marketing', [liveNow(), '19917 145th St E', f.what.value, f.reach.value.trim(), f.notes.value.trim()], 'Added to the sellers’ timeline.')) f.reset(); b.disabled = false; },
   'live-portal': async f => { const v = n => f[n].value.replace(/[^\d]/g, ''); const rows = []; if (v('zv') || v('zs')) rows.push([liveNow(), '19917 145th St E', 'Zillow', v('zv'), v('zs'), '']); if (v('rv') || v('rs')) rows.push([liveNow(), '19917 145th St E', 'Redfin', v('rv'), v('rs'), '']);
     if (!rows.length) return toast('Add at least one number.'); const b = f.querySelector('button'); b.disabled = true;

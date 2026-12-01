@@ -871,26 +871,38 @@ function notifyAgent_(type, label, v) {
   GmailApp.sendEmail(AGENT_EMAIL, subject, label + ': ' + v.name + ' \u00b7 ' + v.phone + ' \u00b7 ' + v.email, opts);
 }
 
+function safeFirst_(name) {   // a first name only when it looks like one; otherwise no name at all
+  const f = String(name || '').trim().split(/\s+/)[0] || '';
+  return /^[A-Za-z][A-Za-z'\u2019-]{0,19}$/.test(f) ? f : '';
+}
+function knownHome_(listing) {   // the home's own address from the Listings tab when it's one of ours; otherwise "the home" (never the typed text)
+  const k = homeKey_(String(listing || '').trim()); if (!k) return 'the home';
+  const sh = book_().getSheetByName('Listings'), row = sh ? sh.getDataRange().getValues().slice(1).filter(r => r[0] && homeKey_(r[0]) === k)[0] : null;
+  return row ? String(row[0]).split(',')[0].replace(/[^\w .#'-]/g, '').slice(0, 60) : 'the home';
+}
+function mailBudget_(email, kind) {   // one shared limit for every automatic email to the public: 25 an hour, one per person per kind a day
+  const lk = LockService.getScriptLock(), held = lk.hasLock(); if (!held && !lk.tryLock(5000)) return false;   // already inside the queue's lock: don't take or release it again
+  try { const c = CacheService.getScriptCache(), h = 'confh:' + Math.floor(Date.now() / 3600000), n = Number(c.get(h) || 0), once = 'conf1:' + kind + ':' + String(email || '').toLowerCase();
+    if (n >= 25 || c.get(once)) return false; c.put(h, String(n + 1), 3700); c.put(once, '1', 86400); return true; } finally { if (!held) lk.releaseLock(); }
+}
 function confirm_(type, v) {
-  { const c = CacheService.getScriptCache(), h = 'confh:' + Math.floor(Date.now() / 3600000), n = Number(c.get(h) || 0), once = 'conf1:' + type + ':' + v.email;
-    if (n >= 60 || c.get(once)) return false;   // at most 25 thank-yous an hour and one per person per kind a day: the form can't be used to spam from Chris's Gmail
-    c.put(h, String(n + 1), 3700); c.put(once, '1', 21600); }
-  const first = v.name.split(' ')[0], home = v.listing || 'the home';
+  if (!mailBudget_(v.email, type)) return false;   // the form can't be used to spam from Chris's Gmail
+  const first = safeFirst_(v.name), home = knownHome_(v.listing);   // our own words only: never what a stranger typed (a name that isn't a name, a made-up home, a time, an address)
   const copy = {
-    'tour': ['Your tour of ' + home, 'Thank you for asking to see ' + home + '. I\u2019ll confirm a time with you personally' + (v.when ? ' \u2014 you mentioned ' + v.when + '.' : '.') + ' If anything changes, just reply to this email.'],
-    'valuation': ['Your home value request', 'Thank you for asking. I prepare every valuation personally \u2014 real recent sales, your home\u2019s upgrades and today\u2019s buyers, never an automated estimate. I\u2019ll be in touch shortly about ' + v.address + '.'],
-    'follow': ['You\u2019re following ' + home, 'You\u2019ll hear from me the moment the price changes, an open house is set, or the status changes. Nothing else.'],
+    'tour': ['Your tour of ' + home, 'Thank you for asking to see ' + home + '. I\u2019ll confirm a time with you personally. If anything changes, just reply to this email.'],
+    'valuation': ['Your home value request', 'Thank you for asking. I prepare every valuation personally \u2014 real recent sales, your home\u2019s upgrades and today\u2019s buyers, never an automated estimate. I\u2019ll be in touch shortly about your home.'],
+    'follow': ['You\u2019re following ' + home, 'I\u2019ll personally let you know when the price changes, an open house is set, or the status changes. Nothing else.'],
     'question': ['Your question about ' + home, 'Thanks for your question. I\u2019ll reply personally, usually the same day.'],   // never repeats what a stranger typed
     'alerts': ['New Tehaleh listings', 'You\u2019re on the list for new homes in Tehaleh \u2014 you\u2019ll hear before the weekend rush.'],
     'updates': ['The Retreat at Glacier Pointe', 'I\u2019ll write when there\u2019s real news on the clubhouse opening \u2014 and only then.'],
     'community-tour': ['Your Tehaleh tour', 'I\u2019d love to show you around \u2014 trails, parks and neighborhoods. I\u2019ll reach out to plan a time.'],
     'open-house-reminder': ['Open house reminder', 'You\u2019re set. I\u2019ll send one reminder before the open house.'],
-    'open-house': ['Thanks for visiting ' + home, 'It was great having you at the open house today.' + (v.offmarket ? ' I\u2019ll also reach out about a consult for Unlisted, our off-market buyer program. Most agents wait for the right home to come on the market; we go hunting for it.' : '') + (v.value && v.address ? ' I\u2019ll prepare your updated value report for ' + v.address + ' personally.' : '') + ' If a question comes up about the home, just reply here.'],
+    'open-house': ['Thanks for visiting ' + home, 'It was great having you at the open house today.' + (v.offmarket ? ' I\u2019ll also reach out about a consult for Unlisted, our off-market buyer program. Most agents wait for the right home to come on the market; we go hunting for it.' : '') + (v.value && v.address ? ' I\u2019ll prepare your updated home value report personally.' : '') + ' If a question comes up about the home, just reply here.'],
     'off-market': ['Your Unlisted consult', 'Thank you for reaching out. Most agents wait for the right home to come on the market. We don\u2019t. We go hunting, investing our own time and funds, and every year we help clients secure their dream homes before anyone else knows they\u2019re available. It starts with an in-person consult (or video if that\u2019s easier) to get very clear on what you want, where, and how you\u2019re buying. I\u2019ll reach out personally to set a time.'],
-    'home-edit': ['Your introduction', 'I\u2019ll introduce you to one trusted ' + v.category.toLowerCase() + ' professional. Referral relationships and any fees are always disclosed before you engage anyone.']
+    'home-edit': ['Your introduction', 'I\u2019ll introduce you to one trusted professional for what you need. Referral relationships and any fees are always disclosed before you engage anyone.']
   }[type];
   const unsub = type === 'follow' ? '<p style="font:12px Arial;color:#8A8378;margin:18px 0 0"><a style="color:#8A8378" href="' + ScriptApp.getService().getUrl() + '?api=unsub&e=' + encodeURIComponent(v.email) + '&t=' + token_(v.email) + '">Stop following this home</a></p>' : '';
-  const html = shell_('<h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 16px">Thank you, ' + esc_(first) + '.</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(copy[1]) + '</p>' +
+  const html = shell_('<h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 16px">Thank you' + (first ? ', ' + esc_(first) : '') + '.</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(copy[1]) + '</p>' +
     '<p style="font:16px/1.65 Arial;margin:0">\u2014 ' + AGENT_NAME + '</p>' + unsub);
   GmailApp.sendEmail(v.email, copy[0], copy[1] + '\n\n\u2014 ' + AGENT_NAME + '\n' + BRAND + ' \u00b7 ' + AFFILIATION, { htmlBody: html, replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
   return true;
@@ -942,22 +954,23 @@ function openHouseUpdate_(v, d) {
     p.deleteProperty('pend:' + prev); queueConfirm_('open-house', v);
   } else {
     const sent = JSON.parse(CacheService.getScriptCache().get('sent:' + prev) || 'null') || before;
-    if (sent && (sent.offmarket !== !!v.offmarket || sent.value !== !!(v.value && v.address))) { try { changeNote_(v, sent); } catch (err) { console.error(err); } }
+    if (sent && (sent.offmarket !== !!v.offmarket || sent.value !== !!(v.value && v.address))) { try { changeNote_(v, sent, prev); } catch (err) { console.error(err); } }
     CacheService.getScriptCache().put('sent:' + v.email, JSON.stringify({ offmarket: !!v.offmarket, value: !!(v.value && v.address) }), 21600);   // what their emails now say
   }
   try { notifyAgent_('open-house', 'Updated open house sign-in', v); } catch (err) { console.error(err); }
   return { ok: true, updated: true };
 }
-function changeNote_(v, was) {
-  const first = v.name.split(' ')[0], lines = [];
+function changeNote_(v, was, prev) {
+  if (String(v.email).toLowerCase() !== String(prev || '').toLowerCase() || !CacheService.getScriptCache().get('sent:' + v.email) || !mailBudget_(v.email, 'change')) return;   // never to a newly typed address; capped like every receipt
+  const first = safeFirst_(v.name), lines = [];
   if (was.offmarket && !v.offmarket) lines.push('No problem \u2014 I won\u2019t reach out about Unlisted. If you ever want to talk about it, just reply.');
   if (!was.offmarket && v.offmarket) lines.push('I\u2019ll reach out about a consult for Unlisted, our off-market buyer program.');
   if (was.value && !(v.value && v.address)) lines.push('I\u2019ve taken you off the list for a home value report.');
-  if (!was.value && v.value && v.address) lines.push('I\u2019ll put together an updated value report for ' + v.address + '.');
+  if (!was.value && v.value && v.address) lines.push('I\u2019ll put together an updated home value report for you.');
   if (!lines.length) return;
   const text = 'Thanks for updating your details. ' + lines.join(' ');
   GmailApp.sendEmail(v.email, 'Your details are updated', text + '\n\n\u2014 ' + AGENT_NAME + '\n' + BRAND + ' \u00b7 ' + AFFILIATION,
-    { htmlBody: shell_('<h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 16px">Got it, ' + esc_(first) + '.</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(text) + '</p><p style="font:16px/1.65 Arial;margin:0">\u2014 ' + AGENT_NAME + '</p>'), replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
+    { htmlBody: shell_('<h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 16px">Got it' + (first ? ', ' + esc_(first) : '') + '.</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(text) + '</p><p style="font:16px/1.65 Arial;margin:0">\u2014 ' + AGENT_NAME + '</p>'), replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
 }
 
 /* Run from the editor when something changes, e.g. notifyFollowers('19917 145th St E', 'New price', '19917 145th St E is now $760,000.') */
@@ -968,8 +981,8 @@ function notifyFollowers(listing, title, message) {   // run by hand for one hom
   rows.forEach(r => {
     const email = String(r[3]).toLowerCase(); if (seen[email]) return; seen[email] = 1;
     const link = ScriptApp.getService().getUrl() + '?api=unsub&e=' + encodeURIComponent(email) + '&t=' + token_(email);
-    const html = shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">' + esc_(r[4] || 'The home you follow') + '</p><h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(title) + '</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(message) + '</p><p style="font:16px/1.65 Arial;margin:0"><a href="' + SITE_URL + '/19917">See the home \u2192</a></p><p style="font:12px Arial;color:#8A8378;margin:18px 0 0"><a style="color:#8A8378" href="' + link + '">Stop following this home</a></p>');
-    GmailApp.sendEmail(email, title + ' \u00b7 ' + (r[4] || ''), message + '\n\nStop following: ' + link, { htmlBody: html, replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
+    const html = shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">' + esc_(listing) + '</p><h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(title) + '</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(message) + '</p><p style="font:16px/1.65 Arial;margin:0"><a href="' + SITE_URL + '/19917">See the home \u2192</a></p><p style="font:12px Arial;color:#8A8378;margin:18px 0 0"><a style="color:#8A8378" href="' + link + '">Stop following this home</a></p>');
+    GmailApp.sendEmail(email, title + ' \u00b7 ' + listing, message + '\n\nStop following: ' + link, { htmlBody: html, replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
   });
   return Object.keys(seen).length + ' followers told';
 }

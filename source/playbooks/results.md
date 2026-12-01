@@ -37,5 +37,10 @@ Shares | Comments | Clicks | Leads after | Score | Note
 "What worked this week": the most-viewed post and its views, the best-scoring post and why in one line, one thing to do more of, one to stop. No charts unless
 he asks. Never credit AI or "the system" in anything a client could see; this is for Chris only.
 
+**Personal profile posts (Chris, Nov 30, 2026: "I want all these numbers, personal too").** Metricool only sees the business
+page and Instagram account. Posts on Chris's personal Facebook (like the 19917 under-contract post, ~4,000 views) are
+not counted until there's a way in; Chris is working on one. Until then, say in the weekly message which numbers are
+missing, and never guess them.
+
 Never: post, schedule, boost or change anything in Metricool; invent a number; compare posts with fewer than 100
 reach as if they were meaningful (mark them "too small to judge").

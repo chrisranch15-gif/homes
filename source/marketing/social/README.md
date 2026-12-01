@@ -8,7 +8,8 @@ scheduled in Metricool. Nothing posts on its own.
 
 ## Write it like the best in the business
 - **Hook first.** The first line works alone in the feed ("Under contract in five days."). No "Just listed!!", no emoji runs.
-- **One idea per slide.** Cover = the news. Then the proof (dates, the three reasons). Then the invitation. Four slides is plenty.
+- **One idea per slide.** Cover = the news. Then the proof (how fast it went, the three reasons). Then the invitation. Four slides is plenty.
+- **No calendar dates, no repeated address** (Chris, Nov 25 and 28, 2026: "No need to repeat the address… Listing the specific date that we listed also strange, we wouldn't push that."). Say "five days", not "listed November 19, under contract November 24". The address can sit on the cover photo; the caption doesn't repeat it.
 - **Specific beats superlative.** "Mount Rainier from the primary suite" beats "stunning views". Never "dream home", "won't last", "must see".
 - **Speaks as Chris** ("I", "we"). Warm, direct, human. Never mentions AI, a system or automation.
 - **Every fact is verified** from the listing record (`source/marketing/pieces/<key>.json` or `source/listings/<key>.json`).

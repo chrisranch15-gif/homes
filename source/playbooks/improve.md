@@ -16,8 +16,14 @@ What would fix it | Status = "New" | Review week (blank) | Note.
 - Never put client names, emails, phone numbers, deal numbers or email text in a papercut. Use the street
   number ("19917") and the kind of thing ("closing date").
 - Before filing, check the last 30 papercuts: if the same thing is already filed and not fixed, add
-  "+1 <date>" to its Note instead of a new row.
+  "Seen again <date>: <what>" to its Note instead of a new row. (Never start a cell with "+", "-" or "=": the Sheet reads it
+  as math and shows #ERROR!.)
 - Then keep going with whatever you can still do. A papercut never replaces doing the job.
+
+## 1b. Write to the right tab, every time
+Always name the tab by its title ('Papercuts'!J2), never by a guessed number. If a tool only takes a tab's number,
+look it up first (the spreadsheet's list of tabs) and check the title matches before writing. After any write, read
+the cells back. If something landed in the wrong place, put the old values back at once and say so in the run's report.
 
 ## 2. Save Chris's edits
 

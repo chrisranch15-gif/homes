@@ -1,5 +1,5 @@
 {
- "_note": "Copy for the under-contract posts. Every fact is from source/marketing/pieces/19917.json (listed 2026-11-19, mutual 2026-11-24, reasons). No buyer or seller names, no price talk, no claims about offers.",
+ "_note": "Copy for the under-contract posts. Every fact is from source/marketing/pieces/19917.json (listed 2026-11-19, mutual 2026-11-24, reasons). No buyer or seller names, no price talk, no claims about offers. Chris, Nov 25 and 28, 2026: don't repeat the address in the caption and don't list the dates (the day count is fine).",
  "title": "Under contract · 19917 145th St E",
  "link": "https://homes.ranchpnw.com/sell.html",
  "posts": [
@@ -8,7 +8,7 @@
    "network": "instagram",
    "kind": "Carousel",
    "format": "feed",
-   "when": "2026-11-27T18:30",
+   "when": "2026-12-02T12:30",
    "slides": [
     {
      "layout": "cover",
@@ -17,16 +17,6 @@
      "head": "Five days on the market.",
      "line": "19917 145th St E",
      "line2": "Tehaleh · Bonney Lake"
-    },
-    {
-     "layout": "statement",
-     "eyebrow": "The timeline",
-     "lines": [
-      "Listed Thursday, November 19.",
-      "Under contract Tuesday, November 24."
-     ],
-     "photo": "photos/kitchen-wide.jpg",
-     "size": 88
     },
     {
      "layout": "list",
@@ -54,14 +44,14 @@
      "line": "I’ll show you exactly how we’d launch yours: the photos, the film, the plan for the first week."
     }
    ],
-   "caption": "Under contract in five days.\n\n19917 145th St E in Tehaleh went live on Thursday, November 19, and was under contract the following Tuesday.\n\nMount Rainier from the upstairs windows. A new covered deck with a plumbed fire pit, right over the greenbelt. Over $100K in upgrades, from the kitchen to the closets. A home like this deserves a launch to match, and it got one.\n\nThinking about selling in Tehaleh or Bonney Lake? Send me a message. I’ll walk you through exactly how we’d launch yours.\n\nChris Ranch · The Ranch Real Estate Group · (253) 335-5630\nKeller Williams Realty Puget Sound\n\n#Tehaleh #BonneyLake #BonneyLakeHomes #PierceCountyRealEstate #PugetSoundHomes"
+   "caption": "Under contract in five days in Tehaleh.\n\nMount Rainier from the upstairs windows. A new covered deck with a plumbed fire pit, right over the greenbelt. Over $100K in upgrades, from the kitchen to the closets. A home like this deserves a launch to match, and it got one.\n\nThinking about selling in Tehaleh or Bonney Lake? Send me a message. I’ll walk you through exactly how we’d launch yours.\n\nChris Ranch · The Ranch Real Estate Group · (253) 335-5630\nKeller Williams Realty Puget Sound\n\n#Tehaleh #BonneyLake #BonneyLakeHomes #PierceCountyRealEstate #PugetSoundHomes"
   },
   {
    "id": "fb",
    "network": "facebook",
    "kind": "Album",
    "format": "feed",
-   "when": "2026-11-27T18:30",
+   "when": "2026-12-02T12:30",
    "same_as": "ig",
    "slides": [
     {
@@ -73,16 +63,6 @@
      "line2": "Tehaleh · Bonney Lake"
     },
     {
-     "layout": "statement",
-     "eyebrow": "The timeline",
-     "lines": [
-      "Listed Thursday, November 19.",
-      "Under contract Tuesday, November 24."
-     ],
-     "photo": "photos/kitchen-wide.jpg",
-     "size": 88
-    },
-    {
      "layout": "list",
      "eyebrow": "What set it apart",
      "head": "What made it different.",
@@ -108,14 +88,14 @@
      "line": "I’ll show you exactly how we’d launch yours: the photos, the film, the plan for the first week."
     }
    ],
-   "caption": "Under contract in five days.\n\n19917 145th St E in Tehaleh went live on Thursday, November 19, and was under contract the following Tuesday. Mount Rainier from the upstairs windows, a new covered deck over the greenbelt, and over $100K in upgrades. A home like this deserves a launch to match.\n\nKnow a neighbor in Tehaleh who’s been thinking about selling? Send this their way.\n\nIf you’re thinking about selling in Tehaleh or Bonney Lake this winter or spring, I’d love to show you how we’d launch yours. Call or text me at (253) 335-5630, or start here: https://homes.ranchpnw.com/sell.html\n\nChris Ranch · The Ranch Real Estate Group · Keller Williams Realty Puget Sound"
+   "caption": "Under contract in five days in Tehaleh.\n\nMount Rainier from the upstairs windows, a new covered deck over the greenbelt, and over $100K in upgrades. A home like this deserves a launch to match.\n\nKnow a neighbor in Tehaleh who’s been thinking about selling? Send this their way.\n\nIf you’re thinking about selling in Tehaleh or Bonney Lake this winter or spring, I’d love to show you how we’d launch yours. Call or text me at (253) 335-5630, or start here: https://homes.ranchpnw.com/sell.html\n\nChris Ranch · The Ranch Real Estate Group · Keller Williams Realty Puget Sound"
   },
   {
    "id": "story",
    "network": "instagram,facebook",
    "kind": "Story",
    "format": "story",
-   "when": "2026-11-27T18:35",
+   "when": "2026-12-02T12:35",
    "slides": [
     {
      "layout": "cover",

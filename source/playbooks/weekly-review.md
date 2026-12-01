@@ -1,6 +1,10 @@
 # Weekly improvement review
 
 Runs Monday mornings. Also follow `locked-rules.md` and `improve.md`.
+
+**Start from the latest copy (Chris, Nov 30, 2026).** Before reading anything, get the newest homes and office repos
+from GitHub (fetch, then work on `origin/main`). If a copy already on the machine is older or different, don't build
+on it and don't push from it.
 Google Sheet `1ROkc-18VbSn7kkLZYrTyJYiooMDLbBxYR0SSWItll2E`.
 
 **Who reads this:** Chris. He's not technical. Every item must make sense on a phone in 30 seconds, with a
@@ -15,7 +19,7 @@ watching." and keep it for next week. Never call a verdict on 1–2 examples. If
 the Undo as an item.
 
 ## 2. Gather the week
-- **Papercuts** with Status "New" (group the same problem; count +1s).
+- **Papercuts** with Status "New" (group the same problem; count "Seen again" notes).
 - **Edits**: what Chris changed before using something (captions, emails, check-ins, portal answers).
 - **Drafts he edited in Gmail** (Chris, Nov 30, 2026: the AI must truly learn from his edits, in Gmail too). For every Gmail draft a
   job made this week outside the TC (photo previews, seller and agent emails, follower notices, Office replies), find what he
@@ -59,6 +63,7 @@ For each "Tone reports" row with Status "New":
   week. Never show the trail itself to Chris unless he asks how something was made.
 
 ## 3. Pick at most 5 improvements, most valuable first
+("Which one sounds like you?" picks from step 2b are extra and don't count toward the 5.)
 Kinds of change you may propose:
 - wording or a step in a playbook (`source/playbooks/*.md`, never `locked-rules.md`);
 - a line in `source/voice.md` (how Chris writes, by audience) from a pattern seen at least 3 times;

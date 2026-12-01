@@ -1,0 +1,277 @@
+{
+ "_note": "Weekly AI-visibility measure (researcher.md). Newest run first. 'method' says how it was measured; only runs with method 'ai-engines' count as AI answers.",
+ "runs": [
+  {
+   "date": "2026-12-01",
+   "method": "web-search proxy",
+   "method_note": "This run had no browser, so ChatGPT, Perplexity, Gemini and Google AI Mode were not asked. Each question was run as a web search; results returned titles and URLs only (no snippets, no AI summary). Treat as a search-ranking baseline, not AI answers.",
+   "summary": {
+    "questions": 18,
+    "named_us": 1,
+    "ours_pages_found": 0,
+    "fox_island_questions": 8,
+    "fox_island_named_us": 0
+   },
+   "results": [
+    {
+     "q": "What is it like to live in Tehaleh?",
+     "named": [],
+     "top_domains": [
+      "tehaleh.com",
+      "en.wikipedia.org"
+     ],
+     "ours": "none",
+     "note": "Only 2 relevant results (developer site, Wikipedia); rest off-topic. Opening for a Tehaleh guide."
+    },
+    {
+     "q": "Homes for sale in Tehaleh with a view of Mount Rainier",
+     "named": [
+      "Richmond American Homes (builder)",
+      "Tri Pointe Homes (builder)",
+      "Wicklund Real Estate",
+      "Century 21"
+     ],
+     "top_domains": [
+      "homes.com",
+      "redfin.com",
+      "orchard.com",
+      "richmondamerican.com",
+      "tripointehomes.com",
+      "55places.com"
+     ],
+     "ours": "none",
+     "note": "Portals dominate."
+    },
+    {
+     "q": "Best listing agent in Gig Harbor for luxury homes",
+     "named": [
+      "The Lindsay Jackman Group",
+      "Windermere agents",
+      "Compass",
+      "Morrison House Sotheby's",
+      "Redfin"
+     ],
+     "top_domains": [
+      "business.google.com",
+      "homelight.com",
+      "redfin.com",
+      "realestateagents.com"
+     ],
+     "ours": "none",
+     "note": "One team's Google Business Profile holds 3 of the top 5."
+    },
+    {
+     "q": "Luxury real estate agent Fox Island WA",
+     "named": [
+      "Claudia Gentzkow (Windermere)",
+      "Coldwell Banker",
+      "Leverage Real Estate"
+     ],
+     "top_domains": [
+      "claudiagentzkow.windermere.com",
+      "luxuryportfolio.com",
+      "redfin.com",
+      "coldwellbanker.com",
+      "luxuryhomemagazine.com"
+     ],
+     "ours": "none",
+     "note": "An agent bio page ranks #1; then directories."
+    },
+    {
+     "q": "How long does it take to sell a home in Bonney Lake?",
+     "named": [
+      "Clever"
+     ],
+     "top_domains": [
+      "redfin.com",
+      "rockethomes.com",
+      "homelight.com"
+     ],
+     "ours": "none",
+     "note": "Market-data portals only."
+    },
+    {
+     "q": "How do I sell my home off market in Pierce County?",
+     "named": [
+      "Windermere Professional Partners",
+      "HomeVestors",
+      "Redfin",
+      "Roofstock"
+     ],
+     "top_domains": [
+      "windermerepc.com",
+      "homelight.com",
+      "rockethomes.com",
+      "learn.roofstock.com",
+      "rocket.com",
+      "agentpronto.com"
+     ],
+     "ours": "none",
+     "note": "A local brokerage blog post is #1."
+    },
+    {
+     "q": "Chris Ranch real estate reviews",
+     "named": [],
+     "top_domains": [
+      "ratemyagent.com",
+      "redfin.com",
+      "har.com"
+     ],
+     "ours": "none",
+     "note": "Search drops 'Ranch' and returns other agents named Chris. No review profile for Chris Ranch surfaced."
+    },
+    {
+     "q": "The Ranch Real Estate Group",
+     "named": [
+      "Ranch Real Estate Group (KW Realty Puget Sound, RealTrends)",
+      "other 'Ranch' teams in TX and CA"
+     ],
+     "top_domains": [
+      "crunchbase.com",
+      "mapquest.com",
+      "realtrends.com"
+     ],
+     "ours": "realtrends.com team profile #3 (no ranchpnw.com page)",
+     "note": "Our only appearance in 18 questions."
+    },
+    {
+     "q": "What does a listing agent do to market a home in Puget Sound?",
+     "named": [
+      "Keller Williams Puget Sound agent site",
+      "Windermere West Sound",
+      "Redfin"
+     ],
+     "top_domains": [
+      "idealpugetsoundhomes.kw.com",
+      "issuu.com",
+      "redfin.com"
+     ],
+     "ours": "none",
+     "note": ""
+    },
+    {
+     "q": "Keller Williams luxury agent Tacoma Gig Harbor",
+     "named": [
+      "many individual agents via directories",
+      "Keller Williams Gig Harbor"
+     ],
+     "top_domains": [
+      "agentpronto.com",
+      "homelight.com",
+      "luxuryhomemarketing.com",
+      "homes.com",
+      "redfin.com"
+     ],
+     "ours": "none",
+     "note": "Agent-profile directories dominate."
+    },
+    {
+     "q": "Best real estate agent on Fox Island WA",
+     "named": [
+      "individual agents only from position 8 down"
+     ],
+     "top_domains": [
+      "homelight.com",
+      "agentpronto.com",
+      "angi.com",
+      "bankrate.com"
+     ],
+     "ours": "none",
+     "note": "Directories take the top 7."
+    },
+    {
+     "q": "Fox Island waterfront real estate agent",
+     "named": [
+      "Coldwell Banker",
+      "Wicklund Real Estate",
+      "Windermere Chambers Bay",
+      "eXp Realty"
+     ],
+     "top_domains": [
+      "coldwellbanker.com",
+      "redfin.com"
+     ],
+     "ours": "none",
+     "note": "Individual listing pages, not agent pages."
+    },
+    {
+     "q": "What is it like to live on Fox Island, Washington?",
+     "named": [],
+     "top_domains": [
+      "areavibes.com",
+      "movetotacoma.com",
+      "homes.com",
+      "aol.com"
+     ],
+     "ours": "none",
+     "note": "Livability sites and portal guides; no agent."
+    },
+    {
+     "q": "How much do homes cost on Fox Island WA?",
+     "named": [
+      "Orchard",
+      "Berkshire Hathaway HomeServices",
+      "Compass"
+     ],
+     "top_domains": [
+      "zillow.com",
+      "orchard.com",
+      "bestneighborhood.org",
+      "redfin.com",
+      "areavibes.com",
+      "realtytrac.com"
+     ],
+     "ours": "none",
+     "note": "Data portals only."
+    },
+    {
+     "q": "Is the Fox Island bridge being replaced?",
+     "named": [],
+     "top_domains": [
+      "piercecountywa.gov"
+     ],
+     "ours": "none",
+     "note": "Pierce County pages take 13 of 16; also Patch and Gig Harbor Now."
+    },
+    {
+     "q": "Fox Island WA homes for sale",
+     "named": [
+      "Century 21"
+     ],
+     "top_domains": [
+      "homes.com",
+      "redfin.com",
+      "zillow.com"
+     ],
+     "ours": "none",
+     "note": ""
+    },
+    {
+     "q": "How long does it take to sell a home on Fox Island?",
+     "named": [],
+     "top_domains": [
+      "redfin.com",
+      "homelight.com",
+      "orchard.com"
+     ],
+     "ours": "none",
+     "note": "Portals plus off-target 'Fox' results."
+    },
+    {
+     "q": "Who sells the most homes on Fox Island?",
+     "named": [
+      "Wicklund Real Estate"
+     ],
+     "top_domains": [
+      "redfin.com",
+      "city-stats.com",
+      "wicklundre.com",
+      "homelight.com"
+     ],
+     "ours": "none",
+     "note": "No agent-ranking answer exists."
+    }
+   ]
+  }
+ ]
+}

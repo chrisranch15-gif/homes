@@ -71,6 +71,17 @@ Sources: Housingwire "Your next client may ask ChatGPT for an agent" (2026, citi
    who is named (checks/aeo-questions.json, aeo-results.json). Watch Search Console once it's connected.
 7. **Never:** link exchanges, bought links, parasite SEO, keyword stuffing, fake reviews, review gating, AI-spun pages.
 
+## Weekly scan log (newest first)
+- **Dec 1, 2026.** Google pre-announced a December 2026 core update (Search Status Dashboard, Nov 24) aimed at longer,
+  more complex questions and personal results: deep guides that answer a place's full cluster of questions fit it
+  (rule 2); expect ranking swings in December. The November core update (from Nov 10) is reported finished. Search
+  Console's generative AI report is getting click data (Search Engine Roundtable, Nov 29) and Google published tips
+  for it (docs changelog, Dec 1): once Search Console is connected, read that report monthly. Nothing changed for
+  social, ads or Washington rules. Sources: status.search.google.com; developers.google.com/search/updates;
+  seroundtable.com/google-search-console-to-add-click-data-for-generative-al-features-report-42639.html.
+- First AI-visibility baseline (web-search proxy, not the engines): named once in 18 questions, 0 of 8 on Fox Island.
+  See checks/aeo-results.json.
+
 ## How this file stays current
 See playbooks/researcher.md "Research cadence". Weekly scan of the sources above for changes; a monthly deep dive;
 every rule re-checked each quarter; our own weekly AI-visibility numbers decide what we keep.

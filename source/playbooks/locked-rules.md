@@ -33,3 +33,9 @@ in a build session; the change is recorded here with the date and his words.
 9. **Decisions are Chris's.** Repairs, price, credits, concessions, extensions and strategy are always his call.
 10. **Only Chris changes these rules.** A review may point out that a rule is causing friction, in plain words,
     but it never proposes loosening one as a routine improvement.
+
+## Email addresses (Chris, Nov 30, 2026)
+"That cannot happen again, ever." A lender's address was copied from a Gmail search preview without its dot, and the email bounced.
+- Never take an email address from a search result, preview or snippet. Copy it only from the full message headers (get_thread, or GmailApp's getFrom/getTo/getCc), the Sellers tab, or what Chris typed.
+- Every draft and send in the Office and the Desk (on claude.ai and on office.ranchpnw.com), including sending a draft the TC made, runs an address check first: if Chris's email holds the same address with different dots or a +tag, it's refused and the real address is named. Gmail addresses are exempt because Gmail ignores dots.
+- If an address can't be confirmed, write "[Chris: check address]" instead of guessing.

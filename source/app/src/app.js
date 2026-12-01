@@ -28,7 +28,7 @@ const street = () => (V('address') || '').split(',')[0];
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 const PUBLIC = ['active', 'market_engagement', 'under_contract', 'coming_soon'];
 const isStaff = () => typeof PUBLIC_SITE !== 'undefined' ? false : !caps.user ? true : (caps.user.isOwner() || caps.user.canEdit());
-function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }
+function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), Math.max(3200, String(msg).length * 70)); }
 /* ---------- public site mode + lead delivery ---------- */
 const SITE = typeof PUBLIC_SITE !== 'undefined' ? PUBLIC_SITE : null;
 function contactFields(p) {
@@ -153,7 +153,31 @@ const DRIVE_FOLDER = '1qBHJvrWKuWVllv-gFdT-FKr5JJuLTmA1';
 const settings = () => (DB.settings = DB.settings || { gmail: 'off' });
 const conn = () => (DB.connections = DB.connections || {});
 function payloadOf(r) { let p = r && (r.payload !== undefined ? r.payload : r); if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) {} } if (p && p.content && Array.isArray(p.content)) { const t = p.content.find(c => c.type === 'text'); if (t) { try { p = JSON.parse(t.text); } catch (e) { p = t.text; } } } return p; }
-async function callTool(server, tool, input) { if (!caps.mcp) throw { code: 'unavailable', message: 'Connections aren’t available in this view.' }; return payloadOf(await caps.mcp.callTool(server, tool, input)); }
+async function callTool(server, tool, input) { if (!caps.mcp) throw { code: 'unavailable', message: 'Connections aren’t available in this view.' };
+  if (server === 'Gmail' && !window.RANCH_ENGINE_CHECKS && (tool === 'create_draft' || tool === 'send_message')) {   // office.ranchpnw.com/desk: the engine checks instead
+    const raw = (s, n, x) => caps.mcp.callTool(s, n, x).then(payloadOf);
+    let list = [].concat(input.to || [], input.cc || [], input.bcc || []);
+    if (input.draftId) { const d = await raw('Gmail', 'get_draft', { draftId: input.draftId }).catch(() => null); const m = (d && d.message) || d || {}; list = [].concat(m.toRecipients || [], m.ccRecipients || [], m.bccRecipients || []); }
+    await checkRecipients(raw, list);
+  }
+  return payloadOf(await caps.mcp.callTool(server, tool, input)); }
+// Never a misspelled address (Chris, Nov 30, 2026: "That cannot happen again, ever."). Gmail search previews can drop the
+// dots in an address, so every recipient is checked against full message headers before a draft or send. If his mail holds
+// the same address with different dots or a +tag, it's refused and the real one named; Gmail addresses are exempt (Gmail
+// ignores dots, so those still deliver). A search error stops the draft rather than letting an unchecked address through.
+async function checkRecipients(call, list) {
+  const RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, want = [...new Set(list.map(x => (String(x).match(RX) || [''])[0].toLowerCase()).filter(Boolean))]; if (!want.length) return;
+  const norm = e => { const [l, d] = e.split('@'); return l.replace(/\+.*$/, '').replace(/\./g, '') + '@' + d; };
+  const heads = async (query, n) => { let hits; try { hits = await call('Gmail', 'search_threads', { query, pageSize: n, view: 'THREAD_VIEW_IDS_ONLY' }); } catch (e) { throw new Error('Couldn’t check the address against your email just now. Try again in a moment.'); }
+    const out = new Set(), ths = await Promise.all(((hits && hits.threads) || []).slice(0, 15).map(t => call('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'METADATA_ONLY' }).catch(() => null)));
+    ths.filter(Boolean).forEach(t => (t.messages || []).forEach(m => [m.sender, ...(m.toRecipients || []), ...(m.ccRecipients || [])].join(',').replace(RX, e => (out.add(e.toLowerCase()), e)))); return out; };
+  for (const e of want) {
+    const d = e.split('@')[1]; if (/^(gmail|googlemail)\.com$/.test(d)) continue;
+    if ((await heads(`from:${e} OR to:${e} OR cc:${e}`, 5)).has(e)) continue;   // seen exactly: fine
+    const real = [...(await heads(`from:${d} OR to:${d} OR cc:${d}`, 50))].find(k => k !== e && norm(k) === norm(e));
+    if (real) throw new Error(`Wrong address: ${e} isn’t in your email, but ${real} is. Use ${real}.`);
+  }
+}
 async function checkDrive() {
   ui.busy = 'drive'; render();
   try {

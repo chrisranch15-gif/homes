@@ -972,6 +972,18 @@ function officeOk_(k) { // Chris's office password (Script property OFFICE_KEY);
   const fails = Number(cache.get('officeFails') || 0); cache.put('officeFails', String(fails + 1), 3600); if (fails >= 8) Utilities.sleep(3000);   // wrong guesses just get slow
   return false;
 }
+// Every address on a draft or send is checked against the agent's real mail first (Chris, Nov 30, 2026: a lender's address
+// copied without its dot bounced. "That cannot happen again, ever."). Same address with different dots or a +tag in his mail
+// -> refused, the real one named. Gmail addresses are exempt (Gmail ignores dots). Never seen anywhere -> a new contact, allowed.
+function checkRecipients_(list) {
+  const RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, want = list.map(x => (String(x).match(RX) || [''])[0].toLowerCase()).filter(Boolean); if (!want.length) return;
+  const norm = e => { const p = e.split('@'); return p[0].replace(/\+.*$/, '').replace(/\./g, '') + '@' + p[1]; };
+  const heads = (q, n) => { const out = {}; GmailApp.search(q, 0, n).forEach(t => t.getMessages().forEach(m => ([m.getFrom(), m.getTo(), m.getCc()].join(',').match(RX) || []).forEach(e => { out[e.toLowerCase()] = 1; }))); return out; };
+  want.forEach(e => { const d = e.split('@')[1]; if (/^(gmail|googlemail)\.com$/.test(d)) return;
+    if (heads('from:' + e + ' OR to:' + e + ' OR cc:' + e, 5)[e]) return;
+    const real = Object.keys(heads('from:' + d + ' OR to:' + d + ' OR cc:' + d, 60)).filter(k => k !== e && norm(k) === norm(e))[0];
+    if (real) throw new Error('Wrong address: ' + e + ' isn\u2019t in your email, but ' + real + ' is. Use ' + real + '.'); });
+}
 function threadOut_(t) {
   const ms = t.getMessages(), last = ms[ms.length - 1], first = ms[0], url = 'https://mail.google.com/mail/u/0/#all/' + t.getId();
   const mOut = m => ({ id: m.getId(), sender: m.getFrom(), subject: m.getSubject(), snippet: m.getPlainBody().replace(/\s+/g, ' ').slice(0, 400), date: m.getDate().toISOString(), viewUrl: url });
@@ -1001,6 +1013,11 @@ function officeCall_(server, name, a) {
     if (name === 'append_values') { const sh = ss.getSheetByName(String(a.range).split('!')[0].replace(/'/g, '')); (a.values || []).forEach(r => sh.appendRow(r)); return { ok: true }; }
   }
   if (server === 'Gmail') {
+    if (name === 'create_draft' || name === 'send_message') {   // never a misspelled address (Chris, Nov 30, 2026), drafts made elsewhere included
+      let list = [].concat(a.to || [], a.cc || [], a.bcc || []);
+      if (a.draftId) { const m = GmailApp.getDraft(String(a.draftId)).getMessage(); list = [m.getTo(), m.getCc(), m.getBcc()].join(',').split(','); }
+      checkRecipients_(list);
+    }
     if (name === 'send_message') {                        // only ever called by the agent's own Send tap in the Office
       if (a.draftId) { GmailApp.getDraft(String(a.draftId)).send(); return { ok: true, viewUrl: 'https://mail.google.com/mail/u/0/#sent' }; }   // his tap on a draft he saw sends that draft
       const to = (a.to || []).filter(x => /@/.test(x)).join(','); if (!to) throw new Error('No recipient');

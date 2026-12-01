@@ -734,7 +734,7 @@ Object.assign(A, {
     const body = `Hi ${first},\n\nThank you for showing ${street()} on ${new Date(x.at).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })} at ${new Date(x.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. Would you mind sharing a little feedback? A few words on each is perfect:\n\n1. What did your buyers like most?\n2. Anything that gave them pause?\n3. How does it compare with other homes they've seen?\n4. Is it a contender?\n\nIf they have any questions, I'm happy to help. My direct line is ${T().agent.phone}.\n\nThank you!`;
     try { await callTool('Gmail', 'create_draft', { to: [x.email], subject: 'Feedback on ' + street() + '?', body: body + '\n\n— ' + T().agent.name, includeSignature: true });
       ui.fbDone = Object.assign({}, ui.fbDone, { [x.key]: 1 }); toast('Draft saved in Gmail. Review and send.'); render(); }
-    catch (e) { toast('Couldn’t save the draft. Try again.'); }
+    catch (e) { toast((e && e.message && /address/i.test(e.message)) ? e.message : 'Couldn’t save the draft. Try again.'); }
   },
   'portal-copy': () => copy(`Aaron and Holly — your seller portal is live: ${PORTAL_URL}\nYour code: ${portalCode()}\nYou'll see visits, interest, everything we're doing to market the home, and showing feedback as it comes in. Your share link for social media is on the page too.`)
 });

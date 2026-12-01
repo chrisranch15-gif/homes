@@ -150,7 +150,7 @@ const ago = t => { if (!t) return ''; const s = (Date.now() - t) / 1000; return 
 const toDate = v => { if (!v) return null; let x = String(v).replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/, '$3-$1-$2'); if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(x)) x = x.replace(/-(\d)(?=-|$)/g, '-0$1') + 'T12:00:00';   // a bare date is that day here, not the day before
   else { const m = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(x); if (m) x = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}T${m[4].padStart(2, '0')}:${m[5]}:${m[6] || '00'}`; }   // Safari needs the T and two-digit parts
   const t = new Date(x).getTime(); return isNaN(t) ? null : t; };
-function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 2600); }
+function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), Math.max(2600, String(t).length * 70)); }
 function doneIds() { const ids = new Set(((S.sheet && S.sheet.done) || []).map(r => r[1])); try { JSON.parse(store('done') || '[]').forEach(i => ids.add(i)); } catch (e) { } return ids; }
 function markDone(m, how) { try { const l = JSON.parse(store('done') || '[]'); l.push(m.id); store('done', JSON.stringify(l.slice(-300))); } catch (e) { }
   append('Hub done', [[nowStamp(), m.id, how, m.subject]]).catch(() => { }); }
@@ -158,7 +158,31 @@ function inboxView() { const done = doneIds(), all = S.inbox || [];
   return { open: all.filter(m => !done.has(m.id) && !m.replied), replied: all.filter(m => !done.has(m.id) && m.replied), cleared: all.filter(m => done.has(m.id)) }; }
 function store(k, v) { try { if (v === undefined) return localStorage.getItem('ranch.' + k); localStorage.setItem('ranch.' + k, v); } catch (e) { return null; } }
 function payloadOf(r) { let p = r && (r.payload !== undefined ? r.payload : r); if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) {} } if (p && p.content && Array.isArray(p.content)) { const t = p.content.find(c => c.type === 'text'); if (t) { try { p = JSON.parse(t.text); } catch (e) { p = t.text; } } } return p; }
-async function tool(server, name, input) { if (!caps.mcp) throw new Error('Open Ranch on claude.ai to connect your accounts.'); return payloadOf(await caps.mcp.callTool(server, name, input)); }
+async function tool(server, name, input) { if (!caps.mcp) throw new Error('Open Ranch on claude.ai to connect your accounts.');
+  if (server === 'Gmail' && !S.officeMode && (name === 'create_draft' || name === 'send_message')) {   // in office mode the engine runs the same check
+    const raw = (s, n, x) => caps.mcp.callTool(s, n, x).then(payloadOf);
+    let list = [].concat(input.to || [], input.cc || [], input.bcc || []);
+    if (input.draftId) { const d = await raw('Gmail', 'get_draft', { draftId: input.draftId }).catch(() => null); const m = (d && d.message) || d || {}; list = [].concat(m.toRecipients || [], m.ccRecipients || [], m.bccRecipients || []); }
+    await checkRecipients(raw, list);
+  }
+  return payloadOf(await caps.mcp.callTool(server, name, input)); }
+// Never a misspelled address (Chris, Nov 30, 2026: "That cannot happen again, ever."). Gmail search previews can drop the
+// dots in an address, so every recipient is checked against full message headers before a draft or send. If his mail holds
+// the same address with different dots or a +tag, it's refused and the real one named; Gmail addresses are exempt (Gmail
+// ignores dots, so those still deliver). A search error stops the draft rather than letting an unchecked address through.
+async function checkRecipients(call, list) {
+  const RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, want = [...new Set(list.map(x => (String(x).match(RX) || [''])[0].toLowerCase()).filter(Boolean))]; if (!want.length) return;
+  const norm = e => { const [l, d] = e.split('@'); return l.replace(/\+.*$/, '').replace(/\./g, '') + '@' + d; };
+  const heads = async (query, n) => { let hits; try { hits = await call('Gmail', 'search_threads', { query, pageSize: n, view: 'THREAD_VIEW_IDS_ONLY' }); } catch (e) { throw new Error('Couldn’t check the address against your email just now. Try again in a moment.'); }
+    const out = new Set(), ths = await Promise.all(((hits && hits.threads) || []).slice(0, 15).map(t => call('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'METADATA_ONLY' }).catch(() => null)));
+    ths.filter(Boolean).forEach(t => (t.messages || []).forEach(m => [m.sender, ...(m.toRecipients || []), ...(m.ccRecipients || [])].join(',').replace(RX, e => (out.add(e.toLowerCase()), e)))); return out; };
+  for (const e of want) {
+    const d = e.split('@')[1]; if (/^(gmail|googlemail)\.com$/.test(d)) continue;
+    if ((await heads(`from:${e} OR to:${e} OR cc:${e}`, 5)).has(e)) continue;   // seen exactly: fine
+    const real = [...(await heads(`from:${d} OR to:${d} OR cc:${d}`, 50))].find(k => k !== e && norm(k) === norm(e));
+    if (real) throw new Error(`Wrong address: ${e} isn’t in your email, but ${real} is. Use ${real}.`);
+  }
+}
 const rows = p => ((p && p.values) || []);
 const sheetRows = async range => rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range })).slice(1);
 const append = (tab, values) => tool('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: tab + '!A1', values });

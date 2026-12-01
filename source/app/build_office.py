@@ -22,6 +22,7 @@ adapter = r'''<script>
 /* Office adapter: outside claude.ai, the Desk talks to Chris's own Google engine. */
 (function () {
   if (window.claude && window.claude.use) return;
+  window.RANCH_ENGINE_CHECKS = true;   // the engine checks every address on drafts and sends
   var ENGINE = 'https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_TPJ3DIXYYRiLP7RiNlBvv5HfQMxfy82jS88ihRab7Duu/exec';
   var key = null; try { key = localStorage.getItem('ranch.officeKey'); } catch (e) {}
   if (!key) { location.replace('/?desk=1'); return; }

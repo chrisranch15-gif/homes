@@ -273,6 +273,7 @@ function syncShowings() {
   try { sendFollowerNotices_(); } catch (e) { console.log('notices: ' + e); }
   try { ohReminders_(); } catch (e) { console.log('oh reminders: ' + e); }
   try { dealContactsWatch_(); } catch (e) { console.log('contacts: ' + e); }
+  try { draftLinks_(); } catch (e) { console.log('draft links: ' + e); }
   { const l = LockService.getScriptLock(); if (l.tryLock(20000)) { try { ripple_(); } catch (e) { console.log('ripple: ' + e); } finally { l.releaseLock(); } } }   // never two at once (freshen_ takes the same lock)
   try { neighborsTick_(); } catch (e) { console.log('neighbors: ' + e); }
 }
@@ -436,6 +437,33 @@ function titleWatch_() {
   try { done = doneNow(); const rows = add.filter(r => !done[homeKey_(r[1])]); if (rows.length) mk.getRange(mk.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows); } finally { lock.releaseLock(); }
 }
 const DEAL_CONTACT_HEADERS = ['Home', 'Role', 'Name', 'Email', 'Phone', 'Company', 'Source', 'Updated'];   // Chris only: never in a seller view
+/* A TC draft logged without its own Gmail link can't be sent from the Office (Dec 1, 2026: the Tanisha signing email).
+   Hourly, for recent unhandled "Gmail draft created" rows whose link has no draft id, find the one draft that has the exact
+   subject, exactly the recipients in column G, was made no earlier than the row, and isn't linked on any other row, then fill
+   in its link. Only a cell missing the id is ever touched; two possible drafts = leave it alone. */
+function draftLinks_() {
+  const props = PropertiesService.getScriptProperties(), last = +props.getProperty('dlLast') || 0;
+  if (Date.now() - last < 55 * 60e3) return; props.setProperty('dlLast', String(Date.now()));
+  const sh = book_().getSheetByName('TC shadow'); if (!sh) return;
+  const n = sh.getLastRow(); if (n < 2) return;
+  const all = sh.getRange(2, 1, n - 1, 9).getValues(), linked = {};
+  all.forEach(r => { const m = /msg-a:(r-?\d+)/.exec(String(r[5] || '')); if (m) linked[m[1]] = 1; });
+  const when = v => v instanceof Date ? v.getTime() : (Date.parse(String(v || '').replace(' ', 'T')) || 0);
+  const emails = t => (String(t || '').match(/[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || []).map(x => x.toLowerCase()).sort().join(',');
+  const want = [];
+  all.forEach((r, i) => { const t = when(r[0]);
+    if (/^gmail draft created/i.test(String(r[2] || '')) && !/msg-a:r-?\d+/.test(String(r[5] || '')) && !r[8] && t && Date.now() - t < 3 * 864e5) want.push(i); });
+  if (!want.length) return;
+  const subjOf = r => { const m = /^\s*(?:original draft[^\n]*\n\s*)?subject:[ \t]*(.+)$/im.exec(String(r[4] || '')); return m ? m[1].trim().toLowerCase() : ''; };
+  const subs = {}; want.forEach(i => { const sj = subjOf(all[i]); if (sj) subs[sj] = 1; });
+  const cand = []; GmailApp.getDrafts().forEach(d => { if (linked[d.getId()]) return; const m = d.getMessage(), sj = String(m.getSubject() || '').trim().toLowerCase();
+    if (subs[sj]) cand.push({ id: d.getId(), subject: sj, who: emails(m.getTo() + ',' + m.getCc()), at: m.getDate().getTime(), thread: m.getThread().getId() }); });
+  want.forEach(i => { const r = all[i], sj = subjOf(r), who = emails(r[6]); if (!sj || !who) return;
+    const hit = cand.filter(d => d.subject === sj && d.who === who && d.at >= when(r[0]) - 15 * 60e3 && !linked[d.id]);
+    if (hit.length !== 1) return;
+    const cell = sh.getRange(i + 2, 6); if (/msg-a:r-?\d+/.test(String(cell.getValue() || ''))) return;   // filled meanwhile
+    cell.setValue('https://mail.google.com/mail/#all?compose=thread-f:' + BigInt('0x' + hit[0].thread).toString() + '%2Bmsg-a:' + hit[0].id); linked[hit[0].id] = 1; });
+}
 function dealContactsWatch_() {   // at mutual acceptance: the people on the deal's emails, exact addresses from message headers only (never search previews)
   const p = PropertiesService.getScriptProperties(), last = Number(p.getProperty('dcLast') || 0);
   if (Date.now() - last < 3600 * 1000) return; p.setProperty('dcLast', String(Date.now()));

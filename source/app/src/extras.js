@@ -486,8 +486,8 @@ function offerBlock() {
 const tcKey = r => [r[0], r[1], String(r[2] || '').slice(0, 60)].join(' · ');
 function tcDraftIdOf(r) { const m = /msg-a:(r-?\d+)/.exec(String(r[5] || '')); return /^gmail draft created/i.test(r[2] || '') && m ? m[1] : ''; }
 function tcWaiting() { const k = homeKeyJs(street()), calls = ui.tcCalls || {};
-  const rs = (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && (tcDraftIdOf(r) || tcIsCheckin(r)) && !calls[tcKey(r)] && !r[8]).reverse();
-  return rs.filter(tcIsDecision).concat(rs.filter(r => tcDraftIdOf(r)), rs.filter(r => tcIsCheckin(r) && !tcIsDecision(r))); }   // your calls first, then Gmail drafts, then check-ins
+  const rs = (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && (tcDraftIdOf(r) || tcIsCheckin(r) || (/^gmail draft created/i.test(r[2] || '') && Date.now() - (Date.parse(String(r[0]).replace(' ', 'T')) || 0) < 3 * 864e5)) && !calls[tcKey(r)] && !r[8]).reverse();
+  return rs.filter(tcIsDecision).concat(rs.filter(r => !tcIsCheckin(r)), rs.filter(r => tcIsCheckin(r) && !tcIsDecision(r))); }   // your calls first, then Gmail drafts, then check-ins
 /* Chris's Gmail signature and any quoted earlier email ride in the draft's HTML. Split them off so the text shown and edited is only his message,
    and so an edit never strips the signature (Gmail drops the photo when a draft's HTML is rewritten, so an edited draft is re-made with it). */
 function tcParts(d) { const h = String((d && d.htmlBody) || ''), at = re => { const i = h.search(re); return i < 0 ? h.length : i; };
@@ -604,7 +604,8 @@ function tcBlock() {
     const id = tcDraftIdOf(r), d = (ui.tcDraft || {})[id], k = tcKey(r), link = esc(/^https:\/\/mail\.google\.com\//.test(String(r[5] || '')) ? r[5] : 'https://mail.google.com/mail/#drafts');
     const title = esc(String(r[2]).replace(/^gmail draft created:\s*/i, '').replace(/\s*\(.*$/, ''));
     let inner;
-    if (!d || d === 'loading') { if (!d) setTimeout(() => tcDraftFetch(id)); inner = '<p class="small muted" style="margin:8px 0 0">Opening the draft…</p>'; }
+    if (!id) inner = `${tcOrigDesk(r)}<div class="chips" style="margin:10px 0 0"><a class="chip" href="https://mail.google.com/mail/#drafts" target="_blank" rel="noopener noreferrer">Open your Gmail drafts</a><button class="chip" data-act="tc-handled" data-k="${esc(k)}">Handled</button></div><p class="small muted" style="margin:6px 0 0">It’s in your Gmail drafts. Send it from there, or check back within the hour and Send shows up here.</p>`;
+    else if (!d || d === 'loading') { if (!d) setTimeout(() => tcDraftFetch(id)); inner = '<p class="small muted" style="margin:8px 0 0">Opening the draft…</p>'; }
     else if (d.error) inner = d.error === 'gone' ? '<p class="small muted" style="margin:8px 0 0">This draft isn’t in Gmail anymore (sent or deleted there). Tap Handled to clear it.</p>'
       : window.RANCH_ENGINE_CHECKS ? `${tcOrigDesk(r)}<div class="chips" style="margin:10px 0 0"><a class="chip" href="${link}" target="_blank" rel="noopener noreferrer">Open in Gmail to send</a><button class="chip" data-act="tc-handled" data-k="${esc(k)}">Handled</button></div><p class="small muted" style="margin:6px 0 0">This is the draft as your TC wrote it. It’s waiting in your Gmail drafts; send it from there.</p>`
       : `${tcOrigDesk(r)}<div class="chips" style="margin:10px 0 0"><button class="chip" data-act="tc-retry" data-k="${esc(id)}">Connect Gmail to send from here</button><a class="chip" href="${link}" target="_blank" rel="noopener noreferrer">Open in Gmail</a><button class="chip" data-act="tc-handled" data-k="${esc(k)}">Handled</button></div><p class="small muted" style="margin:6px 0 0">This is the draft as your TC wrote it. Gmail didn’t answer this page (${esc(d.error)}); tap Connect Gmail and allow it once, and Send appears here.</p>`;

@@ -382,6 +382,7 @@ function liveDeals() {
 function tcShort(t, n) { t = String(t || '').replace(/^URGENT:\s*/i, '').trim(); const f = (t.match(/^.{45,}?[.!?](\s|$)/) || [t])[0]; return f.length > (n || 140) ? f.slice(0, (n || 140) - 1).replace(/\s+\S*$/, '') + '…' : f.trim(); }
 /* TC drafts: the TC makes real Gmail drafts ("Gmail draft created:" rows, column F = the draft's link). They show here with the exact
    recipients and message; Chris taps Send (twice) or edits in Gmail. Nothing sends on its own. */
+const isDraftRow = r => /^gmail draft created/i.test(r[2] || '');
 function tcDraftId(r) { const m = /msg-a:(r-?\d+)/.exec(String(r[5] || '')); return /^gmail draft created/i.test(r[2] || '') && m ? m[1] : ''; }
 /* Chris's Gmail signature and any quoted earlier email ride in the draft's HTML. Split them off so the text shown and edited is only his message,
    and so an edit never strips the signature (Gmail drops the photo when a draft's HTML is rewritten, so an edited draft is re-made with it). */
@@ -469,6 +470,7 @@ function tcFilesHtml(d, k) { const f = tcFiles(d); if (!f.length) return '';
 function tcOrigText(r) { return String(r[4] || '').replace(/^original draft \(as the tc wrote it\):\s*/i, '').replace(/\r?\n\s*\n\((?:drafted|replaces)[\s\S]*\)\s*$/i, '').trim(); }
 function tcOrigHtml(r) { const t = tcOrigText(r); return t ? `<div class="draftbox" style="margin-top:8px;white-space:pre-wrap">${esc(t)}\n<span class="s">${esc(r[6] || '')}</span></div>` : ''; }
 function tcDraftHtml(r, k) { const id = tcDraftId(r), d = (S.tcDraft || {})[id], link = esc(/^https:\/\/mail\.google\.com\//.test(String(r[5] || '')) ? r[5] : 'https://mail.google.com/mail/#drafts');
+  if (!id) return `${tcOrigHtml(r)}<div class="acts" style="margin-top:10px"><a class="pill" href="https://mail.google.com/mail/#drafts" target="_blank" rel="noopener">Open your Gmail drafts</a></div><p class="s" style="margin-top:6px">It’s in your Gmail drafts. Send it from there, or check back within the hour and Send shows up here.</p>`;
   if (!d || d === 'loading') { if (!d) setTimeout(() => tcDraftLoad(id, r[1])); return '<p class="s" style="margin-top:8px">Opening the draft…</p>'; }
   if (d.error) return d.error === 'gone' ? '<p class="s" style="margin-top:8px">This draft isn’t in Gmail anymore (sent or deleted there). Tap Handled to clear it.</p>'
     : S.officeMode ? `${tcOrigHtml(r)}<div class="acts" style="margin-top:10px"><a class="pill" href="${link}" target="_blank" rel="noopener">Open in Gmail to send</a></div><p class="s" style="margin-top:6px">This is the draft as your TC wrote it. It’s waiting in your Gmail drafts; send it from there.</p>`
@@ -554,6 +556,7 @@ async function tcDecisionDraft(k, b) { const r = ((S.sheet && S.sheet.shadow) ||
 function tcNeedsChris(r, calls) {   // only what Chris must act on: urgent items, Gmail drafts waiting to send, and fresh text drafts that haven't been overtaken by events
   if (calls[shadowKey(r)] || r[8] || (S.tcSent || {})[shadowKey(r)]) return false;
   if (tcDraftId(r) || isCheckin(r)) return true;
+  if (isDraftRow(r) && Date.now() - (toDate(r[0]) || 0) < 3 * 864e5) return true;   // a draft logged without its own link still shows, with a way to send it
   if (/^seller date:|^gmail draft created|^file organized/i.test(r[2] || '')) return false;
   if (/^urgent/i.test(r[2] || '')) return true;
   const fresh = Date.now() - (toDate(r[0]) || 0) < 3 * 864e5, due = dueAt(r[3]);
@@ -562,14 +565,14 @@ function tcNeedsChris(r, calls) {   // only what Chris must act on: urgent items
 function tcSheet(a) {
   const rs = shadowRows(a), calls = tcCalls(), day = t => new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
   // 1. what needs Chris: urgent items, notes for him and drafts he hasn't ruled on (newest first, max 6)
-  const need0 = rs.filter(r => tcNeedsChris(r, calls)).reverse(), need = need0.filter(r => /^urgent/i.test(r[2] || '')).concat(need0.filter(isDecision), need0.filter(r => tcDraftId(r)), need0.filter(r => isCheckin(r) && !isDecision(r)), need0.filter(r => !tcDraftId(r) && !isCheckin(r) && !/^urgent/i.test(r[2] || ''))).slice(0, 10);   // urgent, then emails ready to send, check-ins, then notes
+  const need0 = rs.filter(r => tcNeedsChris(r, calls)).reverse(), need = need0.filter(r => /^urgent/i.test(r[2] || '')).concat(need0.filter(isDecision), need0.filter(isDraftRow), need0.filter(r => isCheckin(r) && !isDecision(r)), need0.filter(r => !isDraftRow(r) && !isCheckin(r) && !/^urgent/i.test(r[2] || ''))).slice(0, 10);   // urgent, then emails ready to send, check-ins, then notes
   // 2. key dates: the seller dates read from the contract (newest row per step); otherwise upcoming deadlines
   const sd = {}; rs.filter(r => /^seller date:/i.test(r[2] || '')).forEach(r => { sd[String(r[2]).replace(/^seller date:\s*/i, '')] = r; });
   const dates = Object.entries(sd).map(([m, r]) => ({ m, t: dueAt(r[3]), note: r[4] }));
   const card = r => { const k = shadowKey(r), urgent = /^urgent/i.test(r[2] || '');
     if (isDecision(r) && !(S.tcPick || {})[k]) return tcDecisionHtml(r, k);
     if (isCheckin(r)) return tcCheckinHtml(r, k);
-    if (tcDraftId(r)) return `<div class="row" style="display:block"><div class="t"><span class="tag">Ready to send</span> ${esc(tcShort(String(r[2]).replace(/^gmail draft created:\s*/i, ''), 160))}</div>${tcDraftHtml(r, k)}
+    if (isDraftRow(r)) return `<div class="row" style="display:block"><div class="t"><span class="tag">Ready to send</span> ${esc(tcShort(String(r[2]).replace(/^gmail draft created:\s*/i, ''), 160))}</div>${tcDraftHtml(r, k)}
       <div class="acts" style="margin-top:6px"><button class="pill ghost" data-act="tccall" data-k="${esc(k)}" data-v="Handled">Handled</button><button class="pill ghost" data-act="tcfix" data-k="${esc(k)}">Change it</button></div></div>`;
     return `<div class="row" style="display:block"><div class="t">${urgent ? '<span class="tag now">Urgent</span>' : ''}${esc(tcShort(r[2]))}</div>
       ${r[4] ? `<div class="s" style="margin-top:4px"><b>What I’d do:</b> ${esc(tcShort(r[4], 180))}</div>` : ''}

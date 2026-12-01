@@ -21,5 +21,10 @@ rule 24). Status lines are updated as steps finish.
    lead lands in the right tab. If any step fails, nothing ships. Status: approved, not started.
 5. **Every repair keeps its check.** Each check from step 2 joins the walk-through, so the same problem can't quietly
    come back. Status: approved, not started.
-6. **One "finish and check" week.** No new features. Build steps 1–5 and re-check what's already live with them.
-   Status: approved, not started.
+6. **No freeze (Chris, Nov 30, 2026: "I don't think I can wait a full week without new features... A week's a long time").**
+   Steps 1 and 2 go first, in a day or two. After that, work keeps going, and everything passes through them:
+   - **Repairs** (something that worked, or should have, and doesn't): always allowed, any day.
+   - **Forgotten pieces** (a step we skipped while building, like "vacant or occupied" on the launch checklist): allowed;
+     treated like a repair, with its own check.
+   - **Brand-new features:** allowed, one at a time, each with its own checks.
+   Steps 3–5 are built alongside the normal work, not instead of it. Status: approved, not started.

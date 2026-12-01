@@ -353,6 +353,12 @@ const PLACE_MEDIA = {
   'teh-trail-sun': ['photos/teh-trail-sun.jpg', 'Morning sun through the firs on a gravel Tehaleh trail', 'by Chris Ranch'],
   'teh-trail-fog': ['photos/teh-trail-fog.jpg', 'A gravel trail climbing into the fog under tall firs', 'by Chris Ranch'],
   'teh-trail-snow': ['photos/teh-trail-snow.jpg', 'A Tehaleh trail after a snowfall, blue sky above the firs', 'by Chris Ranch'],
+  'teh-road-alpenglow': ['photos/teh-road-alpenglow.jpg', 'Mount Rainier in evening light at the end of a new Tehaleh road', 'by Chris Ranch', '50% 62%'],
+  'teh-street-rainier': ['photos/teh-street-rainier.jpg', 'Mount Rainier rising over the end of a Tehaleh street at dusk', 'by Chris Ranch', '50% 45%'],
+  'teh-bigsky-rainier': ['photos/teh-bigsky-rainier.jpg', 'Big Sky Park: the lawn and picnic shelter with Mount Rainier behind the trees', 'by Chris Ranch', '50% 58%'],
+  'teh-play-forest': ['photos/teh-play-forest.jpg', 'A newer Tehaleh playground with green net tunnels and tree-shaped climbers under tall firs', 'by Chris Ranch'],
+  'teh-park-snags': ['photos/teh-park-snags.jpg', 'A gravel path through a newer Tehaleh park with standing snags, boulders and a pond', 'by Chris Ranch', '50% 70%'],
+  'teh-pergola': ['photos/teh-pergola.jpg', 'Cedar pergolas with long picnic tables and string lights in a Tehaleh park', 'by Chris Ranch', '50% 72%'],
   'teh-trek-sign': ['photos/teh-trek-sign.jpg', 'The entrance sign at The Trek at Tehaleh, Pierce County Parks & Recreation', 'by Chris Ranch', '30% 50%']
 };
 const pimg = (id, cls, extra) => PLACE_MEDIA[id] ? `<figure class="pfig ${cls || ''}"><img${PLACE_MEDIA[id][3] ? ` style="object-position:${PLACE_MEDIA[id][3]}"` : ''}${webp(PLACE_MEDIA[id][0])} alt="${esc(PLACE_MEDIA[id][1])}" loading="${(extra || '').indexOf('eager') >= 0 ? 'eager' : 'lazy'}"><figcaption>${/^by /.test(PLACE_MEDIA[id][2]) ? 'Photo ' + PLACE_MEDIA[id][2] : 'Photo courtesy of ' + PLACE_MEDIA[id][2]}</figcaption></figure>` : img(id, cls, extra);
@@ -364,7 +370,7 @@ const PLACES = {
     stats: [['40+', 'miles of trails', 'parks'], ['18', 'parks, and counting', 'parks'], ['25 mi', 'to Mount Rainier National Park’s Carbon River entrance', 'faq'], ['2027', 'The Retreat clubhouse opens', 'retreat']],
     notes: ['One Tehaleh article from June 2026 counts 17 parks; the community’s Parks & Trails page lists 18. We show the page’s figure and re-check monthly.'],
     chapters: [
-      { t: 'The mountain, every day', photo: 'teh-rainier-autumn', dark: true,
+      { t: 'The mountain, every day', photo: 'teh-rainier-autumn', dark: true, strip: ['teh-road-alpenglow', 'teh-street-rainier', 'teh-bigsky-rainier'],
         intro: 'Tehaleh sits on a plateau several hundred feet above the Puyallup River valley, and its boulevards were laid out to aim at the mountain. On a clear morning, Mount Rainier fills the end of the street — and from this home, the primary suite and two more bedrooms.',
         items: [['Forest first', 'Neighborhoods are tucked between preserved stands of evergreens, so trails start a few steps from most front doors.', 'parks'], ['Room to grow', 'Planned as a complete community, with land set aside for schools, parks and a commercial village as it builds out.', 'plans']] },
       { picks: true, t: 'From someone who lived here',
@@ -396,7 +402,7 @@ const PLACES = {
       { t: 'Forty miles of trail', photo: 'teh-trail-ferns', dark: true, strip: ['teh-trail-kiosk', 'teh-trail-kiosk-sunset', 'teh-trail-sun', 'teh-trail-fog', 'teh-trail-snow', 'teh-trek-sign'],
         intro: 'The trails are the reason many people move here. More than forty miles of shaded path, and they all connect — one giant, intertwined loop through forest, ponds and meadows. A morning run, a long loop, a slow walk with the stroller.',
         items: [['The Trails of Tehaleh', 'Shaded, multi-use paths and quiet nature routes through the “Neighborwoods.”', 'parks'], ['The Trek Bike Park', 'Seventeen trails, a pump track and technical terrain — billed by Tehaleh as Washington’s first fully adaptive-mountain-bike-accessible, fully signed trail system.', 'parks'], ['Forest Park & Knoll Park', 'Woodland loops over rolling terrain, with shaded places to sit.', 'parks'], ['Yonder Park & Ponder Park', 'Wetland and pond views, open meadow, birdwatching, waterside seating and local art.', 'parks'], ['Reflection Park', 'Walking paths with fitness stations, a little free library and a game table.', 'parks']] },
-      { t: 'Where kids run', photo: 'teh-sticks-stones',
+      { t: 'Where kids run', photo: 'teh-sticks-stones', strip: ['teh-play-forest', 'teh-park-snags', 'teh-pergola'],
         intro: 'Playgrounds here are designed by age and by landscape, so there’s a right one for a toddler, a seven-year-old and a twelve-year-old — usually within a walk.',
         grid: [['Sprouts Holler', '2–6', 'Toddler-scale and stroller-friendly, with shaded benches.'], ['Boulder Dash', '2–7', 'Climbable boulders, grass and picnic seating.'], ['Hawk’s Landing', '2–12', 'An elevated climbing structure, slides and swings.'], ['Skyline Park', '2–12', 'Mountain views and swings for every age, including an adaptive swing.'], ['Big Sky Park', '3–10', 'A zip line, bocce and a T-Rex rib climb.'], ['Expedition Grove', '3–10', 'A climbing tree fort in the forest, beside the trail.'], ['Sticks ’n’ Stones', '4–12', 'Boulder and log play with forest views.'], ['Infinity Park', '5–12', 'Play, a gathering space and a scenic outlook.'], ['Ruff ’N’ Tumble', '2–13', 'Three Ninja-Warrior-style obstacle courses.'], ['Discovery Park', 'All ages', 'Fifteen open acres: fields, bocce, a picnic shelter, a community garden and event space.'], ['The Edge', 'Teens', 'Skate park, half court and a graffiti wall.']], src: 'parks' },
       { t: 'With your dog', photo: 'greenbelt-yard', dark: true,

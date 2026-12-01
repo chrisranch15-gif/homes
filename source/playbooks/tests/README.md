@@ -18,4 +18,5 @@ names, emails, phone numbers or deal numbers: use [seller], [agent], [amount].
 | `listing-launch-sqft.md` | listing-launch | square feet: always the larger number when sources disagree |
 | `tc-appraisal.md` | tc-shadow | 4a: appraisal check-in on financed deals, and "Ask the TC" answers |
 | `listing-marketing-jobs.md` | listing-marketing | JOB 5–7: story words wait for Chris; page status and price go live as facts |
+| `tc-party-mail.md` | tc-shadow, engine | every email from or to anyone on a live deal is watched, even without the address |
 | `tc-seller-updates.md` | tc-shadow | 4f–4g: every milestone reaches the sellers in Chris's words; bad news and inspection reports go to Chris |

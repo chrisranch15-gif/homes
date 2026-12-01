@@ -294,6 +294,38 @@ function todo_(job, address, why, ref, seen) {
   const key = job + '|' + ref; if (seen[key]) return; seen[key] = 1;
   tab_('To do', TODO_HEADERS).appendRow([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), job, address || '', clean_(why, 200), key, seen._seed ? 'Before the switch' : '', '', '']);
 }
+/* The people on each live deal: Deal contacts (the newest row per home and address wins; Role "Remove" drops it), the sellers
+   (Sellers tab "Emails"), and the buyer's agent on the accepted offer. Returns one to-do per new thread from the last day that has
+   any of them in From, To or Cc. A shared address (one title desk on two deals) goes to the deal whose street number the thread names;
+   if none is named, every deal it could be. Chris's own addresses never count as a party. Exact header addresses only. */
+function partyMail_(get, live, acceptedOffers, seen) {
+  const RXE = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, em = v => (String(v || '').match(RXE) || []).map(e => e.toLowerCase());
+  const bare = e => e.replace(/\+[^@]*@/, '@'), own = {};
+  [AGENT_EMAIL].concat(GmailApp.getAliases()).forEach(x => { if (x) own[bare(String(x).toLowerCase())] = 1; });
+  const who = {}, tie = (e, k) => { if (!k || !live[k] || own[bare(e)]) return; who[e] = who[e] || []; if (who[e].indexOf(k) < 0) who[e].push(k); };
+  const dc = {}; get('Deal contacts').slice(1).forEach(r => em(r[3]).forEach(e => { dc[homeKey_(r[0]) + '|' + e] = String(r[1] || ''); }));
+  Object.keys(dc).forEach(x => { const i = x.lastIndexOf('|'); if (!/^\s*remove\s*$/i.test(dc[x])) tie(x.slice(i + 1), x.slice(0, i)); });
+  const sel = get('Sellers'), hd = (sel[0] || []).map(h => String(h).toLowerCase().trim()), ec = hd.indexOf('emails'), hc = hd.indexOf('home');
+  if (ec >= 0 && hc >= 0) sel.slice(1).forEach(r => em(r[ec]).forEach(e => tie(e, homeKey_(r[hc]))));
+  acceptedOffers.forEach(r => em(r[12]).forEach(e => tie(e, homeKey_(r[1]))));
+  const addrs = Object.keys(who), out = [], done = {}, cache = CacheService.getScriptCache(), threads = [];
+  for (let i = 0; i < addrs.length; i += 5) {   // short queries, and every page read, so a busy title desk can't crowd out the others
+    const q = 'newer_than:1d -from:me (' + addrs.slice(i, i + 5).map(e => 'from:' + e + ' OR to:' + e + ' OR cc:' + e).join(' OR ') + ')';
+    for (let start = 0; start < 500; start += 100) { const page = GmailApp.search(q, start, 100); page.forEach(t => threads.push(t)); if (page.length < 100) break; }
+  }
+  threads.forEach(t => {
+      const ref = 'mail:' + t.getId() + ':' + t.getMessageCount(); if (done[ref] || seen['tc|' + ref] || cache.get('pm|' + ref)) return; done[ref] = 1;
+      const skip = () => cache.put('pm|' + ref, '1', 21600);   // not deal mail: don't read it again for 6 hours (Gmail quota)
+      const msgs = t.getMessages().filter(m => !m.isDraft() && !m.isInTrash()); if (!msgs.length) return skip();
+      if (msgs.every(m => m.getHeader('List-Unsubscribe'))) return skip();   // newsletters from a party aren't deal mail
+      const homes = [], only = [], put = (a, k) => { if (a.indexOf(k) < 0) a.push(k); };
+      msgs.forEach(m => em(m.getFrom() + ' ' + m.getTo() + ' ' + m.getCc()).forEach(e => { const ks = who[e] || []; ks.forEach(k => put(homes, k)); if (ks.length === 1) put(only, ks[0]); }));
+      if (!homes.length) return skip();
+      const text = t.getFirstMessageSubject() + ' ' + msgs.map(m => m.getPlainBody().slice(0, 3000)).join(' ');
+      const named = homes.filter(k => new RegExp('\\b' + k.split(' ')[0] + '\\b').test(text)), pick = named.length ? named : only.length ? only : homes;   // the street number, then someone on only one deal, then every deal it could be
+      out.push({ a: pick.map(k => live[k]).join(' / '), many: pick.length > 1, subj: t.getFirstMessageSubject() || '(no subject)', ref: ref }); });
+  return out;
+}
 function watch_() {
   const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
   const seen = { _seed: !ss.getSheetByName('To do') }; get('To do').slice(1).forEach(r => { seen[r[4]] = 1; });   // the first run only records what's already there (all handled by the old tasks)
@@ -318,6 +350,11 @@ function watch_() {
     const text = t.getFirstMessageSubject() + ' ' + t.getMessages().slice(-1)[0].getPlainBody().slice(0, 3000), n = nums.filter(x => new RegExp('\\b' + x + '\\b').test(text))[0]; if (!n) return;
     const k = Object.keys(live).filter(x => x.indexOf(n + ' ') === 0)[0];
     todo_('tc', live[k], 'New email: ' + t.getFirstMessageSubject(), 'mail:' + t.getId() + ':' + t.getMessageCount(), seen); });
+  // 3a. mail from or to anyone on a live deal, even when it never names the address (Chris, Dec 1, 2026: "once we go pending on a deal,
+  // all emails from all parties that are involved in that deal must be part of the watch without fail"). A signed 35R and a closing-date
+  // question came in with the address only inside the PDF, so the street-number search above never saw them.
+  try { partyMail_(get, live, offers.filter(accepted), seen).forEach(x => todo_('tc', x.a, (x.many ? 'Which deal? ' : '') + 'New email: ' + x.subj, x.ref, seen)); }
+  catch (e) { console.error('partyMail_: ' + e); }   // a Gmail hiccup must never stop the deadline checks below; the next run tries again
   // 3b. appraisal timing is judgment, not a timer: the TC run handles it (tc-shadow.md 4a), never the engine (Chris, Nov 30, 2026)
   // 4. deadlines: a TC deadline check three times a weekday while a deal is live (8 AM, noon, 4 PM); once at noon on weekends
   const wk = /Sat|Sun/.test(Utilities.formatDate(new Date(), tz, 'EEE'));

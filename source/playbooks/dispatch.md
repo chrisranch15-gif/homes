@@ -15,7 +15,7 @@ Status: blank = waiting · "Doing" = a run has it · "Done" · "Waiting: <why>" 
    CLAUDE.md, locked-rules.md, improve.md and voice.md once.
 2. Do the jobs in this order (sellers waiting first), each by its own playbook, for the addresses in the rows:
    - **launch** → listing-launch.md. Step 3b (the sellers' photo preview and email draft) first, then the rest.
-   - **tc** → tc-shadow.md. One full run covers every waiting tc row (new emails, mutual acceptance, deadline checks,
+   - **tc** → tc-shadow.md. One full run covers every waiting tc row, and always includes step 1's party sweep (every email from or to anyone on a live deal), even when the row is about one email (new emails, mutual acceptance, deadline checks,
      Chris's notes). Ignore its "Schedule" section's fixed times: weekends and holidays still mean urgent items and new
      mutual acceptances only.
    - **seller-question** → seller-answers.md. Quiet hours hold: 8 PM to 8 AM Pacific, leave the row blank for the next run.

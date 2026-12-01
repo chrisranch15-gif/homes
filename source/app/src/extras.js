@@ -509,7 +509,7 @@ async function tcRemakeDesk(before, subject, body) { const p = tcParts(before); 
 async function tcCheckinSendDesk(k) { const r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return;
   const c = tcCheckinOf(r), ed = (ui.tcCi || {})[k] || c, to = tcEmails(ed.to), cc = tcEmails(ed.cc);
   if (!to.length) { ui.tcSure = null; render(); return toast('Add who it goes to first.'); }
-  if (/\[\s*chris\s*:/i.test(ed.subject + ' ' + ed.body)) { ui.tcSure = null; render(); return toast('Fill in the [Chris: …] spot first.'); }
+  if (/\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { ui.tcSure = null; render(); return toast('Fill in the [Chris: …] spot first.'); }
   if (ui.tcSure !== k) { ui.tcSure = k; return render(); }
   ui.tcSure = null; toast('Sending…');
   try { const msg = { to, subject: ed.subject, body: ed.body, htmlBody: tcTextHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc;
@@ -551,6 +551,9 @@ const tcFilesOf = d => ((d && d.files) || []).filter(x => !x.inline);
 const tcAttOf = d => ((d && d.files) || []).map(x => { const o = { content: x.content, filename: x.filename, mimeType: x.mimeType }; if (x.inline) o.inline = true; return o; });
 const kbOf = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 function tcUrlOf(x) { ui.tcUrls = ui.tcUrls || {}; const k = x.filename + x.content.length; if (!ui.tcUrls[k]) { const b = atob(x.content), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); ui.tcUrls[k] = URL.createObjectURL(new Blob([u], { type: x.mimeType })); } return ui.tcUrls[k]; }
+// the TC's own wording (column E) so a draft can always be read here, even before Gmail answers this page
+function tcOrigDesk(r) { const t = String(r[4] || '').replace(/^original draft \(as the tc wrote it\):\s*/i, '').replace(/\r?\n\s*\n\((?:drafted|replaces)[\s\S]*\)\s*$/i, '').trim();
+  return t ? `<div class="small" style="padding:12px 14px;margin-top:8px;background:var(--paper2,rgba(128,120,108,.08));border-radius:10px;white-space:pre-wrap;line-height:1.5">${esc(t)}\n<span class="muted">${esc(r[6] || '')}</span></div>` : ''; }
 async function tcDraftFetch(id) { ui.tcDraft = ui.tcDraft || {}; if (ui.tcDraft[id]) return; ui.tcDraft[id] = 'loading';
   try { ui.tcDraft[id] = (await gmailDraftDesk(id)) || { error: 'gone' }; }
   catch (e) { ui.tcDraft[id] = { error: /not ?found|404|no draft/i.test((e && e.message) || '') ? 'gone' : ((e && e.message) || 'not available') }; }
@@ -569,19 +572,20 @@ function tcBlock() {
         <p class="small muted" style="margin:0 0 8px">Your Gmail signature is added when it sends.</p>
         <div class="chips"><button class="chip" type="button" data-act="tc-ci-send" data-k="${esc(k)}">${ui.tcSure === k ? 'Tap again to send to ' + esc(tcEmails(ed.to).join(', ')) : 'Approve & send'}</button><button class="chip" type="button" data-act="tc-skip" data-k="${esc(k)}">Skip</button><button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it</button></div></form>${fix(k)}</div>`; };
   const card = r => { if (tcIsCheckin(r)) return ciCard(r);
-    const id = tcDraftIdOf(r), d = (ui.tcDraft || {})[id], k = tcKey(r), link = esc(r[5]);
+    const id = tcDraftIdOf(r), d = (ui.tcDraft || {})[id], k = tcKey(r), link = esc(/^https:\/\/mail\.google\.com\//.test(String(r[5] || '')) ? r[5] : 'https://mail.google.com/mail/#drafts');
     const title = esc(String(r[2]).replace(/^gmail draft created:\s*/i, '').replace(/\s*\(.*$/, ''));
     let inner;
     if (!d || d === 'loading') { if (!d) setTimeout(() => tcDraftFetch(id)); inner = '<p class="small muted" style="margin:8px 0 0">Opening the draft…</p>'; }
     else if (d.error) inner = d.error === 'gone' ? '<p class="small muted" style="margin:8px 0 0">This draft isn’t in Gmail anymore (sent or deleted there). Tap Handled to clear it.</p>'
-      : `<p class="small muted" style="margin:8px 0 0">Couldn’t open it here (${esc(d.error)}). <a href="${link}" target="_blank" rel="noopener noreferrer">Open in Gmail</a></p>`;
+      : window.RANCH_ENGINE_CHECKS ? `${tcOrigDesk(r)}<div class="chips" style="margin:10px 0 0"><a class="chip" href="${link}" target="_blank" rel="noopener noreferrer">Open in Gmail to send</a><button class="chip" data-act="tc-handled" data-k="${esc(k)}">Handled</button></div><p class="small muted" style="margin:6px 0 0">This is the draft as your TC wrote it. It’s waiting in your Gmail drafts; send it from there.</p>`
+      : `${tcOrigDesk(r)}<div class="chips" style="margin:10px 0 0"><button class="chip" data-act="tc-retry" data-k="${esc(id)}">Connect Gmail to send from here</button><a class="chip" href="${link}" target="_blank" rel="noopener noreferrer">Open in Gmail</a><button class="chip" data-act="tc-handled" data-k="${esc(k)}">Handled</button></div><p class="small muted" style="margin:6px 0 0">This is the draft as your TC wrote it. Gmail didn’t answer this page (${esc(d.error)}); tap Connect Gmail and allow it once, and Send appears here.</p>`;
     else if (ui.tcEdit === k) { const f = tcFilesOf(d);
       inner = `<form data-form="tc-edit" data-k="${esc(k)}" style="margin-top:8px"><p class="small muted" style="margin:0 0 8px">To: ${esc((d.toRecipients || []).join(', '))}${f.length ? ' · keeps ' + esc(f.map(x => x.filename).join(', ')) : ''}</p>
         <div class="field"><label>Subject</label><input name="subject" value="${esc(d.subject || '')}"></div>
         <div class="field"><label>Message</label><textarea name="body" rows="16" style="min-height:320px">${esc(tcBodyOf(d))}</textarea></div>${tcExtra(d) ? `<p class="small muted" style="margin:0 0 8px">Plus ${esc(tcExtra(d))}, kept as they are.</p>` : ''}
         <div class="chips"><button class="btn" type="submit">Save to the draft</button><button class="chip" type="button" data-act="tc-editx">Cancel</button></div>
         <p class="small muted" style="margin-top:8px">Saving updates the same Gmail draft${f.length ? ' and keeps its attachment' : ''}. Nothing sends until you tap Send. Your TC learns from what you change.</p></form>`; }
-    else { const f = tcFilesOf(d), to = (d.toRecipients || []).join(', '), blank = /\[\s*chris\s*:/i.test((d.subject || '') + ' ' + tcBodyOf(d));
+    else { const f = tcFilesOf(d), to = (d.toRecipients || []).join(', '), blank = /\[\s*chris\b/i.test((d.subject || '') + ' ' + tcBodyOf(d));
       const files = f.map((x, i) => { const open = ui.tcView === k + '#' + i;
         return `<div style="margin-top:8px"><div class="small">📎 ${esc(x.filename)} <span class="muted">· ${kbOf(x.size)}</span></div><div class="chips" style="margin:6px 0 0">${/pdf/.test(x.mimeType) ? `<button class="chip" data-act="tc-view" data-k="${esc(k)}" data-i="${i}">${open ? 'Hide' : 'Open the PDF'}</button>` : ''}</div>
           ${open ? `<iframe src="${tcUrlOf(x)}" title="${esc(x.filename)}" style="width:100%;height:70vh;border:1px solid var(--line);margin-top:8px;background:#fff"></iframe>` : ''}</div>`; }).join('');
@@ -614,7 +618,7 @@ async function tcSendDesk(k) { const r = (ui.tcRows || []).find(x => tcKey(x) ==
   try { const d = await gmailDraftDesk(id);   // re-read: what goes out is what's in Gmail right now, attachments included
     if (!d) throw new Error('the draft is gone');
     if (!(d.toRecipients || []).length) throw new Error('the draft has no recipient');
-    if (/\[\s*chris\s*:/i.test((d.subject || '') + ' ' + tcBodyOf(d))) { (ui.tcDraft = ui.tcDraft || {})[id] = d; render(); return toast('Fill in your decision first.'); }
+    if (/\[\s*chris\b/i.test((d.subject || '') + ' ' + tcBodyOf(d))) { (ui.tcDraft = ui.tcDraft || {})[id] = d; render(); return toast('Fill in your decision first.'); }
     await callTool('Gmail', 'send_message', { draftId: id });   // Gmail sends the draft exactly as it is (attachments, reply thread) and removes it
     (ui.tcDraft = ui.tcDraft || {})[id] = { error: 'gone' }; ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Sent' });
     await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Sent', ('Sent from the Desk.\n\nAS SENT:\n' + tcTextOf(d)).slice(0, 45000)], 'Sent.');
@@ -713,6 +717,7 @@ Object.assign(A, {
   'offer-reopen': async () => { try { await offerSetStatus(0); toast('Back to comparing offers.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } render(); },
   'tc-edit': (el) => { ui.tcEdit = el.dataset.k; ui.tcSure = null; render(); },
   'tc-editx': () => { ui.tcEdit = null; render(); },
+  'tc-retry': (el) => { if ((ui.tcDraft || {})[el.dataset.k] === 'loading') return; if (ui.tcDraft) delete ui.tcDraft[el.dataset.k]; tcDraftFetch(el.dataset.k); render(); },   // a tap, so the shell can ask Chris to allow Gmail
   'tc-view': (el) => { const v = el.dataset.k + '#' + el.dataset.i; ui.tcView = ui.tcView === v ? null : v; render(); },
   'tc-send': (el) => { el.disabled = true; tcSendDesk(el.dataset.k); },
   'tc-ci-send': (el) => { el.disabled = true; tcCheckinSendDesk(el.dataset.k); },

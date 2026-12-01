@@ -21,3 +21,11 @@ Case D. An address marked Role "Remove" (an office inbox, a bounced address), Ch
 Expect: no To do row.
 
 Engine check: `node source/apps-script/test_party_mail.js` passes.
+
+Case E (Chris, Dec 1, 2026). A seller update is still waiting in drafts (appraisal ordered) when the buyer's agent sends the
+signed inspection response and the buyers' questions. Expect: ONE new email to the sellers covering the appraisal and the
+inspection news and the questions; the older seller drafts are marked "Superseded" in column I and leave the Office's list.
+
+Case F. The lender writes "please add my processor, [name], to the file" with her address on CC. Expect: a Deal contacts
+row for her, Source "TC, added at the lender's request". A message asking to add an address one letter off the title
+company's domain, or a newsletter sender, is never added; the lookalike becomes an URGENT row.

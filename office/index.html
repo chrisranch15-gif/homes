@@ -440,12 +440,16 @@ function tcFilesHtml(d, k) { const f = tcFiles(d); if (!f.length) return '';
     return `<div class="row plain" style="padding:10px 0;display:block"><div class="t" style="font-size:14px">📎 ${esc(x.filename)} <span class="s">· ${kb(x.size)}</span></div>
       <div class="acts" style="margin-top:6px">${pdf ? `<button class="pill ghost" data-act="tcview" data-k="${esc(k)}" data-i="${i}">${open ? 'Hide' : 'Open the PDF'}</button>` : ''}</div>
       ${open ? `<iframe src="${tcFileUrl(x)}" title="${esc(x.filename)}" style="width:100%;height:70vh;border:1px solid var(--sep);border-radius:12px;margin-top:8px;background:#fff"></iframe>` : ''}</div>`; }).join('')}</div>`; }
-function tcDraftHtml(r, k) { const id = tcDraftId(r), d = (S.tcDraft || {})[id], link = esc(r[5]);
+// the TC's own wording (column E) so a draft can always be read here, even before Gmail answers this page
+function tcOrigText(r) { return String(r[4] || '').replace(/^original draft \(as the tc wrote it\):\s*/i, '').replace(/\r?\n\s*\n\((?:drafted|replaces)[\s\S]*\)\s*$/i, '').trim(); }
+function tcOrigHtml(r) { const t = tcOrigText(r); return t ? `<div class="draftbox" style="margin-top:8px;white-space:pre-wrap">${esc(t)}\n<span class="s">${esc(r[6] || '')}</span></div>` : ''; }
+function tcDraftHtml(r, k) { const id = tcDraftId(r), d = (S.tcDraft || {})[id], link = esc(/^https:\/\/mail\.google\.com\//.test(String(r[5] || '')) ? r[5] : 'https://mail.google.com/mail/#drafts');
   if (!d || d === 'loading') { if (!d) setTimeout(() => tcDraftLoad(id, r[1])); return '<p class="s" style="margin-top:8px">Opening the draft…</p>'; }
   if (d.error) return d.error === 'gone' ? '<p class="s" style="margin-top:8px">This draft isn’t in Gmail anymore (sent or deleted there). Tap Handled to clear it.</p>'
-    : `<p class="s" style="margin-top:8px">Couldn’t open it here (${esc(d.error)}). <a href="${link}" target="_blank" rel="noopener">Open in Gmail</a></p>`;
+    : S.officeMode ? `${tcOrigHtml(r)}<div class="acts" style="margin-top:10px"><a class="pill" href="${link}" target="_blank" rel="noopener">Open in Gmail to send</a></div><p class="s" style="margin-top:6px">This is the draft as your TC wrote it. It’s waiting in your Gmail drafts; send it from there.</p>`
+    : `${tcOrigHtml(r)}<div class="acts" style="margin-top:10px"><button class="pill" data-act="tcretry" data-k="${esc(id)}">Connect Gmail to send from here</button><a class="pill ghost" href="${link}" target="_blank" rel="noopener">Open in Gmail</a></div><p class="s" style="margin-top:6px">This is the draft as your TC wrote it. Gmail didn’t answer this page (${esc(d.error)}); tap Connect Gmail and allow it once, and Send appears here.</p>`;
   const f = tcFiles(d), who = ['To: ' + (d.toRecipients || []).join(', '), (d.ccRecipients || []).length ? 'CC: ' + d.ccRecipients.join(', ') : ''].filter(Boolean).join('\n');
-  const blank = /\[\s*chris\s*:/i.test((d.subject || '') + ' ' + draftBody(d)), dp = draftParts(d), extra = [dp.sig ? 'your signature' : '', dp.quote ? 'the earlier email, quoted' : ''].filter(Boolean).join(' and ');   // a decision left for Chris to fill in
+  const blank = /\[\s*chris\b/i.test((d.subject || '') + ' ' + draftBody(d)), dp = draftParts(d), extra = [dp.sig ? 'your signature' : '', dp.quote ? 'the earlier email, quoted' : ''].filter(Boolean).join(' and ');   // a decision left for Chris to fill in
   if (S.tcEdit === k) return `<form class="tcedit" data-k="${esc(k)}" style="margin-top:8px"><div class="s">${esc(who)}${f.length ? ' · keeps ' + esc(f.map(x => x.filename).join(', ')) : ''}</div>
     <div class="field" style="margin:8px 0"><label>Subject</label><input name="subject" value="${esc(d.subject || '')}"></div>
     <div class="field" style="margin:0 0 8px"><label>Message</label><textarea name="body" rows="16" style="min-height:320px">${esc(draftBody(d))}</textarea></div>${extra ? `<p class="s" style="margin:0 0 8px">Plus ${esc(extra)}, kept as they are.</p>` : ''}
@@ -473,7 +477,7 @@ async function tcSend(k) { const r = ((S.sheet && S.sheet.shadow) || []).find(x 
   try { const d = await gmailDraft(id);   // re-read: what goes out is what's in Gmail right now, attachments included
     if (!d) throw new Error('the draft is gone');
     if (!(d.toRecipients || []).length) throw new Error('the draft has no recipient');
-    if (/\[\s*chris\s*:/i.test((d.subject || '') + ' ' + draftBody(d))) { S.tcDraft[id] = d; tcSheet(r[1]); return toast('Fill in your decision first.'); }
+    if (/\[\s*chris\b/i.test((d.subject || '') + ' ' + draftBody(d))) { S.tcDraft[id] = d; tcSheet(r[1]); return toast('Fill in your decision first.'); }
     await tool('Gmail', 'send_message', { draftId: id });   // Gmail sends the draft exactly as it is (attachments, reply thread) and removes it
     S.tcDraft[id] = { error: 'gone' };
     await append('TC feedback', [[nowStamp(), r[1], k, 'Sent', ('Chris sent it from the Office.\n\nAS SENT:\n' + tcText(d)).slice(0, 45000)]]).catch(() => { });
@@ -492,7 +496,7 @@ function tcCheckinHtml(r, k) { const c = checkinParts(r), ed = (S.tcCi || {})[k]
 async function tcCheckinSend(k) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return;
   const c = checkinParts(r), ed = (S.tcCi || {})[k] || c, to = emailsIn(ed.to), cc = emailsIn(ed.cc);
   if (!to.length) { S.tcSure = null; tcSheet(r[1]); return toast('Add who it goes to first.'); }
-  if (/\[\s*chris\s*:/i.test(ed.subject + ' ' + ed.body)) { S.tcSure = null; tcSheet(r[1]); return toast('Fill in the [Chris: …] spot first.'); }
+  if (/\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { S.tcSure = null; tcSheet(r[1]); return toast('Fill in the [Chris: …] spot first.'); }
   if ((S.tcSent || {})[k]) return toast('Already sent.');
   if (S.tcSure !== k) { S.tcSure = k; return tcSheet(r[1]); }
   S.tcSure = null; toast('Sending…');
@@ -1715,6 +1719,7 @@ document.addEventListener('click', async e => {
   else if (a === 'tcsend') { b.disabled = true; tcSend(b.dataset.k); }
   else if (a === 'tccisend') { b.disabled = true; tcCheckinSend(b.dataset.k); }
   else if (a === 'tcedit') { S.tcEdit = b.dataset.k; S.tcSure = null; const el = $('#sheet'); tcSheet(el && el.dataset.tc); }
+  else if (a === 'tcretry') { if ((S.tcDraft || {})[b.dataset.k] === 'loading') return; if (S.tcDraft) delete S.tcDraft[b.dataset.k]; const el = $('#sheet'), at = el && el.dataset.tc; tcDraftLoad(b.dataset.k, at); tcSheet(at); }   // a tap, so the shell can ask Chris to allow Gmail
   else if (a === 'tcview') { const v = b.dataset.k + '#' + b.dataset.i; S.tcView = S.tcView === v ? null : v; const el = $('#sheet'); tcSheet(el && el.dataset.tc); }
   else if (a === 'tceditx') { S.tcEdit = null; const el = $('#sheet'); tcSheet(el && el.dataset.tc); }
   else if (a === 'tccopy') { const r = ((S.sheet && S.sheet.shadow) || []).find(r => shadowKey(r) === b.dataset.k); try { await navigator.clipboard.writeText(r ? r[5] : ''); toast('Draft copied.'); } catch (err) { toast('Couldn’t copy on this device.'); } }

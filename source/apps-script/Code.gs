@@ -334,8 +334,9 @@ const SELLER_STEPS = [
   [/(form 22k|utilities (form|addendum)).*(signed|complete)/i, 'Utilities form (22K) completed'],
   [/^title opened/i, 'Title requested'],
   [/title (reviewed|report reviewed|commitment reviewed)/i, 'Title reviewed'],
-  [/photos? (booked|scheduled)/i, 'Professional photos scheduled'],
-  [/photo preview (ready|sent)/i, 'Professional photos delivered'],
+  [/^photos? (ordered|booked|scheduled)/i, 'Professional photos ordered'],
+  [/^photo preview ready/i, 'Professional photos reviewed'],
+  [/^photo preview sent/i, 'Professional photos delivered'],
   [/agent network email/i, 'Introduced to agents across our 10 offices'],
   [/^(social|instagram|facebook) posts? (posted|live|published)/i, 'Launch posts live on social media'],
   [/^open house (held|hosted)/i, 'Open house hosted']
@@ -718,7 +719,8 @@ function sellerView_(code) {
     photoDay: sel.photoDay, prep: prepView_(sel.code), facts: factsView_(sel.code),
     metrics: { visitors: Object.keys(seen).length, visitors7: Object.keys(seen7).length, shared, scans, tours: count('Tour request'), following: count('Following the home'), questions: count('Question about the home') },
     updates: pick('Seller updates', UPDATE_HEADERS, r => ({ at: new Date(r[0]).getTime(), title: String(r[2]), text: String(r[3]), from: String(r[4]) })),
-    marketing: sellerSteps_(tab_('Marketing', MARKETING_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home).map(r => ({ at: new Date(r[0]).getTime(), what: String(r[2]), reach: String(r[3]) }))).slice(0, 25),   // filter first, then keep 25, so early milestones never drop off
+    marketing: sellerSteps_(tab_('Marketing', MARKETING_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home).map(r => ({ at: new Date(r[0]).getTime(), what: String(r[2]), reach: String(r[3]) }))
+      .concat(tab_('Photo shoots', SHOOT_HEADERS).getDataRange().getValues().slice(1).filter(r => (r[3] || r[11]) && homeKey_(sel.home) && homeKey_(r[1]) === homeKey_(sel.home)).map(r => ({ at: new Date(r[6] || r[10]).getTime(), what: 'Photos ordered', reach: '' })))).slice(0, 25),   // only a confirmed order (Rainier's order number or appointment), never a request or draft   // filter first, then keep 25, so early milestones never drop off
     schedule: schedule_(sel.home),
     timeline: tab_('Seller timeline', TIMELINE_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home && r[2]).map(r => ({ at: r[0] ? new Date(r[0]).getTime() : null, what: String(r[2]), note: String(r[3] || ''), done: /done|complete/i.test(String(r[4] || '')) })),
     showings: pick('Showings', SHOWING_HEADERS, r => ({ at: new Date(r[0]).getTime(), interest: String(r[2]), feedback: String(r[3]) })),

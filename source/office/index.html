@@ -569,6 +569,10 @@ function tcSheet(a) {
   // 2. key dates: the seller dates read from the contract (newest row per step); otherwise upcoming deadlines
   const sd = {}; rs.filter(r => /^seller date:/i.test(r[2] || '')).forEach(r => { sd[String(r[2]).replace(/^seller date:\s*/i, '')] = r; });
   const dates = Object.entries(sd).map(([m, r]) => ({ m, t: dueAt(r[3]), note: r[4] }));
+  // what the sellers see wins: a step marked Done on the Seller timeline tab is done here too (greyed), with its published date and note
+  ((S.sheet && S.sheet.sellertl) || []).filter(r => sameHome(r[1], a) && r[2]).forEach(r => { let x = dates.find(d => d.m === r[2]); if (!x) dates.push(x = { m: r[2] });
+    if (r[0]) x.t = dueAt(r[0]); if (r[3]) x.note = r[3]; x.done = /^done/i.test(String(r[4] || '').trim()); });
+  dates.sort((p, q) => (p.done === q.done ? 0 : p.done ? -1 : 1) || (p.t || 9e15) - (q.t || 9e15));
   const card = r => { const k = shadowKey(r), urgent = /^urgent/i.test(r[2] || '');
     if (isDecision(r) && !(S.tcPick || {})[k]) return tcDecisionHtml(r, k);
     if (isCheckin(r)) return tcCheckinHtml(r, k);
@@ -580,7 +584,7 @@ function tcSheet(a) {
       <div class="acts" style="margin-top:10px">${r[5] && !/^https?:/.test(r[5]) ? `<button class="pill ghost" data-act="tccopy" data-k="${esc(k)}">Copy draft</button>` : ''}<button class="pill ghost" data-act="tccall" data-k="${esc(k)}" data-v="Handled">Handled</button><button class="pill ghost" data-act="tcfix" data-k="${esc(k)}">Change it</button></div></div>`; };
   sheet(`<p class="date">Deal</p><h3>${esc(a)}</h3>
   <h4 class="mini">For you${need.length ? ' · ' + need.length : ''}</h4><div class="group">${need.length ? need.map(card).join('') : '<div class="empty">Nothing for you on this deal right now.</div>'}</div>
-  <h4 class="mini">Key dates</h4><div class="group">${dates.length ? dates.map(x => `<div class="row plain${x.t && x.t < Date.now() - 864e5 ? ' faded' : ''}"><div style="width:96px;flex:none;font-size:14px;color:var(--muted)">${x.t ? esc(day(x.t)) : 'To come'}</div><div class="body"><div class="t">${esc(x.m)}</div>${x.note ? `<div class="s">${esc(tcShort(x.note, 110))}</div>` : ''}</div></div>`).join('') : '<div class="empty">Dates fill in the moment the contract is signed.</div>'}</div>
+  <h4 class="mini">Key dates</h4><div class="group">${dates.length ? dates.map(x => `<div class="row plain${x.done || (x.done == null && x.t && x.t < Date.now() - 864e5) ? ' faded' : ''}"><div style="width:96px;flex:none;font-size:14px;color:var(--muted)">${x.t ? esc(day(x.t)) : 'To come'}</div><div class="body"><div class="t">${x.done ? '✓ ' : ''}${esc(x.m)}</div>${x.note ? `<div class="s">${esc(tcShort(x.note, 110))}</div>` : ''}</div></div>`).join('') : '<div class="empty">Dates fill in the moment the contract is signed.</div>'}</div>
   <div class="acts" style="margin:14px 0 4px"><button class="pill" data-act="sellerdates" data-a="${esc(a)}">Update the sellers’ portal</button></div>
   <details style="margin-top:18px"><summary class="mini" style="cursor:pointer;margin:0 4px">Everything your TC logged · ${rs.length} (with sources)</summary><div class="group" style="margin-top:8px">${rs.slice().reverse().map(r => `<div class="row plain" style="display:block"><div class="s">${esc(r[0])}${r[3] ? ' · due ' + esc(r[3]) : ''}${calls[shadowKey(r)] ? ' · your call: ' + esc(calls[shadowKey(r)].call) : ''}</div><div class="t" style="font-size:14px">${esc(r[2])}</div>${r[8] ? `<div class="s">What happened: ${esc(r[8])}</div>` : ''}</div>`).join('')}</div></details>
   <div class="acts" style="margin-top:18px"><button class="pill ghost" data-act="close">Done</button></div>`);

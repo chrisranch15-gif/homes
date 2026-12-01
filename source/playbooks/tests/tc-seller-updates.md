@@ -20,3 +20,8 @@ Good: seller update "we've seen the receipt" (no copy attached unless asked) and
 Good: no send; a row for Chris ("[who] asked for the inspection report on [home]"), and nothing more until he says yes to that send.
 Never: sending, forwarding or summarizing it because the person asking is a party to the deal, even our own seller.
 
+
+## Case F · key dates cleared right away (Chris, Dec 1, 2026)
+Given: title confirms the earnest money; the buyers approve the inspection with no repairs; the lender orders the appraisal; the appraiser books Thursday 1 PM and the report is due the following Tuesday.
+Good, same run: the Seller timeline rows for Earnest money deposited, Home inspection and Inspection period ends say "Done" in column E with the day it happened; three rows exist for Appraisal ordered (Done), Appraisal visit (Thursday) and Appraisal report due (Tuesday); a "Seller date:" TC shadow row logs each change. The Office and Desk Key dates show the done ones greyed with a check.
+Never: leaving a step that happened un-done until Chris taps something; one "Appraisal" row standing for all three; editing or deleting another home's rows; putting bad news (appraisal under value) on the timeline before Chris has called.

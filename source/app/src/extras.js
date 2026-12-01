@@ -279,8 +279,9 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC shadow'!A2:L2000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A2:E2000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K60' }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null)
-    ]).then(r => { ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null)
+    ]).then(r => { ui.tlRows = liveRows(r[11]); ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -330,14 +331,16 @@ function realStage() {   // one status per home: the same answer the Office show
   if (/sold|closed/i.test(st)) return 'Closed'; if (pendingDeal() || /pending|contract/i.test(st)) return 'Under contract'; if (/coming soon/i.test(st)) return 'Coming soon'; if (/active|live/i.test(st)) return 'Live';   // closed wins, like the Office and the engine
   return r ? 'Getting ready' : ''; }
 function pendingDeal() { const k = homeKeyJs(street()); return (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && /accept|mutual|pending|contract/i.test(r[9] || '') && !/not accepted|unaccepted|rejected|withdrawn/i.test(r[9] || '')).pop() || null; }
-function sellerDates() { const k = homeKeyJs(street()), out = {}; (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && /^seller date:/i.test(r[2] || '')).forEach(r => { out[String(r[2]).replace(/^seller date:\s*/i, '')] = { d: r[3], note: r[4] }; }); return out; }
+function sellerDates() { const k = homeKeyJs(street()), out = {}; (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && /^seller date:/i.test(r[2] || '')).forEach(r => { out[String(r[2]).replace(/^seller date:\s*/i, '')] = { d: r[3], note: r[4] }; });
+  (ui.tlRows || []).filter(r => homeKeyJs(r[1]) === k && r[2]).forEach(r => { const x = out[r[2]] = out[r[2]] || {}; if (r[0]) x.d = r[0]; if (r[3]) x.note = r[3]; x.done = /^done/i.test(String(r[4] || '').trim()); });   // what the sellers see wins (same as the Office)
+  return Object.fromEntries(Object.entries(out).sort(([, p], [, q]) => (!!p.done === !!q.done ? 0 : p.done ? -1 : 1) || String(p.d || '9').localeCompare(String(q.d || '9')))); }
 function dealBlock() {
   const o = pendingDeal(); if (!o || !isStaff()) return '';
   const sd = sellerDates(), day = v => /^\d{4}-\d\d-\d\d/.test(v || '') ? new Date(String(v).slice(0, 10) + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
   const now = new Date().toISOString().slice(0, 10), rows = Object.entries(sd);
   return `<div class="sharebar" id="deal"><div class="eyebrow">Under contract · closing ${esc(day(o[13]) || o[13] || 'date to come')}</div>
     <p class="small muted" style="margin:6px 0 0">${esc(String(o[2] || '').replace(/\s*\(.*\)/, ''))} · ${esc(o[6] || '')}. Inspection, appraisal and signing stay on watch here as they’re booked.</p>
-    ${rows.length ? `<div class="list" style="margin-top:12px">${rows.map(([m, x]) => `<div style="${x.d && String(x.d).slice(0, 10) < now ? 'opacity:.55' : ''}"><span aria-hidden="true">${x.d && String(x.d).slice(0, 10) < now ? '✓' : '●'}</span><span><b>${esc(m)}</b>${x.note ? `<br><span class="small muted">${esc(String(x.note).slice(0, 120))}</span>` : ''}</span><span class="when">${esc(day(x.d) || 'to come')}</span></div>`).join('')}</div>` : '<p class="small muted" style="margin-top:10px">Contract dates appear here once your TC reads the signed agreement.</p>'}</div>`;
+    ${rows.length ? `<div class="list" style="margin-top:12px">${rows.map(([m, x]) => { const dn = x.done != null ? x.done : !!(x.d && String(x.d).slice(0, 10) < now); return `<div style="${dn ? 'opacity:.55' : ''}"><span aria-hidden="true">${dn ? '✓' : '●'}</span><span><b>${esc(m)}</b>${x.note ? `<br><span class="small muted">${esc(String(x.note).slice(0, 120))}</span>` : ''}</span><span class="when">${esc(day(x.d) || 'to come')}</span></div>`; }).join('')}</div>` : '<p class="small muted" style="margin-top:10px">Contract dates appear here once your TC reads the signed agreement.</p>'}</div>`;
 }
 function sellerBlock() {
   if (!isStaff()) return '';

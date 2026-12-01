@@ -319,7 +319,7 @@ function watch_() {
   get('TC feedback').slice(1).forEach((r, i) => { if (r[0] && /change it/i.test(r[3])) todo_('tc', r[1], 'Your note: ' + r[3], 'fb:' + (i + 2) + ':' + r[0], seen); });
   get('Seller questions').slice(1).forEach((r, i) => { if (r[4] && /^(new|held)?$/i.test(String(r[8] || '').split(' ')[0])) todo_('seller-question', r[2], r[4], 'q:' + (i + 2), seen); });
   get('Marketing changes').slice(1).forEach((r, i) => { if (r[3] && /^(requested|new)?$/i.test(String(r[4] || ''))) todo_('marketing', r[1], r[2] + ': ' + r[3], 'mc:' + (i + 2), seen); });
-  get('Home facts').slice(1).forEach(r => { if (r[0] && String(r[3] || '').trim()) todo_('marketing', r[1], 'Sellers saved upgrades', 'facts:' + homeKey_(r[1]) + ':' + r[2], seen); });
+  get('Home facts').slice(1).forEach(r => { if (r[0] && String(r[3] || '').trim()) todo_('marketing', r[1], 'Sellers saved upgrades', 'facts:' + homeKey_(r[1]) + ':' + String(r[3]).length, seen); });   // a new to-do only when the upgrades list itself changes
   get('Home facts').slice(1).forEach(r => { const st = [r[7], r[8], r[9]].map(x => String(x || '').trim()).filter(Boolean).join(' '); if (r[0] && st) todo_('marketing', r[1], 'Sellers shared their story: rewrite the page words with it', 'story:' + homeKey_(r[1]), seen); });   // once per home   // love, a day here, the neighborhood
   get('Sellers').slice(1).forEach(r => { if (r[0] && /closed/i.test(r[5]) && !r[9]) todo_('marketing', r[2], 'Find the settlement statement', 'settle:' + r[0], seen); });
 }
@@ -670,25 +670,41 @@ function sellerPrep_(d) {
   else return { ok: false, reason: 'Bad request' };
   return { ok: true, prep: prepView_(sel.code) };
 }
-function factsView_(code) {
+// Two sellers can share one code. Every answer is also kept in "Home facts history" with who wrote it, so nothing one
+// of them writes is ever lost, and Chris can see both people's answers side by side in the Desk (Chris, Nov 30, 2026).
+const FACT_HISTORY_HEADERS = ['When', 'Code', 'Home', 'By', 'Question', 'Answer'];
+function factsView_(code, withWho) {
   const r = tab_('Home facts', FACT_HEADERS).getDataRange().getValues().slice(1).filter(x => String(x[0]).toUpperCase() === code)[0];
   if (!r) return null;
-  const o = { at: r[2] ? new Date(r[2]).getTime() : null }; FACT_FIELDS.forEach((f, i) => o[f[0]] = String(r[3 + i] || '')); return o;
+  const o = { at: r[2] ? new Date(r[2]).getTime() : null }; FACT_FIELDS.forEach((f, i) => o[f[0]] = String(r[3 + i] || ''));
+  if (withWho) { const who = {}; tab_('Home facts history', FACT_HISTORY_HEADERS).getDataRange().getValues().slice(1).filter(x => String(x[1]).toUpperCase() === code && x[3])
+    .forEach(x => { const k = String(x[4]); (who[k] = who[k] || {})[String(x[3])] = String(x[5] || ''); }); o.who = who; }   // latest answer per person per question
+  return o;
 }
 function sellerFacts_(d) {
   const sel = sellerAuth_(d.code); if (!sel) return { ok: false, reason: 'Please sign in again.' };
-  const f = d.facts || {}, vals = FACT_FIELDS.map(x => clean_(String(f[x[0]] || '').replace(/\r?\n/g, ' / '), 1000));
+  const norm = v => clean_(String(v || '').replace(/\r?\n/g, ' / '), 1000), f = d.facts || {}, vals = FACT_FIELDS.map(x => norm(f[x[0]]));
+  const orig = d.orig && typeof d.orig === 'object' ? FACT_FIELDS.map(x => norm(d.orig[x[0]])) : null;   // what this person's page showed when they started
+  const names = String(sel.names || '').split(/\s*(?:,|&|\band\b)\s*/i).map(x => x.trim()).filter(Boolean), by = names.filter(n => n.toLowerCase() === String(d.by || '').trim().toLowerCase())[0] || '';
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
+  const changed = [];
   try {
-    const sh = tab_('Home facts', FACT_HEADERS), rows = sh.getDataRange().getValues(), row = [sel.code, sel.home, new Date()].concat(vals);
+    const sh = tab_('Home facts', FACT_HEADERS), rows = sh.getDataRange().getDisplayValues();   // display text: no lost ' guards, no dates turned into long strings
     let at = 0; for (let i = 1; i < rows.length; i++) if (String(rows[i][0]).toUpperCase() === sel.code) at = i + 1;
-    if (at) sh.getRange(at, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
+    const cur = at ? rows[at - 1].slice(3, 3 + FACT_FIELDS.length).map(v => norm(v)) : FACT_FIELDS.map(() => '');
+    // Only the questions this person actually changed are saved, so an older open page never wipes out the other person's answers.
+    const next = cur.map((v, i) => (orig ? vals[i] !== orig[i] : vals[i] !== v) && vals[i] !== v ? (changed.push(i), vals[i]) : v);
+    const row = [sel.code, sel.home, new Date()].concat(next);
+    if (changed.length) { if (at) sh.getRange(at, 1, 1, row.length).setValues([row]); else sh.appendRow(row); }   // nothing changed: nothing written
+    if (changed.length) { const h = tab_('Home facts history', FACT_HISTORY_HEADERS), now = new Date();
+      const add = changed.map(i => [now, sel.code, sel.home, by, FACT_FIELDS[i][0], vals[i]]); h.getRange(h.getLastRow() + 1, 1, add.length, add[0].length).setValues(add); }
   } finally { lock.releaseLock(); }
   const cache = CacheService.getScriptCache();               // one email an hour at most, however often they save
-  if (!cache.get('facts:' + sel.code)) {
+  const shown = FACT_FIELDS.map((x, i) => changed.indexOf(i) >= 0 ? vals[i] : '');   // the email lists only what this person changed
+  if (changed.length && !cache.get('facts:' + sel.code)) {
     cache.put('facts:' + sel.code, '1', 3600);
-    const body = FACT_FIELDS.map((x, i) => vals[i] ? '<tr><td style="padding:8px 12px 8px 0;font:13px Arial;color:#8C6A43;vertical-align:top;white-space:nowrap">' + esc_(x[1]) + '</td><td style="padding:8px 0;font:15px/1.5 Arial">' + esc_(vals[i]) + '</td></tr>' : '').join('');
-    try { GmailApp.sendEmail(AGENT_EMAIL, 'Home facts from ' + sel.names + ' \u00b7 ' + sel.home, FACT_FIELDS.map((x, i) => x[1] + ': ' + (vals[i] || '\u2014')).join('\n'), { htmlBody: shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">From your seller portal</p><h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(sel.names) + ' filled in their home facts</h1><table style="border-collapse:collapse">' + body + '</table>'), name: 'Ranch Leads' }); } catch (err) { console.error(err); }
+    const body = FACT_FIELDS.map((x, i) => shown[i] ? '<tr><td style="padding:8px 12px 8px 0;font:13px Arial;color:#8C6A43;vertical-align:top;white-space:nowrap">' + esc_(x[1]) + '</td><td style="padding:8px 0;font:15px/1.5 Arial">' + esc_(shown[i]) + '</td></tr>' : '').join('');
+    try { GmailApp.sendEmail(AGENT_EMAIL, 'Home facts from ' + (by || sel.names) + ' \u00b7 ' + sel.home, FACT_FIELDS.map((x, i) => shown[i] ? x[1] + ': ' + shown[i] : '').filter(Boolean).join('\n'), { htmlBody: shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">From your seller portal</p><h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(sel.names) + ' filled in their home facts</h1><table style="border-collapse:collapse">' + body + '</table>'), name: 'Ranch Leads' }); } catch (err) { console.error(err); }
   }
   return { ok: true, facts: factsView_(sel.code) };
 }
@@ -1044,7 +1060,7 @@ function officePost_(d) {
     }
     if (d.op === 'prep') {                                   // every seller's checklist progress, their own items and home facts
       const rows = tab_('Sellers', SELLER_HEADERS).getDataRange().getValues().slice(1).filter(r => r[0]);
-      return { ok: true, sellers: rows.map(r => { const sel = seller_(r[0]); return { code: sel.code, names: sel.names, home: sel.home, status: sel.status, photoDay: sel.photoDay, prep: prepView_(sel.code), facts: factsView_(sel.code) }; }) };
+      return { ok: true, sellers: rows.map(r => { const sel = seller_(r[0]); return { code: sel.code, names: sel.names, home: sel.home, status: sel.status, photoDay: sel.photoDay, prep: prepView_(sel.code), facts: factsView_(sel.code, true) }; }) };
     }
     if (d.op === 'prepItem') {                               // Chris's own items for one seller: add, edit, remove
       const sel = sellerAuth_(d.code); if (!sel) return { ok: false, reason: 'No seller with that code' };

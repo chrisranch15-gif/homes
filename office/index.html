@@ -1169,7 +1169,9 @@ async function prepSheet(a, keep) {
     ${own.length ? `<div style="${box}"><p class="s" style="margin:0 0 8px"><b>Their own list</b></p>${own.map(r => `<p style="margin:4px 0">${r.done ? '✓' : '○'} ${esc(r.text)}</p>`).join('')}</div>` : ''}
     <details style="${box}"><summary class="s"><b>Still to do from the checklist</b> · ${left.length}</summary>${left.map(m => `<p style="margin:6px 0;font-size:14px">○ ${esc(m.text)}</p>`).join('') || '<p class="s">All done.</p>'}</details>
     <div style="${box}"><p class="s" style="margin:0 0 8px"><b>Home facts</b>${f.at ? ' · saved ' + new Date(f.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ' · not filled in yet'}</p>
-      ${FACTQ.filter(q => f[q[0]]).map(q => `<p style="margin:8px 0 0"><span class="s">${esc(q[1])}</span><br>${esc(f[q[0]])}</p>`).join('')}</div></div>`;
+      ${FACTQ.filter(q => f[q[0]] || (f.who && f.who[q[0]])).map(q => { const w = (f.who && f.who[q[0]]) || {}, ppl = Object.keys(w).filter(n => w[n]);
+        const both = ppl.length > 1 && new Set(ppl.map(n => w[n])).size > 1;   // two people answered differently: show each in their own words
+        return `<p style="margin:8px 0 0"><span class="s">${esc(q[1])}</span><br>${both ? ppl.map(n => `<b>${esc(n)}:</b> ${esc(w[n])}`).join('<br>') : esc(f[q[0]]) + (ppl.length === 1 && w[ppl[0]] === f[q[0]] ? ` <span class="s">· ${esc(ppl[0])}</span>` : '')}</p>`; }).join('')}</div></div>`;
   };
   sheet(`<p class="date">${esc(a)}</p><h3>Seller checklist &amp; home facts</h3>${mine.map(one).join('<hr style="border:0;border-top:1px solid rgba(128,120,108,.3);margin:18px 0">')}<div class="acts"><button class="pill ghost" data-act="close">Done</button></div>`);
   const card = $('#sheet');
@@ -1318,11 +1320,12 @@ async function eng(body) {
   if (S.officeMode) return engine(body);
   const code = String(body.code || '').toUpperCase(), now = nowStamp();
   if (body.op === 'prep') {
-    const [sel, prep, facts] = await Promise.all([getRaw('Sellers!A1:G300'), getRaw("'Seller prep'!A1:G4000"), getRaw("'Home facts'!A1:K400")]);
+    const [sel, prep, facts, hist] = await Promise.all([getRaw('Sellers!A1:G300'), getRaw("'Seller prep'!A1:G4000"), getRaw("'Home facts'!A1:K400"), getRaw("'Home facts history'!A1:F").catch(() => [])]);
+    const whoOf = c => { const o = {}; (hist || []).slice(1).filter(x => String(x[1] || '').toUpperCase() === c && x[3]).forEach(x => { (o[x[4]] = o[x[4]] || {})[x[3]] = String(x[5] || ''); }); return o; };
     return { ok: true, sellers: sel.slice(1).filter(r => r[0]).map(r => { const c = String(r[0]).toUpperCase(), f = facts.slice(1).find(x => String(x[0] || '').toUpperCase() === c);
       return { code: c, names: r[1] || '', home: r[2] || '', status: r[5] || 'Active', photoDay: pdTime(r[6]),
         prep: prep.slice(1).filter(x => String(x[0] || '').toUpperCase() === c && x[4] !== 'Removed').map(x => ({ key: String(x[2] || ''), text: String(x[3] || ''), from: x[4] || 'List', done: isYes(x[5]) })),
-        facts: f ? Object.assign({ at: pdTime(f[2]) }, ...FACTKEYS.map((k, i) => ({ [k]: String(f[3 + i] || '') }))) : null }; }) };
+        facts: f ? Object.assign({ at: pdTime(f[2]), who: whoOf(c) }, ...FACTKEYS.map((k, i) => ({ [k]: String(f[3 + i] || '') }))) : null }; }) };
   }
   if (body.op === 'photoDay') {
     const sel = await getRaw('Sellers!A1:A300'); const i = sel.findIndex(r => String(r[0] || '').toUpperCase() === code); if (i < 1) throw new Error('No seller with that code');

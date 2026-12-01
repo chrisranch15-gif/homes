@@ -1211,6 +1211,13 @@ function replyGoesTo_(m, to) {   // Gmail's own reply goes to the Reply-To (or t
   const who = at(m.getReplyTo() || m.getFrom()), want = to.map(x => String(x).toLowerCase());
   return who.length === want.length && who.every(x => want.indexOf(x) >= 0);
 }
+function replyAllGoesTo_(m, to, cc) {   // Gmail's reply-all: the sender (or Reply-To) plus everyone on To and CC, minus the agent's own addresses
+  const at = v => (String(v || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi) || []).map(x => x.toLowerCase()), bare = e => e.replace(/\+[^@]*@/, '@');
+  const mine = {}; [Session.getEffectiveUser().getEmail()].concat(GmailApp.getAliases()).forEach(x => { mine[bare(String(x).toLowerCase())] = 1; });
+  const uniq = l => l.filter((x, i) => l.indexOf(x) === i && !mine[bare(x)]);
+  const all = uniq(at(m.getReplyTo() || m.getFrom()).concat(at(m.getTo()), at(m.getCc()))), want = uniq(at([].concat(to || [], cc || []).join(',')));
+  return all.length > 0 && all.length === want.length && all.every(x => want.indexOf(x) >= 0);
+}
 function officeCall_(server, name, a) {
   a = a || {};
   if (server === 'Google Sheets') {
@@ -1229,6 +1236,7 @@ function officeCall_(server, name, a) {
       if (a.replyToMessageId) { const m = GmailApp.getMessageById(String(a.replyToMessageId)), to = (a.to || []).filter(x => /@/.test(x));
         if (!to.length) throw new Error('No recipient');
         if (replyGoesTo_(m, to)) { m.reply(String(a.body || ''), mailOpts_(a)); return { ok: true, viewUrl: 'https://mail.google.com/mail/u/0/#sent' }; }   // same person Gmail would answer: a true reply in the thread
+        if (replyAllGoesTo_(m, to, a.cc)) { const o = mailOpts_(a); delete o.cc; m.replyAll(String(a.body || ''), o); return { ok: true, viewUrl: 'https://mail.google.com/mail/u/0/#sent' }; }   // everyone on it, exactly as shown: a true reply-all in the thread
         GmailApp.sendEmail(to.join(','), String(a.subject || ('Re: ' + m.getSubject())), String(a.body || ''), mailOpts_(a)); return { ok: true, viewUrl: 'https://mail.google.com/mail/u/0/#sent' }; }   // anyone else: sent to exactly who he saw
       if (a.draftId) { GmailApp.getDraft(String(a.draftId)).send(); return { ok: true, viewUrl: 'https://mail.google.com/mail/u/0/#sent' }; }   // his tap on a draft he saw sends that draft
       const to = (a.to || []).filter(x => /@/.test(x)).join(','); if (!to) throw new Error('No recipient');

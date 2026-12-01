@@ -66,4 +66,6 @@ for f in /home/claude/hub/index.html "$OFFICE/index.html" /home/claude/app/index
   node --check /tmp/_ship.js || { echo "SCRIPT ERROR in $f: not shipping"; exit 1; }
 done
 node -e "new Function(require('fs').readFileSync('$HOMES/source/apps-script/Code.gs','utf8'))" || { echo "SCRIPT ERROR in Code.gs"; exit 1; }
+# Open the built Office and Desk in a real browser: a page that errors or comes up blank never ships
+python3 "$HOMES/source/checks/open_check.py" /home/claude/hub/index.html /home/claude/app/index.html "$HOMES/office/index.html" || { echo "NOT SHIPPING: a page did not open"; exit 1; }
 echo "Built. Publish both artifacts WITH thumbnails (Office: marketing/thumbs/site-*.jpg and guide-*.jpg; Desk: marketing/thumbs/<listing>*). Now: commit + push homes and office; publish /home/claude/hub/index.html → Office artifact ba66a063-8ba8-459c-8002-fc0ce149443d and /home/claude/app/index.html → Desk artifact 6a12fcfd-7e65-4e8d-8acd-573532aab862."

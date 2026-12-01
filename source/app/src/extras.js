@@ -31,10 +31,23 @@ function following() {
     <span class="small muted">${f.follower.active ? 'Updates by ' + (f.follower.channel === 'text' ? 'text' : 'email') + ' · code ' + esc(f.follower.code) : 'You’ve stopped following. Nothing more will be sent.'}</span>
     ${f.follower.active ? '<button class="btn text small" data-act="unfollow">Stop following</button>' : '<button class="btn text small" data-act="follow">Follow again</button>'}</div></div></div></div>`;
 }
+/* Needs you tiles (Chris, Dec 1, 2026, same as the Office): the deal items stay on top as full cards; everything else sits side by side,
+   a colored tile per kind with its count, and a tap jumps to that part of the Desk. */
+function needsTiles() {
+  if (!isStaff()) return '';
+  const num = (String(street()).match(/^\d+/) || [''])[0], out = [];
+  if (typeof SocialUI !== 'undefined') { const p = SocialUI.waiting().filter(w => String(w.set.key).indexOf(num) === 0).reduce((a, w) => a + w.posts.length, 0);
+    if (p) out.push(['social', 'Social posts', p, 'Ready for your OK', '#7A4656', '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="12" cy="12" r="4"/>']); }
+  if (typeof ImproveUI !== 'undefined') { const it = ImproveUI.needs(), q = it.find(x => /^Seller question/.test(x.t));
+    if (q) out.push(['sellerq', 'Seller questions', +((/: (\d+)$/.exec(q.t) || [])[1] || 1), 'Waiting for your answer', '#3E5878', '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/>']); }
+  const fs = L().followers.filter(f => f.active).length; if (fs) out.push(['followers', 'Following this home', fs, 'Told about every change', '#2F5F53', '<path d="M12 21s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.6-7 10-7 10z"/>']);
+  if (!out.length) return '';
+  return `<div class="eyebrow" style="color:var(--muted);margin:8px 0 12px">Everything else</div><div class="ntiles">${out.map(([id, t, n, sub, c, path]) => `<a href="#" class="ntile" data-scroll="${id}" style="--tone:${c}"><span class="nt-top"><span class="nt-i" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${path}</svg></span><span class="nt-n">${n}</span></span><span class="nt-t">${esc(t)}</span><span class="nt-s">${esc(sub)}</span></a>`).join('')}</div>`;
+}
 function followersBlock() {
   const fs = L().followers.filter(f => f.active);
   if (!fs.length) return '';
-  return `<div style="margin-top:44px"><h2 class="serif" style="font-size:26px;margin:0 0 4px">Following this home · ${fs.length}</h2><p class="small muted" style="margin:0 0 14px">Each is told automatically about price, open houses and status. Warm buyers — worth a personal call.</p>
+  return `<div id="followers" style="margin-top:44px"><h2 class="serif" style="font-size:26px;margin:0 0 4px">Following this home · ${fs.length}</h2><p class="small muted" style="margin:0 0 14px">Each is told automatically about price, open houses and status. Warm buyers — worth a personal call.</p>
   <div class="list">${fs.slice(0, 5).map(f => `<div><span aria-hidden="true">♡</span><span>${esc(f.name || 'A buyer')} <span class="muted small">· ${f.channel}${f.consent ? '' : ' · no consent, not messaged'}</span></span><span class="when">${ago(f.at)}</span></div>`).join('')}</div></div>`;
 }
 

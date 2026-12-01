@@ -50,6 +50,16 @@ h2{margin:0;font-size:13px;font-weight:500;letter-spacing:.14em;text-transform:u
 .pill.ghost{background:transparent;color:var(--text);box-shadow:inset 0 0 0 1px var(--sep)}
 .pill[disabled]{opacity:.55;cursor:default}
 .acts{display:flex;gap:8px;flex-wrap:wrap}
+.ntiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.ntile{background:linear-gradient(180deg,color-mix(in srgb,var(--tone) 6%,var(--surface)),var(--surface) 70%);border:0;border-radius:16px;padding:16px;min-height:128px;display:flex;flex-direction:column;gap:6px;text-align:left;color:var(--text);box-shadow:var(--shadow);cursor:pointer;font:inherit}
+.ntile[aria-expanded=true]{outline:2px solid var(--tone);outline-offset:-2px}
+.ntile .nt-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:2px}
+.ntile .ico{width:36px;height:36px;border-radius:11px;background:color-mix(in srgb,var(--tone) 16%,var(--surface));color:var(--tone)}
+.ntile .nt-n{font-family:'Playfair Display',Georgia,serif;font-size:28px;line-height:1;color:var(--tone)}
+.ntile .nt-t{font-size:16px;font-weight:600}.ntile .nt-s{font-size:13px;color:var(--muted)}
+.nt-h{margin:18px 4px 10px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.nt-open{margin-top:12px}.nt-open .ico{background:color-mix(in srgb,var(--tone) var(--tint),var(--surface));color:var(--tone)}
+.ntop{outline:2px solid color-mix(in srgb,var(--t-need) 55%,transparent);outline-offset:-2px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .tile{background:var(--surface);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:6px;box-shadow:var(--shadow);min-width:0}
 .tile .k{font-size:13px;color:var(--muted)}
@@ -213,6 +223,10 @@ const I = {
   doc: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>',
   chev: '<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
   plus: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  ig: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="0.8" fill="currentColor"/></svg>',
+  q: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/></svg>',
+  list: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+  house: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M10 20v-5h4v5"/></svg>',
   up: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>'
 };
 
@@ -636,6 +650,41 @@ function upLabel(x) { const t = String(x.t);   // say what kind of task it is, i
   return ['To do', t.split(/\s*[·:]\s*/)[0]]; }
 function upGroupCard(g) { const short = String(g.a).split(',')[0].replace(/\s*\(.*?\)/, ''); return `<button class="lrow" data-act="listing" data-a="${esc(g.a)}" style="align-items:flex-start"><span class="body"><span class="t" style="display:block">${esc(short)}</span>${g.items.map(x => { const [k, v] = upLabel(x); return `<span class="s" style="display:block;margin-top:4px"><b style="font-weight:600;color:var(--ink,#1F2A30)">${esc(k)}</b> · ${esc(v)}</span>`; }).join('')}</span><span class="s">Open</span></button>`; }
 function upCard(x) { const k = nkey(x), t = esc(x.t); return `<div class="row"><div class="ico">${x.ico}</div><div class="body"><div class="t">${t}</div>${x.s ? `<div class="s">${esc(x.s)}</div>` : ''}</div><div class="acts">${x.acts}<button class="pill ghost" data-act="nlater" data-k="${k}" data-t="${t}">Later</button>${x.ask ? `<button class="pill ghost" data-act="ndecline" data-k="${k}" data-t="${t}">Decline</button>` : ''}<button class="xbtn" data-act="nclear" data-k="${k}" data-t="${t}" aria-label="Clear: ${t}" title="Clear it">✕</button></div></div>`; }
+/* ---------- Needs you (Chris, Dec 1, 2026: "Version 1 ... the separate cards side by side for the remaining things, so I can dig into the others"):
+   deal items and problems stay on top as full cards; everything else folds into side-by-side tiles by kind, each opening its own list ---------- */
+const UPK = { deal: ['Your deals', 'need', 'house'], social: ['Social posts', 'list', 'ig'], sellerq: ['Seller questions', 'day', 'q'], people: ['Leads & buyers', 'mail', 'phone'], listing: ['Listings & marketing', 'run', 'chart'], improve: ['Improvements', 'biz', 'list'], other: ['Email & calendar', 'day', 'mail'] };
+function upKind(x) { if (x.kind) return x.kind; const t = String(x.t || '');
+  if (/^Email didn’t go through|^Follower notice not out|website issue|^Deal ·|^Offer on|offers? on |^Mutual acceptance/i.test(t)) return 'deal';
+  if (/social post|^Social posts|post it$|^No new posts|^Under contract ·/i.test(t)) return 'social';
+  if (/^Seller question|^Answered for you/i.test(t)) return 'sellerq';
+  if (/^Weekly review/i.test(t)) return 'improve';
+  if (/^Buyer ·|sent a home|^Feedback ·|^Clubhouse news|^Tell \d+ follower/i.test(t)) return 'people';
+  if (/^Invitation|emails? needs? you/i.test(t)) return 'other';
+  if (/photo|Zillow|Redfin|Agent-network|no page yet|How did they find|^Change ready/i.test(t)) return 'listing';
+  return 'other'; }
+function upSub(k, its) { const n = its.length;
+  if (k === 'social') { const p = its.reduce((a, x) => a + (+((/· (\d+) posts?$/.exec(String(x.t)) || [])[1] || 0)), 0); return p ? p + ' post' + (p > 1 ? 's' : '') + ' ready for your OK' : n + ' waiting for your OK'; }
+  if (k === 'sellerq') return 'Waiting for your answer';
+  if (k === 'people') return n + ' to call, text or open';
+  if (k === 'listing') return n + ' on your listings';
+  if (k === 'improve') return 'TC and marketing';
+  if (k === 'deal') return n + ' more on your deals';
+  return n + ' to look at'; }
+function upCount(k, its) { if (k === 'social') { const p = its.reduce((a, x) => a + (+((/· (\d+) posts?$/.exec(String(x.t)) || [])[1] || 0)), 0); if (p) return p; }
+  if (k === 'improve') { const w = its.reduce((a, x) => a + (+((/: (\d+) ways?/.exec(String(x.t)) || [])[1] || 1)), 0); return w; }
+  if (k === 'sellerq') { const q = its.reduce((a, x) => a + (+((/: (\d+)$/.exec(String(x.t)) || [])[1] || 1)), 0); return q; } return its.length; }
+function needsHtml(n) {
+  if (!n.length) return '<div class="group"><div class="empty">All caught up. Enjoy the quiet.</div></div>';
+  const top = n.filter(x => upKind(x) === 'deal'), by = {}; n.filter(x => upKind(x) !== 'deal').forEach(x => { (by[upKind(x)] = by[upKind(x)] || []).push(x); });
+  const tg = upGroups(top), show = tg.slice(0, 3), extra = tg.length - show.length;
+  if (extra > 0) by.deal = [];   // the rest of the deal items sit behind their own tile
+  const ks = Object.keys(UPK).filter(k => k === 'deal' ? extra > 0 : (by[k] || []).length), open = S.upKind && ks.indexOf(S.upKind) >= 0 ? S.upKind : '';
+  const tile = k => { const [name, tone, ic] = UPK[k], its = k === 'deal' ? tg.slice(3) : by[k], c = k === 'deal' ? extra : upCount(k, its);
+    return `<button type="button" class="ntile" data-act="upkind" data-k="${k}" aria-expanded="${open === k}" style="--tone:var(--t-${tone})"><span class="nt-top"><span class="ico" aria-hidden="true">${I[ic] || I.doc}</span><span class="nt-n">${c}</span></span><span class="nt-t">${esc(name)}</span><span class="nt-s">${esc(k === 'deal' ? extra + ' more on your deals' : upSub(k, its))}</span></button>`; };
+  const openList = !open ? '' : `<div class="group nt-open" style="--tone:var(--t-${UPK[open][1]})">${(open === 'deal' ? tg.slice(3) : by[open]).map(g => g.items ? upGroupCard(g) : upCard(g)).join('')}</div>`;
+  return `${show.length ? `<div class="group ntop">${show.map(g => g.items ? upGroupCard(g) : upCard(g)).join('')}</div>` : '<div class="group"><div class="empty">Nothing urgent on your deals right now.</div></div>'}
+    ${ks.length ? `<p class="nt-h">Everything else</p><div class="ntiles">${ks.map(tile).join('')}</div>${openList}` : ''}`;
+}
 function checks() {
   const r = (S.sheet && S.sheet.checks) || []; if (!r.length) return null;
   const last = r.map(x => toDate(x[0])).filter(Boolean).sort((a, b) => b - a)[0];
@@ -684,7 +733,7 @@ function needs() {
       out.push({ ico: I.star || I.doc, t: r[7] === 'Got away' ? `${nm(r[1])} sent a home that got away` : `${nm(r[1])} sent a home they love`, s: [r[3] || r[2], r[4]].filter(Boolean).join(' · '), acts: `${r[3] ? `<a class="pill" href="${esc(r[3])}" target="_blank" rel="noopener">See it</a>` : ''}<button class="pill ghost" data-act="buyer" data-a="${esc(r[1])}">Open buyer</button><button class="pill ghost" data-act="leaddone" data-k="${esc('bh:' + r[0] + '|' + r[1])}" data-a="${esc('Buyer home · ' + nm(r[1]))}">Seen</button>` })); }
   (sh.leads || []).filter(r => r[9] === 'New' && r[8] !== 'test' && Date.now() - toDate(r[0]) < 7 * 864e5 && !doneIds().has('lead:' + r[0] + '|' + (r[4] || r[3]))).slice(-6).reverse().forEach(r => {
     const tel = String(r[3] || '').replace(/[^\d+]/g, '');
-    out.push({ ico: I.phone, t: `${r[1]} · ${r[2]}`, s: [r[6], r[5]].filter(Boolean).join(' · '), acts: [tel ? `<a class="pill" href="tel:${esc(tel)}">Call</a>` : '', tel ? `<a class="pill ghost" href="sms:${esc(tel)}">Text</a>` : '', r[4] ? `<a class="pill ghost" href="mailto:${esc(r[4])}">Email</a>` : '', `<button class="pill ghost" data-act="leaddone" data-k="${esc('lead:' + r[0] + '|' + (r[4] || r[3]))}" data-a="${esc(r[1] + ' · ' + r[2])}">Handled</button>`].join('') });
+    out.push({ kind: 'people', ico: I.phone, t: `${r[1]} · ${r[2]}`, s: [r[6], r[5]].filter(Boolean).join(' · '), acts: [tel ? `<a class="pill" href="tel:${esc(tel)}">Call</a>` : '', tel ? `<a class="pill ghost" href="sms:${esc(tel)}">Text</a>` : '', r[4] ? `<a class="pill ghost" href="mailto:${esc(r[4])}">Email</a>` : '', `<button class="pill ghost" data-act="leaddone" data-k="${esc('lead:' + r[0] + '|' + (r[4] || r[3]))}" data-a="${esc(r[1] + ' · ' + r[2])}">Handled</button>`].join('') });
   });
   inboxView().open.filter(m => m.kind === 'deal' && m.urgency === 'now').slice(0, 4).forEach(m => out.unshift({ ico: I.doc, t: `Deal · ${m.subject}`, s: `${m.from.replace(/<.*>/, '').replace(/"/g, '').trim()}${m.why ? ' · ' + m.why : ''}`, acts: `${m.url ? `<a class="pill" href="${esc(m.url)}" target="_blank" rel="noopener">Open in Gmail</a>` : ''}<button class="pill ghost" data-act="goinbox">Reply from inbox</button>` }));
   { const tl = (S.sheet && S.sheet.sellertl) || [], seen = {};
@@ -785,7 +834,7 @@ function render() {
   const d = new Date(), h = d.getHours();
   const hi = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   const n = S.sheet ? upNext() : [], ng = upGroups(n), ck = checks(), biz = business();
-  const statusLine = !S.sheet ? 'Getting your day ready…' : ng.length === 0 ? 'Everything is running. You’re all caught up.' : `Everything is running. ${ng.length === 1 ? 'One thing is' : (ng.length < 10 ? ['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][ng.length] : ng.length) + ' things are'} up next.`;
+  const statusLine = !S.sheet ? 'Getting your day ready…' : ng.length === 0 ? 'Everything is running. You’re all caught up.' : `Everything is running. ${ng.length === 1 ? 'One thing needs' : (ng.length < 10 ? ['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][ng.length] : ng.length) + ' things need'} you.`;
   $('#root').innerHTML = `<div class="wrap">
   <header class="top"><span class="brand"><span class="mark">The Office</span><span class="sub">Your whole business</span></span>
     <div style="display:flex;align-items:center;gap:10px">
@@ -794,12 +843,11 @@ function render() {
   <div class="hello"><p class="date">${d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p>
     <h1>${hi}, Chris.</h1>
     <p class="status"><span class="dot${n.length ? '' : ''}"></span>${esc(statusLine)}</p></div>
-  <nav class="jump" aria-label="Jump to">${[['needs','Up next'],['listings','Listings'],['deals','Deals'],['buyers','Buyers'],['neighbors','Neighbors'],['kit','Templates'],['sites','Sites'],['today','Today'],['inbox','Inbox']].map(([id, l]) => `<a href="#${id}">${l}</a>`).join('')}</nav>
+  <nav class="jump" aria-label="Jump to">${[['needs','Needs you'],['listings','Listings'],['deals','Deals'],['buyers','Buyers'],['neighbors','Neighbors'],['kit','Templates'],['sites','Sites'],['today','Today'],['inbox','Inbox']].map(([id, l]) => `<a href="#${id}">${l}</a>`).join('')}</nav>
   ${!caps.mcp && S.ready && !S.officeMode ? `<section><div class="group"><div class="row"><div class="ico">${I.globe}</div><div class="body"><div class="t">Open Ranch on claude.ai</div><div class="s">Your Gmail, Sheet and social accounts connect there. This view is a preview.</div></div></div></div></section>` : ''}
 
-  <section aria-label="Up next" data-tone="need" id="needs"><div class="h2row"><h2>Up next</h2><button class="linkbtn" data-act="refresh" ${S.busy.all ? 'disabled' : ''}>${S.busy.all ? 'Refreshing…' : 'Refresh'}</button></div>
-    <div class="group">${!S.sheet ? '<div class="empty"><div class="skel"></div><div class="skel" style="width:40%"></div></div>' : n.length ? (S.allUp ? upGroups(n) : upGroups(n).slice(0, 3)).map(g => g.items ? upGroupCard(g) : upCard(g)).join('') : '<div class="empty">All caught up. Enjoy the quiet.</div>'}</div>
-    ${upGroups(n).length > 3 ? `<div class="moreline"><button class="linkbtn" data-act="allup">${S.allUp ? 'Show just the top 3' : 'See all ' + upGroups(n).length}</button></div>` : ''}${whatChanged()}</section>
+  <section aria-label="Needs you" data-tone="need" id="needs"><div class="h2row"><h2>Needs you</h2><button class="linkbtn" data-act="refresh" ${S.busy.all ? 'disabled' : ''}>${S.busy.all ? 'Refreshing…' : 'Refresh'}</button></div>
+    ${!S.sheet ? '<div class="group"><div class="empty"><div class="skel"></div><div class="skel" style="width:40%"></div></div></div>' : needsHtml(n)}${whatChanged()}</section>
 
   <section aria-label="Listings" data-tone="list" id="listings"><div class="h2row"><h2>Listings</h2><span style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="linkbtn" data-act="refresh" ${S.busy.all ? 'disabled' : ''}>${S.busy.all ? 'Updating…' : (S.at ? 'Updated ' + new Date(S.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' · Refresh' : 'Refresh')}</button><button class="pill ghost launch" data-act="shoot">${I.cal}<span>Order photos</span></button><button class="pill launch" data-act="launch">${I.plus}<span>Launch a listing</span></button></span></div>
     <div class="group">${listings().length ? '' : '<div class="empty">No listings yet. Launch your first one.</div>'}${listings().map(l => `<button class="lrow" data-act="listing" data-a="${esc(l.address)}">${l.photo ? `<img class="thumb" src="${esc(localPhoto(l.photo))}" alt="" onerror="this.onerror=null;this.src='${esc(l.photo)}'">` : '<span class="thumb" aria-hidden="true"></span>'}<span class="body"><span class="t" style="display:block">${esc(l.address)}</span><span class="s" style="display:block">${esc([stageOf(l.address).label, l.city, money(l.price), l.listed && stageOf(l.address).key === 'live' ? 'Day ' + (Math.floor((Date.now() - l.listed) / 864e5) + 1) : l.page ? '' : 'needs a page', offersFor(l.address).find(offerAccepted) ? (r => 'Accepted · ' + offerWho(r) + ' ' + money(r[5]))(offersFor(l.address).find(offerAccepted)) : offersFor(l.address).length ? offersFor(l.address).length + ' offer' + (offersFor(l.address).length > 1 ? 's' : '') + ' · best ' + money(Math.max(...offersFor(l.address).map(r => +r[5] || 0))) : dealFor(l.address) ? 'Offer / deal email waiting' : '', (shootFor(l.address) || {}).status ? 'Photos: ' + shootFor(l.address).status.toLowerCase() : ''].filter(Boolean).join(' · '))}</span></span>${I.chev}</button>`).join('')}</div></section>
@@ -1138,7 +1186,7 @@ function listingSheet(a) {   // one listing, sorted by where it is: before launc
   const sets = setsFor(num), lp = lastPosted(a);
   const graphics = `<div class="lrow" style="display:block"><span class="t" style="display:block">Social posts</span><span class="s" style="display:block">${lp ? 'Last posted ' + shortDay(lp) + ' (' + Math.max(0, Math.floor((Date.now() - lp) / 864e5)) + ' days ago)' : 'Nothing posted yet'}${sets.length ? ' · newest first' : ''}</span>
     ${sets.map(st => `<div style="margin-top:10px"><span class="s" style="display:block;font-weight:600">${esc(socLabel(st))}${st.made ? ' · made ' + shortDay(Date.parse(st.made)) : ''}</span><span style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${st.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:56px;height:70px;object-fit:cover;border-radius:6px">`).join('')}</span></div>`).join('')}
-    <span class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${sets.length ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">See them</button>` : ''}${launched || pending ? (socialAsked(num) ? '<span class="s">New posts are being made. They’ll show in Up next.</span>' : `<button class="pill" data-act="socfresh" data-a="${esc(a)}">Create social posts</button>`) : ''}</span></div>`;
+    <span class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${sets.length ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">See them</button>` : ''}${launched || pending ? (socialAsked(num) ? '<span class="s">New posts are being made. They’ll show in Needs you.</span>' : `<button class="pill" data-act="socfresh" data-a="${esc(a)}">Create social posts</button>`) : ''}</span></div>`;
   const forYou = mine.map(upCard).join('') + (qs.length ? `<div class="row"><div class="body"><div class="t">Seller question${qs.length > 1 ? 's' : ''}: ${qs.length}</div><div class="s">“${esc(String(qs[0].r[4]).slice(0, 90))}”</div></div><div class="acts"><button class="pill" data-imp="questions">Answer</button></div></div>` : '') + graphics;
   // 3. The three places, then only the tools this stage uses
   const places = (desk ? link(desk, 'The Desk', 'Everything for this listing') : '') + (l.page ? link(l.page, 'Public page', esc(l.page.replace('https://', ''))) : '') + (l.code ? link('https://homes.ranchpnw.com/sellers#code=' + l.code, 'Seller portal · ' + esc(l.sellers || ''), 'Code ' + esc(l.code)) : '');
@@ -1391,7 +1439,7 @@ function launchSheet(a, pre) {
       runLaunchNow(addr);
       await append('Marketing', [[nowStamp(), addr, 'Launch requested', '', ['Photos: ' + (f.photos.value.trim() || 'not yet'),  'Look: ' + look, f.notes.value.trim()].filter(Boolean).join(' · ')]]);
       sheet(`<p class="date">Launch started</p><h3>${esc(addr)}</h3><p style="font-size:17px;line-height:1.6;margin:0 0 14px">It’s in your Listings now as <b>Preparing</b>.</p>
-      <ul class="s" style="margin:0 0 16px;padding-left:18px;line-height:1.7"><li>Building now: the page, The Desk, the seller portal, the posts, carousel and agent email, plus every print piece in all three looks. It shows up in Up next for your review, usually within the hour.</li><li>If the photos aren’t in yet, it starts by itself the moment they are.</li><li>Nothing goes public until you approve it and give me the MLS number.</li></ul>
+      <ul class="s" style="margin:0 0 16px;padding-left:18px;line-height:1.7"><li>Building now: the page, The Desk, the seller portal, the posts, carousel and agent email, plus every print piece in all three looks. It shows up in Needs you for your review, usually within the hour.</li><li>If the photos aren’t in yet, it starts by itself the moment they are.</li><li>Nothing goes public until you approve it and give me the MLS number.</li></ul>
       <div class="acts"><button class="pill" data-act="close">Done</button></div>`);
       loadSheet().then(render); } catch (err) { btn.disabled = false; btn.textContent = 'Start the launch'; toast('Not saved — ' + (err.message || 'try again')); } };
 }
@@ -1533,7 +1581,7 @@ ${text}`, { modelTier: 'default', cache: false }) || {};
   $('#offsave').onclick = async ev => { const v = Object.fromEntries(new FormData($('#offf'))); if (!v.address) return toast('Which listing?'); ev.target.disabled = true;
     try { await append('Offers', [[nowStamp(), v.address, v.buyers, v.agent, v.brokerage, String(v.price).replace(/[^\d.]/g, ''), v.financing, String(v.earnest).replace(/[^\d.]/g, ''), String(v.credit).replace(/[^\d.]/g, ''), 'Received', v.due, v.notes, m.url || m.id, v.closing, v.inspection, v.socA ? String(v.socA).replace(/[^\d.]/g, '') + '%' : '', v.socB ? String(v.socB).replace(/[^\d.]/g, '') + '%' : '']]);
       append('Hub done', [[nowStamp(), 'offer:' + m.id, 'offer logged', m.subject]]).catch(() => { });
-      close(); toast('Offer logged. It’s on the listing and in Up next.'); await loadSheet(); render(); }
+      close(); toast('Offer logged. It’s on the listing and in Needs you.'); await loadSheet(); render(); }
     catch (err) { ev.target.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } };
 }
 
@@ -1571,6 +1619,7 @@ document.addEventListener('click', async e => {
   else if (a === 'pvsent') { markDone({ id: 'pv:' + b.dataset.k, subject: b.dataset.t }, 'sent'); append('Marketing', [[nowStamp(), b.dataset.t, 'Photo preview sent', '', '']]).catch(() => { }); render(); toast('Nice. Marked sent.'); }
   else if (a === 'pvgo') { runLaunchNow(b.dataset.a, true); toast('Started. It shows up here in a few minutes.'); }
   else if (a === 'allup') { S.allUp = !S.allUp; render(); }
+  else if (a === 'upkind') { S.upKind = S.upKind === b.dataset.k ? '' : b.dataset.k; render(); }
   else if (a === 'nlater') { markDone({ id: b.dataset.k + '@' + new Date().toLocaleDateString('en-CA'), subject: b.dataset.t }, 'later'); render(); toast('Back tomorrow morning.'); }
   else if (a === 'nclear') { markDone({ id: b.dataset.k, subject: b.dataset.t }, 'cleared'); render(); toast('Cleared. It comes back only if something changes.'); }
   else if (a === 'ndecline') { const k = b.dataset.k, t = b.dataset.t;
@@ -1600,7 +1649,7 @@ document.addEventListener('click', async e => {
     b.disabled = true; const st = a === 'fngo' ? 'Approved' : 'Skipped', text = (a === 'fngo' ? m : String(r[3] || '')).replace(/^[=+\-@]/, "'$&");
     if (a === 'fngo' && m !== String(r[3] || '').trim()) append('Edits', [[nowStamp(), 'Office', 'follower notice', 'followers', String(r[3] || '').replace(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, '[email]'), m.replace(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, '[email]').replace(/\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, '[phone]'), (String(r[1]).match(/^\d+/) || [''])[0], '']]).catch(() => { });
     try { const now = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Follower notices'!A" + (i + 2) + ':H' + (i + 2) }))[0] || [];   // the engine may have replaced it since you opened the Office
-      if (String(now[7]) !== String(r[7]) || !/^ready$/i.test(String(now[5]).trim())) { b.disabled = false; r[5] = now[5] || 'Replaced'; close(); render(); return toast('That notice was replaced by a newer one. Check Up next.'); }
+      if (String(now[7]) !== String(r[7]) || !/^ready$/i.test(String(now[5]).trim())) { b.disabled = false; r[5] = now[5] || 'Replaced'; close(); render(); return toast('That notice was replaced by a newer one. Check Needs you.'); }
       await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Follower notices'!D" + (i + 2) + ':F' + (i + 2), values: [[text, r[4], st]] }); r[3] = text; r[5] = st; close(); render();
       toast(a === 'fngo' ? 'Approved. It goes out within 15 minutes (or at 8 AM).' : 'Okay, it won’t go out.'); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
   else if (a === 'dcmail') dcMail(x, b.dataset.e, b.dataset.n);
@@ -1631,7 +1680,7 @@ document.addEventListener('click', async e => {
   else if (a === 'tc') tcSheet(x);
   else if (a === 'offers') offersSheet(x);
   else if (a === 'phototell') photoTell(x);
-  else if (a === 'socfresh') { const n = (String(x).match(/^\d{3,6}/) || [])[0] || ''; b.disabled = true; await freshSocial(x, n); toast('On it. Three fresh posts will show in Up next to approve.'); render(); if ($('#sheet') && typeof listingSheet === 'function') { try { listingSheet(x); } catch (e) { } } }
+  else if (a === 'socfresh') { const n = (String(x).match(/^\d{3,6}/) || [])[0] || ''; b.disabled = true; await freshSocial(x, n); toast('On it. Three fresh posts will show in Needs you to approve.'); render(); if ($('#sheet') && typeof listingSheet === 'function') { try { listingSheet(x); } catch (e) { } } }
   else if (a === 'src') sourceSheet(x);
   else if (a === 'srcnext') { const m = whereFrom().missing[0]; if (m) sourceSheet(m.key); }
   else if (a === 'srcset') { const d = sourceDeals().find(y => y.key === x); if (!d) return; b.disabled = true; const row = [nowStamp(), d.key, d.address, d.side, d.client || '', b.dataset.v, d.guess && d.guess === b.dataset.v ? 'Matched, confirmed' : 'Chris'];
@@ -1836,7 +1885,7 @@ async function runProposal(i, j, kind, btn) {
     else if (kind === 'log_offer') { let o = {}; try { o = JSON.parse(p.body); } catch (e) { } o.address = o.address || p.listing; return offerSheet({ id: 'concierge-' + Date.now(), subject: 'Offer on ' + (p.listing || ''), url: '' }, o); }
     else if (kind === 'seller_update') { if (!p.listing) throw new Error('Which listing? Ask me again with the address.'); await append('Seller updates', [[nowStamp(), p.listing, p.subject || 'An update from Chris', p.body, 'Chris']]); p.done = 'Posted to their portal.'; }
     else if (kind === 'publish_feedback') { close(); return feedbackSheet(p.listing || ''); }
-    else if (kind === 'marketing_change') { if (!p.listing) throw new Error('Which listing? Ask me again with the address.'); await append('Marketing changes', [[nowStamp(), p.listing, p.subject || 'all', p.body, 'Requested', '', '']]); p.done = (await runMarketingNow(p.listing, p.subject, p.body)) ? 'On it. It’s usually ready in a few minutes and shows up in Up next for your OK before it replaces anything.' : 'Requested. It’s made at the next hourly run and comes back to you for an OK.'; }
+    else if (kind === 'marketing_change') { if (!p.listing) throw new Error('Which listing? Ask me again with the address.'); await append('Marketing changes', [[nowStamp(), p.listing, p.subject || 'all', p.body, 'Requested', '', '']]); p.done = (await runMarketingNow(p.listing, p.subject, p.body)) ? 'On it. It’s usually ready in a few minutes and shows up in Needs you for your OK before it replaces anything.' : 'Requested. It’s made at the next hourly run and comes back to you for an OK.'; }
     else if (kind === 'event') { if (!p.start) throw new Error('What time? Ask me again with a day and time.'); const st = String(p.start).replace(/(Z|[+-]\d\d:\d\d)$/, ''), en = String(p.end || new Date(Date.parse(st) + 36e5).toISOString().slice(0, 19)).replace(/(Z|[+-]\d\d:\d\d)$/, '');
       await tool('Google Calendar', 'create_event', { calendarId: CALENDARS[0], summary: p.subject || p.body.slice(0, 80), startTime: st, endTime: en, location: p.location || p.listing || '' }); p.done = 'On your calendar.'; loadCalendar().then(render); }
     else if (kind === 'launch_listing') { let d = {}; try { d = JSON.parse(p.body); } catch (e) { d = { notes: p.body }; } close(); return launchSheet(p.listing || d.address || '', Object.assign({ address: p.listing }, d)); }

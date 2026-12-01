@@ -173,15 +173,30 @@ async function tool(server, name, input) { if (!caps.mcp) throw new Error('Open 
 async function checkRecipients(call, list) {
   const RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, want = [...new Set(list.map(x => (String(x).match(RX) || [''])[0].toLowerCase()).filter(Boolean))]; if (!want.length) return;
   const norm = e => { const [l, d] = e.split('@'); return l.replace(/\+.*$/, '').replace(/\./g, '') + '@' + d; };
+  const gm = d => /^(gmail|googlemail)\.com$/.test(d), apple = d => /^(me|mac|icloud)\.com$/.test(d);
+  const dist = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; };
+  const near = (e, k) => { const [l1, d1] = norm(e).split('@'), [l2, d2] = norm(k).split('@');
+    if (k === e || (norm(k) === norm(e) && gm(d1))) return false;   // Gmail ignores dots: same inbox
+    if (d1 === d2 && l1 === l2) return 'hard';                       // same name, different dots or +tag at a business address: that's a different (wrong) address
+    if (d1 === d2) { if (l1.replace(/\d/g, '') === l2.replace(/\d/g, '')) return false; return dist(l1, l2) <= (l1.length < 10 ? 1 : 2) ? 'soft' : false; }   // kids' and family numbers aren't typos
+    return l1 === l2 && !(apple(d1) && apple(d2)) && dist(d1, d2) <= 2 ? 'soft' : false; };   // same name, misspelled domain
   const heads = async (query, n) => { let hits; try { hits = await call('Gmail', 'search_threads', { query, pageSize: n, view: 'THREAD_VIEW_IDS_ONLY' }); } catch (e) { throw new Error('Couldn’t check the address against your email just now. Try again in a moment.'); }
     const out = new Set(), ths = await Promise.all(((hits && hits.threads) || []).slice(0, 15).map(t => call('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'METADATA_ONLY' }).catch(() => null)));
     ths.filter(Boolean).forEach(t => (t.messages || []).forEach(m => [m.sender, ...(m.toRecipients || []), ...(m.ccRecipients || [])].join(',').replace(RX, e => (out.add(e.toLowerCase()), e)))); return out; };
+  let known = null;   // addresses you saved for people (not the ones strangers typed into forms)
+  const people = async () => { if (known) return known; known = new Set(); const rs = await Promise.all(['Sellers!A1:J400', "'Deal contacts'!A1:H500", 'Buyers!A1:M400', "'Past clients'!A1:Z3000"].map(range => call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range }).catch(() => null)));
+    rs.forEach(r => ((r && r.values) || []).forEach(row => row.join(' ').replace(RX, e => (known.add(e.toLowerCase()), e)))); return known; };
+  const ok = (window.__addrOk = window.__addrOk || {});
   for (const e of want) {
-    const d = e.split('@')[1]; if (/^(gmail|googlemail)\.com$/.test(d)) continue;
-    if ((await heads(`from:${e} OR to:${e} OR cc:${e}`, 5)).has(e)) continue;   // seen exactly: fine
-    const real = [...(await heads(`from:${d} OR to:${d} OR cc:${d}`, 50))].find(k => k !== e && norm(k) === norm(e));
-    if (real) throw new Error(`Wrong address: ${e} isn’t in your email, but ${real} is. Use ${real}.`);
-  }
+    const d = e.split('@')[1];
+    if ((await heads(`from:${e} OR to:${e} OR cc:${e}`, 5)).has(e)) continue;   // seen exactly in your email: fine
+    const pool = new Set(await people()); if (pool.has(e)) continue;   // saved exactly for a person: fine
+    if (!gm(d)) (await heads(`from:${d} OR to:${d} OR cc:${d}`, 50)).forEach(k => pool.add(k));
+    const l = e.split('@')[0]; if (l.length > 4) (await heads(`from:${l} OR to:${l} OR cc:${l}`, 10)).forEach(k => pool.add(k));
+    let hard = null, soft = null; pool.forEach(k => { const n = near(e, k); if (n === 'hard') hard = hard || k; else if (n === 'soft') soft = soft || k; });
+    if (hard) throw new Error(`Wrong address: ${e} isn’t in your email, but ${hard} is. Use ${hard}.`);
+    if (soft && !(ok[e] > Date.now())) { ok[e] = Date.now() + 10 * 60000; throw new Error(`Check the address: did you mean ${soft}? If ${e} is right, tap again and it goes.`); }
+  }   // a brand-new person with nothing close to them goes through: no nagging
 }
 const rows = p => ((p && p.values) || []);
 const sheetRows = async range => rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range })).slice(1);
@@ -202,7 +217,7 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
@@ -574,6 +589,11 @@ function checks() {
 function needs() {
   const out = [], sh = S.sheet || {};
   if (typeof ImproveUI !== 'undefined') ImproveUI.needs().forEach(x => out.unshift(Object.assign({ ico: I.check || I.doc, ask: /^Weekly review/.test(x.t) ? 1 : 0 }, x)));
+  ((sh.fnotices) || []).forEach(r => { const st = String(r[5] || '').trim(), stuck = /^sending$/i.test(st) && Date.now() - (toDate(r[0]) || 0) > 36e5;   // a notice that didn't go out is a problem he sees
+    if (stuck || /^not sent$/i.test(st) || /^(paused|waiting)/i.test(String(r[6] || '')) && /^approved$/i.test(st)) out.unshift({ ico: I.alert || I.doc, t: `Follower notice not out yet · ${r[2]} · ${String(r[1]).split(',')[0]}`, s: String(r[6] || 'Still sending after an hour. Nobody gets it twice; it retries on its own.'), acts: '' }); });
+  ((sh.fnotices) || []).forEach((r, i) => { if (!/^ready$/i.test(String(r[5] || '').trim())) return; const n = Number(r[4]) || 0;   // the "follow this home" promise: one tap tells everyone following it
+    out.unshift({ ask: 1, ico: I.mail || I.doc, t: `Tell ${n} follower${n === 1 ? '' : 's'} · ${r[2]} · ${String(r[1]).split(',')[0]}`, s: String(r[3] || ''),
+      acts: `<button class="pill" data-act="fnopen" data-i="${i}">Review and send</button>` }); });
   if (typeof SocialUI !== 'undefined') SocialUI.waiting().slice().sort((x, y) => String(x.set.made || '').localeCompare(String(y.set.made || ''))).forEach(w => { const n = w.posts.length;
     out.unshift({ ask: 1, ico: I.star || I.doc, kt: `${w.set.title}: ${n} post${n > 1 ? 's' : ''} ready`, t: `Social posts to approve · ${w.set.title} · ${n} post${n > 1 ? 's' : ''}`, s: `${w.set.made ? 'Made ' + shortDay(Date.parse(w.set.made)) + '. ' : ''}Finished posts with this home’s photos: Instagram, Facebook, stories and Google. Look them over, then Approve. Nothing posts until you do.`,
       acts: `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${w.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:64px;height:80px;object-fit:cover;border-radius:6px">`).join('')}</div><button class="pill" data-act="socopen" data-k="${esc(w.set.key)}">Review and approve</button>` }); });
@@ -808,7 +828,7 @@ async function photoTell(a) {
   if (l.code && shootDate(sh)) eng({ op: 'photoDay', code: l.code, date: shootDate(sh) }).catch(() => { });
   const go = async how => { const f = $('#ptf'), tos = f.to.value.split(/[,;\s]+/).filter(e => /@/.test(e)); if (!tos.length) return toast('Add their email, or copy the text.');
     const b = how === 'send' ? $('#ptgo') : $('#ptdr'); b.disabled = true; b.textContent = how === 'send' ? 'Sending…' : 'Saving…';
-    try { await mail(how, { to: tos, subject: 'Your photo day · ' + a, body: f.body.value }); try { await append('Marketing', [[nowStamp(), a, how === 'send' ? 'Photo day sent to the sellers' : 'Photo day email drafted', when, '']]); } catch (e) { } markDone({ id: 'phototell:' + hk(a) + ':' + shootDate(sh), subject: a }, 'Sellers told: photos ' + when); close(); render(); toast(how === 'send' ? 'Sent.' : 'Saved to your Gmail drafts.'); }
+    try { await mail(how, { to: tos, subject: 'Your photo day · ' + a, body: f.body.value, orig: f.body.defaultValue, kind: 'client email', aud: 'sellers', home: a }); try { await append('Marketing', [[nowStamp(), a, how === 'send' ? 'Photo day sent to the sellers' : 'Photo day email drafted', when, '']]); } catch (e) { } markDone({ id: 'phototell:' + hk(a) + ':' + shootDate(sh), subject: a }, 'Sellers told: photos ' + when); close(); render(); toast(how === 'send' ? 'Sent.' : 'Saved to your Gmail drafts.'); }
     catch (err) { b.disabled = false; b.textContent = how === 'send' ? 'Send' : 'Save to drafts'; toast('Not saved. ' + (err.message || 'Try again.')); } };
   $('#ptgo').onclick = () => go('send'); $('#ptdr').onclick = () => go('draft');
   $('#ptcp').onclick = async () => { try { await navigator.clipboard.writeText($('#ptb').value); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } };
@@ -896,7 +916,7 @@ function replySheet(m) {
   <form id="replyf"><div class="field"><label for="rb">Your reply</label><textarea id="rb" name="body">${esc(m.reply || '')}</textarea></div>
   <div class="acts"><button class="pill">Save to drafts</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
   $('#replyf').onsubmit = async e => { e.preventDefault(); const b = e.target.querySelector('button'); b.disabled = true; b.textContent = 'Saving…';
-    try { const r = await mail('draft', { replyToMessageId: m.msgId, body: e.target.body.value }); markDone(m, 'drafted'); render(); const u = (r && r.viewUrl) || 'https://mail.google.com/mail/u/0/#drafts';
+    try { const r = await mail('draft', { replyToMessageId: m.msgId, body: e.target.body.value, orig: e.target.body.defaultValue, kind: 'reply', aud: '', home: m.subject || '' }); markDone(m, 'drafted'); render(); const u = (r && r.viewUrl) || 'https://mail.google.com/mail/u/0/#drafts';
       sheet(`<p class="date">Saved to your Gmail drafts</p><h3>Ready to send</h3><p class="s" style="margin:-4px 0 16px">Your reply is in Gmail, in the same thread. Open it there, give it a last look and send.</p><div class="acts"><a class="pill" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a><button type="button" class="pill ghost" data-act="close">Done</button></div>`); }
     catch (err) { b.disabled = false; b.textContent = 'Save to drafts'; toast('Not saved — ' + (err.message || 'try again')); } };
 }
@@ -1030,6 +1050,12 @@ function dcMail(a, e, n) {
   <p class="s" style="margin:-6px 0 14px;font-size:13px">Your Gmail signature is added at the end.</p>
   <div class="acts"><button type="button" class="pill" data-act="dcgo" data-how="send" data-a="${esc(a)}" data-e="${esc(e)}">Send</button><button type="button" class="pill ghost" data-act="dcgo" data-how="draft" data-a="${esc(a)}" data-e="${esc(e)}">Save to drafts</button><button type="button" class="pill ghost" data-act="listing" data-a="${esc(a)}">Cancel</button></div></form>`);
 }
+function fnSheet(i) {
+  const r = ((S.sheet && S.sheet.fnotices) || [])[i]; if (!r) return; const n = Number(r[4]) || 0;
+  sheet(`<p class="date">Follower notice · ${esc(r[2])}</p><h3>${esc(String(r[1]).split(',')[0])}</h3><p class="s" style="margin:-4px 0 16px">Goes to the ${n} ${n === 1 ? 'person' : 'people'} following this home, each separately, with a link to stop following. It sends within 15 minutes of your tap (8 AM–8 PM).</p>
+  <form id="fnf"><div class="field"><label for="fnm">Message</label><textarea id="fnm" name="m" rows="5" style="min-height:120px">${esc(r[3] || '')}</textarea></div>
+  <div class="acts"><button type="button" class="pill" data-act="fngo" data-i="${i}">Send to ${n} follower${n === 1 ? '' : 's'}</button><button type="button" class="pill ghost" data-act="fnskip" data-i="${i}">Don’t send</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
+}
 function deskView(a) {
   const l = listings().find(x => x.address === a) || { address: a }, num = (String(a).match(/^\d+/) || [''])[0], stg = stageOf(a), sh = shootFor(a), sk = sh && /ready|deliver/i.test(sh.status || '');
   const mk = ((S.sheet && S.sheet.marketing) || []).filter(r => hk(r[1]) === hk(a)), has = re => mk.some(r => re.test(String(r[2] || '')));
@@ -1154,7 +1180,7 @@ function titleSheet(a) {
   <p class="s" style="margin:-6px 0 14px;font-size:13px">Your Gmail signature is added at the end.</p>
   <div class="acts"><button class="pill" id="ttgo" data-how="send">Send</button><button type="button" class="pill ghost" id="ttdr">Save to drafts</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
   const go = async how => { const f = $('#ttf'); if (!f.reportValidity()) return; const b = $('#ttgo'), d = $('#ttdr'); if (b.disabled) return; b.disabled = d.disabled = true; (how === 'send' ? b : d).textContent = how === 'send' ? 'Sending…' : 'Saving…';
-    const msg = { to: [TITLE.email], subject: f.subject.value.trim(), body: f.body.value };
+    const msg = { to: [TITLE.email], subject: f.subject.value.trim(), body: f.body.value, orig: f.body.defaultValue, kind: 'pro email', aud: 'title', home: a };
     try { const r = await mail(how, msg);
       if (how === 'send') try { await append('Marketing', [[nowStamp(), a, 'Title opened with ' + TITLE.name, '', '']]); } catch (e) { }   // sellers see this row; a draft isn't opened yet (the engine marks it when the title company confirms)
       sheet(how === 'send' ? `<p class="date">Sent</p><h3>${esc(msg.subject)}</h3><p class="s" style="margin:-4px 0 16px">To ${esc(TITLE.email)}. It’s in your Gmail Sent folder, and replies come to your inbox.</p><div class="acts"><button type="button" class="pill" data-act="close">Done</button></div>`
@@ -1430,12 +1456,18 @@ ${SIG.cta ? `<div style="margin-top:9px;font-size:12.5px"><a href="${SIG.cta.url
 }
 // how: 'send' | 'draft'; msg: { to, subject, body, replyToMessageId? }; replies get the compact signature
 async function mail(how, msg) {
+  const m0 = msg, logEdit = () => { const msg = m0;
+  if (msg.orig != null && String(msg.orig).trim() && String(msg.orig).trim() !== String(msg.body || '').trim()) {   // Chris changed what the system wrote: the jobs learn from it (improve.md 2)
+    const scrub = t => String(t).replace(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, '[email]').replace(/\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, '[phone]').slice(0, 4000);
+    append('Edits', [[nowStamp(), 'Office', msg.kind || 'email', msg.aud || '', scrub(msg.orig), scrub(msg.body), (String(msg.home || '').match(/\b\d{3,6}\b/) || [''])[0], how === 'send' ? 'sent' : 'saved as a draft']]).catch(() => { }); }
+  };
+  msg = Object.assign({}, msg); delete msg.orig; delete msg.kind; delete msg.aud; delete msg.home;
   const full = !msg.replyToMessageId, img = full ? await sigImage() : '';
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#222">${esc(msg.body || '').replace(/\n/g, '<br>')}</div>` + sigHtml(full, img);
   const text = (msg.body || '') + `\n\n${SIG.name}\n${SIG.team}\n${SIG.phone}` + (full ? `\n${SIG.site}` : '');
   const out = Object.assign({}, msg, { body: text, htmlBody: html, includeSignature: false });
   if (img) out.attachments = [{ content: img, mimeType: 'image/jpeg', filename: 'chris-ranch.jpg', inline: true }];
-  return tool('Gmail', how === 'send' ? 'send_message' : 'create_draft', out);
+  const r = await tool('Gmail', how === 'send' ? 'send_message' : 'create_draft', out); logEdit(); return r;   // logged once, only after it really went
 }
 
 /* ---------- Tell Ranch ---------- */
@@ -1548,6 +1580,14 @@ document.addEventListener('click', async e => {
   else if (a === 'rmask') removeAsk(x);
   else if (a === 'title') titleSheet(x);
   else if (a === 'asktc') { CHAT.length = 0; concierge(); TCDEAL = x; CHAT.tc = x; const h = $('#sheet .date'); if (h) h.textContent = 'Your TC · ' + x; const q = $('#cgq'); if (q) { q.placeholder = 'Ask about ' + x.split(',')[0] + ', or tell me what to check'; q.focus(); } }
+  else if (a === 'fnopen') fnSheet(Number(b.dataset.i));
+  else if (a === 'fngo' || a === 'fnskip') { const i = Number(b.dataset.i), r = S.sheet.fnotices[i], m = String(($('#fnm') || {}).value || '').trim(); if (!r) return; if (a === 'fngo' && !m) return toast('Add a message first.');
+    b.disabled = true; const st = a === 'fngo' ? 'Approved' : 'Skipped', text = (a === 'fngo' ? m : String(r[3] || '')).replace(/^[=+\-@]/, "'$&");
+    if (a === 'fngo' && m !== String(r[3] || '').trim()) append('Edits', [[nowStamp(), 'Office', 'follower notice', 'followers', String(r[3] || '').replace(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, '[email]'), m.replace(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, '[email]').replace(/\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, '[phone]'), (String(r[1]).match(/^\d+/) || [''])[0], '']]).catch(() => { });
+    try { const now = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Follower notices'!A" + (i + 2) + ':H' + (i + 2) }))[0] || [];   // the engine may have replaced it since you opened the Office
+      if (String(now[7]) !== String(r[7]) || !/^ready$/i.test(String(now[5]).trim())) { b.disabled = false; r[5] = now[5] || 'Replaced'; close(); render(); return toast('That notice was replaced by a newer one. Check Up next.'); }
+      await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Follower notices'!D" + (i + 2) + ':F' + (i + 2), values: [[text, r[4], st]] }); r[3] = text; r[5] = st; close(); render();
+      toast(a === 'fngo' ? 'Approved. It goes out within 15 minutes (or at 8 AM).' : 'Okay, it won’t go out.'); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
   else if (a === 'dcmail') dcMail(x, b.dataset.e, b.dataset.n);
   else if (a === 'dcedit') dcEdit(x, b.dataset.e, b.dataset.n, b.dataset.new === '1');
   else if (a === 'dcsave') { const f = $('#dcf'); if (!f.reportValidity()) return; const v = n => String(f[n].value || '').trim();

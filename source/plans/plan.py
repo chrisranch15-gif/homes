@@ -1,7 +1,7 @@
 """Personal launch plan: one JSON file per seller -> a private, unlisted page.
 Usage: python3 plan.py data/<name>.json  -> writes /home/claude/homes/plan/<token>.html
 """
-import json, sys, html, os, datetime
+import json, re, sys, html, os, datetime
 
 E = lambda s: html.escape(str(s if s is not None else ''))
 money = lambda n: '${:,.0f}'.format(n) if n else ''
@@ -264,6 +264,8 @@ function printPlan(){{document.body.classList.toggle('with-photos',document.getE
 
 if __name__ == '__main__':
     d = json.load(open(sys.argv[1]))
+    if not re.fullmatch(r'(sample-)?[0-9a-f]{10,}', str(d.get('token', ''))):   # the link never carries a client's name (Chris, Nov 30, 2026)
+        sys.exit('token must be random hex (e.g. ' + __import__('secrets').token_hex(8) + '), never names')
     out = f'/home/claude/homes/plan/{d["token"]}.html'
     os.makedirs(os.path.dirname(out), exist_ok=True)
     open(out, 'w').write(build(d))

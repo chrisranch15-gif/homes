@@ -32,6 +32,7 @@ const OFFMARKET_HEADERS = ['Requested', 'Name', 'Phone', 'Email', 'Meeting', 'Be
 const LEAD_HEADERS = ['Received', 'Type', 'Name', 'Phone', 'Email', 'Details', 'Home', 'Page', 'Came from', 'Status'];
 const ACTIVITY_HEADERS = ['When', 'What', 'Page', 'Came from', 'Visitor', 'Sign'];
 const FOLLOWER_HEADERS = ['Since', 'Name', 'Phone', 'Email', 'Home', 'Unsubscribed'];
+const NOTICE_HEADERS = ['When', 'Home', 'Title', 'Message', 'Followers', 'Status', 'Sent', 'Key'];   // follower notices: Ready -> Chris taps Send (Approved) -> sent 8 AM-8 PM
 const SELLER_HEADERS = ['Code', 'Sellers', 'Home', 'Page', 'Listed', 'Status', 'Photo day', 'Closed on', 'Emails', 'Settlement statement'];   // I: sellers' emails (private, for Chris's drafts) - J: Drive link to the final settlement statement, shared with the sellers
 const UPDATE_HEADERS = ['When', 'Home', 'Title', 'Message', 'From'];
 const TIMELINE_HEADERS = ['Date', 'Home', 'Milestone', 'Note', 'Status'];
@@ -101,6 +102,7 @@ function doPost(e) {
     const sel = sellerAuth_(d.code); if (!sel) return out_({ ok: false, reason: 'Please sign in again.' });
     const score = Math.max(1, Math.min(5, Number(d.score) || 0)) || '';
     tab_('Seller check-ins', CHECKIN_HEADERS).appendRow([new Date(), sel.code, sel.home, clean_(d.stage, 40), score, clean_(d.words, 1000)]);
+    if ((score && score <= 3) || clean_(d.words, 1000)) try { GmailApp.sendEmail(AGENT_EMAIL, 'Your sellers checked in \u00b7 ' + sel.home + (score ? ' \u00b7 ' + score + ' of 5' : ''), (score ? 'Score: ' + score + ' of 5\n' : '') + (clean_(d.words, 1000) || ''), { name: 'Ranch seller portal' }); } catch (e) { }   // a worried seller can't wait for the weekly review
     return out_({ ok: true });
   }
   if (type === 'open-house-notes' || type === 'open-house-feedback') {   // guest feedback: private to Chris; he decides what the sellers see
@@ -168,7 +170,8 @@ function doGet(e) {
   if (p.api === 'layout') return out_(photoLayout_(p.page));
   if (p.api === 'unsub' && p.e && p.t === token_(p.e)) {
     const sh = tab_('Followers', FOLLOWER_HEADERS), rows = sh.getDataRange().getValues();
-    for (let i = 1; i < rows.length; i++) if (String(rows[i][3]).toLowerCase() === String(p.e).toLowerCase() && !rows[i][5]) sh.getRange(i + 1, 6).setValue(new Date());
+    let hit = 0; for (let i = 1; i < rows.length; i++) if (String(rows[i][3]).toLowerCase() === String(p.e).toLowerCase()) { hit = 1; if (!rows[i][5]) sh.getRange(i + 1, 6).setValue(new Date()); }
+    if (!hit) sh.appendRow([new Date(), '', '', String(p.e).toLowerCase(), '(all)', new Date()]);   // on a list but not following a home (reminders, new listings): off every list
     return HtmlService.createHtmlOutput('<div style="font:17px/1.6 Georgia,serif;max-width:480px;margin:80px auto;padding:0 24px;color:#1E2327"><p style="letter-spacing:.2em;font:12px Arial;color:#8C6A43">' + BRAND.toUpperCase() + '</p><h1 style="font-weight:400">You\u2019re unsubscribed.</h1><p>You won\u2019t get any more updates about this home. Thank you for following it.</p></div>');
   }
   return out_({ ok: true });
@@ -267,6 +270,8 @@ function syncShowings() {
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
   try { watch_(); } catch (e) { console.log('watch: ' + e); }
   try { titleWatch_(); } catch (e) { console.log('title: ' + e); }
+  try { sendFollowerNotices_(); } catch (e) { console.log('notices: ' + e); }
+  try { ohReminders_(); } catch (e) { console.log('oh reminders: ' + e); }
   try { dealContactsWatch_(); } catch (e) { console.log('contacts: ' + e); }
   { const l = LockService.getScriptLock(); if (l.tryLock(20000)) { try { ripple_(); } catch (e) { console.log('ripple: ' + e); } finally { l.releaseLock(); } } }   // never two at once (freshen_ takes the same lock)
   try { neighborsTick_(); } catch (e) { console.log('neighbors: ' + e); }
@@ -893,7 +898,7 @@ function confirm_(type, v) {
     'valuation': ['Your home value request', 'Thank you for asking. I prepare every valuation personally \u2014 real recent sales, your home\u2019s upgrades and today\u2019s buyers, never an automated estimate. I\u2019ll be in touch shortly about your home.'],
     'follow': ['You\u2019re following ' + home, 'I\u2019ll personally let you know when the price changes, an open house is set, or the status changes. Nothing else.'],
     'question': ['Your question about ' + home, 'Thanks for your question. I\u2019ll reply personally, usually the same day.'],   // never repeats what a stranger typed
-    'alerts': ['New Tehaleh listings', 'You\u2019re on the list for new homes in Tehaleh \u2014 you\u2019ll hear before the weekend rush.'],
+    'alerts': ['New Tehaleh listings', 'You\u2019re on my list for new homes in Tehaleh. When one of ours comes on the market, I\u2019ll send it to you first.'],
     'updates': ['The Retreat at Glacier Pointe', 'I\u2019ll write when there\u2019s real news on the clubhouse opening \u2014 and only then.'],
     'community-tour': ['Your Tehaleh tour', 'I\u2019d love to show you around \u2014 trails, parks and neighborhoods. I\u2019ll reach out to plan a time.'],
     'open-house-reminder': ['Open house reminder', 'You\u2019re set. I\u2019ll send one reminder before the open house.'],
@@ -973,18 +978,80 @@ function changeNote_(v, was, prev) {
     { htmlBody: shell_('<h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 16px">Got it' + (first ? ', ' + esc_(first) : '') + '.</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(text) + '</p><p style="font:16px/1.65 Arial;margin:0">\u2014 ' + AGENT_NAME + '</p>'), replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
 }
 
+/* ---------------- follower notices: the "follow this home" promise, kept ----------------
+   A change people follow (new price, open house, under contract, sold, back on the market) puts one notice in the Office,
+   in our own words, with how many followers it reaches. Nothing goes until Chris taps Send (Status "Approved"); then the
+   next pass sends it, between 8 AM and 8 PM Pacific. */
+function audience_(home, key) {   // who a notice goes to: a home's followers, or the people who asked for that list
+  const off = {}, fol = tab_('Followers', FOLLOWER_HEADERS).getDataRange().getValues().slice(1), k = homeKey_(home), out = {}, list = /^(ohr|alerts):/.test(key);
+  fol.forEach(r => { if (r[3] && r[5] && ((list && String(r[4]) === '(all)') || homeKey_(r[4]) === k)) off[String(r[3]).toLowerCase()] = 1; });   // "(all)": off the lists, still free to follow a home later
+  const add = e => { e = String(e || '').toLowerCase().trim(); if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && !off[e]) out[e] = 1; };
+  const leads = label => tab_('Leads', LEAD_HEADERS).getDataRange().getValues().slice(1).filter(r => r[1] === label && String(r[8]) !== 'test');
+  if (/^ohr:/.test(key)) leads('Open house reminder').filter(r => homeKey_(r[6]) === k).forEach(r => add(r[4]));
+  else if (/^alerts:/.test(key)) leads('Wants new Tehaleh listings').forEach(r => add(r[4]));
+  else fol.forEach(r => { if (r[3] && !r[5] && String(r[4]) !== '(all)' && homeKey_(r[4]) === k) add(r[3]); });
+  return Object.keys(out); }
+function pageOf_(home) {   // the home's own public page, from the Listings tab
+  const sh = book_().getSheetByName('Listings'), k = homeKey_(home), r = sh ? sh.getDataRange().getValues().slice(1).filter(x => x[0] && homeKey_(x[0]) === k)[0] : null;
+  return r && /^https:\/\//.test(String(r[5])) ? String(r[5]) : SITE_URL; }
+function ohDay_(id) { const m = /^OH-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(String(id)); if (!m) return null;   // the date lives in the open house id
+  const t = (h, mi) => { const H = Number(h), x = H % 12 || 12; return x + (mi !== '00' ? ':' + mi : '') + (H < 12 ? ' AM' : ' PM'); };
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+  return { ymd: m[1] + '-' + m[2] + '-' + m[3], label: Utilities.formatDate(d, 'America/Los_Angeles', 'EEEE, MMMM d') + ', ' + t(m[4], m[5]) + '\u2013' + t(m[6], m[7]) }; }
+function ohLive_() {   // latest status per open house id: a later "Canceled" row cancels it
+  const last = {}; tab_('Open houses', OPENHOUSE_HEADERS).getDataRange().getDisplayValues().slice(1).forEach(r => { if (r[0]) last[r[0]] = r; });
+  return last; }
+function retireNotices_(home, keep) {   // waiting notices for a home that no longer fit (status changed, open house canceled)
+  const sh = tab_('Follower notices', NOTICE_HEADERS), v = sh.getDataRange().getValues(), k = homeKey_(home);
+  for (let i = 1; i < v.length; i++) if (homeKey_(v[i][1]) === k && /^ready$/i.test(String(v[i][5])) && !keep(String(v[i][7]))) sh.getRange(i + 1, 6).setValue('Replaced'); }
+function followerNotice_(home, key, title, message) {
+  try {
+    const sh = tab_('Follower notices', NOTICE_HEADERS), rows = sh.getDataRange().getValues().slice(1);
+    if (rows.some(r => String(r[7]) === key)) return false;   // already made: no extra reads
+    const n = audience_(home, key).length; if (!n) return false;
+    const kind = key.split(':')[0];
+    if (/^(pending|sold|back)$/.test(kind)) retireNotices_(home, x => /^(alerts):/.test(x));   // a status change makes older price, open house and status notices wrong
+    if (kind === 'price') retireNotices_(home, x => !/^price:/.test(x));                    // a newer price replaces an older one
+    sh.appendRow([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), home, title, message, n, 'Ready', '', key]);
+    return true;
+  } catch (e) { console.log('notice: ' + e); return false; } }
+function sendFollowerNotices_() {
+  const tz = 'America/Los_Angeles', hour = Number(Utilities.formatDate(new Date(), tz, 'H')); if (hour < 8 || hour >= 20) return;   // quiet hours: it waits for 8 AM
+  const lk = LockService.getScriptLock(), held = lk.hasLock(); if (!held && !lk.tryLock(20000)) return;   // one pass at a time: never twice
+  try {
+    const sh = tab_('Follower notices', NOTICE_HEADERS), v = sh.getDataRange().getValues(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), live = ohLive_();
+    for (let i = 1; i < v.length; i++) {
+      const st = String(sh.getRange(i + 1, 6).getValue()).trim(), key = String(v[i][7] || '');   // read again right before acting
+      if (/^(ohr|oh):/.test(key) && /^ready$/i.test(st)) { const id = key.split(':')[1], d = ohDay_(id); if ((d && d.ymd < today) || (live[id] && /cancel/i.test(live[id][5]))) { sh.getRange(i + 1, 6).setValue('Expired'); continue; } }
+      if (!/^approved$/i.test(st)) continue;
+      if (/^(ohr|oh):/.test(key)) { const id = key.split(':')[1], d = ohDay_(id); if ((d && d.ymd < today) || (live[id] && /cancel/i.test(live[id][5]))) { sh.getRange(i + 1, 6, 1, 2).setValues([['Expired', 'The open house passed or was canceled before it went out']]); continue; } }
+      const done = JSON.parse(PropertiesService.getScriptProperties().getProperty('fnsent:' + key) || '{}');
+      const left = audience_(String(v[i][1]), key).filter(e => !done[e]);
+      if (MailApp.getRemainingDailyQuota() < left.length + 5) { sh.getRange(i + 1, 7).setValue('Waiting: Gmail\u2019s daily sending limit; it goes out tomorrow'); continue; }
+      sh.getRange(i + 1, 6).setValue('Sending'); SpreadsheetApp.flush();
+      try { const n = notifyFollowers(String(v[i][1]), String(v[i][2]), String(v[i][3]), key, done);
+        sh.getRange(i + 1, 6, 1, 2).setValues([['Sent', Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm') + ' \u00b7 ' + n]]); }
+      catch (e) { sh.getRange(i + 1, 6, 1, 2).setValues([['Approved', 'Paused: ' + String(e.message || e).slice(0, 150) + ' (the rest go out next pass; nobody gets it twice)']]); }
+    }
+  } finally { if (!held) lk.releaseLock(); }
+}
+function ohReminders_() {   // "I'll send one reminder before the open house": the day before, a notice waits for Chris's Send
+  const tz = 'America/Los_Angeles', tom = Utilities.formatDate(new Date(Date.now() + 864e5), tz, 'yyyy-MM-dd');
+  const pageHome = {}, ls = book_().getSheetByName('Listings'); (ls ? ls.getDataRange().getValues().slice(1) : []).forEach(r => { const pg = String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, ''); if (r[0] && pg) pageHome[pg] = String(r[0]); });
+  const live = ohLive_();
+  Object.keys(live).forEach(id => { const r = live[id], d = ohDay_(id); if (!d || d.ymd !== tom || /cancel/i.test(r[5]) || !pageHome[r[1]]) return;
+    const a = pageHome[r[1]]; followerNotice_(a, 'ohr:' + id, 'Open house reminder', 'A quick reminder: there\u2019s an open house at ' + a.split(',')[0] + ' on ' + d.label + '. We look forward to seeing you there.'); }); }
 /* Run from the editor when something changes, e.g. notifyFollowers('19917 145th St E', 'New price', '19917 145th St E is now $760,000.') */
-function notifyFollowers(listing, title, message) {   // run by hand for one home: only that home's followers hear about it
+function notifyFollowers(listing, title, message, key, done) {   // run by hand for one home: only that home's followers hear about it
   if (!listing || !title || !message) return 'Name the home, a title and a message.';
-  const rows = tab_('Followers', FOLLOWER_HEADERS).getDataRange().getValues().slice(1).filter(r => r[3] && !r[5] && homeKey_(r[4]) === homeKey_(listing));
-  const seen = {};
-  rows.forEach(r => {
-    const email = String(r[3]).toLowerCase(); if (seen[email]) return; seen[email] = 1;
+  const seen = {}, props = PropertiesService.getScriptProperties(), page = pageOf_(listing); done = done || {};
+  audience_(listing, key || '').forEach(email => { if (done[email]) return; seen[email] = 1;
     const link = ScriptApp.getService().getUrl() + '?api=unsub&e=' + encodeURIComponent(email) + '&t=' + token_(email);
-    const html = shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">' + esc_(listing) + '</p><h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(title) + '</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(message) + '</p><p style="font:16px/1.65 Arial;margin:0"><a href="' + SITE_URL + '/19917">See the home \u2192</a></p><p style="font:12px Arial;color:#8A8378;margin:18px 0 0"><a style="color:#8A8378" href="' + link + '">Stop following this home</a></p>');
-    GmailApp.sendEmail(email, title + ' \u00b7 ' + listing, message + '\n\nStop following: ' + link, { htmlBody: html, replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
+    const html = shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">' + esc_(listing) + '</p><h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(title) + '</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(message) + '</p><p style="font:16px/1.65 Arial;margin:0"><a href="' + page + '">See the home \u2192</a></p><p style="font:12px Arial;color:#8A8378;margin:18px 0 0"><a style="color:#8A8378" href="' + link + '">Stop these emails</a></p>');
+    GmailApp.sendEmail(email, title + ' \u00b7 ' + listing, message + '\n\nStop these emails: ' + link, { htmlBody: html, replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
+    done[email] = 1; if (key) props.setProperty('fnsent:' + key, JSON.stringify(done));   // who already has it: a retry never sends twice
   });
-  return Object.keys(seen).length + ' followers told';
+  return Object.keys(done).length + ' told';
 }
 
 /* Run once from the editor: creates the Sheet, then sends you a test email. */
@@ -1052,14 +1119,28 @@ function officeOk_(k) { // Chris's office password (Script property OFFICE_KEY);
 // Every address on a draft or send is checked against the agent's real mail first (Chris, Nov 30, 2026: a lender's address
 // copied without its dot bounced. "That cannot happen again, ever."). Same address with different dots or a +tag in his mail
 // -> refused, the real one named. Gmail addresses are exempt (Gmail ignores dots). Never seen anywhere -> a new contact, allowed.
-function checkRecipients_(list) {
+function checkRecipients_(list) {   // same check as the Office and the Desk: a wrong-dots business address is refused; one a letter or two off asks first
   const RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, want = list.map(x => (String(x).match(RX) || [''])[0].toLowerCase()).filter(Boolean); if (!want.length) return;
   const norm = e => { const p = e.split('@'); return p[0].replace(/\+.*$/, '').replace(/\./g, '') + '@' + p[1]; };
+  const gm = d => /^(gmail|googlemail)\.com$/.test(d), apple = d => /^(me|mac|icloud)\.com$/.test(d);
+  const dist = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; let p = []; for (let j = 0; j <= b.length; j++) p[j] = j; for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; };
+  const near = (e, k) => { const x = norm(e).split('@'), y = norm(k).split('@');
+    if (k === e || (norm(k) === norm(e) && gm(x[1]))) return false;
+    if (x[1] === y[1] && x[0] === y[0]) return 'hard';
+    if (x[1] === y[1]) { if (x[0].replace(/\d/g, '') === y[0].replace(/\d/g, '')) return false; return dist(x[0], y[0]) <= (x[0].length < 10 ? 1 : 2) ? 'soft' : false; }
+    return x[0] === y[0] && !(apple(x[1]) && apple(y[1])) && dist(x[1], y[1]) <= 2 ? 'soft' : false; };
   const heads = (q, n) => { const out = {}; GmailApp.search(q, 0, n).forEach(t => t.getMessages().forEach(m => ([m.getFrom(), m.getTo(), m.getCc()].join(',').match(RX) || []).forEach(e => { out[e.toLowerCase()] = 1; }))); return out; };
-  want.forEach(e => { const d = e.split('@')[1]; if (/^(gmail|googlemail)\.com$/.test(d)) return;
+  let known = null; const people = () => { if (known) return known; known = {}; const ss = book_();
+    ['Sellers', 'Deal contacts', 'Buyers', 'Past clients'].forEach(n => { const sh = ss.getSheetByName(n); if (sh) sh.getDataRange().getValues().forEach(r => (r.join(' ').match(RX) || []).forEach(e => { known[e.toLowerCase()] = 1; })); }); return known; };
+  const cache = CacheService.getScriptCache();
+  want.forEach(e => { const d = e.split('@')[1], l = e.split('@')[0];
     if (heads('from:' + e + ' OR to:' + e + ' OR cc:' + e, 5)[e]) return;
-    const real = Object.keys(heads('from:' + d + ' OR to:' + d + ' OR cc:' + d, 60)).filter(k => k !== e && norm(k) === norm(e))[0];
-    if (real) throw new Error('Wrong address: ' + e + ' isn\u2019t in your email, but ' + real + ' is. Use ' + real + '.'); });
+    const pool = Object.assign({}, people()); if (pool[e]) return;
+    if (!gm(d)) Object.assign(pool, heads('from:' + d + ' OR to:' + d + ' OR cc:' + d, 50));
+    if (l.length > 4) Object.assign(pool, heads('from:' + l + ' OR to:' + l + ' OR cc:' + l, 10));
+    let hard = null, soft = null; Object.keys(pool).forEach(k => { const n = near(e, k); if (n === 'hard') hard = hard || k; else if (n === 'soft') soft = soft || k; });
+    if (hard) throw new Error('Wrong address: ' + e + ' isn\u2019t in your email, but ' + hard + ' is. Use ' + hard + '.');
+    if (soft && !cache.get('addrok:' + e)) { cache.put('addrok:' + e, '1', 600); throw new Error('Check the address: did you mean ' + soft + '? If ' + e + ' is right, tap again and it goes.'); } });
 }
 function threadOut_(t) {
   const ms = t.getMessages(), last = ms[ms.length - 1], first = ms[0], url = 'https://mail.google.com/mail/u/0/#all/' + t.getId();
@@ -1278,6 +1359,7 @@ function buyerPost_(type, d) {
       const files = buyerFiles_(b, (gone ? 'A home that got away' : 'A home they love') + (link ? ': ' + link : ''), d.files);
       if (!link && !note && !files) return { ok: false, reason: 'Add a link, a screenshot or a note.' };
       tab_('Buyer homes', BUYER_HOME_HEADERS).appendRow([new Date(), b.code, clean_(d.address, 160) || (link ? 'Shared link' : 'Shared screenshot'), /^https?:\/\//.test(link) ? link : '', note + (files ? (note ? ' \u00b7 ' : '') + files : ''), gone ? 'Loved it' : '', 'Buyer', gone ? 'Got away' : 'They love']);
+      try { GmailApp.sendEmail(AGENT_EMAIL, (gone ? 'A home got away \u00b7 ' : 'Your buyers sent a home \u00b7 ') + b.names, [clean_(d.address, 160), link, note].filter(Boolean).join('\n') + (files ? '\n(Files attached in their buyer portal)' : ''), { name: 'Ranch buyer portal' }); } catch (e) { }   // time-sensitive: he hears now, not when he next opens the Office
       return { ok: true };
     }
     if (type === 'buyer-take') {
@@ -1336,7 +1418,8 @@ function ripple_() {
   const now = {}, put = (k, a) => (now[k] = now[k] || { a: a });
   get('Listings').slice(1).forEach(r => { if (!r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]), o = put(k, String(r[0]));
     o.status = String(r[3] || ''); o.price = Number(String(r[2] || '').replace(/[^\d.]/g, '')) || 0; o.page = String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, ''); });
-  const ohBy = {}; get('Open houses').slice(1).forEach(r => { if (r[0] && !/cancel/i.test(String(r[5] || ''))) (ohBy[String(r[1])] = ohBy[String(r[1])] || []).push(String(r[0]) + '|' + r[2] + ' ' + r[3]); });
+  const ohBy = {}, ohLast = {}; get('Open houses').slice(1).forEach(r => { if (r[0]) ohLast[r[0]] = r; });   // latest row per open house: a later "Canceled" row cancels it
+  Object.keys(ohLast).forEach(id => { const r = ohLast[id]; if (!/cancel/i.test(String(r[5] || ''))) (ohBy[String(r[1])] = ohBy[String(r[1])] || []).push(String(r[0]) + '|' + r[2] + ' ' + r[3]); });
   Object.values(now).forEach(o => { o.oh = (ohBy[o.page] || []).sort(); });
   get('Offers').slice(1).forEach(r => { if (!r[1]) return; const k = homeKey_(r[1]); if (!now[k]) return;
     if (/accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || ''))) now[k].accepted = 1; });
@@ -1355,6 +1438,7 @@ function ripple_() {
       if (sr && !/pending|closed/i.test(sellers.getRange(sr, 6).getValue())) { sellers.getRange(sr, 6).setValue('Pending'); where.push('seller portal: Under contract'); }
       if (!hasTl(a, 'mutual')) { tl.appendRow([new Date(), a, 'Mutual acceptance', '', 'Done']); where.push('seller timeline'); }
       todo_('marketing', a, 'Public page: mark it under contract', 'page-pending:' + k, seen); where.push('public page queued');
+      if (followerNotice_(a, 'pending:' + k, 'Under contract', a.split(',')[0] + ' is now under contract. Thank you for following it. If you\u2019d like to hear about homes like it, just reply.')) where.push('follower notice ready for your OK');
       where.push('contract tracking, under-contract posts and postcard queued');
       log(a, 'Under contract', where);
     }
@@ -1363,6 +1447,7 @@ function ripple_() {
       listingsSh.getRange(lr, 4).setValue('Active'); o.status = 'Active'; o.pending = false;
       if (sr && /pending/i.test(sellers.getRange(sr, 6).getValue())) { sellers.getRange(sr, 6).setValue('Active'); where.push('seller portal: Active'); }
       tl.appendRow([new Date(), a, 'Back on the market', '', 'Done']); where.push('seller timeline');
+      if (followerNotice_(a, 'back:' + k + ':' + today, 'Back on the market', a.split(',')[0] + ' is back on the market. If you\u2019d like to see it, just reply and I\u2019ll set up a time.')) where.push('follower notice ready for your OK');
       log(a, 'Back on the market', where);
     }
     if (o.appt && o.appt !== p.appt) {                                            // Rainier booked or moved the shoot
@@ -1377,15 +1462,18 @@ function ripple_() {
       if (sr) { if (!/^active/i.test(sellers.getRange(sr, 6).getValue())) sellers.getRange(sr, 6).setValue('Active'); if (!sellers.getRange(sr, 5).getValue()) sellers.getRange(sr, 5).setValue(new Date()); where.push('seller portal: Live, day count started'); }
       if (!hasTl(a, 'live|listed|on the market')) { tl.appendRow([new Date(), a, 'Live on the market', '', 'Done']); where.push('seller timeline'); }
       todo_('social', a, 'Just listed', 'listed:' + k, seen); where.push('just-listed posts queued');
+      if (/tehaleh/i.test(String((get('Listings').slice(1).filter(r => homeKey_(r[0]) === k)[0] || [])[1]) + ' ' + a) && followerNotice_(a, 'alerts:' + k, 'New in Tehaleh', 'A new Tehaleh home just came on the market: ' + a.split(',')[0] + (o.price ? ', offered at $' + o.price.toLocaleString('en-US') : '') + '. If you\u2019d like to see it, just reply and I\u2019ll set up a time.')) where.push('new-listing alert ready for your OK');
       log(a, 'Live on the market', where);
     }
     (p.oh ? (o.oh || []).filter(x => p.oh.indexOf(x) < 0) : []).forEach(x => {   // (the first pass after this change only records them)         // a new open house: pages and portal already read it live
       const when = x.split('|')[1];
       todo_('social', a, 'Open house invite: ' + when, 'oh:' + x.split('|')[0], seen);
+      { const d = ohDay_(x.split('|')[0]); followerNotice_(a, 'oh:' + x.split('|')[0], 'Open house', 'There\u2019s an open house at ' + a.split(',')[0] + ' on ' + (d ? d.label : when) + '. Come see it in person.'); }
       log(a, 'Open house added: ' + when, ['public page', 'seller portal', 'open house invite posts queued']);
     });
     if (o.price && p.price && o.price !== p.price) {                              // price changed in the Sheet, the Office or the Desk
       todo_('marketing', a, 'New price $' + o.price.toLocaleString('en-US') + ': update the public page, the Desk and the portal; draft new-price posts', 'price:' + k + ':' + o.price, seen);
+      followerNotice_(a, 'price:' + k + ':' + o.price, 'New price', a.split(',')[0] + ' is now offered at $' + o.price.toLocaleString('en-US') + '. If you\u2019d like to see it, just reply and I\u2019ll set up a time.');
       log(a, 'New price $' + o.price.toLocaleString('en-US') + ' (was $' + p.price.toLocaleString('en-US') + ')', ['Office and Desk', 'public page, portal and new-price posts queued']);
     }
     if (o.closed && !p.closed) {                                                  // closed
@@ -1393,7 +1481,8 @@ function ripple_() {
       if (lr && !/sold|closed/i.test(listingsSh.getRange(lr, 4).getValue())) { listingsSh.getRange(lr, 4).setValue('Sold'); where.push('Listings: Sold'); }
       if (sr) { if (!/closed/i.test(sellers.getRange(sr, 6).getValue())) sellers.getRange(sr, 6).setValue('Closed'); if (!sellers.getRange(sr, 8).getValue()) sellers.getRange(sr, 8).setValue(new Date()); where.push('seller portal: Closed'); }
       if (!hasTl(a, 'closing|closed')) { tl.appendRow([new Date(), a, 'Closing day', '', 'Done']); where.push('seller timeline'); }
-      todo_('marketing', a, 'Public page: mark it sold', 'page-sold:' + k, seen); where.push('public page and just-sold posts queued');
+      todo_('marketing', a, 'Public page: mark it sold', 'page-sold:' + k, seen);
+      followerNotice_(a, 'sold:' + k, 'Sold', a.split(',')[0] + ' has sold. Thank you for following it. If you\u2019d like to hear about homes like it, just reply.'); where.push('public page and just-sold posts queued');
       log(a, 'Closed', where);
     }
   });

@@ -168,15 +168,30 @@ async function callTool(server, tool, input) { if (!caps.mcp) throw { code: 'una
 async function checkRecipients(call, list) {
   const RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, want = [...new Set(list.map(x => (String(x).match(RX) || [''])[0].toLowerCase()).filter(Boolean))]; if (!want.length) return;
   const norm = e => { const [l, d] = e.split('@'); return l.replace(/\+.*$/, '').replace(/\./g, '') + '@' + d; };
+  const gm = d => /^(gmail|googlemail)\.com$/.test(d), apple = d => /^(me|mac|icloud)\.com$/.test(d);
+  const dist = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; };
+  const near = (e, k) => { const [l1, d1] = norm(e).split('@'), [l2, d2] = norm(k).split('@');
+    if (k === e || (norm(k) === norm(e) && gm(d1))) return false;   // Gmail ignores dots: same inbox
+    if (d1 === d2 && l1 === l2) return 'hard';                       // same name, different dots or +tag at a business address: that's a different (wrong) address
+    if (d1 === d2) { if (l1.replace(/\d/g, '') === l2.replace(/\d/g, '')) return false; return dist(l1, l2) <= (l1.length < 10 ? 1 : 2) ? 'soft' : false; }   // kids' and family numbers aren't typos
+    return l1 === l2 && !(apple(d1) && apple(d2)) && dist(d1, d2) <= 2 ? 'soft' : false; };   // same name, misspelled domain
   const heads = async (query, n) => { let hits; try { hits = await call('Gmail', 'search_threads', { query, pageSize: n, view: 'THREAD_VIEW_IDS_ONLY' }); } catch (e) { throw new Error('Couldn’t check the address against your email just now. Try again in a moment.'); }
     const out = new Set(), ths = await Promise.all(((hits && hits.threads) || []).slice(0, 15).map(t => call('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'METADATA_ONLY' }).catch(() => null)));
     ths.filter(Boolean).forEach(t => (t.messages || []).forEach(m => [m.sender, ...(m.toRecipients || []), ...(m.ccRecipients || [])].join(',').replace(RX, e => (out.add(e.toLowerCase()), e)))); return out; };
+  let known = null;   // addresses you saved for people (not the ones strangers typed into forms)
+  const people = async () => { if (known) return known; known = new Set(); const rs = await Promise.all(['Sellers!A1:J400', "'Deal contacts'!A1:H500", 'Buyers!A1:M400', "'Past clients'!A1:Z3000"].map(range => call('Google Sheets', 'get_values', { spreadsheetId: (typeof LIVE_SHEET !== "undefined" ? LIVE_SHEET : ""), range }).catch(() => null)));
+    rs.forEach(r => ((r && r.values) || []).forEach(row => row.join(' ').replace(RX, e => (known.add(e.toLowerCase()), e)))); return known; };
+  const ok = (window.__addrOk = window.__addrOk || {});
   for (const e of want) {
-    const d = e.split('@')[1]; if (/^(gmail|googlemail)\.com$/.test(d)) continue;
-    if ((await heads(`from:${e} OR to:${e} OR cc:${e}`, 5)).has(e)) continue;   // seen exactly: fine
-    const real = [...(await heads(`from:${d} OR to:${d} OR cc:${d}`, 50))].find(k => k !== e && norm(k) === norm(e));
-    if (real) throw new Error(`Wrong address: ${e} isn’t in your email, but ${real} is. Use ${real}.`);
-  }
+    const d = e.split('@')[1];
+    if ((await heads(`from:${e} OR to:${e} OR cc:${e}`, 5)).has(e)) continue;   // seen exactly in your email: fine
+    const pool = new Set(await people()); if (pool.has(e)) continue;   // saved exactly for a person: fine
+    if (!gm(d)) (await heads(`from:${d} OR to:${d} OR cc:${d}`, 50)).forEach(k => pool.add(k));
+    const l = e.split('@')[0]; if (l.length > 4) (await heads(`from:${l} OR to:${l} OR cc:${l}`, 10)).forEach(k => pool.add(k));
+    let hard = null, soft = null; pool.forEach(k => { const n = near(e, k); if (n === 'hard') hard = hard || k; else if (n === 'soft') soft = soft || k; });
+    if (hard) throw new Error(`Wrong address: ${e} isn’t in your email, but ${hard} is. Use ${hard}.`);
+    if (soft && !(ok[e] > Date.now())) { ok[e] = Date.now() + 10 * 60000; throw new Error(`Check the address: did you mean ${soft}? If ${e} is right, tap again and it goes.`); }
+  }   // a brand-new person with nothing close to them goes through: no nagging
 }
 async function checkDrive() {
   ui.busy = 'drive'; render();

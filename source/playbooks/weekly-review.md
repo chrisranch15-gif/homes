@@ -17,6 +17,12 @@ the Undo as an item.
 ## 2. Gather the week
 - **Papercuts** with Status "New" (group the same problem; count +1s).
 - **Edits**: what Chris changed before using something (captions, emails, check-ins, portal answers).
+- **Drafts he edited in Gmail** (Chris, Nov 30, 2026: the AI must truly learn from his edits, in Gmail too). For every Gmail draft a
+  job made this week outside the TC (photo previews, seller and agent emails, follower notices, Office replies), find what he
+  actually sent (Sent mail, same thread or subject). If he changed it, add an Edits row (Where "Gmail") with Before / After,
+  scrubbed per improve.md 2. If he deleted it unsent, note that too: a draft he never uses is the clearest feedback there is.
+  Then look across all Edits by Kind: a change he made 2+ times is a pattern; propose it as an item, and for the jobs it
+  affects, show one real before/after.
 - **TC feedback** and the TC shadow "Match?" column (Worse / Missed it).
 - **Seller questions**: group by Stage and topic ("3 of the last 4 sellers asked about the appraisal around
   pending day 10"); note answers Chris fixed.

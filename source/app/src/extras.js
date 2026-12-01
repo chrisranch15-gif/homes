@@ -583,8 +583,8 @@ function tcBlock() {
       inner = `<form data-form="tc-edit" data-k="${esc(k)}" style="margin-top:8px"><p class="small muted" style="margin:0 0 8px">To: ${esc((d.toRecipients || []).join(', '))}${f.length ? ' · keeps ' + esc(f.map(x => x.filename).join(', ')) : ''}</p>
         <div class="field"><label>Subject</label><input name="subject" value="${esc(d.subject || '')}"></div>
         <div class="field"><label>Message</label><textarea name="body" rows="16" style="min-height:320px">${esc(tcBodyOf(d))}</textarea></div>${tcExtra(d) ? `<p class="small muted" style="margin:0 0 8px">Plus ${esc(tcExtra(d))}, kept as they are.</p>` : ''}
-        <div class="chips"><button class="btn" type="submit">Save to the draft</button><button class="chip" type="button" data-act="tc-editx">Cancel</button></div>
-        <p class="small muted" style="margin-top:8px">Saving updates the same Gmail draft${f.length ? ' and keeps its attachment' : ''}. Nothing sends until you tap Send. Your TC learns from what you change.</p></form>`; }
+        <div class="chips"><button class="btn" type="button" data-act="tc-savesend" data-k="${esc(k)}">Send to ${esc((d.toRecipients || []).concat((d.ccRecipients || []).map(c => 'CC ' + c)).join(', '))}</button><button class="chip" type="submit">Save to the draft</button><button class="chip" type="button" data-act="tc-editx">Cancel</button></div>
+        <p class="small muted" style="margin-top:8px">Send goes out with your edits, your signature${f.length ? ' and the attachment' : ''}, in one tap. Save keeps it as a Gmail draft for later. Your TC learns from what you change.</p></form>`; }
     else { const f = tcFilesOf(d), to = (d.toRecipients || []).join(', '), blank = /\[\s*chris\b/i.test((d.subject || '') + ' ' + tcBodyOf(d));
       const files = f.map((x, i) => { const open = ui.tcView === k + '#' + i;
         return `<div style="margin-top:8px"><div class="small">📎 ${esc(x.filename)} <span class="muted">· ${kbOf(x.size)}</span></div><div class="chips" style="margin:6px 0 0">${/pdf/.test(x.mimeType) ? `<button class="chip" data-act="tc-view" data-k="${esc(k)}" data-i="${i}">${open ? 'Hide' : 'Open the PDF'}</button>` : ''}</div>
@@ -599,7 +599,7 @@ function tcBlock() {
 }
 const tcExtra = d => { const p = tcParts(d); return [p.sig ? 'your signature' : '', p.quote ? 'the earlier email, quoted' : ''].filter(Boolean).join(' and '); };
 const tcTextOf = d => 'Subject: ' + ((d && d.subject) || '') + '\n\n' + tcBodyOf(d) + (tcFilesOf(d).length ? '\n\n[Attached: ' + tcFilesOf(d).map(x => x.filename).join(', ') + ']' : '');
-async function tcSaveDesk(k, subject, body) { const r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; const id = tcDraftIdOf(r);
+async function tcSaveDesk(k, subject, body, andSend) { const r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; const id = tcDraftIdOf(r);
   try { const before = await gmailDraftDesk(id); if (!before) throw new Error('the draft is gone');
     if (before.files == null) throw new Error('couldn’t read its attachments, so edit it in Gmail');
     const bp = tcParts(before); let nid = id;
@@ -610,6 +610,7 @@ async function tcSaveDesk(k, subject, body) { const r = (ui.tcRows || []).find(x
     const msg = after && tcFilesOf(after).length !== tcFilesOf(before).length ? 'Check the attachment in Gmail: it didn’t carry over.' : 'Saved to the draft.';
     if (after && tcTextOf(before) !== tcTextOf(after)) await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Edited', ('Edited on the Desk.\n\nBEFORE:\n' + tcTextOf(before) + '\n\nAFTER:\n' + tcTextOf(after)).slice(0, 45000)], msg);
     else toast(msg);
+    if (andSend && after && tcFilesOf(after).length === tcFilesOf(before).length) { ui.tcSure = k; return tcSendDesk(k); }   // never send if a file fell off   // Send from the editor: one tap (Chris, Dec 1, 2026)
   } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); }
   render(); }
 async function tcSendDesk(k) { const r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; const id = tcDraftIdOf(r);
@@ -720,6 +721,8 @@ Object.assign(A, {
   'tc-retry': (el) => { if ((ui.tcDraft || {})[el.dataset.k] === 'loading') return; if (ui.tcDraft) delete ui.tcDraft[el.dataset.k]; tcDraftFetch(el.dataset.k); render(); },   // a tap, so the shell can ask Chris to allow Gmail
   'tc-view': (el) => { const v = el.dataset.k + '#' + el.dataset.i; ui.tcView = ui.tcView === v ? null : v; render(); },
   'tc-send': (el) => { el.disabled = true; tcSendDesk(el.dataset.k); },
+  'tc-savesend': (el) => { const f = el.closest('form'); if (!f) return; if (/\[\s*chris\b/i.test(f.subject.value + ' ' + f.body.value)) return toast('Fill in the [Chris …] spot first.');
+    f.querySelectorAll('button').forEach(z => { z.disabled = true; }); el.textContent = 'Sending…'; tcSaveDesk(el.dataset.k, f.subject.value, f.body.value, true); },
   'tc-ci-send': (el) => { el.disabled = true; tcCheckinSendDesk(el.dataset.k); },
   'tc-skip': async (el) => { const k = el.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Skipped' }); if (ui.tcCi) delete ui.tcCi[k]; render();
     await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Skipped', 'Skipped on the Desk'], 'Skipped. Your TC learns from that too.'); },

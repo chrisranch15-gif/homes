@@ -22,6 +22,10 @@ can be done, and leave clear notes in the Office for anything that's waiting on 
    If two sources disagree on anything else (price, beds), don't pick: keep the
    field hidden (e.g. `sqft_note`), file a papercut, and add a Needs-you row for Chris (Marketing tab: [now, address,
    "Launch: needs your answer", "<the question in one line>", ""]). Never invent a fact.
+2b. **Vacant, occupied or staged** (Chris, Nov 25 and Dec 1, 2026). Record which on the Listings row's notes (and the stager and their
+   pickup notice, if staged). It decides later steps: a vacant home's inspection email is a notice only, an occupied one is a to-do
+   list for the sellers, and a staged home can't close early until the staging is out. If the record doesn't say, log it in the
+   Marketing row for Chris to answer; never guess.
 3. **Photos.** If `photos/<key>/` is missing, get them from the "Shoot photos" tab, or from the Photo shoots row's
    download page (column I, Rainier's delivery page: open it in a browser, use its "download all" link). When the
    delivered Drive photos are known, write `source/photos/<key>.json` (same shape as the others) and push: the "Listing photos from Drive"

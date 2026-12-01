@@ -32,7 +32,7 @@ const ImproveUI = (() => {
     const items = openItems(), wk = items.length ? items[0].r[0] : '';
     const ok = helped();
     return `${ok.length ? `<div class="imp-help"><b>Did last changes help?</b>${ok.map(x => `<p>${e(x.r[2])}: ${e(x.r[12])}</p>`).join('')}</div>` : ''}
-    ${items.length ? '<p class="imp-s">These change how your TC and your marketing work: the playbooks, your voice guide and the checks. Approving one never posts or sends anything; it only changes how the next drafts are made.</p>' + items.map(x => itemHtml(x)).join('') : '<p class="imp-s">No improvements waiting. The next review comes Monday morning.</p>'}
+    ${items.length ? '<p class="imp-s">Approving one updates the playbook your TC and your marketing follow, so the next drafts come out that way.</p>' + items.map(x => itemHtml(x)).join('') : '<p class="imp-s">No improvements waiting. The next review comes Monday morning.</p>'}
     ${(review || []).filter(x => x.r[11] && !x.r[13] && !/undone/i.test(x.r[13] || '')).slice(-6).length ? `<details class="imp-undo"><summary>Recent changes you approved</summary>${(review || []).filter(x => x.r[11] && !x.r[13]).slice(-6).map(x => `<div class="imp-row"><span>${e(x.r[2])} <span class="imp-s">· ${e(x.r[11])}</span></span><button class="imp-btn ghost" data-imp="undo" data-row="${x.row}">Undo</button></div>`).join('')}</details>` : ''}`;
   }
   function choices(t) { const m = String(t || '').split(/\n(?=[A-D]: )/).map(x => x.match(/^([A-D]): ([\s\S]+)$/)).filter(Boolean); return m.length >= 2 ? m.map(x => ({ k: x[1], t: x[2].trim() })) : []; }
@@ -51,7 +51,7 @@ const ImproveUI = (() => {
     busy[row] = 'Saving…'; H.render();
     try { await set(`'Improvement review'!J${row}:K${row}`, [[v, note || '']]); const x = review.find(y => y.row === +row); if (x) { x.r[9] = v; x.r[10] = note || ''; }
       if (v === 'Approve') fire(REVIEW_TASK, `Chris approved improvement row ${row} ("${x ? x.r[2] : ''}"). Apply it now: weekly-review.md step 5 for this row only.`);
-      delete busy[row]; H.toast(v === 'Approve' ? 'Approved. It becomes part of how we work after a quick test. Nothing posts or sends.' : v === 'Skip' ? 'Skipped.' : v === 'Not quite' ? 'Got it. It comes back reworked next week.' : v === 'None of these' ? 'Got it. New versions come back with your note in mind.' : 'I’ll explain it more simply next week.'); }
+      delete busy[row]; H.toast(v === 'Approve' ? 'Approved. Your playbook is updated after a quick test.' : v === 'Skip' ? 'Skipped.' : v === 'Not quite' ? 'Got it. It comes back reworked next week.' : v === 'None of these' ? 'Got it. New versions come back with your note in mind.' : 'I’ll explain it more simply next week.'); }
     catch (err) { busy[row] = 'Not saved. Try again.'; }
     H.render();
   }

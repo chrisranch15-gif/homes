@@ -172,6 +172,20 @@
    "pattern": "\\b\\d{3,6}\\s+(?:[NSEW]{1,2}\\s+)?\\d*[A-Za-z]+\\.?\\s+(?:St|Street|Ave|Avenue|Dr|Drive|Rd|Road|Ct|Court|Pl|Place|Ln|Lane|Way|Blvd|Loop|Cir|Circle|Ter|Terrace)\\b",
    "flags": "i",
    "why": "Chris, Dec 1, 2026: when we write to our own clients we don't include their address, in the subject or the body (they know it, it's their house). Title, escrow, lenders, buyer's agents and their TCs always get the address. Exception: a buyer's email about the home they're buying."
+  },
+  {
+   "id": "note-to-chris",
+   "level": "error",
+   "kinds": [
+    "caption",
+    "client",
+    "portal",
+    "print",
+    "pro"
+   ],
+   "pattern": "\\[\\s*chris\\b",
+   "flags": "i",
+   "why": "Chris, Dec 1, 2026: no note, option list or bracket addressed to Chris inside a draft, caption or portal text. It could go out by mistake. Put the question in the row he reviews and write the safe line in the draft (for a date change: \"Let me check with the sellers and get back to you\")."
   }
  ],
  "require": [

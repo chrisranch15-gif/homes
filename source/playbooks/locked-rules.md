@@ -24,7 +24,8 @@ in a build session; the change is recorded here with the date and his words.
    public source.
 5. **No secrets anywhere.** Never put passwords, API keys or tokens in code, chat, Sheets or files. Chris
    types passwords himself.
-6. **Every fact is verified.** Nothing unverified publishes. If unsure, say so and leave "[Chris: check …]".
+6. **Every fact is verified.** Nothing unverified publishes. If unsure, say so to Chris in the job's log row ("check …") and leave it out of anything a client or another party could receive.
+   - **Changed by Chris (Dec 1, 2026), his words:** "I also do not want Chris pick one, anything like that in parentheses where you're talking to me cannot go in drafts because I could miss that. And then it could go to the other parties. That just is not a good look at all." No note, option list or bracket addressed to Chris ever goes inside a draft, caption or portal text; it goes in the row he reviews.
 7. **The agent is the hero.** Client-facing words speak as Chris ("I"/"we") and never credit AI, a system,
    automation or a bot. Every promise in a message is real: if it says "I'm checking with escrow", that
    check actually happens (a drafted email to escrow for Chris, and a follow-up when they reply).

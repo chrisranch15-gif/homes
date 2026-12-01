@@ -2079,7 +2079,7 @@ const SocialUI = (() => {
 })();
 
 /* ---------- The improvement loop in the Office and the Desk (source/app/src/improve.js) ----------
-   Weekly review (Approve / Not quite / I don't understand / Skip / Undo), "Something's off" (papercuts),
+   Weekly review (Approve / Edit (stored as "Not quite") / I don't understand / Skip / Undo; picks: A/B/C, None of these (with a note)), "Something's off" (papercuts),
    seller questions from the portal ("Ask Chris": answer, or fix an auto-answer), "Seller asked…" quick log,
    section usage counts, and Arrange (move or hide sections). Playbooks: source/playbooks/.
    Host hooks: ImproveUI.init({ call, render, toast, sheet, close, where, home }) */
@@ -2112,7 +2112,7 @@ const ImproveUI = (() => {
     const items = openItems(), wk = items.length ? items[0].r[0] : '';
     const ok = helped();
     return `${ok.length ? `<div class="imp-help"><b>Did last changes help?</b>${ok.map(x => `<p>${e(x.r[2])}: ${e(x.r[12])}</p>`).join('')}</div>` : ''}
-    ${items.length ? items.map(x => itemHtml(x)).join('') : '<p class="imp-s">No improvements waiting. The next review comes Monday morning.</p>'}
+    ${items.length ? '<p class="imp-s">These change how your TC and your marketing work: the playbooks, your voice guide and the checks. Approving one never posts or sends anything; it only changes how the next drafts are made.</p>' + items.map(x => itemHtml(x)).join('') : '<p class="imp-s">No improvements waiting. The next review comes Monday morning.</p>'}
     ${(review || []).filter(x => x.r[11] && !x.r[13] && !/undone/i.test(x.r[13] || '')).slice(-6).length ? `<details class="imp-undo"><summary>Recent changes you approved</summary>${(review || []).filter(x => x.r[11] && !x.r[13]).slice(-6).map(x => `<div class="imp-row"><span>${e(x.r[2])} <span class="imp-s">· ${e(x.r[11])}</span></span><button class="imp-btn ghost" data-imp="undo" data-row="${x.row}">Undo</button></div>`).join('')}</details>` : ''}`;
   }
   function choices(t) { const m = String(t || '').split(/\n(?=[A-D]: )/).map(x => x.match(/^([A-D]): ([\s\S]+)$/)).filter(Boolean); return m.length >= 2 ? m.map(x => ({ k: x[1], t: x[2].trim() })) : []; }
@@ -2123,14 +2123,15 @@ const ImproveUI = (() => {
       ${choices(r[6]).length ? `${r[5] ? `<div class="imp-ba" style="grid-template-columns:1fr"><div><span>The one that felt off</span>${e(r[5])}</div></div>` : ''}<p class="imp-s" style="margin-top:10px">Which one sounds like you?</p>${choices(r[6]).map(c => `<div class="imp-ba" style="grid-template-columns:1fr"><div><span>Version ${e(c.k)}</span>${e(c.t)}</div></div>`).join('')}`
         : r[5] || r[6] ? `<div class="imp-ba"><div><span>Before</span>${e(r[5])}</div><div><span>After</span>${e(r[6])}</div></div>` : ''}
       ${r[7] ? `<p class="imp-s">Where it shows up: ${e(r[7])}</p>` : ''}${r[8] ? `<p class="imp-s">Tested: ${e(r[8])}</p>` : ''}
-      ${b === 'note' ? `<label class="imp-lab">What's not quite right? One line is plenty.<textarea class="imp-ta" data-imp-note="${x.row}" rows="2"></textarea></label><div class="imp-acts"><button class="imp-btn" data-imp="notquite-save" data-row="${x.row}">Send</button><button class="imp-btn ghost" data-imp="cancel" data-row="${x.row}">Cancel</button></div>`
-        : b ? `<p class="imp-s">${e(b)}</p>` : choices(r[6]).length ? `<div class="imp-acts">${choices(r[6]).map(c => `<button class="imp-btn" data-imp="pick" data-v="${e(c.k)}" data-row="${x.row}">${e(c.k)} sounds like me</button>`).join('')}<button class="imp-btn ghost" data-imp="call" data-v="I don't understand" data-row="${x.row}">I don't understand</button><button class="imp-btn ghost" data-imp="call" data-v="Skip" data-row="${x.row}">None of these</button></div>` : `<div class="imp-acts"><button class="imp-btn" data-imp="call" data-v="Approve" data-row="${x.row}">Approve</button><button class="imp-btn ghost" data-imp="notquite" data-row="${x.row}">Not quite</button><button class="imp-btn ghost" data-imp="call" data-v="I don't understand" data-row="${x.row}">I don't understand</button><button class="imp-btn ghost" data-imp="call" data-v="Skip" data-row="${x.row}">Skip</button></div>`}</div>`;
+      ${b === 'none' ? `<label class="imp-lab">What felt off, or what would you want it to say instead? It comes back with new versions.<textarea class="imp-ta" data-imp-note="${x.row}" rows="2"></textarea></label><div class="imp-acts"><button class="imp-btn" data-imp="none-save" data-row="${x.row}">Send</button><button class="imp-btn ghost" data-imp="cancel" data-row="${x.row}">Cancel</button></div>`
+        : b === 'note' ? `<label class="imp-lab">What would you change? One line is plenty.<textarea class="imp-ta" data-imp-note="${x.row}" rows="2"></textarea></label><div class="imp-acts"><button class="imp-btn" data-imp="notquite-save" data-row="${x.row}">Send</button><button class="imp-btn ghost" data-imp="cancel" data-row="${x.row}">Cancel</button></div>`
+        : b ? `<p class="imp-s">${e(b)}</p>` : choices(r[6]).length ? `<div class="imp-acts">${choices(r[6]).map(c => `<button class="imp-btn" data-imp="pick" data-v="${e(c.k)}" data-row="${x.row}">${e(c.k)} sounds like me</button>`).join('')}<button class="imp-btn ghost" data-imp="call" data-v="I don't understand" data-row="${x.row}">I don't understand</button><button class="imp-btn ghost" data-imp="none" data-row="${x.row}">None of these</button></div>` : `<div class="imp-acts"><button class="imp-btn" data-imp="call" data-v="Approve" data-row="${x.row}">Approve</button><button class="imp-btn ghost" data-imp="notquite" data-row="${x.row}">Edit</button><button class="imp-btn ghost" data-imp="call" data-v="I don't understand" data-row="${x.row}">I don't understand</button><button class="imp-btn ghost" data-imp="call" data-v="Skip" data-row="${x.row}">Skip</button></div>`}</div>`;
   }
   async function call(row, v, note) {
     busy[row] = 'Saving…'; H.render();
     try { await set(`'Improvement review'!J${row}:K${row}`, [[v, note || '']]); const x = review.find(y => y.row === +row); if (x) { x.r[9] = v; x.r[10] = note || ''; }
       if (v === 'Approve') fire(REVIEW_TASK, `Chris approved improvement row ${row} ("${x ? x.r[2] : ''}"). Apply it now: weekly-review.md step 5 for this row only.`);
-      delete busy[row]; H.toast(v === 'Approve' ? 'Approved. It goes live after a quick test.' : v === 'Skip' ? 'Skipped.' : v === 'Not quite' ? 'Got it. It comes back reworked next week.' : 'I’ll explain it more simply next week.'); }
+      delete busy[row]; H.toast(v === 'Approve' ? 'Approved. It becomes part of how we work after a quick test. Nothing posts or sends.' : v === 'Skip' ? 'Skipped.' : v === 'Not quite' ? 'Got it. It comes back reworked next week.' : v === 'None of these' ? 'Got it. New versions come back with your note in mind.' : 'I’ll explain it more simply next week.'); }
     catch (err) { busy[row] = 'Not saved. Try again.'; }
     H.render();
   }
@@ -2221,6 +2222,8 @@ const ImproveUI = (() => {
     const a = b.dataset.imp, row = b.dataset.row;
     if (a === 'call') return call(row, b.dataset.v);
     if (a === 'notquite') { busy[row] = 'note'; return H.render(); }
+    if (a === 'none') { busy[row] = 'none'; return H.render(); }
+    if (a === 'none-save') { const t = document.querySelector(`[data-imp-note="${row}"]`); return call(row, 'None of these', t ? t.value : ''); }
     if (a === 'notquite-save') { const t = document.querySelector(`[data-imp-note="${row}"]`); return call(row, 'Not quite', t ? t.value : ''); }
     if (a === 'cancel') { delete busy[row]; return H.render(); }
     if (a === 'undo') { try { await set(`'Improvement review'!N${row}`, [['Undo']]); const x = review.find(y => y.row === +row); if (x) x.r[13] = 'Undo'; fire(REVIEW_TASK, `Chris tapped Undo on improvement row ${row}. Undo it now: weekly-review.md step 5.`); H.toast('Undoing it now.'); } catch (x) { H.toast('Not saved. Try again.'); } return H.render(); }

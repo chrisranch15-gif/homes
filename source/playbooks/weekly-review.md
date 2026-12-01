@@ -59,8 +59,8 @@ For each "Tone reports" row with Status "New":
 - When Chris picks a version ("Picked B"), the suspect that version removed or changed is the cause: write it in the
   report's "What caused it", and make the matching fix (narrow the rule, add a voice line, add a copy-checker warning)
   as a normal item next week, or apply it at once if it's only narrowing a phrase rule. Save the original as a
-  "feels off" example in `tests/tone/feels-off.md` with the feeling. "None of these" → try 3 different suspects next
-  week. Never show the trail itself to Chris unless he asks how something was made.
+  "feels off" example in `tests/tone/feels-off.md` with the feeling. "None of these" (with Chris's note) → try 3 different suspects using his note, and bring the item back; never drop it.
+  (Chris, Dec 1, 2026: the 19917 under-contract set "disappeared" when he picked None of these. He wanted it back, telling the story of the launch and the sale, not repeating the house's facts.) Never show the trail itself to Chris unless he asks how something was made.
 
 ## 3. Pick at most 5 improvements, most valuable first
 ("Which one sounds like you?" picks from step 2b are extra and don't count toward the 5.)
@@ -101,7 +101,7 @@ Read rows from earlier weeks where Chris's call is set:
   (Stage | From day | Title | Text | Active "yes"); for layout, `source/office/layout.json`), run the tests and checks, ship per CLAUDE.md
   rule 19 if Office/Desk/portal files changed, and put "YYYY-MM-DD · <commit short id>" in Applied. Mark the
   related papercuts "Fixed" with the week.
-- **Not quite** → read his note; rewrite the proposal for next week's review using it. His note is a lesson:
+- **Not quite** (the button says "Edit" since Dec 1, 2026) → read his note; rewrite the proposal for next week's review using it. His note is a lesson:
   record what it taught in the Note column.
 - **I don't understand** → rewrite the item for next week: simpler words, a more concrete example, shorter.
   File a papercut against this review ("item <n> wasn't clear: <why>").

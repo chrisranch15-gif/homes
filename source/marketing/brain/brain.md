@@ -128,6 +128,9 @@ hook and a "Who do you know who's been waiting for something different?" close e
   us are partners on this"). Open the question "how?" ("Five days. Here's what we did first."), pay it off with the day-by-day timeline (live, open house, under contract) and the one or two
   decisions that made it work (verified: upgrades, prep, the launch). Send line to neighbors who are thinking about it.
   Offer counts, terms or buyer details only when Chris says so.
+  Don't re-list the house (Chris, Dec 1, 2026: "really talking about more facts of the house marketing the property, when in
+  reality we're telling a story... More focus on the launch plan and how we sold a home."). The features already had their
+  just-listed post; at most one detail, and only if it explains why the plan worked.
 - *Sold:* the finish and the lesson. The sellers' next chapter (only with their OK), the keys moment, the result only
   if public and approved, and "what I'd tell a neighbor about selling here now". Close with a soft offer to the
   street (what this sale means for their home's value).

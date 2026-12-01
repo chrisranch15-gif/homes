@@ -171,8 +171,8 @@ function doGet(e) {
   if (p.api === 'unsub' && p.e && p.t === token_(p.e)) {
     const sh = tab_('Followers', FOLLOWER_HEADERS), rows = sh.getDataRange().getValues();
     let hit = 0; for (let i = 1; i < rows.length; i++) if (String(rows[i][3]).toLowerCase() === String(p.e).toLowerCase()) { hit = 1; if (!rows[i][5]) sh.getRange(i + 1, 6).setValue(new Date()); }
-    if (!hit) sh.appendRow([new Date(), '', '', String(p.e).toLowerCase(), '(all)', new Date()]);   // on a list but not following a home (reminders, new listings): off every list
-    return HtmlService.createHtmlOutput('<div style="font:17px/1.6 Georgia,serif;max-width:480px;margin:80px auto;padding:0 24px;color:#1E2327"><p style="letter-spacing:.2em;font:12px Arial;color:#8C6A43">' + BRAND.toUpperCase() + '</p><h1 style="font-weight:400">You\u2019re unsubscribed.</h1><p>You won\u2019t get any more updates about this home. Thank you for following it.</p></div>');
+    if (!hit || p.l) sh.appendRow([new Date(), '', '', String(p.e).toLowerCase(), '(all)', new Date()]);   // from a list email (reminders, new listings, clubhouse news): off every list   // on a list but not following a home (reminders, new listings): off every list
+    return HtmlService.createHtmlOutput('<div style="font:17px/1.6 Georgia,serif;max-width:480px;margin:80px auto;padding:0 24px;color:#1E2327"><p style="letter-spacing:.2em;font:12px Arial;color:#8C6A43">' + BRAND.toUpperCase() + '</p><h1 style="font-weight:400">You\u2019re unsubscribed.</h1><p>' + (p.l ? 'You won\u2019t get these emails anymore. Thank you.' : 'You won\u2019t get any more updates about this home. Thank you for following it.') + '</p></div>');
   }
   return out_({ ok: true });
 }
@@ -658,7 +658,7 @@ function conciergeTools_() {
         to: { type: 'string' }, subject: { type: 'string' }, body: { type: 'string' }, listing: { type: 'string' } }, required: ['kind', 'body'] } }
   ];
 }
-const CONCIERGE_TABS = ['Offers', 'Deals', 'TC shadow', 'Leads', 'Listings', 'Sellers', 'Showings', 'Showing schedule', 'Open house feedback', 'Seller prep', 'Home facts', 'Unlisted buyers', 'Unlisted stories', 'Photo shoots', 'Seller updates', 'Deal contacts'];
+const CONCIERGE_TABS = ['Offers', 'Deals', 'TC shadow', 'Leads', 'Listings', 'Sellers', 'Showings', 'Showing schedule', 'Open house feedback', 'Seller prep', 'Home facts', 'Unlisted buyers', 'Unlisted stories', 'Photo shoots', 'Seller updates', 'Deal contacts', 'TC chats'];
 function runConciergeTool_(name, input, proposals) {
   if (name === 'read_tab') {
     const tabName = String(input.tab || ''), n = Math.min(40, Math.max(1, Number(input.rows) || 15));
@@ -983,12 +983,13 @@ function changeNote_(v, was, prev) {
    in our own words, with how many followers it reaches. Nothing goes until Chris taps Send (Status "Approved"); then the
    next pass sends it, between 8 AM and 8 PM Pacific. */
 function audience_(home, key) {   // who a notice goes to: a home's followers, or the people who asked for that list
-  const off = {}, fol = tab_('Followers', FOLLOWER_HEADERS).getDataRange().getValues().slice(1), k = homeKey_(home), out = {}, list = /^(ohr|alerts):/.test(key);
+  const off = {}, fol = tab_('Followers', FOLLOWER_HEADERS).getDataRange().getValues().slice(1), k = homeKey_(home), out = {}, list = /^(ohr|alerts|updates):/.test(key);
   fol.forEach(r => { if (r[3] && r[5] && ((list && String(r[4]) === '(all)') || homeKey_(r[4]) === k)) off[String(r[3]).toLowerCase()] = 1; });   // "(all)": off the lists, still free to follow a home later
   const add = e => { e = String(e || '').toLowerCase().trim(); if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && !off[e]) out[e] = 1; };
   const leads = label => tab_('Leads', LEAD_HEADERS).getDataRange().getValues().slice(1).filter(r => r[1] === label && String(r[8]) !== 'test');
   if (/^ohr:/.test(key)) leads('Open house reminder').filter(r => homeKey_(r[6]) === k).forEach(r => add(r[4]));
   else if (/^alerts:/.test(key)) leads('Wants new Tehaleh listings').forEach(r => add(r[4]));
+  else if (/^updates:/.test(key)) leads('Wants Retreat clubhouse news').forEach(r => add(r[4]));
   else fol.forEach(r => { if (r[3] && !r[5] && String(r[4]) !== '(all)' && homeKey_(r[4]) === k) add(r[3]); });
   return Object.keys(out); }
 function pageOf_(home) {   // the home's own public page, from the Listings tab
@@ -1046,8 +1047,8 @@ function notifyFollowers(listing, title, message, key, done) {   // run by hand 
   if (!listing || !title || !message) return 'Name the home, a title and a message.';
   const seen = {}, props = PropertiesService.getScriptProperties(), page = pageOf_(listing); done = done || {};
   audience_(listing, key || '').forEach(email => { if (done[email]) return; seen[email] = 1;
-    const link = ScriptApp.getService().getUrl() + '?api=unsub&e=' + encodeURIComponent(email) + '&t=' + token_(email);
-    const html = shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">' + esc_(listing) + '</p><h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(title) + '</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(message) + '</p><p style="font:16px/1.65 Arial;margin:0"><a href="' + page + '">See the home \u2192</a></p><p style="font:12px Arial;color:#8A8378;margin:18px 0 0"><a style="color:#8A8378" href="' + link + '">Stop these emails</a></p>');
+    const link = ScriptApp.getService().getUrl() + '?api=unsub&e=' + encodeURIComponent(email) + '&t=' + token_(email) + (/^(ohr|alerts|updates):/.test(key || '') ? '&l=1' : '');
+    const html = shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">' + esc_(listing) + '</p><h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(title) + '</h1><p style="font:16px/1.65 Arial;margin:0 0 16px">' + esc_(message) + '</p><p style="font:16px/1.65 Arial;margin:0"><a href="' + page + '">' + (/^updates:/.test(key || '') ? 'Learn more' : 'See the home') + ' \u2192</a></p><p style="font:12px Arial;color:#8A8378;margin:18px 0 0"><a style="color:#8A8378" href="' + link + '">Stop these emails</a></p>');
     GmailApp.sendEmail(email, title + ' \u00b7 ' + listing, message + '\n\nStop these emails: ' + link, { htmlBody: html, replyTo: AGENT_EMAIL, name: AGENT_NAME + ' \u00b7 ' + BRAND });
     done[email] = 1; if (key) props.setProperty('fnsent:' + key, JSON.stringify(done));   // who already has it: a retry never sends twice
   });

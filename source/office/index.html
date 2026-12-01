@@ -170,7 +170,7 @@ async function tool(server, name, input) { if (!caps.mcp) throw new Error('Open 
 // dots in an address, so every recipient is checked against full message headers before a draft or send. If his mail holds
 // the same address with different dots or a +tag, it's refused and the real one named; Gmail addresses are exempt (Gmail
 // ignores dots, so those still deliver). A search error stops the draft rather than letting an unchecked address through.
-async function checkRecipients(call, list) {
+async function checkRecipients(call, list, bounced) {   // bounced: the address already failed, so being in your email proves nothing
   const RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, want = [...new Set(list.map(x => (String(x).match(RX) || [''])[0].toLowerCase()).filter(Boolean))]; if (!want.length) return;
   const norm = e => { const [l, d] = e.split('@'); return l.replace(/\+.*$/, '').replace(/\./g, '') + '@' + d; };
   const gm = d => /^(gmail|googlemail)\.com$/.test(d), apple = d => /^(me|mac|icloud)\.com$/.test(d);
@@ -188,14 +188,15 @@ async function checkRecipients(call, list) {
     rs.forEach(r => ((r && r.values) || []).forEach(row => row.join(' ').replace(RX, e => (known.add(e.toLowerCase()), e)))); return known; };
   const ok = (window.__addrOk = window.__addrOk || {});
   for (const e of want) {
-    const d = e.split('@')[1];
-    if ((await heads(`from:${e} OR to:${e} OR cc:${e}`, 5)).has(e)) continue;   // seen exactly in your email: fine
-    const pool = new Set(await people()); if (pool.has(e)) continue;   // saved exactly for a person: fine
+    const d = e.split('@')[1], bx = (S.bounces || []).find(x => x.bad === e);
+    if (!bounced && bx) throw new Error(`${e} bounced recently: that address doesn’t work.` + (bx.meant ? ` Use ${bx.meant}.` : ''));
+    if (!bounced && (await heads(`from:${e} OR to:${e} OR cc:${e}`, 5)).has(e)) continue;   // seen exactly in your email: fine
+    const pool = new Set(await people()); if (!bounced && pool.has(e)) continue; pool.delete(e);   // saved exactly for a person: fine
     if (!gm(d)) (await heads(`from:${d} OR to:${d} OR cc:${d}`, 50)).forEach(k => pool.add(k));
     const l = e.split('@')[0]; if (l.length > 4) (await heads(`from:${l} OR to:${l} OR cc:${l}`, 10)).forEach(k => pool.add(k));
     let hard = null, soft = null; pool.forEach(k => { const n = near(e, k); if (n === 'hard') hard = hard || k; else if (n === 'soft') soft = soft || k; });
     if (hard) throw new Error(`Wrong address: ${e} isn’t in your email, but ${hard} is. Use ${hard}.`);
-    if (soft && !(ok[e] > Date.now())) { ok[e] = Date.now() + 10 * 60000; throw new Error(`Check the address: did you mean ${soft}? If ${e} is right, tap again and it goes.`); }
+    if (soft && (bounced || !(ok[e] > Date.now()))) { if (!bounced) ok[e] = Date.now() + 10 * 60000; throw new Error(`Check the address: did you mean ${soft}? If ${e} is right, tap again and it goes.`); }
   }   // a brand-new person with nothing close to them goes through: no nagging
 }
 const rows = p => ((p && p.values) || []);
@@ -217,7 +218,7 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
@@ -305,11 +306,30 @@ ${list.map((t, i) => `[${i}] From: ${t.from}\nSubject: ${t.subject}\nPreview: ${
   } catch (e) { S.err.inbox = e.message || String(e); }
   S.busy.inbox = false; render();
 }
+/* ---------- emails that didn't go through (Chris, Nov 30, 2026: "smart enough to know who I'm actually trying to get a hold of") ---------- */
+async function loadBounces() {   // capped and cached: a few new bounces per load, each worked out once
+  try {
+    const RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, memo = JSON.parse(store('bounces') || '{}'), hits = await tool('Gmail', 'search_threads', { query: 'from:(mailer-daemon OR postmaster) -subject:delay newer_than:14d', pageSize: 10, view: 'THREAD_VIEW_IDS_ONLY' });
+    const ids = ((hits && hits.threads) || []).map(t => t.id), fresh = ids.filter(id => !memo[id]).slice(0, 3);
+    const ths = await Promise.all(fresh.map(id => tool('Gmail', 'get_thread', { threadId: id, messageFormat: 'PLAIN_TEXT' }).then(t => t && Object.assign(t, { id }), () => null)));
+    const mine = new Set((((S.sheet && S.sheet.dcontacts) || []).concat((S.sheet && S.sheet.buyers) || [])).map(r => r.join(' ')).join(' ').toLowerCase().match(RX) || []);
+    if (fresh.length) try { (await getRaw('Sellers!A1:J400')).forEach(r => (r.join(' ').toLowerCase().match(RX) || []).forEach(e => mine.add(e))); } catch (e) { }
+    for (const t of ths.filter(Boolean)) { const ms = t.messages || [], m = ms.find(x => /mailer-daemon|postmaster/i.test(x.sender || '')) || ms[0] || {}, body = String(m.plaintextBody || m.snippet || '');
+      const bad = ((/(?:wasn.t delivered to|delivery to the following recipients? failed[^:]*:|couldn.t be delivered to|final-recipient:\s*rfc822;)\s*<?([\w.+'-]+@[\w.-]+\.[a-z]{2,})/i.exec(body) || [])[1] || '').toLowerCase();
+      const sent = ms.find(x => !/mailer-daemon|postmaster/i.test(x.sender || '')), auto = sent && /^(Your (tour|question|home value|introduction|Unlisted|Tehaleh tour)|You.re following|Thanks for visiting|Your details are updated|New Tehaleh listings|Open house reminder)/i.test(sent.subject || '');
+      if (!bad || ME.test(bad)) { memo[t.id] = { skip: 1 }; continue; }
+      if (auto && !mine.has(bad)) { memo[t.id] = { fake: 1, bad }; continue; }   // a website thank-you to an address a stranger made up: not someone you're trying to reach
+      let meant = ''; try { await checkRecipients(tool, [bad], true); } catch (e) { const g = /(?:Use|did you mean) ([\w.+'-]+@[\w.-]+\.[a-z]{2,})/i.exec(e.message || ''); meant = g ? g[1] : ''; }
+      memo[t.id] = { bad, meant, subject: String((sent && sent.subject) || (/Subject:\s*(.+)/i.exec(body) || [])[1] || '').slice(0, 120) }; }
+    store('bounces', JSON.stringify(memo));
+    S.bounces = ids.filter(id => memo[id] && memo[id].bad && !memo[id].fake && !memo[id].skip).map(id => Object.assign({ id }, memo[id])); render();
+  } catch (e) { }
+}
 async function loadAll() {
   S.busy.all = true; render();
   await loadSheet(); render();
   await Promise.all([loadPosts(), loadCalendar()]);
-  S.busy.all = false; render();
+  S.busy.all = false; render(); loadBounces();
   const cached = JSON.parse(store('inbox') || 'null');
   if (cached && Date.now() - cached.at < 4 * 60e3) { S.inbox = cached.items; S.inboxAt = cached.at; render(); } else loadInbox();
 }
@@ -589,6 +609,10 @@ function checks() {
 function needs() {
   const out = [], sh = S.sheet || {};
   if (typeof ImproveUI !== 'undefined') ImproveUI.needs().forEach(x => out.unshift(Object.assign({ ico: I.check || I.doc, ask: /^Weekly review/.test(x.t) ? 1 : 0 }, x)));
+  (S.bounces || []).filter(x => !doneIds().has('bounce:' + x.id)).forEach(x => out.unshift({ ico: I.alert || I.doc, k: 'bounce:' + x.id, t: `Email didn’t go through · ${x.bad}`, s: (x.meant ? `Did you mean ${x.meant}? ` : 'Nothing close in your email or contacts. ') + (x.subject ? `It was “${x.subject}”.` : ''),
+    acts: `<a class="pill" href="https://mail.google.com/mail/u/0/#all/${esc(x.id)}" target="_blank" rel="noopener">Open it</a>${x.meant ? `<button class="pill ghost" data-act="bfix" data-id="${esc(x.id)}" data-b="${esc(x.bad)}" data-m="${esc(x.meant)}">Fix the address everywhere</button>` : ''}` }));
+  { const lst = realLeads().filter(r => r[1] === 'Wants Retreat clubhouse news' && r[8] !== 'test'), n = new Set(lst.map(r => String(r[4] || '').toLowerCase()).filter(Boolean)).size;   // a list only Chris can write to: one tap to reach everyone on it
+    if (n) out.push({ ico: I.mail || I.doc, t: `Clubhouse news list · ${n} ${n === 1 ? 'person' : 'people'}`, kt: 'clubhouse-list:' + n, s: 'They asked to hear when there’s real news on the Retreat clubhouse. Write once; each gets it separately.', acts: `<button class="pill ghost" data-act="listwrite" data-k="updates" data-n="${n}">Write to them</button>` }); }
   ((sh.fnotices) || []).forEach(r => { const st = String(r[5] || '').trim(), stuck = /^sending$/i.test(st) && Date.now() - (toDate(r[0]) || 0) > 36e5;   // a notice that didn't go out is a problem he sees
     if (stuck || /^not sent$/i.test(st) || /^(paused|waiting)/i.test(String(r[6] || '')) && /^approved$/i.test(st)) out.unshift({ ico: I.alert || I.doc, t: `Follower notice not out yet · ${r[2]} · ${String(r[1]).split(',')[0]}`, s: String(r[6] || 'Still sending after an hour. Nobody gets it twice; it retries on its own.'), acts: '' }); });
   ((sh.fnotices) || []).forEach((r, i) => { if (!/^ready$/i.test(String(r[5] || '').trim())) return; const n = Number(r[4]) || 0;   // the "follow this home" promise: one tap tells everyone following it
@@ -1049,6 +1073,11 @@ function dcMail(a, e, n) {
   <div class="field"><label for="dcb">Email</label><textarea id="dcb" name="body" rows="8" style="min-height:180px">${esc(first ? 'Hi ' + first + ',\n\n' : '')}</textarea></div>
   <p class="s" style="margin:-6px 0 14px;font-size:13px">Your Gmail signature is added at the end.</p>
   <div class="acts"><button type="button" class="pill" data-act="dcgo" data-how="send" data-a="${esc(a)}" data-e="${esc(e)}">Send</button><button type="button" class="pill ghost" data-act="dcgo" data-how="draft" data-a="${esc(a)}" data-e="${esc(e)}">Save to drafts</button><button type="button" class="pill ghost" data-act="listing" data-a="${esc(a)}">Cancel</button></div></form>`);
+}
+function listSheet(kind, n) {
+  sheet(`<p class="date">Clubhouse news · ${n} ${n === 1 ? 'person' : 'people'}</p><h3>The Retreat at Glacier Pointe</h3><p class="s" style="margin:-4px 0 16px">Each person gets it separately, with a link to stop these emails. It goes out within 15 minutes of your tap (8 AM–8 PM).</p>
+  <form id="lsf"><div class="field"><label for="lst">Subject</label><input id="lst" name="t" value="Clubhouse news" required></div><div class="field"><label for="lsm">Message</label><textarea id="lsm" name="m" rows="6" style="min-height:140px" placeholder="What's new, in your words"></textarea></div>
+  <div class="acts"><button type="button" class="pill" data-act="listgo" data-k="${esc(kind)}">Send to ${n}</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
 }
 function fnSheet(i) {
   const r = ((S.sheet && S.sheet.fnotices) || [])[i]; if (!r) return; const n = Number(r[4]) || 0;
@@ -1580,6 +1609,18 @@ document.addEventListener('click', async e => {
   else if (a === 'rmask') removeAsk(x);
   else if (a === 'title') titleSheet(x);
   else if (a === 'asktc') { CHAT.length = 0; concierge(); TCDEAL = x; CHAT.tc = x; const h = $('#sheet .date'); if (h) h.textContent = 'Your TC · ' + x; const q = $('#cgq'); if (q) { q.placeholder = 'Ask about ' + x.split(',')[0] + ', or tell me what to check'; q.focus(); } }
+  else if (a === 'bfix') { const bad = b.dataset.b.toLowerCase(), good = b.dataset.m, id = b.dataset.id; b.disabled = true;   // one fix reaches every place the wrong address lives (whole addresses only)
+    try { let n = 0; const rs = ((S.sheet && S.sheet.dcontacts) || []).filter(r => String(r[3] || '').toLowerCase().trim() === bad), adds = [], seenH = {};
+      rs.forEach(r => { if (seenH[hk(r[0])]) return; seenH[hk(r[0])] = 1; adds.push([r[0], 'Remove', '', bad, '', '', 'Chris (bounced)', nowStamp()], [r[0], r[1], r[2], good, r[4], r[5], 'Chris (fixed after bounce)', nowStamp()]); });
+      if (adds.length) { await append('Deal contacts', adds); S.sheet.dcontacts = (S.sheet.dcontacts || []).concat(adds); n += adds.length / 2; }
+      const sl = await getRaw('Sellers!A1:J400'); for (let i = 1; i < sl.length; i++) { const parts = String(sl[i][8] || '').split(/\s*[,;]\s*|\s+/).filter(Boolean); if (!parts.some(x => x.toLowerCase() === bad)) continue;
+        await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Sellers!I' + (i + 1), values: [[parts.map(x => x.toLowerCase() === bad ? good : x).join(', ')]] }); n++; }
+      S.bounces = (S.bounces || []).filter(x => x.id !== id); markDone({ id: 'bounce:' + id, subject: bad }, 'cleared'); render();
+      toast(n ? `Fixed in ${n} place${n === 1 ? '' : 's'}. ${good} is used from now on.` : `Nothing on file used ${bad}. Use ${good} next time; the send check will catch it.`); } catch (e) { b.disabled = false; toast('Not fixed. ' + (e.message || 'Try again.')); } }
+  else if (a === 'listwrite') listSheet(b.dataset.k, Number(b.dataset.n) || 0);
+  else if (a === 'listgo') { const f = $('#lsf'), title = f.t.value.trim(), m = f.m.value.trim(); if (!title || !m) return toast('Add a subject and a message.'); b.disabled = true;
+    const row = [nowStamp(), 'The Retreat at Glacier Pointe', title, m, '', 'Approved', '', b.dataset.k + ':' + Date.now().toString(36)].map(c => /^[=+\-@]/.test(String(c)) ? "'" + c : c);   // he wrote it and tapped Send: that's the approval
+    try { await append('Follower notices', [row]); (S.sheet.fnotices = S.sheet.fnotices || []).push(row); { const c = needs().find(x => /Clubhouse news list/.test(x.t)); if (c) markDone({ id: nkey(c), subject: c.t }, 'cleared'); } close(); render(); toast('Approved. It goes out within 15 minutes (or at 8 AM).'); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
   else if (a === 'fnopen') fnSheet(Number(b.dataset.i));
   else if (a === 'fngo' || a === 'fnskip') { const i = Number(b.dataset.i), r = S.sheet.fnotices[i], m = String(($('#fnm') || {}).value || '').trim(); if (!r) return; if (a === 'fngo' && !m) return toast('Add a message first.');
     b.disabled = true; const st = a === 'fngo' ? 'Approved' : 'Skipped', text = (a === 'fngo' ? m : String(r[3] || '')).replace(/^[=+\-@]/, "'$&");
@@ -1694,11 +1735,18 @@ function concierge(q) {
     drawChat();
   }
   if (!q) return;
-  const shown = q; if (TCDEAL && !/^\[TC/.test(q)) q = '[TC question about the deal at ' + TCDEAL + '] ' + q;
+  const shown = q, A0 = TCDEAL, gen = (CHAT.gen = (CHAT.gen || 0)); if (A0 && !/^\[TC/.test(q)) q = '[TC question about the deal at ' + A0 + '] ' + q;   // the deal this question is about, fixed now
   CHAT.push({ role: 'user', content: q, shown }); CHAT.push({ role: 'assistant', content: '', busy: true }); drawChat();
   const history = CHAT.slice(0, -2).filter(m => !m.busy && m.content).map(m => ({ role: m.role, content: m.content }));
-  (S.officeMode ? engine({ op: 'ask', q, history, agent: AGENT_NAME_OFFICE }) : claudeAsk(q, history)).then(r => {
+  (S.officeMode && !A0 ? engine({ op: 'ask', q, history, agent: AGENT_NAME_OFFICE }) : claudeAsk(q, history, A0)).then(r => {
     const m = CHAT[CHAT.length - 1]; m.busy = false; m.content = r.text || ''; m.proposals = r.proposals || []; m.route = r.route; drawChat();
+    if (A0) { const A = A0, rows = [[nowStamp(), A, 'Chris', shown, ''], [nowStamp(), A, 'TC', String(r.text || '').slice(0, 2000), '']];   // the TC remembers every talk about the deal
+      if (r.note) rows.push([nowStamp(), A, 'Chris (note)', String(r.note).slice(0, 1000), 'Told the TC']);
+      if (r.pull) rows.push([nowStamp(), A, 'Pull from documents', String(r.pull).slice(0, 500), 'Waiting']);
+      const safe = rows.map(x => x.map(c => /^[=+\-@]/.test(String(c)) ? "'" + c : c));
+      append('TC chats', safe).then(() => { (S.sheet.tcchats = S.sheet.tcchats || []).push(...safe); if (r.note && CHAT.includes(m)) { m.content += '\n\nSaved to the deal file.'; drawChat(); } })
+        .catch(() => { if (r.note && CHAT.includes(m)) { m.content += '\n\nI couldn\u2019t save that note just now. Tell me again in a minute.'; drawChat(); } });
+      if (r.pull) { queueJob('tc', A, 'Pull from the documents: ' + String(r.pull).slice(0, 300)); m.content += '\n\nI asked the TC to pull it from the documents; the answer lands in this deal file within the hour.'; drawChat(); } }
   }).catch(err => { const m = CHAT[CHAT.length - 1]; m.busy = false; m.content = /locked/.test(err.message) ? 'Please sign in to your office again.' : err.message; drawChat(); });
 }
 
@@ -1718,15 +1766,23 @@ When a question starts with [TC question about the deal at ...], you are Chris's
 - Say what happened, who said it and when ("[the lender] said on [date] the appraisal was ordered"). If nothing in email confirms it, say that plainly: "Nothing in your email shows the appraisal ordered yet."
 - Appraisal timing: never ask a lender at mutual acceptance. If the lender said it's ordered, ask only for the appraiser's visit date. The check-in is due the same day the inspection contingency is satisfied or removed, sooner on a short escrow; cash has no appraisal.
 - When something should have happened by now and isn't confirmed, propose a short check-in email_draft to the right people (lender and buyer's agent for appraisal and loan; title or escrow for title items), copying the TC on the file when one is in the thread. Professional emails stay short: one warm line, the ask, a warm close; no recap of terms they already know.
-- Buyer's lender and buyer's agent details stay on Chris's side; never put them in anything a seller sees.`;
-async function claudeAsk(q, history) {
+- Buyer's lender and buyer's agent details stay on Chris's side; never put them in anything a seller sees.
+- Your memory is the DEAL FILE: the TC log (read from the signed contract, the addenda and every PDF on the deal: appraisal, inspection, title, amendments), the deal contacts, the seller timeline and your past talks with Chris. Use it before email. Never say you can't remember: it's all there.
+- When Chris tells you something that happened (a call, a text, something said in person, a promise, a number), put it in "note" in one plain line with who and when ("Rob Blair said by phone today the appraisal is ordered; confirm in writing"). It is saved to the deal's log so you, the TC and the Office all know it. If it's a verbal commitment, also propose a short written-confirmation email_draft.
+- If the answer is in a document you can't see here (a number only in a PDF), say so in one line and put "pull" with the question in one line: the TC opens the documents and writes the answer into the deal file within the hour.`;
+async function claudeAsk(q, history, deal) {
   const sh = S.sheet || {}, tail = (t, n) => (sh[t] || []).slice(-n);
   let sellers = []; try { sellers = (await getRaw('Sellers!A1:G300')).slice(1).filter(r => r[0]).map(r => [r[1], r[2], r[5], r[6] ? 'photo day ' + r[6] : ''].filter(Boolean).join(' | ')); } catch (e) { }
   const inbox = (S.inbox || []).slice(0, 25).map(m => [m.kind, m.urgency, m.replied ? 'replied' : 'not replied', m.from, m.subject, (m.date || ''), m.snippet.slice(0, 160)].join(' | '));
-  let mail = '';
+  let mail = '', dealFile = '';
   try {
     const ask = q + ' ' + history.slice(-2).map(m => m.content).join(' ');
     const tcm = /^\[TC question about the deal at (\d{1,6})/.exec(q);   // Ask the TC: search that file for the topic asked about
+    if (tcm) { const A = deal || TCDEAL || tcm[1], same = r => sameHome(r, A);   // the deal file is its memory: TC log, contacts, dates, past talks
+      dealFile = `DEAL FILE for ${A} (the TC's log, read from the signed contract, addenda and every document on the deal; newest last):\n` + shadowRows(A).slice(-60).map(r => r.slice(0, 8).join(' | ')).join('\n') +
+        `\nDEAL CONTACTS (role | name | email | phone | company): ${JSON.stringify(dealContacts(A).map(r => [r[1], r[2], r[3], r[4], r[5]]))}` +
+        `\nSELLER TIMELINE (date | milestone | note | status): ${JSON.stringify(((sh.sellertl) || []).filter(r => same(r[1])).map(r => [r[0], r[2], r[3], r[4]]))}` +
+        `\nPAST TALKS WITH CHRIS ABOUT THIS DEAL (when | who | said; includes his phone notes): ${JSON.stringify(((sh.tcchats) || []).filter(r => same(r[1])).slice(-40).map(r => [r[0], r[2], String(r[3] || '').slice(0, 600)]))}`; }
     if (tcm) { const topic = q.replace(/^\[TC[^\]]*\]\s*/, '').toLowerCase().match(/apprais\w*|inspect\w*|title|escrow|loan|lender|underwrit\w*|repair\w*|closing|sign\w*|earnest|hoa|walk.?through|keys|funding|record\w*/g) || [];
       const hits = await tool('Gmail', 'search_threads', { query: `"${tcm[1]}" ${topic.length ? '(' + [...new Set(topic.map(t => t.replace(/\W.*$/, '')))].join(' OR ') + ')' : ''} newer_than:60d`.trim(), pageSize: 8, view: 'THREAD_VIEW_SUMMARY' });
       const ths = ((hits && hits.threads) || []).slice(0, 5), full = await Promise.all(ths.map(t => tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'PLAIN_TEXT' }).catch(() => null)));
@@ -1752,7 +1808,7 @@ OFFERS (received | address | buyers | agent | brokerage | price | financing | ea
 RECENT MARKETING: ${JSON.stringify(tail('marketing', 10))}
 TODAY'S CALENDAR: ${JSON.stringify((S.cal || []).slice(0, 10).map(e => [e.title, e.start, e.where]))}
 INBOX, SORTED (kind | urgency | replied? | from | subject | date | preview): ${JSON.stringify(inbox)}
-${mail ? 'EMAIL THREADS MATCHING HIS QUESTION:\n' + mail : ''}`;
+${dealFile ? dealFile + '\n' : ''}${mail ? 'EMAIL THREADS MATCHING HIS QUESTION:\n' + mail : ''}`;
   const convo = history.map(m => (m.role === 'user' ? 'Chris: ' : 'You: ') + m.content).join('\n');
   const out = await caps.sample.json(`${CC_RULES}
 
@@ -1762,9 +1818,9 @@ CONVERSATION SO FAR:
 ${convo}
 Chris: ${q}
 
-Reply as JSON: {"text": "your answer to Chris", "proposals": [{"kind": "email_draft"|"text_draft"|"seller_update"|"event"|"launch_listing"|"log_offer"|"marketing_change"|"other", "to": "", "subject": "", "body": "", "listing": "", "start": "YYYY-MM-DDTHH:mm:ss local, events only", "end": "same, events only", "location": ""}]}.
+Reply as JSON: {"text": "your answer to Chris", "note": "TC questions only: what Chris told you, else empty", "pull": "TC questions only: the document question, else empty", "proposals": [{"kind": "email_draft"|"text_draft"|"seller_update"|"event"|"launch_listing"|"log_offer"|"marketing_change"|"other", "to": "", "subject": "", "body": "", "listing": "", "start": "YYYY-MM-DDTHH:mm:ss local, events only", "end": "same, events only", "location": ""}]}.
 For launch_listing put the address in listing and in body a JSON string with any of address, city, price, sellers, photos, notes he gave. For seller_update put the home address in listing. For marketing_change (he wants a listing's postcard, lookbook, room cards, silent talkers, signs, carousel, posts, film, agent email or page changed) put the address in listing, the piece in subject and exactly what he wants changed in body; never claim it is already done. When an offer email in the threads above is not yet in OFFERS, propose log_offer with listing = the address and body = a JSON string of {buyers, agent, brokerage, price, financing, earnest, credit, due, notes} taken only from the email. Use [] when nothing needs approving.`, { modelTier: 'default', cache: false });
-  return { text: (out && out.text) || '', proposals: (out && Array.isArray(out.proposals)) ? out.proposals.filter(p => p && p.kind) : [] };
+  return { text: (out && out.text) || '', note: (out && out.note) || '', pull: (out && out.pull) || '', proposals: (out && Array.isArray(out.proposals)) ? out.proposals.filter(p => p && p.kind) : [] };
 }
 const AGENT_NAME_OFFICE = 'Chris Ranch';
 function drawChat() {

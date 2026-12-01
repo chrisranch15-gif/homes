@@ -57,4 +57,11 @@ python3 build.py "$DESK_URL" >/dev/null
 ln -sfn "$OFFICE/desk/photos" photos; ln -sfn "$OFFICE/desk/thumbs" thumbs
 python3 build_office.py "$OFFICE"
 
+# Every built page must parse: a broken script means a blank Office or Desk (caught Nov 30, 2026)
+for f in /home/claude/hub/index.html "$OFFICE/index.html" /home/claude/app/index.html "$HOMES/office/index.html"; do
+  [ -f "$f" ] || continue
+  python3 -c "import re,sys;h=open(sys.argv[1]).read();open('/tmp/_ship.js','w').write(chr(10).join(re.findall(r'<script(?: type=.module.)?>([\s\S]*?)</script>',h)))" "$f"
+  node --check /tmp/_ship.js || { echo "SCRIPT ERROR in $f: not shipping"; exit 1; }
+done
+node -e "new Function(require('fs').readFileSync('$HOMES/source/apps-script/Code.gs','utf8'))" || { echo "SCRIPT ERROR in Code.gs"; exit 1; }
 echo "Built. Publish both artifacts WITH thumbnails (Office: marketing/thumbs/site-*.jpg and guide-*.jpg; Desk: marketing/thumbs/<listing>*). Now: commit + push homes and office; publish /home/claude/hub/index.html → Office artifact ba66a063-8ba8-459c-8002-fc0ce149443d and /home/claude/app/index.html → Desk artifact 6a12fcfd-7e65-4e8d-8acd-573532aab862."

@@ -21,7 +21,8 @@ Status: blank = waiting · "Doing" = a run has it · "Done" · "Waiting: <why>" 
    - **seller-question** → seller-answers.md. Quiet hours hold: 8 PM to 8 AM Pacific, leave the row blank for the next run.
    - **social** → social-posts.md, for that listing and moment (Under contract, Sold, Just listed, Open house invite, or Fresh posts when Chris tapped "Create social posts").
    - **marketing** → listing-marketing.md: "Pending package" = JOB 1, a change = JOB 2, "Sellers saved upgrades" = JOB 3,
-     "Find the settlement statement" = JOB 4.
+     "Find the settlement statement" = JOB 4, "Sellers shared their story" = JOB 5, "Public page: mark it …" = JOB 6,
+     "New price" = JOB 7.
 3. When a job is finished set Status "Done", G the time, H one plain line of what you did. If it can't finish yet
    (photos not downloadable, a statement not arrived), set "Waiting: <why>" and leave it; the engine adds a fresh row
    when something changes. Never leave a row on "Doing".

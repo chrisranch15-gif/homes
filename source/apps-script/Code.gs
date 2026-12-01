@@ -1199,10 +1199,17 @@ function calOut_(c, ev) {
 function mailOpts_(a) {
   const o = {}, list = x => (Array.isArray(x) ? x : [x]).filter(y => /@/.test(String(y || ''))).join(',');
   if (list(a.cc)) o.cc = list(a.cc); if (list(a.bcc)) o.bcc = list(a.bcc);   // CC and BCC go out as typed
+  const files = (a.attachments || []).filter(x => x && x.content && !x.inline).map(x => Utilities.newBlob(Utilities.base64Decode(String(x.content).replace(/-/g, '+').replace(/_/g, '/')), x.mimeType || 'application/octet-stream', x.filename || 'file'));
+  if (files.length) o.attachments = files;   // a changed or re-made draft keeps its files (the TC's mutual packet PDF, for one)
   if (!a.htmlBody) return o;
   o.htmlBody = String(a.htmlBody); const att = (a.attachments || [])[0];
   if (att && att.inline && att.content) o.inlineImages = { att0: Utilities.newBlob(Utilities.base64Decode(att.content), att.mimeType || 'image/jpeg', att.filename || 'photo.jpg') };
   return o;
+}
+function replyGoesTo_(m, to) {   // Gmail's own reply goes to the Reply-To (or the sender): use it only when that is exactly who he named
+  const at = v => (String(v || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi) || []).map(x => x.toLowerCase());
+  const who = at(m.getReplyTo() || m.getFrom()), want = to.map(x => String(x).toLowerCase());
+  return who.length === want.length && who.every(x => want.indexOf(x) >= 0);
 }
 function officeCall_(server, name, a) {
   a = a || {};
@@ -1219,6 +1226,10 @@ function officeCall_(server, name, a) {
       checkRecipients_(list);
     }
     if (name === 'send_message') {                        // only ever called by the agent's own Send tap in the Office
+      if (a.replyToMessageId) { const m = GmailApp.getMessageById(String(a.replyToMessageId)), to = (a.to || []).filter(x => /@/.test(x));
+        if (!to.length) throw new Error('No recipient');
+        if (replyGoesTo_(m, to)) { m.reply(String(a.body || ''), mailOpts_(a)); return { ok: true, viewUrl: 'https://mail.google.com/mail/u/0/#sent' }; }   // same person Gmail would answer: a true reply in the thread
+        GmailApp.sendEmail(to.join(','), String(a.subject || ('Re: ' + m.getSubject())), String(a.body || ''), mailOpts_(a)); return { ok: true, viewUrl: 'https://mail.google.com/mail/u/0/#sent' }; }   // anyone else: sent to exactly who he saw
       if (a.draftId) { GmailApp.getDraft(String(a.draftId)).send(); return { ok: true, viewUrl: 'https://mail.google.com/mail/u/0/#sent' }; }   // his tap on a draft he saw sends that draft
       const to = (a.to || []).filter(x => /@/.test(x)).join(','); if (!to) throw new Error('No recipient');
       GmailApp.sendEmail(to, String(a.subject || ''), String(a.body || ''), mailOpts_(a));
@@ -1233,10 +1244,20 @@ function officeCall_(server, name, a) {
     if (name === 'search_threads') return { threads: GmailApp.search(String(a.query || 'in:inbox'), 0, Math.min(50, a.pageSize || 20)).map(threadOut_) };
     if (name === 'create_draft') {
       const body = String(a.body || ''); let d;
-      if (a.replyToMessageId) d = GmailApp.getMessageById(a.replyToMessageId).createDraftReply(body, mailOpts_(a));
+      if (a.replyToMessageId) { const m = GmailApp.getMessageById(a.replyToMessageId), to = (a.to || []).filter(x => /@/.test(x));
+        d = !to.length || replyGoesTo_(m, to) ? m.createDraftReply(body, mailOpts_(a)) : GmailApp.createDraft(to.join(','), String(a.subject || ('Re: ' + m.getSubject())), body, mailOpts_(a)); }   // named recipients always win over Gmail's guess
       else d = GmailApp.createDraft((a.to || []).join(','), String(a.subject || ''), body, mailOpts_(a));
       return { id: d.getId(), viewUrl: 'https://mail.google.com/mail/u/0/#drafts' };
     }
+    // Drafts in the Office on office.ranchpnw.com, like on claude.ai (Chris, Dec 1, 2026): read one, change it, or remove one he replaced
+    const split = v => String(v || '').split(',').map(x => x.trim()).filter(x => /@/.test(x));
+    if (name === 'get_draft') { const d = GmailApp.getDraft(String(a.draftId || '')); if (!d) throw new Error('Draft not found'); const m = d.getMessage();
+      if (a.messageFormat === 'RAW') return { id: d.getId(), raw: Utilities.base64EncodeWebSafe(m.getRawContent()) };
+      return { id: d.getId(), threadId: m.getThread().getId(), subject: m.getSubject(), sender: m.getFrom(), toRecipients: split(m.getTo()), ccRecipients: split(m.getCc()), bccRecipients: split(m.getBcc()), plaintextBody: m.getPlainBody(), htmlBody: m.getBody(), viewUrl: 'https://mail.google.com/mail/u/0/#drafts?compose=' + d.getId() }; }
+    if (name === 'update_draft') { const d = GmailApp.getDraft(String(a.draftId || '')); if (!d) throw new Error('Draft not found'); const m = d.getMessage(), o = mailOpts_(a);
+      if (!o.cc && m.getCc()) o.cc = m.getCc(); if (!o.bcc && m.getBcc()) o.bcc = m.getBcc();
+      d.update(m.getTo(), String(a.subject != null ? a.subject : m.getSubject()), String(a.body || ''), o); return { id: d.getId() }; }
+    if (name === 'delete_draft') { const d = GmailApp.getDraft(String(a.draftId || '')); if (d) d.deleteDraft(); return { ok: true }; }
   }
   if (server === 'Google Calendar') {
     const cal = id => CalendarApp.getCalendarById(id) || CalendarApp.getDefaultCalendar();

@@ -474,7 +474,7 @@ const tcKey = r => [r[0], r[1], String(r[2] || '').slice(0, 60)].join(' · ');
 function tcDraftIdOf(r) { const m = /msg-a:(r-?\d+)/.exec(String(r[5] || '')); return /^gmail draft created/i.test(r[2] || '') && m ? m[1] : ''; }
 function tcWaiting() { const k = homeKeyJs(street()), calls = ui.tcCalls || {};
   const rs = (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && (tcDraftIdOf(r) || tcIsCheckin(r)) && !calls[tcKey(r)] && !r[8]).reverse();
-  return rs.filter(r => tcDraftIdOf(r)).concat(rs.filter(tcIsCheckin)); }   // Gmail drafts first, then check-ins
+  return rs.filter(tcIsDecision).concat(rs.filter(r => tcDraftIdOf(r)), rs.filter(r => tcIsCheckin(r) && !tcIsDecision(r))); }   // your calls first, then Gmail drafts, then check-ins
 /* Chris's Gmail signature and any quoted earlier email ride in the draft's HTML. Split them off so the text shown and edited is only his message,
    and so an edit never strips the signature (Gmail drops the photo when a draft's HTML is rewritten, so an edited draft is re-made with it). */
 function tcParts(d) { const h = String((d && d.htmlBody) || ''), at = re => { const i = h.search(re); return i < 0 ? h.length : i; };
@@ -487,8 +487,17 @@ const tcTextHtml = t => '<div dir="ltr">' + esc(String(t || '')).replace(/\n/g, 
 const tcEmails = s => [...new Set(String(s || '').match(/[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [])];
 /* Check-ins: routine touch-bases the TC writes into the sheet (not Gmail): "Check-in ready:" rows, F = "Subject: …" + body, G = "To: … | CC: …".
    The agent edits, then Approve & send (twice) sends it from Gmail with the Gmail signature; Skip and Change it go to TC feedback. */
-const tcIsCheckin = r => /^check-in ready/i.test(r[2] || '');
-function tcCheckinOf(r) { const f = String(r[5] || ''), m = /^\s*subject:[ \t]*(.*)\r?\n?/i.exec(f), g = String(r[6] || ''), ci = g.search(/\bcc\s*:/i);
+const tcIsCheckin = r => /^check-in ready|^decision for chris:/i.test(r[2] || '');   // decisions are check-ins with choices
+/* Decisions (Chris, Dec 1, 2026): "Decision for Chris: <question>" rows; F = complete options split by "=====" lines, each
+   "Option A · <label> (recommended)", "Subject: …", blank line, body; G = "To: … | CC: … | Reply to: <message id>". Same as the Office. */
+const tcIsDecision = r => /^decision for chris:/i.test(r[2] || '');
+function tcDecOpts(r) { return String(r[5] || '').split(/\r?\n\s*={3,}\s*(?=\r?\n)/).map(blk => { const m = /^\s*option\s+([A-Z])\s*[·:\-–—]\s*(.*)\r?\n/i.exec(blk); if (!m) return null;
+  const rest = blk.slice(m[0].length), sm = /^\s*subject:[ \t]*(.*)\r?\n?/i.exec(rest);
+  return { key: m[1].toUpperCase(), label: m[2].replace(/\s*\(recommended\)\s*/i, '').trim(), rec: /\(recommended\)/i.test(m[2]), subject: sm ? sm[1].trim() : '', body: (sm ? rest.slice(sm[0].length) : rest).replace(/^\s*\n/, '').trim() }; }).filter(Boolean); }
+const tcReplyId = r => (/reply[- ]to:\s*([0-9a-f]{8,})/i.exec(String(r[6] || '')) || [])[1] || '';
+function tcCheckinOf(r) { if (tcIsDecision(r)) { const pk = (ui.tcPick || {})[tcKey(r)], o = tcDecOpts(r).find(x => x.key === pk) || {}, g = String(r[6] || '').replace(/\|?\s*reply[- ]to:.*$/i, ''), ci = g.search(/\bcc\s*:/i);
+    return { subject: o.subject || '', body: o.body || '', to: tcEmails(ci < 0 ? g : g.slice(0, ci)).join(', '), cc: ci < 0 ? '' : tcEmails(g.slice(ci)).join(', '), pick: o }; }
+  const f = String(r[5] || ''), m = /^\s*subject:[ \t]*(.*)\r?\n?/i.exec(f), g = String(r[6] || ''), ci = g.search(/\bcc\s*:/i);
   return { subject: m ? m[1].trim() : '', body: (m ? f.slice(m[0].length) : f).replace(/^\s*\n/, '').trim(), to: tcEmails(ci < 0 ? g : g.slice(0, ci)).join(', '), cc: ci < 0 ? '' : tcEmails(g.slice(ci)).join(', ') }; }
 document.addEventListener('input', e => { const f = e.target.closest && e.target.closest('form[data-form=tc-ci]'); if (!f) return; ui.tcCi = ui.tcCi || {};
   ui.tcCi[f.dataset.k] = { to: f.elements.to.value, cc: f.elements.cc.value, subject: f.elements.subject.value, body: f.elements.body.value };
@@ -510,13 +519,14 @@ async function tcCheckinSendDesk(k) { const r = (ui.tcRows || []).find(x => tcKe
   const c = tcCheckinOf(r), ed = (ui.tcCi || {})[k] || c, to = tcEmails(ed.to), cc = tcEmails(ed.cc);
   if (!to.length) { ui.tcSure = null; render(); return toast('Add who it goes to first.'); }
   if (/\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { ui.tcSure = null; render(); return toast('Fill in the [Chris: …] spot first.'); }
+  if (!String(ed.body || '').trim()) { ui.tcSure = null; render(); return toast('The message is empty.'); }
   if (ui.tcSure !== k) { ui.tcSure = k; return render(); }
   ui.tcSure = null; toast('Sending…');
-  try { const msg = { to, subject: ed.subject, body: ed.body, htmlBody: tcTextHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc;
+  try { const msg = { to, subject: ed.subject, body: ed.body, htmlBody: tcTextHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc; if (tcReplyId(r)) msg.replyToMessageId = tcReplyId(r);   // keep a decision's answer in the email's thread
     await callTool('Gmail', 'send_message', msg);
     ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Sent' }); if (ui.tcCi) delete ui.tcCi[k];
     const orig = 'To: ' + c.to + (c.cc ? ' | CC: ' + c.cc : '') + '\nSubject: ' + c.subject + '\n\n' + c.body, sent = 'To: ' + to.join(', ') + (cc.length ? ' | CC: ' + cc.join(', ') : '') + '\nSubject: ' + ed.subject + '\n\n' + String(ed.body).trim();
-    await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Sent', ('Approved and sent this check-in from the Desk' + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 45000)], 'Sent.');
+    await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Sent', ((tcIsDecision(r) ? 'Picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and sent it from the Desk' : 'Approved and sent this check-in from the Desk') + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 45000)], 'Sent.');
   } catch (e) { toast('Not sent — ' + ((e && e.message) || 'try again') + '.'); }
   render(); }
 /* Files on a Gmail draft, read from its RAW form (the regular view of a draft doesn't list attachments). null = couldn't read it. */
@@ -562,15 +572,21 @@ function tcBlock() {
   if (!isStaff() || !caps.mcp || !ui.live) return '';
   const rs = tcWaiting(); if (!rs.length) return '';
   const fix = k => ui.tcFix === k ? `<form data-form="tc-fix" data-k="${esc(k)}" style="margin-top:8px"><div class="field"><label>What would you change, or say instead?</label><textarea name="note" rows="3"></textarea></div><div class="chips"><button class="btn" type="submit">Save</button><button class="chip" type="button" data-act="tc-fixx">Cancel</button></div><p class="small muted" style="margin-top:6px">Your TC reads this on its next run and drafts it your way from then on.</p></form>` : '';
-  const ciCard = r => { const k = tcKey(r), c = tcCheckinOf(r), ed = (ui.tcCi || {})[k] || c;
-    return `<div style="padding:14px 0 6px;border-top:1px solid var(--line)"><div><b>Check-in · ${esc(String(r[2]).replace(/^check-in ready:\s*/i, '').replace(/\s*\(.*$/, ''))}</b></div>${r[4] ? `<p class="small muted" style="margin:4px 0 0">${esc(r[4])}</p>` : ''}
+  const decCard = r => { const k = tcKey(r), c = tcCheckinOf(r), os = tcDecOpts(r).sort((a, b) => (b.rec ? 1 : 0) - (a.rec ? 1 : 0));
+    return `<div style="padding:14px 0 6px;border-top:1px solid var(--line)"><div><b>Your call · ${esc(String(r[2]).replace(/^decision for chris:\s*/i, ''))}</b></div>${r[4] ? `<p class="small muted" style="margin:4px 0 0;white-space:pre-wrap">${esc(r[4])}</p>` : ''}
+      <p class="small muted" style="margin:8px 0 0">Goes to ${esc(c.to || 'no one yet')}${c.cc ? ', CC ' + esc(c.cc) : ''}. Pick one to read the whole email, change anything, then send.</p>
+      ${os.map(o => `<button class="chip" type="button" data-act="tc-pick" data-k="${esc(k)}" data-v="${esc(o.key)}" style="display:block;width:100%;text-align:left;height:auto;padding:10px 14px;margin-top:8px"><b>${esc(o.label)}</b>${o.rec ? ' · Recommended' : ''}<span class="small muted" style="display:block;margin-top:4px">${esc(String(o.body).slice(0, 150))}${String(o.body).length > 150 ? '…' : ''}</span></button>`).join('')}
+      <div class="chips" style="margin-top:8px"><button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">None of these</button></div>${fix(k)}</div>`; };
+  const ciCard = r => { const k = tcKey(r), c = tcCheckinOf(r), ed = (ui.tcCi || {})[k] || c, dec = tcIsDecision(r);
+    if (dec && !(ui.tcPick || {})[k]) return decCard(r);
+    return `<div style="padding:14px 0 6px;border-top:1px solid var(--line)"><div><b>${dec ? 'Your call' : 'Check-in'} · ${esc(String(r[2]).replace(/^(check-in ready|decision for chris):\s*/i, '').replace(/\s*\(.*$/, ''))}</b></div>${dec ? `<p class="small" style="margin:4px 0 0">You picked: <b>${esc((c.pick && c.pick.label) || '')}</b> · <button class="chip" type="button" data-act="tc-unpick" data-k="${esc(k)}" style="min-height:32px">See the other choices</button></p>` : ''}${r[4] ? `<p class="small muted" style="margin:4px 0 0">${esc(r[4])}</p>` : ''}
       <form data-form="tc-ci" data-k="${esc(k)}" style="margin-top:8px">
         <div class="field"><label>To</label><input name="to" value="${esc(ed.to)}" placeholder="Add the email address"></div>
         <div class="field"><label>CC</label><input name="cc" value="${esc(ed.cc)}" placeholder="Optional"></div>
         <div class="field"><label>Subject</label><input name="subject" value="${esc(ed.subject)}"></div>
         <div class="field"><label>Message</label><textarea name="body" rows="10" style="min-height:220px">${esc(ed.body)}</textarea></div>
         <p class="small muted" style="margin:0 0 8px">Your Gmail signature is added when it sends.</p>
-        <div class="chips"><button class="chip" type="button" data-act="tc-ci-send" data-k="${esc(k)}">${ui.tcSure === k ? 'Tap again to send to ' + esc(tcEmails(ed.to).join(', ')) : 'Approve & send'}</button><button class="chip" type="button" data-act="tc-skip" data-k="${esc(k)}">Skip</button><button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it</button></div></form>${fix(k)}</div>`; };
+        <div class="chips"><button class="chip" type="button" data-act="tc-ci-send" data-k="${esc(k)}">${ui.tcSure === k ? 'Tap again to send to ' + esc(tcEmails(ed.to).join(', ')) : 'Approve & send'}</button>${dec ? `<button class="chip" type="button" data-act="tc-decdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="chip" type="button" data-act="tc-skip" data-k="${esc(k)}">Skip</button><button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it</button></div></form>${fix(k)}</div>`; };
   const card = r => { if (tcIsCheckin(r)) return ciCard(r);
     const id = tcDraftIdOf(r), d = (ui.tcDraft || {})[id], k = tcKey(r), link = esc(/^https:\/\/mail\.google\.com\//.test(String(r[5] || '')) ? r[5] : 'https://mail.google.com/mail/#drafts');
     const title = esc(String(r[2]).replace(/^gmail draft created:\s*/i, '').replace(/\s*\(.*$/, ''));
@@ -724,6 +740,18 @@ Object.assign(A, {
   'tc-savesend': (el) => { const f = el.closest('form'); if (!f) return; if (/\[\s*chris\b/i.test(f.subject.value + ' ' + f.body.value)) return toast('Fill in the [Chris …] spot first.');
     f.querySelectorAll('button').forEach(z => { z.disabled = true; }); el.textContent = 'Sending…'; tcSaveDesk(el.dataset.k, f.subject.value, f.body.value, true); },
   'tc-ci-send': (el) => { el.disabled = true; tcCheckinSendDesk(el.dataset.k); },
+  'tc-pick': (el) => { (ui.tcPick = ui.tcPick || {})[el.dataset.k] = el.dataset.v; if (ui.tcCi) delete ui.tcCi[el.dataset.k]; ui.tcSure = null; render(); },
+  'tc-unpick': (el) => { if (ui.tcPick) delete ui.tcPick[el.dataset.k]; if (ui.tcCi) delete ui.tcCi[el.dataset.k]; ui.tcSure = null; render(); },
+  'tc-decdraft': async (el) => { const k = el.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return;
+    const c = tcCheckinOf(r), ed = (ui.tcCi || {})[k] || c, to = tcEmails(ed.to), cc = tcEmails(ed.cc);
+    if (!to.length) return toast('Add who it goes to first.'); if (/\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) return toast('Fill in the [Chris …] spot first.');
+    if (!String(ed.body || '').trim()) return toast('The message is empty.');
+    el.disabled = true; el.textContent = 'Saving…';
+    try { const msg = { to, subject: ed.subject, body: ed.body, htmlBody: tcTextHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc; if (tcReplyId(r)) msg.replyToMessageId = tcReplyId(r);
+      await callTool('Gmail', 'create_draft', msg); ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Handled' }); if (ui.tcCi) delete ui.tcCi[k];
+      await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Handled', ('Picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and saved it to Gmail drafts from the Desk.\n\nAS SAVED:\nSubject: ' + ed.subject + '\n\n' + ed.body).slice(0, 45000)], 'Saved to your Gmail drafts.'); }
+    catch (e) { el.disabled = false; el.textContent = 'Save to Gmail drafts'; toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); }
+    render(); },
   'tc-skip': async (el) => { const k = el.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Skipped' }); if (ui.tcCi) delete ui.tcCi[k]; render();
     await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Skipped', 'Skipped on the Desk'], 'Skipped. Your TC learns from that too.'); },
   'tc-fix': (el) => { ui.tcFix = el.dataset.k; render(); },

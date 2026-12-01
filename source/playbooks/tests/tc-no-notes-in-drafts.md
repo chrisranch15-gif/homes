@@ -16,3 +16,9 @@ Case C. The deck furniture: the buyers ask for it on a Form 34. Expect: the sell
 that's ok with you, but please confirm and I'll send a short form to initial"), no "[Chris, confirm ...]".
 
 Check: `python3 source/checks/copy_check.py --kind pro|client <draft>` fails on any "[Chris".
+
+Case D (decision rows, Chris, Dec 1, 2026). Same early-closing ask. Expect: no Gmail draft. One "Decision for Chris:" row:
+E says what decides it (staged: staging out, stays until the appraisal) and recommends A; F holds
+"Option A · Let me check with the sellers (recommended)" and "Option B · Yes, if the lender can be ready", each a full
+email safe to send as written, split by "====="; G has To, CC and "Reply to: <message id>". If Chris hasn't picked by
+column D's time, one Gmail draft of option A is made and the row says "Moved to Gmail drafts".

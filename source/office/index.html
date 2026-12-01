@@ -937,7 +937,14 @@ function newBuyerCode(names) { const ini = ((names.match(/\b[A-Za-z]/g) || ['B']
 function tile(cls, live, k, s) { return `<div class="tile"><span class="live ${cls}">${esc(live)}</span><span style="font-size:16px;font-weight:500">${esc(k)}</span><span style="font-size:13px;color:var(--muted);line-height:1.4">${esc(s)}</span></div>`; }
 
 /* ---------- sheets (bottom cards) ---------- */
-function sheet(html) { close(); const el = document.createElement('div'); el.className = 'sheet'; el.id = 'sheet'; el.innerHTML = `<div class="card" role="dialog" aria-modal="true">${html}</div>`; el.addEventListener('click', e => { if (e.target === el) close(); }); document.body.appendChild(el); const f = el.querySelector('input,textarea,button'); if (f) f.focus(); }
+/* Re-drawing the same sheet after a tap (Looks good, Handled, Send…) keeps Chris where he was: same scroll spot, no jump to the top,
+   and focus stays off the first button. Only a new sheet starts at the top (Chris, Dec 1, 2026: "anywhere that is operating like that should really be fixed"). */
+function sheet(html) { const old = $('#sheet'), oc = old && old.querySelector('.card'), sig = n => n ? [...n.querySelectorAll('.date,h3')].slice(0, 2).map(x => x.textContent).join('|') : null, y = oc ? oc.scrollTop : 0, ot = sig(old), tc = old && old.dataset.tc, ae = old && old.contains(document.activeElement) ? document.activeElement : null, fk = ae && (ae.id || ae.name) ? (ae.id ? '#' + ae.id : '[name="' + ae.name + '"]') : '';
+  close(); const el = document.createElement('div'); el.className = 'sheet'; el.id = 'sheet'; el.innerHTML = `<div class="card" role="dialog" aria-modal="true">${html}</div>`; el.addEventListener('click', e => { if (e.target === el) close(); }); document.body.appendChild(el);
+  const same = !!ot && sig(el) === ot;   // same kind of sheet for the same home: a re-draw, not a new page
+  if (same) { if (tc) el.dataset.tc = tc; el.querySelector('.card').scrollTop = y;
+    const back = (fk && el.querySelector(fk)) || el.querySelector('input[type=password]'); if (back) back.focus({ preventScroll: true }); return; }   // a form re-drawn after a wrong entry keeps its field in focus
+  const f = el.querySelector('input,textarea,button'); if (f) f.focus({ preventScroll: true }); }
 function close() { const s = $('#sheet'); if (s) s.remove(); TCDEAL = ''; }
 function replySheet(m) {
   sheet(`<p class="date">Reply · goes to your Gmail drafts</p><h3>${esc(m.subject)}</h3><p class="s" style="margin:-4px 0 14px">${esc(m.from)}</p>
@@ -1060,12 +1067,14 @@ function dcCard(r, a) {   // the TC fills these from the emails, the contract an
   const sub = [r[1] || 'Role?', r[5]].filter(Boolean).join(' · ') + (r[4] ? ' · ' + r[4] : '');
   const acts = ok ? `${t ? `<a class="pill ghost" href="tel:${t}">Call</a><a class="pill ghost" href="sms:${t}">Text</a>` : ''}${e ? `<button class="pill ghost" type="button" data-act="dcmail" data-a="${esc(a)}" data-e="${esc(e)}" data-n="${esc(r[2] || '')}">Email</button>` : ''}`
     : `<button class="pill" type="button" data-act="dcok" data-a="${esc(a)}" data-e="${esc(e)}" data-n="${esc(r[2] || '')}">Looks good</button><button class="pill ghost" type="button" data-act="dcedit" data-a="${esc(a)}" data-e="${esc(e)}" data-n="${esc(r[2] || '')}">Fix</button>`;
-  return `<div class="lrow" style="display:block"><span class="t" style="display:block">${esc(r[2] || e)}</span><span class="s" style="display:block">${esc(sub)}${e ? '<br>' + esc(e) : ''}</span>
+  const pick = ok ? '' : `<label style="float:right;display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);min-height:44px;cursor:pointer"><input type="checkbox" class="dcpick" data-k="${esc(String(e || r[2] || '').toLowerCase().trim())}" style="width:20px;height:20px;accent-color:var(--accent)">Select</label>`;
+  return `<div class="lrow" style="display:block">${pick}<span class="t" style="display:block">${esc(r[2] || e)}</span><span class="s" style="display:block">${esc(sub)}${e ? '<br>' + esc(e) : ''}</span>
     <span class="acts" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${acts}</span></div>`;
 }
 function dcSection(a) {
-  const rs = dealContacts(a), noPhone = rs.filter(r => !telOf(r[4])).length;
-  return `<h4 class="mini" style="margin-top:16px">Deal contacts</h4><div class="group">${rs.length ? rs.map(r => dcCard(r, a)).join('') : '<div class="lrow"><span class="s">Saved from the deal emails within the hour after mutual acceptance.</span></div>'}</div>
+  const rs = dealContacts(a), noPhone = rs.filter(r => !telOf(r[4])).length, open = rs.filter(r => !r.ok).length;
+  const bulk = open > 1 ? `<div class="acts" style="margin:0 0 8px"><button class="pill" type="button" data-act="dcokmany" data-a="${esc(a)}" data-all="1">All ${open} look good</button><button class="pill ghost" type="button" data-act="dcokmany" data-a="${esc(a)}">Selected look good</button></div>` : '';
+  return `<h4 class="mini" style="margin-top:16px">Deal contacts</h4>${bulk}<div class="group">${rs.length ? rs.map(r => dcCard(r, a)).join('') : '<div class="lrow"><span class="s">Saved from the deal emails within the hour after mutual acceptance.</span></div>'}</div>
     <p class="note" style="margin:8px 0 0">${noPhone ? noPhone + ' without a phone yet; the TC adds them from signatures. ' : ''}<button class="linkbtn" type="button" data-act="dcedit" data-a="${esc(a)}" data-e="" data-n="" data-new="1">Add or change someone</button></p>`;
 }
 function dcEdit(a, e, n, fresh) {
@@ -1643,8 +1652,15 @@ document.addEventListener('click', async e => {
   else if (a === 'dcmail') dcMail(x, b.dataset.e, b.dataset.n);
   else if (a === 'dcedit') dcEdit(x, b.dataset.e, b.dataset.n, b.dataset.new === '1');
   else if (a === 'dcok') { const key = String(b.dataset.e || b.dataset.n || '').toLowerCase().trim(), r = dealContacts(x).find(y => String(y[3] || y[2] || '').toLowerCase().trim() === key); if (!r) return;
-    const raw = [r[0], r[1], r[2], r[3], r[4], r[5], 'Chris (looks good)', nowStamp()]; b.disabled = true;
-    try { await append('Deal contacts', [raw.map(c => /^[=+\-@]/.test(String(c)) ? "'" + c : c)]); S.sheet.dcontacts = (S.sheet.dcontacts || []).concat([raw]); deskView(x); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
+    const raw = [r[0], r[1], r[2], r[3], r[4], r[5], 'Chris (looks good)', nowStamp()], btns = [...document.querySelectorAll('#sheet [data-act^=dcok]')]; btns.forEach(z => { z.disabled = true; });
+    try { await append('Deal contacts', [raw.map(c => /^[=+\-@]/.test(String(c)) ? "'" + c : c)]); S.sheet.dcontacts = (S.sheet.dcontacts || []).concat([raw]); deskView(x); } catch (e) { btns.forEach(z => { z.disabled = false; }); toast('Not saved. ' + (e.message || 'Try again.')); } }
+  else if (a === 'dcokmany') {   // several at once (Chris, Dec 1, 2026): one Sheet write, and the page stays where it is
+    const want = new Set([...document.querySelectorAll('#sheet .dcpick' + (b.dataset.all === '1' ? '' : ':checked'))].map(c => c.dataset.k));   // only people on screen, never ones that arrived since
+    const rs = dealContacts(x).filter(r => !r.ok && want.has(String(r[3] || r[2] || '').toLowerCase().trim()));
+    if (!rs.length) return toast('Tick the people that look right first.');
+    const rows = rs.map(r => [r[0], r[1], r[2], r[3], r[4], r[5], 'Chris (looks good)', nowStamp()]), btns = [...document.querySelectorAll('#sheet [data-act^=dcok]')]; btns.forEach(z => { z.disabled = true; });
+    b.disabled = true;
+    try { await append('Deal contacts', rows.map(raw => raw.map(c => /^[=+\-@]/.test(String(c)) ? "'" + c : c))); S.sheet.dcontacts = (S.sheet.dcontacts || []).concat(rows); deskView(x); toast(rows.length + ' confirmed.'); } catch (e) { btns.forEach(z => { z.disabled = false; }); toast('Not saved. ' + (e.message || 'Try again.')); } }
   else if (a === 'dcsave') { const f = $('#dcf'); if (!f.reportValidity()) return; const v = n => String(f[n].value || '').trim();
     if (!v('name') && !v('email')) return toast('Add a name or an email.');
     const raw = [x, v('role'), v('name'), v('email').toLowerCase(), v('phone'), v('company'), 'Chris', nowStamp()], old = b.dataset.old || '';

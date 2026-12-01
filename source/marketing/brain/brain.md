@@ -67,7 +67,7 @@ Each listing is a story told over weeks, not repeated "just listed" posts. Each 
 | Moment | The post's one job | Hook pattern |
 |---|---|---|
 | Coming soon | Curiosity and early access | "Before it's public…" / one detail, not the whole house |
-| Just listed | The home's strongest true line | the most specific, surprising real feature |
+| Just listed | The home's strongest true line | the most specific, surprising real feature, then one real nearby place by name; the specs in one short line at the end (no emoji list); one ask |
 | First week | Proof the plan works | a real number: visitors, showings, saves (only if strong and true) |
 | Open house | An invitation, with one reason to come | the room or view you have to see in person |
 | A room or feature | Depth: a story about one space | "Did you notice…" (talker style) |
@@ -75,7 +75,8 @@ Each listing is a story told over weeks, not repeated "just listed" posts. Each 
 | Sold | The result and the client's experience | the outcome + the sellers' words (with their OK) |
 | After | The neighbor and sphere ask | "Curious what yours could do?" |
 Between listings: local life (This Week in Gig Harbor, town guides), market notes in plain words, behind-the-
-scenes of how we work, client stories (with permission). Roughly: 4 parts give, 1 part ask.
+scenes of how we work, client stories (with permission). Roughly: 4 parts give, 1 part ask. At least one of every
+four posts is worth saving: a market note in plain words, a seller checklist, or a town-guide highlight, as a carousel.
 
 ## 5. What to say (calls to action and soft openers)
 Short phrases that make yes easy, in Chris's voice. Adapted from Phil Jones's "magic words" idea, in our own words.
@@ -98,7 +99,9 @@ Never: "DM me NOW", "Don't miss out!!", "Call today!", fake urgency, fake scarci
 - **Proof with real numbers** (days to contract, visitors) and real client words: honest social proof (Cialdini).
 - **Useful > promotional:** posts people save are ones they can use (a market note, a checklist, a local guide).
 - **Share-worthy = makes the sharer look good:** local pride, insider knowledge, a beautiful home in their town,
-  a neighbor's good news. Ask "would someone send this to a friend?"
+  a neighbor's good news. Ask "would someone send this to a friend?" On listing posts, the one call to action can be
+  a real question that invites a send ("Who do you know who's been waiting for a place like this?"); never "tag 3
+  friends" or "share to win".
 - **Faces and voice:** Chris on camera or in first person builds trust faster than a logo.
 - **Consistency** of look per listing (the chosen look) so the feed reads as one brand.
 

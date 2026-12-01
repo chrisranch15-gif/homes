@@ -102,7 +102,9 @@ Never: "DM me NOW", "Don't miss out!!", "Call today!", fake urgency, fake scarci
   a neighbor's good news. Ask "would someone send this to a friend?" On listing posts, the one call to action can be
   a real question that invites a send ("Who do you know who's been waiting for a place like this?"); never "tag 3
   friends" or "share to win".
-- **Faces and voice:** Chris on camera or in first person builds trust faster than a logo.
+- **Faces and voice:** Chris on camera or in first person builds trust faster than a logo. Each listing gets at
+  least one short Reel (20–40 seconds) with Chris speaking in the first 3 seconds and captions on screen for people
+  watching muted. Our own footage only; re-cut it before shooting more.
 - **Consistency** of look per listing (the chosen look) so the feed reads as one brand.
 
 ## 6b. The story check (Chris, Nov 29, 2026)

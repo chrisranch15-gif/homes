@@ -323,9 +323,32 @@ function watch_() {
   get('Home facts').slice(1).forEach(r => { const st = [r[7], r[8], r[9]].map(x => String(x || '').trim()).join(' '); if (r[0] && st) todo_('marketing', r[1], 'Sellers shared their story: rewrite the page words with it', 'story:' + homeKey_(r[1]), seen); });   // once per home   // love, a day here, the neighborhood
   get('Sellers').slice(1).forEach(r => { if (r[0] && /closed/i.test(r[5]) && !r[9]) todo_('marketing', r[2], 'Find the settlement statement', 'settle:' + r[0], seen); });
 }
+// The Marketing tab is Chris's working log. Sellers see only these milestones, in seller words, once each, with no
+// notes, links or sourcing (Chris, Nov 30, 2026: "very back end... not something a seller should see"). Anything
+// not listed here stays on Chris's side.
+const SELLER_STEPS = [
+  [/^launch requested/i, 'Launch plan started for your home'],
+  [/launch (ready|built)/i, 'Your home\u2019s page and marketing pieces in the works'],
+  [/listing paperwork/i, 'Listing paperwork in process'],
+  [/(form 17|seller disclosure).*(signed|complete)/i, 'Seller disclosure (Form 17) completed'],
+  [/(form 22k|utilities (form|addendum)).*(signed|complete)/i, 'Utilities form (22K) completed'],
+  [/^title opened/i, 'Title requested'],
+  [/title (reviewed|report reviewed|commitment reviewed)/i, 'Title reviewed'],
+  [/photos? (booked|scheduled)/i, 'Professional photos scheduled'],
+  [/photo preview (ready|sent)/i, 'Professional photos delivered'],
+  [/agent network email/i, 'Introduced to agents across our 10 offices'],
+  [/^(social|instagram|facebook) posts? (posted|live|published)/i, 'Launch posts live on social media'],
+  [/^open house (held|hosted)/i, 'Open house hosted']
+];
+function sellerSteps_(rows) {
+  const seen = {}, out = [];
+  rows.filter(r => isFinite(r.at) && !/draft|needs your|waiting/i.test(r.what)).sort((a, b) => a.at - b.at).forEach(r => { const m = SELLER_STEPS.filter(x => x[0].test(r.what))[0]; if (!m || seen[m[1]]) return; seen[m[1]] = 1;
+    out.push({ at: r.at, what: m[1], reach: /^[~+]?[\d,]+\+?( [a-z ]+)?$/i.test(r.reach) ? r.reach : '' }); });
+  return out.sort((a, b) => b.at - a.at);
+}
 // Title opened by any route counts: the Office button, Chris's own email to the title company (To or Cc), or the title
 // company's "opened title" / title commitment email. Each listing's checklist reads "Title opened" from the Marketing tab.
-// Marketing rows (What and Notes) reach the seller portal, so both stay seller-safe.
+// Only SELLER_STEPS reach sellers (sellerSteps_), but keep What and Notes plain anyway.
 function titleWatch_() {
   const p = PropertiesService.getScriptProperties(), last = Number(p.getProperty('titleLast') || 0);
   if (Date.now() - last < 3600 * 1000) return; p.setProperty('titleLast', String(Date.now()));   // hourly is plenty
@@ -695,7 +718,7 @@ function sellerView_(code) {
     photoDay: sel.photoDay, prep: prepView_(sel.code), facts: factsView_(sel.code),
     metrics: { visitors: Object.keys(seen).length, visitors7: Object.keys(seen7).length, shared, scans, tours: count('Tour request'), following: count('Following the home'), questions: count('Question about the home') },
     updates: pick('Seller updates', UPDATE_HEADERS, r => ({ at: new Date(r[0]).getTime(), title: String(r[2]), text: String(r[3]), from: String(r[4]) })),
-    marketing: pick('Marketing', MARKETING_HEADERS, r => ({ at: new Date(r[0]).getTime(), what: String(r[2]), reach: String(r[3]), notes: String(r[4]) })),
+    marketing: sellerSteps_(tab_('Marketing', MARKETING_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home).map(r => ({ at: new Date(r[0]).getTime(), what: String(r[2]), reach: String(r[3]) }))).slice(0, 25),   // filter first, then keep 25, so early milestones never drop off
     schedule: schedule_(sel.home),
     timeline: tab_('Seller timeline', TIMELINE_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home && r[2]).map(r => ({ at: r[0] ? new Date(r[0]).getTime() : null, what: String(r[2]), note: String(r[3] || ''), done: /done|complete/i.test(String(r[4] || '')) })),
     showings: pick('Showings', SHOWING_HEADERS, r => ({ at: new Date(r[0]).getTime(), interest: String(r[2]), feedback: String(r[3]) })),

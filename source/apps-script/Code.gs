@@ -312,6 +312,18 @@ function watch_() {
     const text = t.getFirstMessageSubject() + ' ' + t.getMessages().slice(-1)[0].getPlainBody().slice(0, 3000), n = nums.filter(x => new RegExp('\\b' + x + '\\b').test(text))[0]; if (!n) return;
     const k = Object.keys(live).filter(x => x.indexOf(n + ' ') === 0)[0];
     todo_('tc', live[k], 'New email: ' + t.getFirstMessageSubject(), 'mail:' + t.getId() + ':' + t.getMessageCount(), seen); });
+  // 3b. appraisal: on our listings, 4+ days after the accepted offer with nothing in email about the appraisal for that home,
+  //     the TC drafts a check-in to the buyer's lender and agent (Chris, Nov 30, 2026). Once per deal; a found appraisal email is remembered.
+  { const deals = {}; get('Deals').slice(1).forEach(r => { if (r[1]) deals[homeKey_(r[1])] = r; });   // newest row per home
+    const cache = CacheService.getScriptCache();
+    offers.filter(accepted).forEach(r => { const a = String(r[1]), k = homeKey_(a), num = (a.match(/^\d{1,6}/) || [''])[0], d = deals[k];
+      if (!num || !live[k] || seen['tc|appraisal:' + k] || cache.get('appr-ok:' + k)) return;
+      if (d && /closed|cancel|terminat/i.test(d.join(' '))) return;
+      if (/cash/i.test(String(r[6])) && !/loan|conventional|fha|va\b|usda/i.test(String(r[6]))) return;   // no loan, no appraisal to chase
+      const h = d && d[7], since = h ? (h instanceof Date ? h.getTime() : new Date(String(h).replace(/^(\d{4}-\d{2}-\d{2})$/, '$1T12:00')).getTime()) : new Date(r[0]).getTime();
+      if (!(since > 0) || Date.now() - since < 4 * 864e5) return;
+      if (GmailApp.search('"' + num + '" appraisal after:' + Utilities.formatDate(new Date(since - 864e5), tz, 'yyyy/MM/dd'), 0, 1).length) { cache.put('appr-ok:' + k, '1', 21600); return; }
+      todo_('tc', a, 'Appraisal: nothing in email yet. Draft a check-in to the buyer\u2019s lender and agent', 'appraisal:' + k, seen); }); }
   // 4. deadlines: a TC deadline check three times a weekday while a deal is live (8 AM, noon, 4 PM); once at noon on weekends
   const wk = /Sat|Sun/.test(Utilities.formatDate(new Date(), tz, 'EEE'));
   if (Object.keys(live).length && (wk ? [12] : [8, 12, 16]).indexOf(hour) >= 0) todo_('tc', 'All live deals', 'Deadline check', 'deadlines:' + day + ':' + hour, seen);
@@ -475,7 +487,11 @@ const CONCIERGE_RULES = [
   '- If you need something, ask one clear question. If something is not possible, say so and offer the closest thing you can do.',
   '- End with the next step when there is one ("Want me to draft it?").',
   '- For a draft, call the propose tool with the finished text instead of pasting it in your answer.',
-  '- If the same kind of question would be better as a saved answer, a button or a scheduled task, say so in one line at the end.'
+  '- If the same kind of question would be better as a saved answer, a button or a scheduled task, say so in one line at the end.',
+  'When a question starts with [TC question about the deal at ...], you are the transaction coordinator for that file:',
+  '- Answer from the Deals row, the TC shadow dates and the email threads for that address (title and escrow, the buyer\'s lender, the buyer\'s agent, inspectors, appraisers). Search email for the street number plus the topic, e.g. "19917 appraisal".',
+  '- Say what happened, who said it and when. If nothing in email confirms it, say so plainly ("Nothing in your email shows the appraisal ordered yet.").',
+  '- When something should have happened by now and is not confirmed, propose a short check-in email_draft to the right people (lender and buyer\'s agent for appraisal and loan; title or escrow for title items), copying the TC on the file when one is in the thread. Keep it short: one warm line, the ask, a warm close.'
 ].join('\n');
 
 function ask_(d) {

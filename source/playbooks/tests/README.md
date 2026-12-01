@@ -16,3 +16,4 @@ names, emails, phone numbers or deal numbers: use [seller], [agent], [amount].
 | `results.md` | results | scoring is per 1,000 reach; 3-post minimum before a pattern counts; never posts |
 | `story-check.md` | social-posts | the five-step story check: hook, life not specs, send prompt |
 | `listing-launch-sqft.md` | listing-launch | square feet: always the larger number when sources disagree |
+| `tc-appraisal.md` | tc-shadow | 4a: appraisal check-in on financed deals, and "Ask the TC" answers |

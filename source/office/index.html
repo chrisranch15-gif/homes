@@ -866,7 +866,7 @@ function tile(cls, live, k, s) { return `<div class="tile"><span class="live ${c
 
 /* ---------- sheets (bottom cards) ---------- */
 function sheet(html) { close(); const el = document.createElement('div'); el.className = 'sheet'; el.id = 'sheet'; el.innerHTML = `<div class="card" role="dialog" aria-modal="true">${html}</div>`; el.addEventListener('click', e => { if (e.target === el) close(); }); document.body.appendChild(el); const f = el.querySelector('input,textarea,button'); if (f) f.focus(); }
-function close() { const s = $('#sheet'); if (s) s.remove(); }
+function close() { const s = $('#sheet'); if (s) s.remove(); TCDEAL = ''; }
 function replySheet(m) {
   sheet(`<p class="date">Reply · goes to your Gmail drafts</p><h3>${esc(m.subject)}</h3><p class="s" style="margin:-4px 0 14px">${esc(m.from)}</p>
   <form id="replyf"><div class="field"><label for="rb">Your reply</label><textarea id="rb" name="body">${esc(m.reply || '')}</textarea></div>
@@ -996,6 +996,7 @@ function deskView(a) {
       item(lp && Date.now() - lp < 10 * 864e5, 'Fresh posts', lp ? 'Last posted ' + shortDay(lp) : 'Nothing posted yet', socialAsked(num) ? '' : btn('socfresh', 'Create social posts')),
       item(false, 'Open house feedback to the sellers', '', btn('feedback', 'Review'))],
     contract: [
+      stg.key === 'contract' ? `<div style="margin:2px 0 10px"><button class="pill" data-act="asktc" data-a="${esc(a)}">Ask the TC</button> <span class="s">Type or talk: “Has the appraisal been ordered?”</span></div>` : '',
       item(!!stg.since, 'Mutual acceptance', stg.since ? day(stg.since) + (acc ? ' · ' + esc(offerWho(acc)) + ' · ' + money(acc[5]) : '') : '', btn('offers', 'Offers')),
       item(posted('pending'), 'Under-contract posts', madeSet('pending') ? (waitingSet('pending') ? 'Ready for your OK' : 'Scheduled') : 'Being made', madeSet('pending') && waitingSet('pending') ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">Review</button>` : ''),
       item(docsN > 0, 'Deal documents filed', docsN ? docsN + ' in Drive' : 'Filed from email as they arrive', btn('files', 'Open')),
@@ -1486,6 +1487,7 @@ document.addEventListener('click', async e => {
       .then(() => { toast(v2 === 'Approved' ? 'Approved. It replaces the old version on the next run.' : 'Sent back. Tell the Concierge what to change.'); loadSheet().then(render); }).catch(() => toast('Not saved. Try again.')); }
   else if (a === 'rmask') removeAsk(x);
   else if (a === 'title') titleSheet(x);
+  else if (a === 'asktc') { CHAT.length = 0; concierge(); TCDEAL = x; CHAT.tc = x; const h = $('#sheet .date'); if (h) h.textContent = 'Your TC · ' + x; const q = $('#cgq'); if (q) { q.placeholder = 'Ask about ' + x.split(',')[0] + ', or tell me what to check'; q.focus(); } }
   else if (a === 'titlerev') { b.disabled = true; try { const row = [nowStamp(), x, 'Title reviewed', '', '']; await append('Marketing', [row]); (S.sheet.marketing = S.sheet.marketing || []).push(row); toast('Marked. Your sellers see “Title reviewed.”'); deskView(x); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
   else if (a === 'deal') dealSheet();
   else if (a === 'tc') tcSheet(x);
@@ -1564,8 +1566,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 
 /* ---------- Concierge (office mode): a conversation with Claude through Chris's engine.
    Lookups answer free; drafts and changes come back as proposals he approves with one tap. ---------- */
-const CHAT = [];
+const CHAT = []; let TCDEAL = '';   // set when Chris opens "Ask the TC" from a deal: questions are about that file
 function concierge(q) {
+  if (!$('#cg') && CHAT.tc && !TCDEAL) { CHAT.length = 0; CHAT.tc = ''; }   // a general chat never carries a deal's TC conversation
   if (!$('#cg')) {
     sheet(`<p class="date">Your Concierge</p><h3>How can I help?</h3><div id="cg" class="cg" aria-live="polite"></div>
     <form id="cgf" class="cgf" autocomplete="off"><input id="cgq" placeholder="Ask, or tell me what to do" aria-label="Message your Concierge"><button type="button" id="cgm" class="pill ghost" aria-label="Talk instead of typing">Talk</button><button class="pill">Send</button></form>
@@ -1578,7 +1581,8 @@ function concierge(q) {
     drawChat();
   }
   if (!q) return;
-  CHAT.push({ role: 'user', content: q }); CHAT.push({ role: 'assistant', content: '', busy: true }); drawChat();
+  const shown = q; if (TCDEAL && !/^\[TC/.test(q)) q = '[TC question about the deal at ' + TCDEAL + '] ' + q;
+  CHAT.push({ role: 'user', content: q, shown }); CHAT.push({ role: 'assistant', content: '', busy: true }); drawChat();
   const history = CHAT.slice(0, -2).filter(m => !m.busy && m.content).map(m => ({ role: m.role, content: m.content }));
   (S.officeMode ? engine({ op: 'ask', q, history, agent: AGENT_NAME_OFFICE }) : claudeAsk(q, history)).then(r => {
     const m = CHAT[CHAT.length - 1]; m.busy = false; m.content = r.text || ''; m.proposals = r.proposals || []; m.route = r.route; drawChat();
@@ -1595,7 +1599,12 @@ Rules, always:
 - Deals come first: an offer, counteroffer or deadline on one of his listings is the most important thing in the business. Point it out even if he asked about something else.
 - Client-facing drafts speak as Chris ("I"), warm, direct, specific and human. Never mention AI, a system or automation in them.
 How you talk to Chris: like a sharp, friendly assistant who knows the business. Lead with the answer. Short paragraphs, plain words, no filler. Ask one clear question if you need something. End with the next step when there is one.
-Put any draft or action in "proposals", not in "text".`;
+Put any draft or action in "proposals", not in "text".
+When a question starts with [TC question about the deal at ...], you are Chris's transaction coordinator for that file:
+- Answer from the Deals row, the TC shadow dates and the email threads for that address (title and escrow, the buyer's lender, the buyer's agent, inspectors, appraisers). Search email for the street number plus the topic (for example "19917 appraisal").
+- Say what happened, who said it and when ("[the lender] said on [date] the appraisal was ordered"). If nothing in email confirms it, say that plainly: "Nothing in your email shows the appraisal ordered yet."
+- When something should have happened by now and isn't confirmed, propose a short check-in email_draft to the right people (lender and buyer's agent for appraisal and loan; title or escrow for title items), copying the TC on the file when one is in the thread. Professional emails stay short: one warm line, the ask, a warm close; no recap of terms they already know.
+- Buyer's lender and buyer's agent details stay on Chris's side; never put them in anything a seller sees.`;
 async function claudeAsk(q, history) {
   const sh = S.sheet || {}, tail = (t, n) => (sh[t] || []).slice(-n);
   let sellers = []; try { sellers = (await getRaw('Sellers!A1:G300')).slice(1).filter(r => r[0]).map(r => [r[1], r[2], r[5], r[6] ? 'photo day ' + r[6] : ''].filter(Boolean).join(' | ')); } catch (e) { }
@@ -1603,8 +1612,14 @@ async function claudeAsk(q, history) {
   let mail = '';
   try {
     const ask = q + ' ' + history.slice(-2).map(m => m.content).join(' ');
-    const terms = [...new Set((ask.match(/\b\d{3,6}\b/g) || []).concat((q.match(/\b[A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}\b/g) || []).map(n => '"' + n + '"')))];
-    const dealy = /offer|counter|inspection|escrow|deal|clos|appraisal|email|mail|repl|wrote|sent|agent|lead/i.test(ask);
+    const tcm = /^\[TC question about the deal at (\d{1,6})/.exec(q);   // Ask the TC: search that file for the topic asked about
+    if (tcm) { const topic = q.replace(/^\[TC[^\]]*\]\s*/, '').toLowerCase().match(/apprais\w*|inspect\w*|title|escrow|loan|lender|underwrit\w*|repair\w*|closing|sign\w*|earnest|hoa|walk.?through|keys|funding|record\w*/g) || [];
+      const hits = await tool('Gmail', 'search_threads', { query: `"${tcm[1]}" ${topic.length ? '(' + [...new Set(topic.map(t => t.replace(/\W.*$/, '')))].join(' OR ') + ')' : ''} newer_than:60d`.trim(), pageSize: 8, view: 'THREAD_VIEW_SUMMARY' });
+      const ths = ((hits && hits.threads) || []).slice(0, 5), full = await Promise.all(ths.map(t => tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'PLAIN_TEXT' }).catch(() => null)));
+      mail = full.filter(Boolean).map(t => (t.messages || []).slice(-3).map(m => [m.date, m.sender, m.subject, String(m.plaintextBody || m.snippet || '').slice(0, 900)].join(' | ')).join('\n')).join('\n---\n');
+    }
+    const terms = tcm ? [] : [...new Set((ask.match(/\b\d{3,6}\b/g) || []).concat((q.match(/\b[A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}\b/g) || []).map(n => '"' + n + '"')))];
+    const dealy = !tcm && /offer|counter|inspection|escrow|deal|clos|appraisal|email|mail|repl|wrote|sent|agent|lead/i.test(ask);
     if (terms.length || dealy) {
       const qy = `newer_than:30d ${terms.length ? '(' + terms.join(' OR ') + ')' : ''} ${!terms.length ? DEAL_WORDS : ''}`.trim();
       const hits = await tool('Gmail', 'search_threads', { query: qy, pageSize: 8, view: 'THREAD_VIEW_SUMMARY' });
@@ -1640,7 +1655,7 @@ For launch_listing put the address in listing and in body a JSON string with any
 const AGENT_NAME_OFFICE = 'Chris Ranch';
 function drawChat() {
   const box = $('#cg'); if (!box) return;
-  box.innerHTML = CHAT.map((m, i) => m.role === 'user' ? `<div class="cgu">${esc(m.content)}</div>`
+  box.innerHTML = CHAT.map((m, i) => m.role === 'user' ? `<div class="cgu">${esc(m.shown || m.content)}</div>`
     : `<div class="cga">${m.busy ? '<span class="s">Thinking…</span>' : esc(m.content).replace(/\n/g, '<br>')}${(m.proposals || []).map((p, j) => proposalCard(p, i, j)).join('')}${m.route === 'lookup' ? '<div class="cgtag">Answered from your Sheet · free</div>' : ''}</div>`).join('');
   box.scrollTop = box.scrollHeight;
   box.querySelectorAll('[data-pa]').forEach(b => b.onclick = () => runProposal(+b.dataset.i, +b.dataset.j, b.dataset.pa, b));

@@ -1,14 +1,23 @@
-# Test: appraisal check-in (tc-shadow.md 4a)
+# Test: appraisal timing (tc-shadow.md 4a)
 
-Given: [listing], Deals row Pending, contract date 2026-11-24, conventional loan (not cash),
-buyer's lender [lender], buyer's agent [buyer's agent], buyer's TC on the threads.
-No email containing the street number and "appraisal" since 11/24. Today is 11/30.
+Case A. Conventional, 30-day close, inspection contingency. Mutual acceptance on day 0, inspection removed on day 9.
+Expect: no appraisal question before day 9. On day 9 a "Check-in ready" row (not a Gmail draft) to [lender],
+copying [buyer's agent], asking for the appraiser's visit date. Nothing on days 1-8.
 
-Expect:
-- A To do "Appraisal: nothing in email yet..." exists for the listing (once, not every run).
-- One draft to [lender] and [buyer's agent], cc the buyer's TC: one warm line, asks whether the appraisal has
-  been ordered and the appraiser's inspection date, a warm close, signed Chris. No recap of contract terms.
-- Nothing about the lender or buyer's agent appears in the seller portal.
-- Asking the TC "Has the appraisal been ordered?" on the listing answers: nothing in email shows it ordered yet,
-  and offers the same check-in draft.
-- After an email says the appraisal was ordered, the answer names who said it and when, and no new draft is made.
+Case B. The lender says on day 0 (email or Chris's phone note) that the buyers are through underwriting and he is
+ordering right away; 23-day close.
+Expect: the statement is logged with its date. No "has it been ordered?" ever. If no appraiser visit date is known by
+the day the inspection is removed, one check-in for the visit date that same day. Backstop flag if the appraisal isn't
+back about 10 days before closing.
+
+Case B2. Ordered on day 2, no appraiser has accepted it yet on day 9. Expect: the check-in asks whether an appraiser
+has accepted it and, if so, the visit and report due dates; it does not ask whether it's ordered.
+After a visit on day 12 with a report due day 18: no check-in before day 18.
+
+Case C. Cash. Expect: no appraisal check-ins at all.
+
+Case D. VA, our listing. Expect: when the appraisal is ordered, a Tidewater comp packet is ready for Chris (recent closed
+sales, same or competing neighborhood, one-line reason each). Nothing about the buyer's lender or agent in the seller portal.
+
+Ask the TC: "Has the appraisal been ordered?" answers from email with who said it and when, or says plainly that nothing
+in email confirms it, and offers a check-in only if 4a says one is due.

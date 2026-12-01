@@ -347,7 +347,13 @@ const PLACE_MEDIA = {
   'teh-trail-ferns': ['photos/teh-trail-ferns.jpg', 'A paved Tehaleh trail winding through ferns and old trees', 'Tehaleh'],
   'teh-sticks-stones': ['photos/teh-sticks-stones.jpg', 'Sticks ’n’ Stones park: boulders, lawn and forest edge', 'Tehaleh'],
   'teh-postpour-firepit': ['photos/teh-postpour-firepit.jpg', 'Fire pit and Adirondack chairs on the Post & Pour patio on a snowy morning, Mount Rainier straight ahead', 'by Chris Ranch', '50% 30%'],
-  'teh-trail-postpour': ['photos/teh-trail-postpour.jpg', 'View from the trail toward Post & Pour, with Mount Rainier rising behind the roof', 'by Chris Ranch', '50% 58%']
+  'teh-trail-postpour': ['photos/teh-trail-postpour.jpg', 'The trail toward Post & Pour, with Mount Rainier rising behind the roof', 'by Chris Ranch', '50% 55%'],
+  'teh-trail-kiosk': ['photos/teh-trail-kiosk.jpg', 'A trailhead kiosk and green Adirondack chairs under tall firs on a Tehaleh trail', 'by Chris Ranch', '28% 50%'],
+  'teh-trail-kiosk-sunset': ['photos/teh-trail-kiosk-sunset.jpg', 'The same trailhead at sunset, light coming through the firs', 'by Chris Ranch'],
+  'teh-trail-sun': ['photos/teh-trail-sun.jpg', 'Morning sun through the firs on a gravel Tehaleh trail', 'by Chris Ranch'],
+  'teh-trail-fog': ['photos/teh-trail-fog.jpg', 'A gravel trail climbing into the fog under tall firs', 'by Chris Ranch'],
+  'teh-trail-snow': ['photos/teh-trail-snow.jpg', 'A Tehaleh trail after a snowfall, blue sky above the firs', 'by Chris Ranch'],
+  'teh-trek-sign': ['photos/teh-trek-sign.jpg', 'The entrance sign at The Trek at Tehaleh, Pierce County Parks & Recreation', 'by Chris Ranch', '30% 50%']
 };
 const pimg = (id, cls, extra) => PLACE_MEDIA[id] ? `<figure class="pfig ${cls || ''}"><img${PLACE_MEDIA[id][3] ? ` style="object-position:${PLACE_MEDIA[id][3]}"` : ''}${webp(PLACE_MEDIA[id][0])} alt="${esc(PLACE_MEDIA[id][1])}" loading="${(extra || '').indexOf('eager') >= 0 ? 'eager' : 'lazy'}"><figcaption>${/^by /.test(PLACE_MEDIA[id][2]) ? 'Photo ' + PLACE_MEDIA[id][2] : 'Photo courtesy of ' + PLACE_MEDIA[id][2]}</figcaption></figure>` : img(id, cls, extra);
 const PLACES = {
@@ -387,7 +393,7 @@ const PLACES = {
       { t: 'Coffee, a pint, and the neighbors', photo: 'teh-postpour-firepit',
         intro: 'Every neighborhood needs its living room. In Tehaleh it’s been the same building for more than a decade — now under new local owners.',
         items: [['Post & Pour', 'Café by morning, bistro and taphouse later: local coffee, beer and wine, an incredible view of Mount Rainier, and several fire-pit patios for long evenings outside. The trails lead right to it. A calendar of seasonal gatherings like wine-and-yoga on the lawn and a book club, plus trail packs for people heading out for the day.', 'pour'], ['Tehaleh Welcome Center', 'Start a visit here. Pick up a Parktivity Passport and collect a badge sticker at each park — kids love it, and it’s the fastest way to learn the place.', 'parks']] },
-      { t: 'Forty miles of trail', photo: 'teh-trail-ferns', dark: true,
+      { t: 'Forty miles of trail', photo: 'teh-trail-ferns', dark: true, strip: ['teh-trail-kiosk', 'teh-trail-kiosk-sunset', 'teh-trail-sun', 'teh-trail-fog', 'teh-trail-snow', 'teh-trek-sign'],
         intro: 'The trails are the reason many people move here. More than forty miles of shaded path, and they all connect — one giant, intertwined loop through forest, ponds and meadows. A morning run, a long loop, a slow walk with the stroller.',
         items: [['The Trails of Tehaleh', 'Shaded, multi-use paths and quiet nature routes through the “Neighborwoods.”', 'parks'], ['The Trek Bike Park', 'Seventeen trails, a pump track and technical terrain — billed by Tehaleh as Washington’s first fully adaptive-mountain-bike-accessible, fully signed trail system.', 'parks'], ['Forest Park & Knoll Park', 'Woodland loops over rolling terrain, with shaded places to sit.', 'parks'], ['Yonder Park & Ponder Park', 'Wetland and pond views, open meadow, birdwatching, waterside seating and local art.', 'parks'], ['Reflection Park', 'Walking paths with fitness stations, a little free library and a game table.', 'parks']] },
       { t: 'Where kids run', photo: 'teh-sticks-stones',
@@ -498,6 +504,7 @@ function guideBody() {
     ${c.feature ? `<div class="gfeature">${pimg(c.photo, 'ph t')}<div class="gfacts">${c.feature.map(([v, k]) => `<div><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div></div>` : ''}
     ${c.grid ? `<div class="duo" style="align-items:start">${pimg(c.photo, 'ph m')}<div class="ggrid">${c.grid.map(([n, age, d]) => `<div><div class="age">${/^\d/.test(age) ? 'Ages ' + esc(age) : esc(age)}</div><h3 class="serif">${esc(n)}</h3><p>${esc(d)}</p></div>`).join('')}<div style="grid-column:1/-1">${srcLink(c.src)}</div></div></div>`
       : `<div class="duo" style="align-items:start">${c.feature ? (c.photo2 ? pimg(c.photo2, 'ph m') : '<div></div>') : pimg(c.photo, 'ph m')}<div class="placelist">${c.items.map(([n, d, s, how]) => `<div><h3 class="serif">${esc(n)}</h3><p>${esc(d)}</p>${how ? `<div class="small muted" style="margin:-6px 0 8px">${esc(how)}</div>` : ''}${srcLink(s)}</div>`).join('')}</div></div>`}
+    ${c.strip ? `<div class="gstrip">${c.strip.map(id => pimg(id, 'ph')).join('')}</div>` : ''}
     ${c.note ? `<p class="small ${c.dark ? '' : 'muted'}" style="margin-top:22px;max-width:70ch">${esc(c.note)}</p>` : ''}</div></section>`;
   return `<div class="story m-${L().mode || 'editorial'}">
   <header class="hero">

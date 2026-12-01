@@ -267,6 +267,7 @@ function syncShowings() {
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
   try { watch_(); } catch (e) { console.log('watch: ' + e); }
   try { titleWatch_(); } catch (e) { console.log('title: ' + e); }
+  try { dealContactsWatch_(); } catch (e) { console.log('contacts: ' + e); }
   { const l = LockService.getScriptLock(); if (l.tryLock(20000)) { try { ripple_(); } catch (e) { console.log('ripple: ' + e); } finally { l.releaseLock(); } } }   // never two at once (freshen_ takes the same lock)
   try { neighborsTick_(); } catch (e) { console.log('neighbors: ' + e); }
 }
@@ -388,6 +389,67 @@ function titleWatch_() {
   if (!add.length) return;
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) { p.deleteProperty('titleLast'); return; }
   try { done = doneNow(); const rows = add.filter(r => !done[homeKey_(r[1])]); if (rows.length) mk.getRange(mk.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows); } finally { lock.releaseLock(); }
+}
+const DEAL_CONTACT_HEADERS = ['Home', 'Role', 'Name', 'Email', 'Phone', 'Company', 'Source', 'Updated'];   // Chris only: never in a seller view
+function dealContactsWatch_() {   // at mutual acceptance: the people on the deal's emails, exact addresses from message headers only (never search previews)
+  const p = PropertiesService.getScriptProperties(), last = Number(p.getProperty('dcLast') || 0);
+  if (Date.now() - last < 3600 * 1000) return; p.setProperty('dcLast', String(Date.now()));
+  const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
+  const tz = 'America/Los_Angeles', dom = String(p.getProperty('TITLE_DOMAIN') || 'tapugetsound.com').toLowerCase(), co = String(p.getProperty('TITLE_NAME') || 'Title Alliance Puget Sound');
+  const RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, emails = v => (String(v || '').match(RX) || []).map(e => e.toLowerCase());
+  const toDate = v => { if (v instanceof Date && !isNaN(v)) return v; const d = v ? new Date(String(v).replace(/^'/, '')) : null; return d && !isNaN(d) ? d : null; };
+  const acc = s => /accept|mutual|pending|under contract/i.test(String(s || '')) && !/not accepted|unaccepted/i.test(String(s || ''));
+  const deals = {}, otherOffer = {};   // homeKey -> {a, since, agent, broker, agentEmail}; otherOffer: agents on offers that weren't accepted
+  get('Offers').slice(1).forEach(r => { if (!r[1]) return; const k = homeKey_(r[1]);
+    if (acc(r[9])) deals[k] = { a: String(r[1]), since: null, agent: String(r[3] || ''), broker: String(r[4] || ''), agentEmail: emails(r[12])[0] || '' };
+    else emails(r[12]).forEach(e => { otherOffer[k + '|' + e] = 1; }); });
+  get('Deals').slice(1).forEach(r => { const a = String(r[1] || ''), k = homeKey_(a); if (!a) return;
+    if (/closed|sold|cancel|terminat|fail/i.test(String(r[3]))) { delete deals[k]; return; }
+    if (/pending|contract|mutual/i.test(String(r[3]))) { deals[k] = deals[k] || { a: a, agent: '', broker: '', agentEmail: '' }; if (toDate(r[7])) deals[k].since = toDate(r[7]); } });
+  get('Listings').slice(1).forEach(r => { if (r[0] && /sold|closed|removed/i.test(String(r[3]))) delete deals[homeKey_(r[0])]; });
+  const want = Object.keys(deals).map(k => deals[k]).filter(d => { const m = /^(\d{1,6}\s+(?:[NSEW]{1,2}\s+)?[A-Za-z0-9]+)/.exec(d.a.trim()); if (!m) return false; d.q = '"' + m[1].replace(/\s+/g, ' ') + '"'; return true; }).slice(0, 10);
+  if (!want.length) return;
+  const mine = {}; [AGENT_EMAIL, p.getProperty('KW_EMAIL') || ''].concat(GmailApp.getAliases()).forEach(x => { if (x) mine[String(x).toLowerCase()] = 1; });
+  const skip = {};   // sellers, leads, followers, buyers, past clients: never deal contacts (the engine's own receipts and price notes mention the address)
+  ['Sellers', 'Leads', 'Followers', 'Buyers', 'Past clients', 'Unlisted buyers'].forEach(n => get(n).forEach(r => r.forEach(c => emails(c).forEach(e => { skip[e] = 1; }))));
+  const junk = /no-?reply|donotreply|do-not-reply|notification|mailer-daemon|postmaster|bounce|docusign|dotloop|skyslope|authentisign|zipform|zillow|redfin|nwmls|calendar|google\.com|facebookmail|showingtime|instanet|transactiondesk|lwolf|kwcommand/i;
+  const parse = h => { const out = []; String(h || '').split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).forEach(part => {
+      const ang = /<([^>]+)>/.exec(part), e = ((ang ? ang[1] : part).match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/i) || [])[0]; if (!e) return;
+      let n = (ang ? part.slice(0, ang.index) : '').replace(/^\s*"|"\s*$/g, '').replace(/\\"/g, '').trim();
+      if (/@/.test(n)) n = ''; const lf = /^([^,]+),\s*(.+)$/.exec(n); if (lf) n = lf[2] + ' ' + lf[1];   // "Smith, John" -> John Smith
+      out.push({ e: e.toLowerCase(), n: n }); }); return out; };
+  const free = /^(gmail|googlemail|yahoo|hotmail|outlook|icloud|me|aol|msn|live|comcast)\.(com|net)$/;
+  const tab = tab_('Deal contacts', DEAL_CONTACT_HEADERS), stamp = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  const keyOf = r => homeKey_(r[0]) + '|' + String(r[3] || '').toLowerCase().trim(), have = {};
+  tab.getDataRange().getValues().slice(1).forEach(r => { if (r[3]) have[keyOf(r)] = 1; });
+  const add = [], lastRun = Number(p.getProperty('dcRun') || 0);
+  want.forEach(d => {
+    const k = homeKey_(d.a), start = d.since ? new Date(d.since.getTime() - 864e5) : new Date(Date.now() - 45 * 864e5);
+    const from = lastRun ? new Date(Math.max(start.getTime(), lastRun - 3 * 864e5)) : start;   // after the first pass, only new mail
+    const agentWords = d.agent.toLowerCase().split(/\s+/).filter(w => w.length > 2);
+    const msgs = []; GmailApp.search(d.q + ' after:' + Utilities.formatDate(from, tz, 'yyyy/MM/dd'), 0, 30).forEach(t => t.getMessages().forEach(m => {
+      if (m.isDraft() || m.isInTrash() || m.getDate() < start || m.getHeader('List-Unsubscribe')) return;
+      const people = parse(m.getFrom()).concat(parse(m.getTo()), parse(m.getCc())); if (people.length > 10) return;   // mass mail isn't the deal team
+      msgs.push({ mineFrom: parse(m.getFrom()).some(x => mine[x.e]), people: people }); }));
+    const isParty = e => have[k + '|' + e] || e === d.agentEmail || e.split('@')[1] === dom;
+    const take = x => { const key = k + '|' + x.e, dm = x.e.split('@')[1], local = x.e.split('@')[0];
+      if (have[key] || mine[x.e] || skip[x.e] || otherOffer[key] || junk.test(x.e)) return;
+      if (/^(kwfw|broker|office|admin|info|frontdesk|reception)/i.test(local)) return;   // shared office inboxes aren't people on the deal
+      let role = '', comp = free.test(dm) ? '' : dm;
+      if (dm === dom || dm.endsWith('.' + dom)) { role = 'Escrow / title'; comp = co; }
+      else if (x.e === d.agentEmail || (!d.agentEmail && agentWords.length && agentWords.every(w => (x.n + ' ' + local).toLowerCase().indexOf(w) >= 0))) { role = 'Buyer\u2019s agent'; comp = d.broker || comp; }
+      else if (/mortgage|lending|loan|homeloan|movement|guild|fairway|cmg|rocket/i.test(dm)) role = 'Lender';
+      else if (/(^|[^a-z])tc([^a-z]|$)|tc$|coordinator|transaction/i.test(local)) role = 'TC';
+      have[key] = 1; add.push([d.a, role, x.n, x.e, '', comp, 'Email headers', stamp]); };
+    msgs.filter(m => !m.mineFrom).forEach(m => m.people.forEach(take));   // first, mail others sent about the deal
+    msgs.filter(m => m.mineFrom && m.people.some(x => isParty(x.e))).forEach(m => m.people.forEach(take));   // then Chris's own mail, only when it went to the deal team
+  });
+  p.setProperty('dcRun', String(Date.now()));
+  if (!add.length) return;
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) { p.deleteProperty('dcLast'); p.deleteProperty('dcRun'); return; }
+  try { const now = {}; tab.getDataRange().getValues().slice(1).forEach(r => { if (r[3]) now[keyOf(r)] = 1; });
+    const rows = add.filter(r => !now[keyOf(r)]).map(r => r.map(v => /^[=+\-@]/.test(String(v)) ? "'" + v : v));
+    if (rows.length) tab.getRange(tab.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows); } finally { lock.releaseLock(); }
 }
 function syncPhotos() {
   const shoots = tab_('Photo shoots', SHOOT_HEADERS), pics = tab_('Shoot photos', SHOOT_PHOTO_HEADERS);
@@ -589,7 +651,7 @@ function conciergeTools_() {
         to: { type: 'string' }, subject: { type: 'string' }, body: { type: 'string' }, listing: { type: 'string' } }, required: ['kind', 'body'] } }
   ];
 }
-const CONCIERGE_TABS = ['Offers', 'Deals', 'TC shadow', 'Leads', 'Listings', 'Sellers', 'Showings', 'Showing schedule', 'Open house feedback', 'Seller prep', 'Home facts', 'Unlisted buyers', 'Unlisted stories', 'Photo shoots', 'Seller updates'];
+const CONCIERGE_TABS = ['Offers', 'Deals', 'TC shadow', 'Leads', 'Listings', 'Sellers', 'Showings', 'Showing schedule', 'Open house feedback', 'Seller prep', 'Home facts', 'Unlisted buyers', 'Unlisted stories', 'Photo shoots', 'Seller updates', 'Deal contacts'];
 function runConciergeTool_(name, input, proposals) {
   if (name === 'read_tab') {
     const tabName = String(input.tab || ''), n = Math.min(40, Math.max(1, Number(input.rows) || 15));

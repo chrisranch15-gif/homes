@@ -202,7 +202,7 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
@@ -995,6 +995,41 @@ function ohList(a) { const k = ohKey(a), last = {}; ((S.sheet && S.sheet.ohs) ||
   const t = new Date(), today = t.getFullYear() * 1e4 + (t.getMonth() + 1) * 100 + t.getDate();
   return Object.values(last).filter(r => /^publish/i.test(r[5] || '') && Number(String(r[0]).slice(3, 11)) >= today).sort((x, y) => x[0] < y[0] ? -1 : 1); }
 const hm12 = v => { const [h, m] = String(v).split(':').map(Number); return (h % 12 || 12) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
+/* ---------- Deal contacts (Chris only; never in a seller view) ---------- */
+function dealContacts(a) {   // latest row wins per person; Role "Remove" hides one
+  const by = {}, order = [];
+  ((S.sheet && S.sheet.dcontacts) || []).forEach(r => { if (hk(r[0]) !== hk(a)) return; const k = String(r[3] || r[2] || '').toLowerCase().trim(); if (!k) return; if (!by[k]) order.push(k); by[k] = r; });
+  const rank = r => { const t = String(r[1] || '').toLowerCase(); return /agent/.test(t) ? 0 : /lender|loan/.test(t) ? 1 : /escrow|title/.test(t) ? 2 : /tc|coordinator/.test(t) ? 3 : 4; };
+  return order.map(k => by[k]).filter(r => !/^remove/i.test(String(r[1] || ''))).sort((x, y) => rank(x) - rank(y));
+}
+function telOf(p) { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : ''; }
+function dcCard(r, a) {
+  const t = telOf(r[4]), e = String(r[3] || '').trim();
+  const sub = [r[1] || 'Role?', r[5]].filter(Boolean).join(' · ') + (r[4] ? ' · ' + r[4] : '');
+  return `<div class="lrow" style="display:block"><span class="t" style="display:block">${esc(r[2] || e)}</span><span class="s" style="display:block">${esc(sub)}${e ? '<br>' + esc(e) : ''}</span>
+    <span class="acts" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${t ? `<a class="pill ghost" href="tel:${t}">Call</a><a class="pill ghost" href="sms:${t}">Text</a>` : ''}${e ? `<button class="pill ghost" type="button" data-act="dcmail" data-a="${esc(a)}" data-e="${esc(e)}" data-n="${esc(r[2] || '')}">Email</button>` : ''}<button class="pill ghost" type="button" data-act="dcedit" data-a="${esc(a)}" data-e="${esc(e)}" data-n="${esc(r[2] || '')}">Fix</button></span></div>`;
+}
+function dcSection(a) {
+  const rs = dealContacts(a), noPhone = rs.filter(r => !telOf(r[4])).length;
+  return `<h4 class="mini" style="margin-top:16px">Deal contacts</h4><div class="group">${rs.length ? rs.map(r => dcCard(r, a)).join('') : '<div class="lrow"><span class="s">Saved from the deal emails within the hour after mutual acceptance.</span></div>'}</div>
+    <p class="note" style="margin:8px 0 0">${noPhone ? noPhone + ' without a phone yet: the TC adds them from email signatures, or tap Fix. ' : ''}Addresses come from real email headers only. <button class="linkbtn" type="button" data-act="dcedit" data-a="${esc(a)}" data-e="" data-n="" data-new="1">Add someone</button></p>`;
+}
+function dcEdit(a, e, n, fresh) {
+  const key = String(e || n || '').toLowerCase().trim(), r = (!fresh && key && dealContacts(a).find(x => String(x[3] || x[2] || '').toLowerCase().trim() === key)) || ['', '', '', '', '', '', '', ''];
+  const f = (n, l, v, t) => `<div class="field"><label for="dc${n}">${l}</label><input id="dc${n}" name="${n}" ${t || ''} value="${esc(v || '')}"></div>`;
+  sheet(`<p class="date">Deal contact · ${esc(a)}</p><h3>${esc(r[2] || 'Add someone')}</h3><form id="dcf">
+    ${f('role', 'Role', r[1], 'placeholder="Buyer’s agent, Lender, Escrow, TC"')}${f('name', 'Name', r[2])}${f('email', 'Email', r[3], 'type="email" placeholder="Copy it from their email, never type it from memory"')}${f('phone', 'Phone', r[4], 'type="tel"')}${f('company', 'Company', r[5])}
+    <p class="s" style="margin:-4px 0 14px;font-size:13px">To hide someone, set Role to Remove.</p>
+    <div class="acts"><button class="pill" type="button" data-act="dcsave" data-a="${esc(a)}" data-old="${esc(String(r[3] || '').toLowerCase())}">Save</button><button type="button" class="pill ghost" data-act="listing" data-a="${esc(a)}">Back</button></div></form>`);
+}
+function dcMail(a, e, n) {
+  const first = String(n || '').split(/\s+/)[0];
+  sheet(`<p class="date">Email · ${esc(n || e)}</p><h3>${esc(a)}</h3><p class="s" style="margin:-4px 0 16px">To ${esc(e)}. Nothing goes until you tap Send.</p>
+  <form id="dcm"><div class="field"><label for="dcsu">Subject</label><input id="dcsu" name="subject" value="${esc(a)}" required></div>
+  <div class="field"><label for="dcb">Email</label><textarea id="dcb" name="body" rows="8" style="min-height:180px">${esc(first ? 'Hi ' + first + ',\n\n' : '')}</textarea></div>
+  <p class="s" style="margin:-6px 0 14px;font-size:13px">Your Gmail signature is added at the end.</p>
+  <div class="acts"><button type="button" class="pill" data-act="dcgo" data-how="send" data-a="${esc(a)}" data-e="${esc(e)}">Send</button><button type="button" class="pill ghost" data-act="dcgo" data-how="draft" data-a="${esc(a)}" data-e="${esc(e)}">Save to drafts</button><button type="button" class="pill ghost" data-act="listing" data-a="${esc(a)}">Cancel</button></div></form>`);
+}
 function deskView(a) {
   const l = listings().find(x => x.address === a) || { address: a }, num = (String(a).match(/^\d+/) || [''])[0], stg = stageOf(a), sh = shootFor(a), sk = sh && /ready|deliver/i.test(sh.status || '');
   const mk = ((S.sheet && S.sheet.marketing) || []).filter(r => hk(r[1]) === hk(a)), has = re => mk.some(r => re.test(String(r[2] || '')));
@@ -1044,6 +1079,7 @@ function deskView(a) {
     ${stg.key === 'live' && l.listed ? `<p class="s" style="margin:4px 0 0">Day ${Math.floor((Date.now() - l.listed) / 864e5) + 1} on the market</p>` : ''}
     ${mine.length ? `<h4 class="mini" style="margin-top:16px">Waiting on you</h4><div class="group">${mine.map(upCard).join('')}</div>` : ''}
     ${dates ? `<h4 class="mini" style="margin-top:16px">Next dates</h4>${dates}` : ''}
+    ${stg.key === 'contract' || stg.key === 'closed' ? dcSection(a) : ''}
     <h4 class="mini" style="margin-top:16px">Checklist</h4>${stages}
     ${oh}
     <details style="margin-top:10px"><summary class="linkbtn">Social posts and marketing</summary><div class="group" style="margin-top:8px">${deskSocial(a, num, stg)}</div></details>
@@ -1512,6 +1548,19 @@ document.addEventListener('click', async e => {
   else if (a === 'rmask') removeAsk(x);
   else if (a === 'title') titleSheet(x);
   else if (a === 'asktc') { CHAT.length = 0; concierge(); TCDEAL = x; CHAT.tc = x; const h = $('#sheet .date'); if (h) h.textContent = 'Your TC · ' + x; const q = $('#cgq'); if (q) { q.placeholder = 'Ask about ' + x.split(',')[0] + ', or tell me what to check'; q.focus(); } }
+  else if (a === 'dcmail') dcMail(x, b.dataset.e, b.dataset.n);
+  else if (a === 'dcedit') dcEdit(x, b.dataset.e, b.dataset.n, b.dataset.new === '1');
+  else if (a === 'dcsave') { const f = $('#dcf'); if (!f.reportValidity()) return; const v = n => String(f[n].value || '').trim();
+    if (!v('name') && !v('email')) return toast('Add a name or an email.');
+    const raw = [x, v('role'), v('name'), v('email').toLowerCase(), v('phone'), v('company'), 'Chris', nowStamp()], old = b.dataset.old || '';
+    const rows = [raw]; if (old && old !== raw[3]) rows.unshift([x, 'Remove', '', old, '', '', 'Chris (address fixed)', nowStamp()]);   // the wrong address can't stay live
+    b.disabled = true; try { await append('Deal contacts', rows.map(r => r.map(c => /^[=+\-@]/.test(c) ? "'" + c : c))); S.sheet.dcontacts = (S.sheet.dcontacts || []).concat(rows); toast('Saved.'); deskView(x); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
+  else if (a === 'dcgo') { const f = $('#dcm'); if (!f.reportValidity()) return; const how = b.dataset.how, bs = f.querySelectorAll('button[data-act="dcgo"]'); if (bs[0].disabled) return; bs.forEach(y => { y.disabled = true; }); b.textContent = how === 'send' ? 'Sending…' : 'Saving…';
+    const msg = { to: [b.dataset.e], subject: f.subject.value.trim(), body: f.body.value };
+    try { const r = await mail(how, msg);
+      sheet(how === 'send' ? `<p class="date">Sent</p><h3>${esc(msg.subject)}</h3><p class="s" style="margin:-4px 0 16px">To ${esc(b.dataset.e)}. It’s in your Gmail Sent folder.</p><div class="acts"><button type="button" class="pill" data-act="listing" data-a="${esc(x)}">Back to the desk</button></div>`
+        : `<p class="date">Saved to your Gmail drafts</p><h3>${esc(msg.subject)}</h3><p class="s" style="margin:-4px 0 16px">To ${esc(b.dataset.e)}.</p><div class="acts"><a class="pill" href="${esc((r && r.viewUrl) || 'https://mail.google.com/mail/#drafts')}" target="_blank" rel="noopener">Open in Gmail</a><button type="button" class="pill ghost" data-act="listing" data-a="${esc(x)}">Back to the desk</button></div>`);
+    } catch (err) { bs.forEach(y => { y.disabled = false; }); bs[0].textContent = 'Send'; bs[1].textContent = 'Save to drafts'; toast((how === 'send' ? 'Not sent — ' : 'Not saved — ') + (err.message || 'try again')); } }
   else if (a === 'titlerev') { b.disabled = true; try { const row = [nowStamp(), x, 'Title reviewed', '', '']; await append('Marketing', [row]); (S.sheet.marketing = S.sheet.marketing || []).push(row); toast('Marked. Your sellers see “Title reviewed.”'); deskView(x); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
   else if (a === 'deal') dealSheet();
   else if (a === 'tc') tcSheet(x);

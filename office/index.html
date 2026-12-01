@@ -667,7 +667,7 @@ function upKind(x) { if (x.kind) return x.kind; const t = String(x.t || '');
   if (/^Weekly review/i.test(t)) return 'improve';
   if (/^Buyer ·|sent a home|^Feedback ·|^Clubhouse news|^Tell \d+ follower/i.test(t)) return 'people';
   if (/^Invitation|emails? needs? you/i.test(t)) return 'other';
-  if (/photo|Zillow|Redfin|Agent-network|no page yet|How did they find|^Change ready/i.test(t)) return 'listing';
+  if (/photo|Zillow|Redfin|Agent-network|no page yet|How did they find|^Change ready|^New page words/i.test(t)) return 'listing';
   return 'other'; }
 function upSub(k, its) { const n = its.length;
   if (k === 'social') { const p = its.reduce((a, x) => a + (+((/· (\d+) posts?$/.exec(String(x.t)) || [])[1] || 0)), 0); return p ? p + ' post' + (p > 1 ? 's' : '') + ' ready for your OK' : n + ' waiting for your OK'; }
@@ -692,6 +692,22 @@ function needsHtml(n) {
   return `${show.length ? `<div class="group ntop">${show.map(g => g.items ? upGroupCard(g) : upCard(g)).join('')}</div>` : '<div class="group"><div class="empty">Nothing urgent on your deals right now.</div></div>'}
     ${ks.length ? `<p class="nt-h">Everything else</p><div class="ntiles">${ks.map(tile).join('')}</div>${openList}` : ''}`;
 }
+/* Page words to approve (Chris, Dec 1, 2026: "clear as to the seller answered these questions, here they are, and here could be the MLS remarks"):
+   who wrote what, in three short parts he opens one at a time, instead of one long paragraph */
+async function pageWordsSheet(i) { const r = ((S.sheet && S.sheet.mchanges) || [])[i]; if (!r) return;
+  const t = String(r[6] || ''), part = (k, nx) => { const m = new RegExp(k + ':\\s*([\\s\\S]*?)(?=\\n\\s*(?:' + nx + '):|$)', 'i').exec(t); return m ? m[1].trim() : ''; };
+  const lede = part('LEDE', 'STORY|MLS REMARKS'), story = part('STORY', 'MLS REMARKS|LEDE'), mls = part('MLS REMARKS', 'LEDE|STORY');
+  const para = x => x.split(/\n\s*\n/).map(p => `<p style="margin:0 0 10px;line-height:1.55">${esc(p.trim())}</p>`).join('');
+  sheet(`<p class="date">${esc(r[1])}</p><h3>New page words</h3><p class="s" style="margin:-4px 0 14px">The sellers answered three questions in their portal. Your marketer wrote the page story and the MLS remarks from their answers. Open each part to read it.</p><div id="pwsel"><p class="s">Loading what the sellers said…</p></div>
+    <details style="margin:10px 0"><summary style="cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center">2 · The listing page story <span class="s" style="font-weight:400;margin-left:8px">written by your marketer</span></summary><div style="margin-top:8px">${lede ? `<p style="margin:0 0 10px;font-weight:600;line-height:1.5">${esc(lede)}</p>` : ''}${para(story || (!lede && !mls ? t : ''))}</div></details>
+    ${mls ? `<details style="margin:10px 0"><summary style="cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center">3 · Suggested MLS remarks <span class="s" style="font-weight:400;margin-left:8px">${mls.length} characters</span></summary><div style="margin-top:8px">${para(mls)}<button class="pill ghost" type="button" id="pwcopy">Copy the MLS remarks</button></div></details>` : ''}
+    <div class="acts" style="margin-top:14px"><button class="pill" data-act="mchg" data-row="${i + 2}" data-v="Approved">Approve the page words</button><button class="pill ghost" data-act="mchg" data-row="${i + 2}" data-v="Redo">Not quite</button></div>
+    <p class="s" style="margin-top:8px">Approving updates the listing page. The MLS remarks are yours to paste into NWMLS.</p>`);
+  const c = $('#pwcopy'); if (c) c.onclick = async () => { try { await navigator.clipboard.writeText(mls); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } };
+  try { const f = (await getRaw("'Home facts'!A1:K400")) || [], h = f[0] || [], row = f.slice(1).filter(x => sameHome(x[1], r[1])).pop(), box = $('#pwsel'); if (!box) return;
+    const qs = [7, 8, 9].filter(k => row && String(row[k] || '').trim());
+    box.innerHTML = qs.length ? `<details style="margin:10px 0"><summary style="cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center">1 · What the sellers said <span class="s" style="font-weight:400;margin-left:8px">in their own words</span></summary><div style="margin-top:8px">${qs.map(k => `<p class="s" style="margin:10px 0 4px;font-weight:600">${esc(h[k] || '')}</p>${para(String(row[k]).replace(/\s*\/\s*\/\s*/g, '\n\n').replace(/\s+\/\s+/g, '\n\n'))}`).join('')}</div></details>` : '<p class="s">Their answers aren’t on the Home facts tab anymore.</p>';
+  } catch (e) { const box = $('#pwsel'); if (box) box.innerHTML = '<p class="s">Couldn’t load what the sellers said. Try again in a moment.</p>'; } }
 function checks() {
   const r = (S.sheet && S.sheet.checks) || []; if (!r.length) return null;
   const last = r.map(x => toDate(x[0])).filter(Boolean).sort((a, b) => b - a)[0];
@@ -718,6 +734,7 @@ function needs() {
     out.unshift({ ask: 1, ico: I.star || I.doc, t: `Under contract · ${p.address}: post it`, s: `Your pending package is ready: ${its.filter(a => a.kind === 'Pending').length} social graphics and the under contract postcard for the neighbors. Post them on Instagram and Facebook.`,
       acts: `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${its.map(a => `<a href="${esc(a.u)}" target="_blank" rel="noopener" title="${esc(a.t)}"><img src="${esc(ASSET_BASE + a.th)}" alt="${esc(a.t)}" style="width:72px;height:90px;object-fit:cover;border-radius:6px"></a>`).join('')}</div><button class="pill" data-act="pendposted" data-k="${esc(p.key)}">I posted them</button>` }); });
   (sh.mchanges || []).forEach((r, i) => { if (!/^ready/i.test(r[4] || '')) return;   // a marketing change made and waiting for Chris's OK
+    if (/^page words$/i.test(String(r[2] || '').trim())) return out.push({ ico: I.doc, t: `New page words to approve · ${r[1]}`, s: 'Your marketer wrote these from the sellers’ answers in their portal: the listing page story and suggested MLS remarks.', acts: `<button class="pill" data-act="mchgview" data-i="${i}">Review</button>` });
     out.push({ ico: I.doc, t: `Change ready · ${r[1]}`, s: `${r[2] ? r[2] + ': ' : ''}${r[3]}${r[6] ? ' · ' + r[6] : ''}`, acts: `${r[5] ? `<a class="pill ghost" href="${/^https?:\/\//.test(r[5] || '') ? esc(r[5]) : '#'}" target="_blank" rel="noopener">See it</a>` : ''}<button class="pill" data-act="mchg" data-row="${i + 2}" data-v="Approved">Approve</button><button class="pill ghost" data-act="mchg" data-row="${i + 2}" data-v="Redo">Not quite</button>` }); });
   (sh.showings || []).forEach(r => {
     const at = toDate(r[2]), ph = String(r[5] || '').replace(/[^\d]/g, '').replace(/^1?(\d{10})$/, '+1$1');
@@ -1730,9 +1747,10 @@ document.addEventListener('click', async e => {
     sheet(`<p class="date">Decline</p><h3>${esc(t)}</h3><form id="declf"><div class="field"><label for="dw">What’s not right? (optional)</label><textarea id="dw" name="w" placeholder="Wrong photo on the first post"></textarea></div><p class="s" style="margin:-4px 0 14px">Nothing goes out. What you write here goes into your weekly review so the next one is better.</p><div class="acts"><button class="pill">Decline</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
     $('#declf').onsubmit = e => { e.preventDefault(); const w = e.target.w.value.trim(); markDone({ id: k, subject: t }, 'declined'); if (w) append('Papercuts', [[nowStamp(), 'Chris', 'Office · ' + t, '', '', 'Declined: ' + w, '', 'New', '', 'from Chris']]).catch(() => { }); close(); render(); toast(w ? 'Declined. Your note is in the weekly review.' : 'Declined.'); }; }
   else if (a === 'pendposted') { append('Hub done', [[nowStamp(), 'pend:' + b.dataset.k, 'pending package posted', '']]).then(() => { toast('Nice. Marked posted.'); loadSheet().then(render); }).catch(() => toast('Not saved. Try again.')); }
+  else if (a === 'mchgview') pageWordsSheet(+b.dataset.i);
   else if (a === 'mchg') { const row = b.dataset.row, v2 = b.dataset.v;
     tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Marketing changes'!E" + row, values: [[v2]] })
-      .then(() => { toast(v2 === 'Approved' ? 'Approved. It replaces the old version on the next run.' : 'Sent back. Tell the Concierge what to change.'); loadSheet().then(render); }).catch(() => toast('Not saved. Try again.')); }
+      .then(() => { if (b.closest('#sheet')) close(); toast(v2 === 'Approved' ? 'Approved. It replaces the old version on the next run.' : 'Sent back. Tell the Concierge what to change.'); loadSheet().then(render); }).catch(() => toast('Not saved. Try again.')); }
   else if (a === 'rmask') removeAsk(x);
   else if (a === 'title') titleSheet(x);
   else if (a === 'asktc') { CHAT.length = 0; concierge(); TCDEAL = x; CHAT.tc = x; const h = $('#sheet .date'); if (h) h.textContent = 'Your TC · ' + x; const q = $('#cgq'); if (q) { q.placeholder = 'Ask about ' + x.split(',')[0] + ', or tell me what to check'; q.focus(); } }

@@ -38,8 +38,13 @@ can be done, and leave clear notes in the Office for anything that's waiting on 
    Then add the Marketing tab row the Office shows at the top of Up next:
    [now, address, "Photo preview ready", "<the Gmail draft's link>", "<preview link>#for=<first names>"].
    Seller names and emails go only in the draft, the Sheet and the link's #for= part, never in the repo.
-4. **Write the page's words** (lede, features, groups, story, details) from the photos and verified facts, per the brain
-   (the client is the hero; specific beats superlative; Fair Housing). Run the copy checker (`--kind print`).
+4. **Write the page's words** (lede, features, groups, story, details) from the photos, verified facts and the sellers'
+   own story (the "Home facts" tab: favorite thing, a day here, what only locals know), per the brain (the client is the
+   hero; specific beats superlative; Fair Housing). The lede and story pass the story check (brain.md 6b): open with the
+   life the home gives, never the spec sheet; the specs live in the facts grid below it. A page written only from public
+   record and photos is a first draft: when the sellers save their story, the engine adds a "rewrite the page words"
+   to-do, and the page is rewritten before it goes live (Chris, Nov 30, 2026: "very factual, does not paint any picture").
+   Run the copy checker (`--kind print`) and `--story` on the lede.
 5. **Build:** `python3 source/public-site/listing.py <key>` (a listing with no MLS number builds as a private preview:
    noindex, "Coming soon"), `python3 source/marketing/pieces.py <key> og`, add `source/marketing/pieces/<key>.json`
    if needed and `python3 source/marketing/pieces.py <key>` (all print and digital pieces in all three looks, with the

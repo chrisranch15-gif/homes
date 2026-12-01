@@ -1094,7 +1094,7 @@ function titleSheet(a) {
   const go = async how => { const f = $('#ttf'); if (!f.reportValidity()) return; const b = $('#ttgo'), d = $('#ttdr'); if (b.disabled) return; b.disabled = d.disabled = true; (how === 'send' ? b : d).textContent = how === 'send' ? 'Sending…' : 'Saving…';
     const msg = { to: [TITLE.email], subject: f.subject.value.trim(), body: f.body.value };
     try { const r = await mail(how, msg);
-      try { await append('Marketing', [[nowStamp(), a, how === 'send' ? 'Title opened (email sent)' : 'Title opened (email drafted)', '', TITLE.name]]); } catch (e) { }
+      if (how === 'send') try { await append('Marketing', [[nowStamp(), a, 'Title opened with ' + TITLE.name, '', '']]); } catch (e) { }   // sellers see this row; a draft isn't opened yet (the engine marks it when the title company confirms)
       sheet(how === 'send' ? `<p class="date">Sent</p><h3>${esc(msg.subject)}</h3><p class="s" style="margin:-4px 0 16px">To ${esc(TITLE.email)}. It’s in your Gmail Sent folder, and replies come to your inbox.</p><div class="acts"><button type="button" class="pill" data-act="close">Done</button></div>`
         : `<p class="date">Saved to your Gmail drafts</p><h3>${esc(msg.subject)}</h3><p class="s" style="margin:-4px 0 16px">To ${esc(TITLE.email)}. Send it from Gmail.</p><div class="acts"><a class="pill" href="${esc((r && r.viewUrl) || 'https://mail.google.com/mail/u/0/#drafts')}" target="_blank" rel="noopener noreferrer">Open in Gmail</a><button type="button" class="pill ghost" data-act="close">Done</button></div>`);
     } catch (err) { b.disabled = d.disabled = false; b.textContent = 'Send'; d.textContent = 'Save to drafts'; toast((how === 'send' ? 'Not sent — ' : 'Not saved — ') + (err.message || 'try again')); } };

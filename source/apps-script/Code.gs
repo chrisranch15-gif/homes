@@ -266,6 +266,7 @@ function syncShowings() {
   } finally { lock.releaseLock(); }
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
   try { watch_(); } catch (e) { console.log('watch: ' + e); }
+  try { titleWatch_(); } catch (e) { console.log('title: ' + e); }
   { const l = LockService.getScriptLock(); if (l.tryLock(20000)) { try { ripple_(); } catch (e) { console.log('ripple: ' + e); } finally { l.releaseLock(); } } }   // never two at once (freshen_ takes the same lock)
   try { neighborsTick_(); } catch (e) { console.log('neighbors: ' + e); }
 }
@@ -319,7 +320,41 @@ function watch_() {
   get('Seller questions').slice(1).forEach((r, i) => { if (r[4] && /^(new|held)?$/i.test(String(r[8] || '').split(' ')[0])) todo_('seller-question', r[2], r[4], 'q:' + (i + 2), seen); });
   get('Marketing changes').slice(1).forEach((r, i) => { if (r[3] && /^(requested|new)?$/i.test(String(r[4] || ''))) todo_('marketing', r[1], r[2] + ': ' + r[3], 'mc:' + (i + 2), seen); });
   get('Home facts').slice(1).forEach(r => { if (r[0] && String(r[3] || '').trim()) todo_('marketing', r[1], 'Sellers saved upgrades', 'facts:' + homeKey_(r[1]) + ':' + r[2], seen); });
+  get('Home facts').slice(1).forEach(r => { const st = [r[7], r[8], r[9]].map(x => String(x || '').trim()).join(' '); if (r[0] && st) todo_('marketing', r[1], 'Sellers shared their story: rewrite the page words with it', 'story:' + homeKey_(r[1]), seen); });   // once per home   // love, a day here, the neighborhood
   get('Sellers').slice(1).forEach(r => { if (r[0] && /closed/i.test(r[5]) && !r[9]) todo_('marketing', r[2], 'Find the settlement statement', 'settle:' + r[0], seen); });
+}
+// Title opened by any route counts: the Office button, Chris's own email to the title company (To or Cc), or the title
+// company's "opened title" / title commitment email. Each listing's checklist reads "Title opened" from the Marketing tab.
+// Marketing rows (What and Notes) reach the seller portal, so both stay seller-safe.
+function titleWatch_() {
+  const p = PropertiesService.getScriptProperties(), last = Number(p.getProperty('titleLast') || 0);
+  if (Date.now() - last < 3600 * 1000) return; p.setProperty('titleLast', String(Date.now()));   // hourly is plenty
+  const dom = String(p.getProperty('TITLE_DOMAIN') || 'tapugetsound.com').replace(/[^\w.-]/g, ''), co = String(p.getProperty('TITLE_NAME') || 'Title Alliance Puget Sound');
+  if (!dom) return;
+  const ss = book_(), ls = ss.getSheetByName('Listings'); if (!ls) return;
+  const mk = tab_('Marketing', MARKETING_HEADERS), doneNow = () => { const o = {}; mk.getDataRange().getValues().slice(1).forEach(r => { if (/title opened/i.test(r[2])) o[homeKey_(r[1])] = 1; }); return o; };
+  let done = doneNow();
+  const want = ls.getDataRange().getValues().slice(1).filter(r => r[0] && !/removed|closed|sold/i.test(String(r[3])) && !done[homeKey_(r[0])]).map(r => {
+    const m = /^(\d{1,6})\s+(?:[NSEW]{1,2}\s+)?([A-Za-z0-9]+)/.exec(String(r[0]).trim()); return m && { a: String(r[0]), num: m[1], re: new RegExp('\\b' + m[1] + '\\s+(?:[NSEW]{1,2}\\s+)?' + m[2] + '\\b', 'i') }; }).filter(Boolean).slice(0, 15);
+  if (!want.length) return;
+  const mine = [Session.getEffectiveUser().getEmail()].concat(GmailApp.getAliases()).map(x => String(x).toLowerCase()).filter(Boolean);
+  const addr = x => (String(x).match(/[\w.+-]+@[\w.-]+/g) || []).map(y => y.toLowerCase()), atDom = x => addr(x).some(y => y.endsWith('@' + dom) || y.endsWith('.' + dom));
+  const opened = /has opened title|title (has been )?opened|open(ed)? title|title commitment|pre.?listing title|title order/i, add = [];
+  want.forEach(w => {
+    GmailApp.search('(from:' + dom + ' OR to:' + dom + ' OR cc:' + dom + ') "' + w.num + '" newer_than:90d', 0, 10).forEach(t => t.getMessages().forEach(m => {
+      if (done[homeKey_(w.a)] || m.isDraft() || m.isInTrash()) return;
+      const subj = m.getSubject(); if (/^\s*(re:\s*|fwd?:\s*)*mutual acceptance/i.test(subj)) return;
+      const fromMe = addr(m.getFrom()).some(y => mine.indexOf(y) >= 0), fromCo = atDom(m.getFrom());
+      const asked = fromMe && (atDom(m.getTo()) || atDom(m.getCc())) && (w.re.test(subj) || w.re.test(m.getPlainBody().slice(0, 3000)));
+      const conf = fromCo && opened.test(subj) && w.re.test(subj);
+      if (!asked && !conf) return;
+            done[homeKey_(w.a)] = 1;
+      add.push([Utilities.formatDate(m.getDate(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), w.a, 'Title opened with ' + co, '', '']);   // Notes stay empty: sellers see this row
+    }));
+  });
+  if (!add.length) return;
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) { p.deleteProperty('titleLast'); return; }
+  try { done = doneNow(); const rows = add.filter(r => !done[homeKey_(r[1])]); if (rows.length) mk.getRange(mk.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows); } finally { lock.releaseLock(); }
 }
 function syncPhotos() {
   const shoots = tab_('Photo shoots', SHOOT_HEADERS), pics = tab_('Shoot photos', SHOOT_PHOTO_HEADERS);

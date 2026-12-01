@@ -103,7 +103,7 @@ Never: "DM me NOW", "Don't miss out!!", "Call today!", fake urgency, fake scarci
 - **Consistency** of look per listing (the chosen look) so the feed reads as one brand.
 
 ## 6b. The story check (Chris, Nov 29, 2026)
-Every caption, carousel and film plan passes these five steps before it reaches Chris (from Tuan Le's "psychology of
+Every caption, carousel, film plan and listing page lede and story (Chris, Nov 30, 2026) passes these five steps before it reaches Chris (from Tuan Le's "psychology of
 addictive storytelling"; our own best 2026 post already worked this way: a "what would it cost to build this today"
 hook and a "Who do you know who's been waiting for something different?" close earned 17 of the year's 25 shares).
 1. **Stop:** use a shape people already know (a walkthrough, "what $X gets you in [town]", before and after, a

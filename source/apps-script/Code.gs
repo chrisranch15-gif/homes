@@ -341,10 +341,14 @@ const SELLER_STEPS = [
   [/^(social|instagram|facebook) posts? (posted|live|published)/i, 'Launch posts live on social media'],
   [/^open house (held|hosted)/i, 'Open house hosted']
 ];
+// Later steps prove the earlier ones, even when things happen out of order (Chris, Nov 30, 2026): photos delivered means
+// they were ordered and reviewed; title reviewed means it was requested.
+const SELLER_IMPLIES = { 'Professional photos delivered': ['Professional photos reviewed', 'Professional photos ordered'], 'Professional photos reviewed': ['Professional photos ordered'], 'Title reviewed': ['Title requested'] };
 function sellerSteps_(rows) {
   const seen = {}, out = [];
   rows.filter(r => isFinite(r.at) && !/draft|needs your|waiting/i.test(r.what)).sort((a, b) => a.at - b.at).forEach(r => { const m = SELLER_STEPS.filter(x => x[0].test(r.what))[0]; if (!m || seen[m[1]]) return; seen[m[1]] = 1;
     out.push({ at: r.at, what: m[1], reach: /^[~+]?[\d,]+\+?( [a-z ]+)?$/i.test(r.reach) ? r.reach : '' }); });
+  out.slice().forEach(x => (SELLER_IMPLIES[x.what] || []).forEach(w => { if (!seen[w]) { seen[w] = 1; out.push({ at: x.at - 1, what: w, reach: '' }); } }));
   return out.sort((a, b) => b.at - a.at);
 }
 // Title opened by any route counts: the Office button, Chris's own email to the title company (To or Cc), or the title
@@ -359,7 +363,11 @@ function titleWatch_() {
   const mk = tab_('Marketing', MARKETING_HEADERS), doneNow = () => { const o = {}; mk.getDataRange().getValues().slice(1).forEach(r => { if (/title opened/i.test(r[2])) o[homeKey_(r[1])] = 1; }); return o; };
   let done = doneNow();
   const want = ls.getDataRange().getValues().slice(1).filter(r => r[0] && !/removed|closed|sold/i.test(String(r[3])) && !done[homeKey_(r[0])]).map(r => {
-    const m = /^(\d{1,6})\s+(?:[NSEW]{1,2}\s+)?([A-Za-z0-9]+)/.exec(String(r[0]).trim()); return m && { a: String(r[0]), num: m[1], re: new RegExp('\\b' + m[1] + '\\s+(?:[NSEW]{1,2}\\s+)?' + m[2] + '\\b', 'i') }; }).filter(Boolean).slice(0, 15);
+    const m = /^(\d{1,6})\s+(?:[NSEW]{1,2}\s+)?([A-Za-z0-9]+)/.exec(String(r[0]).trim()); if (!m) return null;
+    const u = (/(?:#\s*|\bunit\s+|\bapt\.?\s*|\bste\.?\s*)([A-Za-z0-9][A-Za-z0-9-]*)/i.exec(String(r[0])) || [])[1];   // a condo unit must match too (13157 #P2 is not #N2)
+    const src = '\\b' + m[1] + '\\s+(?:[NSEW]{1,2}\\s+)?' + m[2] + '\\b', base = new RegExp(src, 'i');
+    const unit = u ? new RegExp(src + '[\\w .,]{0,25}?(?:#\\s*|\\bunit\\s*|\\bapt\\.?\\s*|\\bste\\.?\\s*|\\s)' + u.replace(/-/g, '\\-') + '\\b', 'i') : null;   // the unit right after the street, never anywhere in the text
+    return { a: String(r[0]), num: m[1], re: { test: t => unit ? unit.test(t) : base.test(t) } }; }).filter(Boolean).slice(0, 15);
   if (!want.length) return;
   const mine = [Session.getEffectiveUser().getEmail()].concat(GmailApp.getAliases()).map(x => String(x).toLowerCase()).filter(Boolean);
   const addr = x => (String(x).match(/[\w.+-]+@[\w.-]+/g) || []).map(y => y.toLowerCase()), atDom = x => addr(x).some(y => y.endsWith('@' + dom) || y.endsWith('.' + dom));

@@ -983,9 +983,9 @@ function deskView(a) {
   const lists = {
     ready: [
       item(!!l.code, 'Seller portal', l.code ? 'Code ' + esc(l.code) : 'Made when you launch', ''),
-      item(has(/title opened/i), 'Open title', '', btn('title', 'Open title')),
+      item(has(/title (opened|reviewed)/i), 'Open title', '', has(/title (opened|reviewed)/i) ? '' : btn('title', 'Open title')),
       item(has(/title reviewed/i), 'Review title', has(/title reviewed/i) ? 'Sellers see “Title reviewed”' : 'When the title report is in and looks clean', has(/title opened/i) && !has(/title reviewed/i) ? btn('titlerev', 'Mark reviewed') : ''),
-      item(sk, 'Photos', sk ? 'In' : sh && sh.appt ? 'Booked · ' + esc(shootAppt(sh)) : sh ? 'Ordered · waiting for Rainier to confirm' : '', sh && sh.appt && !doneIds().has('phototell:' + hk(a) + ':' + shootDate(sh)) ? btn('phototell', 'Tell the sellers') : !sh ? btn('shoot', 'Order photos') : ''),
+      item(sk || has(/photo preview (ready|sent)/i), 'Photos', sk || has(/photo preview (ready|sent)/i) ? 'In' : sh && sh.appt ? 'Booked · ' + esc(shootAppt(sh)) : sh ? 'Ordered · waiting for Rainier to confirm' : '', sh && sh.appt && !doneIds().has('phototell:' + hk(a) + ':' + shootDate(sh)) ? btn('phototell', 'Tell the sellers') : !sh ? btn('shoot', 'Order photos') : ''),
       item(has(/photo preview (ready|sent)/i), 'Sellers’ photo preview', sk ? '' : 'Made when the photos arrive', ''),
       item(has(/launch ready for your review/i) || stg.key !== 'ready', 'Launch built for your review', '', btn('launch', 'Launch')),
       item(stg.key !== 'ready', 'Approve and go live', 'Send the MLS number when it’s live; everything goes public together', '')],

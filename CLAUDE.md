@@ -81,6 +81,9 @@ Photo shoots, Shoot photos, Hub done, …). The Sheet ID and endpoints are not s
     (`source/apps-script/Code.gs`), anything that writes to the Sheet or sends or drafts messages, the portals, or more
     than ~100 lines. Run the code-review skill (a reviewer that hasn't seen the work) on the diff, fix what it confirms,
     then ship. Small copy or style changes skip it.
+    The reviewer accounts for everything the change removes, not only what it adds (Chris, Dec 1, 2026: "that seems like it would make
+    the entire system much more reliable"): every deleted function, block or line is either meant to go or is a finding. And before any
+    ship, the built pages are opened in a real browser (`source/checks/open_check.py`, run by ship.sh); a page that errors or is blank never ships.
 25. Built to be sold (Chris, Dec 1, 2026): "I also want to break into the software and subscription market. So this platform has to be
     so well connected and so well run that these small bugs don't come up, that agents are scratching their heads wondering why
     they're paying for other CRMs." Every change is held to that bar: tested end to end before it ships, reviewed (rule 24), and

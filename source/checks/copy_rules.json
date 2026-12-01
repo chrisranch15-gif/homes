@@ -161,6 +161,17 @@
    "pattern": "\\bshould (happen|be) (by )?(tomorrow|today|tonight)\\b",
    "flags": "i",
    "why": "Don't promise timing we don't control; say what we'll do when it happens."
+  },
+  {
+   "id": "client-address",
+   "level": "error",
+   "kinds": [
+    "client",
+    "portal"
+   ],
+   "pattern": "\\b\\d{3,6}\\s+(?:[NSEW]{1,2}\\s+)?\\d*[A-Za-z]+\\.?\\s+(?:St|Street|Ave|Avenue|Dr|Drive|Rd|Road|Ct|Court|Pl|Place|Ln|Lane|Way|Blvd|Loop|Cir|Circle|Ter|Terrace)\\b",
+   "flags": "i",
+   "why": "Chris, Dec 1, 2026: when we write to our own clients we don't include their address, in the subject or the body (they know it, it's their house). Title, escrow, lenders, buyer's agents and their TCs always get the address. Exception: a buyer's email about the home they're buying."
   }
  ],
  "require": [

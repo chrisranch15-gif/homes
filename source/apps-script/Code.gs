@@ -1142,12 +1142,13 @@ function details_(type, v) {
   if (type === 'off-market') return 'Unlisted consult \u00b7 ' + (v.meeting || 'In person') + (v.when ? ' \u00b7 ' + v.when : '') + ' \u00b7 Wants: ' + (v.wants || '\u2014') + ' \u00b7 Areas: ' + (v.areas || '\u2014');
   return '';
 }
-function book_() {
-  const props = PropertiesService.getScriptProperties();
-  let id = props.getProperty('SHEET_ID'), ss = null;
-  if (id) { try { ss = SpreadsheetApp.openById(id); } catch (e) { ss = null; } }
-  if (!ss) { ss = SpreadsheetApp.create(SHEET_NAME); props.setProperty('SHEET_ID', ss.getId()); }
-  return ss;
+function book_() {   // the engine's one Sheet. Never makes a new one when an ID is set: a passing Google error used to swap in an empty Sheet (Dec 1, 2026)
+  if (book_.ss) return book_.ss;
+  const props = PropertiesService.getScriptProperties(), id = props.getProperty('SHEET_ID');
+  if (id) { let err = null;
+    for (let i = 0; i < 3; i++) { try { return (book_.ss = SpreadsheetApp.openById(id)); } catch (e) { err = e; Utilities.sleep(1500 * (i + 1)); } }
+    throw new Error('The engine could not open its Sheet (' + err + '). Nothing was written.'); }
+  const ss = SpreadsheetApp.create(SHEET_NAME); props.setProperty('SHEET_ID', ss.getId()); return (book_.ss = ss);
 }
 function tab_(name, headers) {
   const ss = book_();

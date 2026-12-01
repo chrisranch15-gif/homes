@@ -417,7 +417,8 @@ function dealContactsWatch_() {   // at mutual acceptance: the people on the dea
   get('Listings').slice(1).forEach(r => { if (r[0] && /sold|closed|removed/i.test(String(r[3]))) delete deals[homeKey_(r[0])]; });
   const want = Object.keys(deals).map(k => deals[k]).filter(d => { const m = /^(\d{1,6}\s+(?:[NSEW]{1,2}\s+)?[A-Za-z0-9]+)/.exec(d.a.trim()); if (!m) return false; d.q = '"' + m[1].replace(/\s+/g, ' ') + '"'; return true; }).slice(0, 10);
   if (!want.length) return;
-  const mine = {}; [AGENT_EMAIL, p.getProperty('KW_EMAIL') || ''].concat(GmailApp.getAliases()).forEach(x => { if (x) mine[String(x).toLowerCase()] = 1; });
+  const bare = e => String(e).toLowerCase().replace(/\+[^@]*@/, '@');   // chrisranch+stats@ is still Chris
+  const mine = {}; [AGENT_EMAIL, p.getProperty('KW_EMAIL') || ''].concat(String(p.getProperty('OWN_EMAILS') || '').split(','), GmailApp.getAliases()).forEach(x => { if (String(x).trim()) mine[bare(String(x).trim())] = 1; });
   const skip = {};   // sellers, leads, followers, buyers, past clients: never deal contacts (the engine's own receipts and price notes mention the address)
   ['Sellers', 'Leads', 'Followers', 'Buyers', 'Past clients', 'Unlisted buyers'].forEach(n => get(n).forEach(r => r.forEach(c => emails(c).forEach(e => { skip[e] = 1; }))));
   const junk = /no-?reply|donotreply|do-not-reply|notification|mailer-daemon|postmaster|bounce|docusign|dotloop|skyslope|authentisign|zipform|zillow|redfin|nwmls|calendar|google\.com|facebookmail|showingtime|instanet|transactiondesk|lwolf|kwcommand/i;
@@ -438,10 +439,12 @@ function dealContactsWatch_() {   // at mutual acceptance: the people on the dea
     const msgs = []; GmailApp.search(d.q + ' after:' + Utilities.formatDate(from, tz, 'yyyy/MM/dd'), 0, 30).forEach(t => t.getMessages().forEach(m => {
       if (m.isDraft() || m.isInTrash() || m.getDate() < start || m.getHeader('List-Unsubscribe')) return;
       const people = parse(m.getFrom()).concat(parse(m.getTo()), parse(m.getCc())); if (people.length > 10) return;   // mass mail isn't the deal team
-      msgs.push({ mineFrom: parse(m.getFrom()).some(x => mine[x.e]), people: people }); }));
+      msgs.push({ mineFrom: parse(m.getFrom()).some(x => mine[bare(x.e)]), people: people }); }));
     const isParty = e => have[k + '|' + e] || e === d.agentEmail || e.split('@')[1] === dom;
     const take = x => { const key = k + '|' + x.e, dm = x.e.split('@')[1], local = x.e.split('@')[0];
-      if (have[key] || mine[x.e] || skip[x.e] || otherOffer[key] || junk.test(x.e)) return;
+      if (have[key] || mine[bare(x.e)] || skip[x.e] || otherOffer[key] || junk.test(x.e)) return;
+      if (AGENT_NAME && x.n && x.n.toLowerCase() === String(AGENT_NAME).toLowerCase()) return;   // the agent's own other addresses
+      if (/\boffice\b|\bteam inbox\b/i.test(x.n)) return;   // a brokerage's shared office inbox isn't a person on the deal
       if (/^(kwfw|broker|office|admin|info|frontdesk|reception)/i.test(local)) return;   // shared office inboxes aren't people on the deal
       let role = '', comp = free.test(dm) ? '' : dm;
       if (dm === dom || dm.endsWith('.' + dom)) { role = 'Escrow / title'; comp = co; }

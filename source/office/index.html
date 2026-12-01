@@ -1040,23 +1040,29 @@ function ohList(a) { const k = ohKey(a), last = {}; ((S.sheet && S.sheet.ohs) ||
   return Object.values(last).filter(r => /^publish/i.test(r[5] || '') && Number(String(r[0]).slice(3, 11)) >= today).sort((x, y) => x[0] < y[0] ? -1 : 1); }
 const hm12 = v => { const [h, m] = String(v).split(':').map(Number); return (h % 12 || 12) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
 /* ---------- Deal contacts (Chris only; never in a seller view) ---------- */
-function dealContacts(a) {   // latest row wins per person; Role "Remove" hides one
-  const by = {}, order = [];
-  ((S.sheet && S.sheet.dcontacts) || []).forEach(r => { if (hk(r[0]) !== hk(a)) return; const k = String(r[3] || r[2] || '').toLowerCase().trim(); if (!k) return; if (!by[k]) order.push(k); by[k] = r; });
+function dealContacts(a) {   // one card per person; once Chris has said "Looks good" or fixed it, it stays confirmed, and his fields win over later TC fill-ins
+  const by = {}, order = [], conf = {};
+  ((S.sheet && S.sheet.dcontacts) || []).forEach(r => { if (hk(r[0]) !== hk(a)) return; const k = String(r[3] || r[2] || '').toLowerCase().trim(); if (!k) return;
+    if (!by[k]) order.push(k); const mine = /^chris/i.test(String(r[6] || '')), prev = by[k];
+    if (/^remove/i.test(String(r[1] || ''))) { by[k] = r; conf[k] = false; return; }
+    if (prev && conf[k] && !mine) { by[k] = prev.map((v, i) => (i === 6 || i === 7) ? v : (String(v || '').trim() ? v : r[i])); return; }   // TC only fills blanks on a confirmed card
+    by[k] = r; if (mine) conf[k] = true; });
   const rank = r => { const t = String(r[1] || '').toLowerCase(); return /agent/.test(t) ? 0 : /lender|loan/.test(t) ? 1 : /escrow|title/.test(t) ? 2 : /tc|coordinator/.test(t) ? 3 : 4; };
-  return order.map(k => by[k]).filter(r => !/^remove/i.test(String(r[1] || ''))).sort((x, y) => rank(x) - rank(y));
+  return order.map(k => Object.assign(by[k].slice(), { ok: !!conf[k] })).filter(r => !/^remove/i.test(String(r[1] || ''))).sort((x, y) => rank(x) - rank(y));
 }
 function telOf(p) { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : ''; }
-function dcCard(r, a) {
-  const t = telOf(r[4]), e = String(r[3] || '').trim();
+function dcCard(r, a) {   // the TC fills these from the emails, the contract and the pre-approval letter; Chris only says "Looks good" or "Fix", once
+  const t = telOf(r[4]), e = String(r[3] || '').trim(), ok = !!r.ok;
   const sub = [r[1] || 'Role?', r[5]].filter(Boolean).join(' · ') + (r[4] ? ' · ' + r[4] : '');
+  const acts = ok ? `${t ? `<a class="pill ghost" href="tel:${t}">Call</a><a class="pill ghost" href="sms:${t}">Text</a>` : ''}${e ? `<button class="pill ghost" type="button" data-act="dcmail" data-a="${esc(a)}" data-e="${esc(e)}" data-n="${esc(r[2] || '')}">Email</button>` : ''}`
+    : `<button class="pill" type="button" data-act="dcok" data-a="${esc(a)}" data-e="${esc(e)}" data-n="${esc(r[2] || '')}">Looks good</button><button class="pill ghost" type="button" data-act="dcedit" data-a="${esc(a)}" data-e="${esc(e)}" data-n="${esc(r[2] || '')}">Fix</button>`;
   return `<div class="lrow" style="display:block"><span class="t" style="display:block">${esc(r[2] || e)}</span><span class="s" style="display:block">${esc(sub)}${e ? '<br>' + esc(e) : ''}</span>
-    <span class="acts" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${t ? `<a class="pill ghost" href="tel:${t}">Call</a><a class="pill ghost" href="sms:${t}">Text</a>` : ''}${e ? `<button class="pill ghost" type="button" data-act="dcmail" data-a="${esc(a)}" data-e="${esc(e)}" data-n="${esc(r[2] || '')}">Email</button>` : ''}<button class="pill ghost" type="button" data-act="dcedit" data-a="${esc(a)}" data-e="${esc(e)}" data-n="${esc(r[2] || '')}">Fix</button></span></div>`;
+    <span class="acts" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${acts}</span></div>`;
 }
 function dcSection(a) {
   const rs = dealContacts(a), noPhone = rs.filter(r => !telOf(r[4])).length;
   return `<h4 class="mini" style="margin-top:16px">Deal contacts</h4><div class="group">${rs.length ? rs.map(r => dcCard(r, a)).join('') : '<div class="lrow"><span class="s">Saved from the deal emails within the hour after mutual acceptance.</span></div>'}</div>
-    <p class="note" style="margin:8px 0 0">${noPhone ? noPhone + ' without a phone yet: the TC adds them from email signatures, or tap Fix. ' : ''}Addresses come from real email headers only. <button class="linkbtn" type="button" data-act="dcedit" data-a="${esc(a)}" data-e="" data-n="" data-new="1">Add someone</button></p>`;
+    <p class="note" style="margin:8px 0 0">${noPhone ? noPhone + ' without a phone yet; the TC adds them from signatures. ' : ''}<button class="linkbtn" type="button" data-act="dcedit" data-a="${esc(a)}" data-e="" data-n="" data-new="1">Add or change someone</button></p>`;
 }
 function dcEdit(a, e, n, fresh) {
   const key = String(e || n || '').toLowerCase().trim(), r = (!fresh && key && dealContacts(a).find(x => String(x[3] || x[2] || '').toLowerCase().trim() === key)) || ['', '', '', '', '', '', '', ''];
@@ -1110,7 +1116,6 @@ function deskView(a) {
       item(lp && Date.now() - lp < 10 * 864e5, 'Fresh posts', lp ? 'Last posted ' + shortDay(lp) : 'Nothing posted yet', socialAsked(num) ? '' : btn('socfresh', 'Create social posts')),
       item(false, 'Open house feedback to the sellers', '', btn('feedback', 'Review'))],
     contract: [
-      stg.key === 'contract' ? `<div style="margin:2px 0 10px"><button class="pill" data-act="asktc" data-a="${esc(a)}">Ask the TC</button> <span class="s">Type or talk: “Has the appraisal been ordered?”</span></div>` : '',
       item(!!stg.since, 'Mutual acceptance', stg.since ? day(stg.since) + (acc ? ' · ' + esc(offerWho(acc)) + ' · ' + money(acc[5]) : '') : '', btn('offers', 'Offers')),
       item(posted('pending'), 'Under-contract posts', madeSet('pending') ? (waitingSet('pending') ? 'Ready for your OK' : 'Scheduled') : 'Being made', madeSet('pending') && waitingSet('pending') ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">Review</button>` : ''),
       item(docsN > 0, 'Deal documents filed', docsN ? docsN + ' in Drive' : 'Filed from email as they arrive', btn('files', 'Open')),
@@ -1123,7 +1128,8 @@ function deskView(a) {
   const stages = STAGES.map(([k, t], i) => `<details class="dstage" ${i === at ? 'open' : ''} style="margin-top:10px"><summary style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line,rgba(0,0,0,.08))"><span class="t" style="font-size:16px">${i < at ? '✓ ' : ''}${t}</span><span class="s">${i < at ? 'Done' : i === at ? 'Now' : 'Later'}</span></summary><div class="group">${lists[k].join('')}</div></details>`).join('');
   const rs = shadowRows(a), nowT = Date.now() - 864e5 / 2, next = rs.map(r => ({ r, t: dueAt(r[3]) })).filter(x => x.t && x.t >= nowT).sort((x, y) => x.t - y.t).slice(0, 3);
   const dates = stg.key === 'contract' ? `<div class="group" style="margin-top:10px">${next.map(x => `<div class="row plain"><div class="body"><div class="t" style="font-size:15px">${esc(String(x.r[2]).replace(/^seller date:\s*/i, '').slice(0, 70))}</div><div class="s">${day(x.t)}</div></div></div>`).join('')}${stg.closing ? `<div class="row plain"><div class="body"><div class="t" style="font-size:15px">Closing</div><div class="s">${day(stg.closing)}</div></div></div>` : ''}</div>` : '';
-  const mine = (typeof upNext === 'function' ? upNext() : []).filter(x => num && String(x.t).indexOf(num) >= 0);
+  const mkt = x => /\b(posts?|social|caption|reels?|film|followers?)\b/i.test(String(x.t) + ' ' + String(x.acts || ''));   // contracts and timeframes first, marketing after
+  const mine = (typeof upNext === 'function' ? upNext() : []).filter(x => num && String(x.t).indexOf(num) >= 0).sort((x, y) => mkt(x) - mkt(y));
   const oh = `<details style="margin-top:14px"><summary class="linkbtn">Open houses</summary><div class="group" style="margin-top:8px">${row2('feedback', 'Open house feedback', 'Review and share with the sellers', a)}${SIGN_SETS[num] ? `<div class="lrow" style="display:block"><span class="t" style="display:block">Sign-in signs</span><span class="acts" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${SIGN_SETS[num].map(([k, t]) => `<a class="pill ghost" href="https://homes.ranchpnw.com/print/open-house-signs-${num}-${k}.pdf" target="_blank" rel="noopener">${t}</a>`).join('')}</span></div>` : ''}${ohList(a).map(r => `<div class="lrow" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="t">${esc(r[2])}${r[3] ? ' · ' + esc(r[3]) + (r[4] ? '–' + esc(r[4]) : '') : ''}</span><button class="pill ghost" data-act="ohcancel" data-a="${esc(a)}" data-v="${esc(r[0])}">Cancel</button></div>`).join('')}
     <form id="ohf" class="form" style="margin-top:8px"><input name="day" type="date" required><div style="display:flex;gap:8px"><input name="s" type="time" value="13:00" required><input name="e" type="time" value="16:00" required></div><button class="pill" type="button" data-act="ohadd" data-a="${esc(a)}">Schedule open house</button></form>
     <p class="note" style="margin:8px 0 0">Any stage, even before it’s live. It shows on the listing page and seller portal right away, and the invite post drafts itself for your OK.</p></div></details>`;
@@ -1132,6 +1138,7 @@ function deskView(a) {
   sheet(`<p class="date">Desk · ${esc(l.city || '')}${l.price ? ' · ' + money(l.price) : ''}</p><h3>${esc(a)}</h3>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 4px">${STAGES.map(([k, t], i) => `<span class="pill${i === at ? '' : ' ghost'}" style="pointer-events:none;${i > at ? 'opacity:.45' : ''}">${esc(i === at ? stg.label : t)}</span>`).join('')}</div>
     ${stg.key === 'live' && l.listed ? `<p class="s" style="margin:4px 0 0">Day ${Math.floor((Date.now() - l.listed) / 864e5) + 1} on the market</p>` : ''}
+    ${stg.key === 'contract' || stg.key === 'closed' ? `<div style="margin:14px 0 4px"><button class="pill" data-act="asktc" data-a="${esc(a)}">Ask the TC</button> <span class="s">Type or talk: “Has the appraisal been ordered?”</span></div>` : ''}
     ${mine.length ? `<h4 class="mini" style="margin-top:16px">Waiting on you</h4><div class="group">${mine.map(upCard).join('')}</div>` : ''}
     ${dates ? `<h4 class="mini" style="margin-top:16px">Next dates</h4>${dates}` : ''}
     ${stg.key === 'contract' || stg.key === 'closed' ? dcSection(a) : ''}
@@ -1631,6 +1638,9 @@ document.addEventListener('click', async e => {
       toast(a === 'fngo' ? 'Approved. It goes out within 15 minutes (or at 8 AM).' : 'Okay, it won’t go out.'); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
   else if (a === 'dcmail') dcMail(x, b.dataset.e, b.dataset.n);
   else if (a === 'dcedit') dcEdit(x, b.dataset.e, b.dataset.n, b.dataset.new === '1');
+  else if (a === 'dcok') { const key = String(b.dataset.e || b.dataset.n || '').toLowerCase().trim(), r = dealContacts(x).find(y => String(y[3] || y[2] || '').toLowerCase().trim() === key); if (!r) return;
+    const raw = [r[0], r[1], r[2], r[3], r[4], r[5], 'Chris (looks good)', nowStamp()]; b.disabled = true;
+    try { await append('Deal contacts', [raw.map(c => /^[=+\-@]/.test(String(c)) ? "'" + c : c)]); S.sheet.dcontacts = (S.sheet.dcontacts || []).concat([raw]); deskView(x); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
   else if (a === 'dcsave') { const f = $('#dcf'); if (!f.reportValidity()) return; const v = n => String(f[n].value || '').trim();
     if (!v('name') && !v('email')) return toast('Add a name or an email.');
     const raw = [x, v('role'), v('name'), v('email').toLowerCase(), v('phone'), v('company'), 'Chris', nowStamp()], old = b.dataset.old || '';
@@ -1767,6 +1777,7 @@ When a question starts with [TC question about the deal at ...], you are Chris's
 - Appraisal timing: never ask a lender at mutual acceptance. If the lender said it's ordered, ask only for the appraiser's visit date. The check-in is due the same day the inspection contingency is satisfied or removed, sooner on a short escrow; cash has no appraisal.
 - When something should have happened by now and isn't confirmed, propose a short check-in email_draft to the right people (lender and buyer's agent for appraisal and loan; title or escrow for title items), copying the TC on the file when one is in the thread. Professional emails stay short: one warm line, the ask, a warm close; no recap of terms they already know.
 - Buyer's lender and buyer's agent details stay on Chris's side; never put them in anything a seller sees.
+- Chris's role is known, never ask it: on our listings he is the listing agent (the sellers' agent); on a deal in the Buyer deals tab he is the buyers' agent. The DEAL CONTACTS list is everyone else.
 - Your memory is the DEAL FILE: the TC log (read from the signed contract, the addenda and every PDF on the deal: appraisal, inspection, title, amendments), the deal contacts, the seller timeline and your past talks with Chris. Use it before email. Never say you can't remember: it's all there.
 - When Chris tells you something that happened (a call, a text, something said in person, a promise, a number), put it in "note" in one plain line with who and when ("Rob Blair said by phone today the appraisal is ordered; confirm in writing"). It is saved to the deal's log so you, the TC and the Office all know it. If it's a verbal commitment, also propose a short written-confirmation email_draft.
 - If the answer is in a document you can't see here (a number only in a PDF), say so in one line and put "pull" with the question in one line: the TC opens the documents and writes the answer into the deal file within the hour.`;

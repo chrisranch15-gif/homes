@@ -81,6 +81,10 @@ Photo shoots, Shoot photos, Hub done, …). The Sheet ID and endpoints are not s
     (`source/apps-script/Code.gs`), anything that writes to the Sheet or sends or drafts messages, the portals, or more
     than ~100 lines. Run the code-review skill (a reviewer that hasn't seen the work) on the diff, fix what it confirms,
     then ship. Small copy or style changes skip it.
+25. Built to be sold (Chris, Dec 1, 2026): "I also want to break into the software and subscription market. So this platform has to be
+    so well connected and so well run that these small bugs don't come up, that agents are scratching their heads wondering why
+    they're paying for other CRMs." Every change is held to that bar: tested end to end before it ships, reviewed (rule 24), and
+    nothing hard-coded to Chris (rule 18).
 **The self-improving loop** (Chris, Nov 25, 2026)
 20. Every recurring agent job follows a playbook in `source/playbooks/` (the scheduled task only points to it), plus
     `source/playbooks/locked-rules.md` and `source/playbooks/improve.md`: file papercuts, save Chris's edits, run the

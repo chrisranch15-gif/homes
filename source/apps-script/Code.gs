@@ -1757,7 +1757,13 @@ function neighbors_() {
 // Legal holidays: RCW 1.16.050, including its weekend rule (Sunday holiday -> Monday; Saturday holiday -> Friday).
 // Tests: source/apps-script/test_deadlines.js. Workers use it from the command line: node source/apps-script/deadline.js <date> <days>.
 function ymd_(d) { return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + d.getUTCDate()).slice(-2); }
-function dayOf_(s) { const m = String(s).match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (!m) throw new Error('Date must be YYYY-MM-DD: ' + s); return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); }
+// A real calendar date written YYYY-MM-DD, nothing else (Feb 30, "2026-12-02x" and blanks are refused, never rolled over).
+function dayOf_(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s == null ? '' : s).trim()); if (!m) throw new Error('Date must be YYYY-MM-DD: ' + s);
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); if (ymd_(d) !== m[1] + '-' + m[2] + '-' + m[3] || +m[1] < 2000 || +m[1] > 2100) throw new Error('Not a real date: ' + s);
+  return d;
+}
+function wholeDays_(n) { const t = String(n == null ? '' : n).trim(); if (!/^\d{1,3}$/.test(t)) throw new Error('Days must be a whole number from 0 to 999: ' + n); return Number(t); }
 function nthWeekday_(y, mon, wd, n) { const d = new Date(Date.UTC(y, mon, 1)); while (d.getUTCDay() !== wd) d.setUTCDate(d.getUTCDate() + 1); d.setUTCDate(d.getUTCDate() + 7 * (n - 1)); return d; }
 function lastWeekday_(y, mon, wd) { const d = new Date(Date.UTC(y, mon + 1, 0)); while (d.getUTCDay() !== wd) d.setUTCDate(d.getUTCDate() - 1); return d; }
 function waHolidays_(y) {
@@ -1773,23 +1779,29 @@ function waHolidays_(y) {
 }
 function isBusinessDay_(d) { const wd = d.getUTCDay(); return wd !== 0 && wd !== 6 && !waHolidays_(d.getUTCFullYear())[ymd_(d)]; }
 function nextBusinessDay_(d) { const x = new Date(d.getTime()); while (!isBusinessDay_(x)) x.setUTCDate(x.getUTCDate() + 1); return x; }
-// The last day of a Form 21 period: event date (YYYY-MM-DD), number of days. Returns { date, ends, rule }.
+// The DEFAULT Form 21 rule only. It does not know county recording-office closures, a contract's own date or time, or what an amendment
+// changed; the signed documents win, and a worker who sees any of those notes which applied (tc.md, auditor.md).
 function form21Deadline_(eventDate, days, opts) {
-  opts = opts || {}; const n = Number(days); if (!(n >= 0) || Math.floor(n) !== n) throw new Error('Days must be a whole number: ' + days);
-  let d = dayOf_(eventDate), rule;
+  opts = opts || {}; const n = wholeDays_(days); let d = dayOf_(eventDate), rule;
   if (opts.possession) { d.setUTCDate(d.getUTCDate() + n); rule = 'possession: calendar days, never moved'; }
-  else if (n <= 5) { let left = n; while (left > 0) { d.setUTCDate(d.getUTCDate() + 1); if (isBusinessDay_(d)) left--; } rule = n + ' business days (5 or fewer: no weekends or legal holidays)'; }
+  else if (n <= 5) { let left = n; while (left > 0) { d.setUTCDate(d.getUTCDate() + 1); if (isBusinessDay_(d)) left--; } rule = n + ' business days (5 or fewer: no weekends or WA legal holidays)'; }
   else { d.setUTCDate(d.getUTCDate() + n); const moved = !isBusinessDay_(d); d = nextBusinessDay_(d); rule = n + ' calendar days' + (moved ? ', last day moved to the next business day' : ''); }
-  return { date: ymd_(d), ends: opts.possession ? '' : '9:00 PM', rule: rule };
+  return { date: ymd_(d), ends: opts.possession ? '' : '9:00 PM Pacific', rule: rule + ' (default Form 21 rule; the signed documents win)' };
 }
-// A date the parties named (closing): on a weekend or legal holiday it moves to the next business day.
+// A date the parties named (closing): on a weekend or legal holiday it moves to the next business day. County recording-office closures
+// beyond legal holidays aren't known here.
 function namedClosingDate_(date) { const d = dayOf_(date), b = nextBusinessDay_(d); return { date: ymd_(b), moved: ymd_(b) !== ymd_(d) }; }
-// Money to the cent: price x percent written like 2.5 or 2.5%. A percent under 0.1 or over 20 is refused: 0.025 (a fraction typed as a
-// percent) and 25 (a missed decimal) are the slips we've seen. Returns cents as an integer.
+// Money to the cent with whole-number arithmetic: price "650000" / "$650,000.00", percent "2.5" / "2.5%" (up to 4 decimals). Rounds half up
+// to the cent. A percent under 0.1 or over 20 is refused (0.025 and 25 are the slips we've seen): confirm it with Chris, never reinterpret.
 function percentOfCents_(price, percent) {
-  const p = Number(String(price).replace(/[$,\s]/g, '')), t = String(percent).trim(), r = Number(t.replace(/%$/, ''));
-  if (!(p > 0)) throw new Error('Price must be a positive number: ' + price);
-  if (!(r >= 0.1) || r > 20) throw new Error('Percent must be written like 2.5 or 2.5% (between 0.1 and 20); check for a slipped decimal: ' + percent);
-  return Math.round(p * 100 * r / 100);
+  const p = String(price == null ? '' : price).replace(/[$,\s]/g, ''), m = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(p);
+  if (!m || !(Number(m[1]) > 0 || Number(m[2] || 0) > 0)) throw new Error('Price must be dollars like 650000 or $650,000.00: ' + price);
+  const cents = BigInt(m[1]) * 100n + BigInt(((m[2] || '') + '00').slice(0, 2));
+  const t = String(percent == null ? '' : percent).trim().replace(/%$/, ''), q = /^(\d{1,2})(?:\.(\d{1,4}))?$/.exec(t);
+  if (!q) throw new Error('Percent must be written like 2.5 or 2.5%: ' + percent);
+  const bp = BigInt(q[1]) * 10000n + BigInt(((q[2] || '') + '0000').slice(0, 4));   // percent x 10,000
+  if (bp < 1000n || bp > 200000n) throw new Error('Percent must be between 0.1 and 20; check for a slipped decimal and confirm with Chris: ' + percent);
+  const num = cents * bp, den = 1000000n;   // cents x percent / 100, with percent scaled by 10,000
+  return Number((num + den / 2n) / den);
 }
 function dollars_(cents) { const s = (Math.abs(cents) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); return (cents < 0 ? '-$' : '$') + s; }

@@ -4,7 +4,7 @@ let bad = 0; const eq = (got, want, what) => { if (got !== want) { bad++; consol
 const D = (e, n, o) => F.form21Deadline_(e, n, o).date;
 // The planted-miss deal: mutual Wed Dec 2, 2026, 10-day inspection -> Sat Dec 12 -> Mon Dec 14, 9 PM.
 eq(D('2026-12-02', 10), '2026-12-14', '10 calendar days landing on Saturday move to Monday');
-eq(F.form21Deadline_('2026-12-02', 10).ends, '9:00 PM', 'periods end at 9 PM');
+eq(F.form21Deadline_('2026-12-02', 10).ends, '9:00 PM Pacific', 'periods end at 9 PM Pacific');
 // A 35R on Friday Dec 4 with a 3-day response: business days -> Wed Dec 9.
 eq(D('2026-12-04', 3), '2026-12-09', '3 business days skip the weekend');
 // Thanksgiving week: mutual Wed Nov 25, 2026 + 3 business days skips Thanksgiving, Native American Heritage Day and the weekend -> Wed Dec 2.
@@ -36,5 +36,19 @@ eq(F.percentOfCents_(812345, 3), 2437035, 'rounds to the cent');
 let threw = 0; try { F.percentOfCents_(650000, '25%'); } catch (e) { threw = 1; } eq(threw, 1, '25% is refused as a likely decimal slip');
 threw = 0; try { F.percentOfCents_(650000, 0.025); } catch (e) { threw = 1; } eq(threw, 1, '0.025 is refused as a fraction typed as a percent');
 threw = 0; try { D('12/2/2026', 3); } catch (e) { threw = 1; } eq(threw, 1, 'ambiguous dates are refused');
+// Strict inputs (review round 1): impossible dates, trailing text, blank or fractional days, infinite prices are refused, never rolled over.
+const refuses = (f, what) => { let t = 0; try { f(); } catch (e) { t = 1; } eq(t, 1, what); };
+refuses(() => D('2026-02-30', 3), 'Feb 30 is refused, not rolled to March 2');
+refuses(() => D('2026-12-02x', 3), 'trailing text is refused');
+refuses(() => D('2026-12-02', ''), 'blank days are refused, not counted as 0');
+refuses(() => D('2026-12-02', null), 'missing days are refused');
+refuses(() => D('2026-12-02', 2.5), 'fractional days are refused');
+refuses(() => D('2026-12-02', -1), 'negative days are refused');
+refuses(() => F.percentOfCents_(Infinity, '2.5'), 'an infinite price is refused');
+refuses(() => F.percentOfCents_('650,000.005', '2.5'), 'fractions of a cent in a price are refused');
+refuses(() => F.percentOfCents_(650000, '2.55555'), 'more than 4 decimals in a percent are refused');
+eq(F.percentOfCents_('1234.57', '3'), 3704, 'rounds half up to the cent with whole-number math (37.0371 -> $37.04)');
+eq(F.percentOfCents_('100.50', '2.5'), 251, '2.5% of $100.50 is $2.51 (2.5125 rounds half up)');
+eq(F.form21Deadline_('2026-12-02', 10).rule.indexOf('signed documents win') > 0, true, 'every answer says it is the default rule and the signed documents win');
 if (bad) { console.error(bad + ' failed'); process.exit(1); }
 console.log('PASS: Form 21 day counting, WA legal holidays and money to the cent');

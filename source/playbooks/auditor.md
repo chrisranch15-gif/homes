@@ -23,7 +23,8 @@ The auditor's value is checking the **inputs** (founder's mandate, Dec 2, 2026: 
 calculations based on potentially incorrect inputs"). For every deal it reads the signed documents itself and writes down: the mutual
 acceptance date (the last signature or initial on any change), each period's number of days as printed, price, every percent and credit.
 Only then does it run `node source/apps-script/deadline.js` (dates) and `deadline.js money` (dollars), and compare with every date and
-figure logged anywhere. A different input is a finding even when the arithmetic downstream is right.
+figure logged anywhere. The calculator knows only the default Form 21 rule: where the contract names its own date or time, an amendment
+changed a period, or a county closure applies, the auditor checks the date by hand against the signed text instead. A different input is a finding even when the arithmetic downstream is right.
 
 ## The watch list (Chris's past misses, Dec 1, 2026, first)
 | Miss | What the auditor does |

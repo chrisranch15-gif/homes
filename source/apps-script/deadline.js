@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// The one place AI workers get contract dates and money from (tc.md, paperwork.md, auditor.md). Never count by hand.
+// Where AI workers get the DEFAULT Form 21 dates and money math (tc.md, paperwork.md, auditor.md) instead of counting by hand. It knows the
+// default rule only: a contract's own date or time, an amendment, or a county recording-office closure overrides it, and the signed text wins.
 //   node source/apps-script/deadline.js 2026-12-02 10            -> last day of a 10-day period after Dec 2 (Form 21 rules)
 //   node source/apps-script/deadline.js 2026-12-02 30 possession -> possession date (never moved)
 //   node source/apps-script/deadline.js closing 2026-12-12       -> a named closing date, moved off a weekend or holiday

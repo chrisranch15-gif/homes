@@ -2,7 +2,7 @@
    Weekly review (Approve / Edit (stored as "Not quite") / I don't understand / Skip / Undo; picks: A/B/C, None of these (with a note)), "Something's off" (papercuts),
    seller questions from the portal ("Ask Chris": answer, or fix an auto-answer), "Seller asked…" quick log,
    section usage counts, and Arrange (move or hide sections). Playbooks: source/playbooks/.
-   Host hooks: ImproveUI.init({ call, render, toast, sheet, close, where, home }) */
+   Host hooks: ImproveUI.init({ call, render, toast, sheet, close, where, home, redo(set, note), tcChange(key, note) }); redo and tcChange redo an item right away when it "feels off" */
 const ImproveUI = (() => {
   function sheetMs(v) { const t = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4}),? (\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i.exec(t); if (!m) return Date.parse(t) || 0; let h = +m[4] % 12; if (/pm/i.test(m[6] || '')) h += 12; else if (!m[6]) h = +m[4]; return new Date(+m[3], +m[1] - 1, +m[2], h, +m[5]).getTime(); }   // Sheet dates read the same on Safari
   const SHEET = '1ROkc-18VbSn7kkLZYrTyJYiooMDLbBxYR0SSWItll2E', REVIEW_TASK = 'trig_01NP2yrTmhZpkDmgF4K5tv4K';
@@ -108,15 +108,19 @@ const ImproveUI = (() => {
   /* ---- "This feels off": Chris names the feeling; the trail stays hidden (weekly review diagnoses it) ---- */
   const toneCtx = {}; let toneN = 0;
   const TONES = ['Too salesy', 'Too formal', 'Too fluffy', 'Too cocky', 'Trying too hard', 'Not me', 'Feels right'];
-  function toneLink(where, piece, text, trail) { const id = 't' + (++toneN); toneCtx[id] = { where, piece, text, trail: Array.isArray(trail) ? trail.join(' · ') : (trail || '') };
+  // redo (optional): what to redo right away when it doesn't feel right: a social set { key, event, address } or a TC check-in { tc: key }
+  function toneLink(where, piece, text, trail, redo) { const id = 't' + (++toneN); toneCtx[id] = { where, piece, text, redo, trail: Array.isArray(trail) ? trail.join(' · ') : (trail || '') };
     return `<button class="imp-link" style="font-size:12px;padding:2px 0" data-imp="tone" data-id="${id}">This feels off</button>`; }
   function toneSheet(id) { const c = toneCtx[id] || {};
     H.sheet(`<p class="date">This feels off</p><h3>How does it feel?</h3><p class="s" style="margin:-4px 0 12px">Just the feeling. You don't need to know why; I'll figure out what caused it and show you a couple of versions to pick from.</p>
     <form id="imptone"><div class="imp-chips">${TONES.map(t => `<label class="imp-chip"><input type="radio" name="t" value="${e(t)}" required><span>${e(t)}</span></label>`).join('')}</div>
     <div class="field" style="margin-top:12px"><label for="itn-w">In your words (optional)</label><input id="itn-w" name="w" placeholder="e.g. sounds like a commercial"></div>
     <div class="acts"><button class="pill">Send</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
-    document.getElementById('imptone').onsubmit = async ev => { ev.preventDefault(); const f = ev.target, t = (f.querySelector('input[name=t]:checked') || {}).value;
-      try { await add('Tone reports', [[now(), c.where || H.where || 'Office', c.piece || '', t, f.w.value.trim(), String(c.text || '').slice(0, 4000), c.trail || '', 'New', '']]); H.close(); H.toast(t === 'Feels right' ? 'Saved as a good example.' : 'Got it. You’ll see a couple of versions to pick from in your weekly review.'); } catch (x) { H.toast('Not saved. Try again.'); } }; }
+    document.getElementById('imptone').onsubmit = async ev => { ev.preventDefault(); const f = ev.target, t = (f.querySelector('input[name=t]:checked') || {}).value, w = f.w.value.trim(), b = f.querySelector('button'); if (b) b.disabled = true;
+      const now_ = t !== 'Feels right' && c.redo && ((c.redo.tc && H.tcChange) || (!c.redo.tc && H.redo));   // it doesn't feel right: redo it now, never next week (Chris, Dec 1, 2026)
+      let started = false; if (now_) { const note = `${t}${w ? ': ' + w : ''} (${c.piece || 'this one'})`; try { await (c.redo.tc ? H.tcChange(c.redo.tc, note) : H.redo(c.redo, note)); started = true; } catch (x) { } }   // the redo first, so the row says what really happened
+      try { await add('Tone reports', [[now(), c.where || H.where || 'Office', c.piece || '', t, w, String(c.text || '').slice(0, 4000), c.trail || '', started ? 'Redo asked' : 'New', '']]); } catch (x) { if (!started) { if (b) b.disabled = false; return H.toast('Not saved. Try again.'); } }
+      H.close(); H.toast(t === 'Feels right' ? 'Saved as a good example.' : started ? 'Got it. I’m redoing it with that in mind; the new version comes back here for your OK.' : now_ ? (c.redo.tc ? 'Saved, but I couldn’t start the rewrite. Tap Change it on the check-in.' : 'Saved, but I couldn’t start the redo. Tap “Ask for a redo” under the posts.') : 'Got it. You’ll see a couple of versions to pick from in your weekly review.'); }; }
 
   /* ---- usage: which sections Chris taps (counts only, no scrolling) ---- */
   function bump(sec) { const d = new Date().toISOString().slice(0, 10), u = store('use') || {}; u[d] = u[d] || {}; const k = sec; u[d][k] = u[d][k] || { t: 0, s: 0 }; u[d][k].t++;

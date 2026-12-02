@@ -532,7 +532,7 @@ function tcCheckinHtml(r, k) { const c = checkinParts(r), ed = (S.tcCi || {})[k]
     <div class="field" style="margin:0 0 8px"><label>Subject</label><input name="subject" value="${esc(ed.subject)}"></div>
     <div class="field" style="margin:0 0 6px"><label>Message</label><textarea name="body" rows="10" style="min-height:220px">${esc(ed.body)}</textarea></div>
     <p class="s" style="margin:0 0 8px">${S.officeMode ? 'Sends from your Gmail. Add your sign-off in the message.' : 'Your Gmail signature is added when it sends.'}</p>
-    <div class="acts">${ciLater(r) ? `<span class="tag" title="It can't be sent early">Goes out ${esc(ciLater(r))}</span>` : `<button class="pill" type="button" data-act="tccisend" data-k="${esc(k)}">${S.tcSure === k ? 'Tap again to send to ' + esc(emailsIn(ed.to).join(', ')) : 'Approve & send'}</button>`}${dec ? `<button class="pill ghost" type="button" data-act="tcdecdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="pill ghost" type="button" data-act="tccall" data-k="${esc(k)}" data-v="Skipped">Skip</button><button class="pill ghost" type="button" data-act="tcfix" data-k="${esc(k)}">Change it</button>${typeof ImproveUI !== 'undefined' ? ImproveUI.toneLink('Office', 'TC check-in · ' + (r[1] || ''), ed.body, '') : ''}</div></form></div>`; }
+    <div class="acts">${ciLater(r) ? `<span class="tag" title="It can't be sent early">Goes out ${esc(ciLater(r))}</span>` : `<button class="pill" type="button" data-act="tccisend" data-k="${esc(k)}">${S.tcSure === k ? 'Tap again to send to ' + esc(emailsIn(ed.to).join(', ')) : 'Approve & send'}</button>`}${dec ? `<button class="pill ghost" type="button" data-act="tcdecdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="pill ghost" type="button" data-act="tccall" data-k="${esc(k)}" data-v="Skipped">Skip</button><button class="pill ghost" type="button" data-act="tcfix" data-k="${esc(k)}">Change it</button>${typeof ImproveUI !== 'undefined' ? ImproveUI.toneLink('Office', 'TC check-in · ' + (r[1] || ''), ed.body, '', { tc: k }) : ''}</div></form></div>`; }
 async function tcCheckinSend(k) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return; if (ciLater(r)) return toast('This one goes out ' + ciLater(r) + '.');
   const c = checkinParts(r), ed = (S.tcCi || {})[k] || c, to = emailsIn(ed.to), cc = emailsIn(ed.cc);
   if (!to.length) { S.tcSure = null; tcSheet(r[1]); return toast('Add who it goes to first.'); }
@@ -629,6 +629,9 @@ async function sellerDatesSheet(a) {
       if (f.get('pend') || closed) runSocialNow(a, closed ? 'sold' : 'pending');
       close(); toast(closed ? 'Closed. Their portal now shows the thank-you view.' : 'Published. Their portal shows it the next time they open it.'); } catch (err) { b.disabled = false; b.textContent = 'Publish to the sellers’ portal'; toast('Didn’t publish: ' + (err.message || 'try again')); } };
 }
+// "This feels off" on a check-in: the same as Change it, but quiet (no toast, no reopening the sheet) and it throws if nothing was saved
+async function tcChangeNow(k, note) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) throw new Error('that check-in is gone');
+  await append('TC feedback', [[nowStamp(), r[1], k, 'Change it', noFx(note)]]); fireNow('tc · ' + r[1] + ' · Change it now: ' + note); loadSheet().then(render); }
 async function tcCall(k, call, note) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return;
   try { await append('TC feedback', [[nowStamp(), r[1], k, call, noFx(note || '')]]); if (call === 'Change it') fireNow('tc · ' + r[1] + ' · Change it now: ' + note);   // no means not yet: the engine queues it too, this wakes the TC now (Chris, Dec 1, 2026)
     toast(call === 'Skipped' ? 'Skipped. Your TC learns from that too.' : call === 'Change it' ? 'Got it. Your TC is rewriting it; the new version comes back here.' : 'Saved. Your TC reads this on its next run.'); await loadSheet(); render(); tcSheet(r[1]); } catch (e) { toast('Not saved — try again.'); } }
@@ -2081,7 +2084,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (
   }
   S.ready = true;
   { const sk = /#soc=([^&]+)/.exec(location.hash); if (sk) setTimeout(() => { try { socSheet(decodeURIComponent(sk[1])); } catch (e) { } }, 1500); }   // "Approve in Claude" lands right on that home's posts
-  if (typeof ImproveUI !== 'undefined') { ImproveUI.init({ call: tool, toast, sheet, close, where: 'Office', office: S.officeMode, render: () => render(), wrap: () => $('#root .wrap') }); const __r = render; render = function () { __r(); ImproveUI.arrange($('#root .wrap')); }; }
+  if (typeof ImproveUI !== 'undefined') { ImproveUI.init({ call: tool, toast, sheet, close, redo: socRedo, tcChange: tcChangeNow, where: 'Office', office: S.officeMode, render: () => render(), wrap: () => $('#root .wrap') }); const __r = render; render = function () { __r(); ImproveUI.arrange($('#root .wrap')); }; }
   if (typeof SocialUI !== 'undefined') SocialUI.init({ call: tool, toast, redo: socRedo, base: ASSET_BASE, where: 'Office', office: S.officeMode, claudeUrl: 'https://claude.ai/artifact/Q228GwN6dXQQxY6SZNdfFA', render: () => { const b = $('#socbody'); if (b) b.innerHTML = SocialUI.html(S.socKey); render(); } });
   if (caps.mcp) loadAll(); else render();
 })();

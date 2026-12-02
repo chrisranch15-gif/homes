@@ -47,7 +47,7 @@ the Undo as an item.
 - **Answer engines** (first review of each month): run the monthly check in `source/playbooks/pages-aeo.md`.
 
 ## 2b. Tone reports ("This feels off")
-For each "Tone reports" row with Status "New":
+For each "Tone reports" row with Status "New" (a row marked "Redo asked" was already redone the moment Chris tapped it, since Dec 1, 2026; read it only as a lesson for the voice, never redo it again):
 - **Feels right** → save the text as a good example in `source/playbooks/tests/tone/feels-right.md` (no names or
   numbers), mark "Fixed" ("kept as a good example").
 - **Anything else** → find the cause without asking Chris to explain it. Read the text and its trail (column G; if

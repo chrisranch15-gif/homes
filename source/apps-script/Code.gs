@@ -1546,7 +1546,7 @@ function bigPut_(props, name, text) { const size = 8000, n = Math.ceil(text.leng
    buyer Deals row), or marks the row "Needs your look" when there isn't exactly one. A counter or a price change is a new revision.
    Undo is positive and narrow: a broker "Withdrawn" row on the very offer the engine confirmed. A missing row, a withdrawal of some
    other offer, or Chris's own Listings status are never undone by this. Free text never counts anywhere. */
-const MUTUAL_HEADERS = ['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note'];
+const MUTUAL_HEADERS = ['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note', 'Seen'];   // Seen: the offer as the writer saw it (buyers | price), so the engine never binds to a revision nobody looked at
 const MUTUAL_BROKER = ['broker outbound email', 'broker confirmed in office'], MUTUAL_PAPER = 'paperwork checked', MUTUAL_AUDIT = 'independent audit';
 function offerWhen_(v) {   // when an offer came in, to the minute, Pacific
   const pad = x => ('0' + x).slice(-2); let m;
@@ -1556,22 +1556,28 @@ function offerWhen_(v) {   // when an offer came in, to the minute, Pacific
   return s;
 }
 function offerKey_(r) { return homeKey_(r[1]) + '|' + offerWhen_(r[0]) + '|' + Math.round(Number(String(r[5] || '').replace(/[^\d.]/g, '')) || 0); }   // one offer revision
-function mutualLive_(get) {   // homeKey -> the offer keys that can be confirmed right now
-  const live = {};
-  get('Offers').slice(1).forEach(r => { if (r[1] && /^accepted$/i.test(String(r[9] || '').trim())) (live[homeKey_(r[1])] = live[homeKey_(r[1])] || []).push(offerKey_(r)); });
-  get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1]); if (k && /buy/i.test(String(r[2] || '')) && !/closed|sold|cancel|terminat|fail/i.test(String(r[3] || '')) && !live[k]) live[k] = ['buyer deal|' + k]; });
+function isBuyerSide_(side) { return !/list|sell/i.test(String(side || '')); }   // one test for "our buyers' deal", used everywhere
+function seenKey_(buyers, price) { return String(buyers || '').toLowerCase().replace(/\s+/g, ' ').trim() + '|' + (Math.round(Number(String(price || '').replace(/[^\d.]/g, ''))) || 0); }
+function mutualLive_(get) {   // homeKey -> [{ key, seen }]: what can be confirmed right now
+  const live = {}, add = (k, x) => { (live[k] = live[k] || []).push(x); };
+  get('Offers').slice(1).forEach(r => { if (r[1] && /^accepted$/i.test(String(r[9] || '').trim())) add(homeKey_(r[1]), { key: offerKey_(r), seen: seenKey_(r[2], r[5]) }); });
+  get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1]); if (k && isBuyerSide_(r[2]) && !/closed|sold|cancel|terminat|fail/i.test(String(r[3] || '')) && !live[k])   // a new deal on the same home is a new key
+    add(k, { key: 'buyer deal|' + k + '|' + offerWhen_(r[0]) + '|' + (Math.round(Number(String(r[4] || '').replace(/[^\d.]/g, ''))) || 0), seen: seenKey_('', r[4]), buyer: 1 }); });
   return live;
 }
-function mutualResolve_(ss) {   // fill in the offer key on rows written with it blank (the engine owns the key)
+function mutualResolve_(ss) {   // fill in the offer key on rows written with it blank, only if the accepted offer is still the one the writer saw
   const sh = ss.getSheetByName('Mutual acceptance'); if (!sh || sh.getLastRow() < 2) return;
   const get = n => { const t = ss.getSheetByName(n); return t ? t.getDataRange().getValues() : []; }, live = mutualLive_(get), rows = sh.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) { if (String(rows[i][2] || '').trim() || !rows[i][1] || /^needs your look/i.test(String(rows[i][6]))) continue;
-    const ks = live[homeKey_(rows[i][1])] || [];
-    if (ks.length === 1) sh.getRange(i + 1, 3).setValue(ks[0]);
-    else sh.getRange(i + 1, 7).setValue('Needs your look: ' + (ks.length ? ks.length + ' offers are marked Accepted' : 'no offer is marked Accepted') + ' (was ' + rows[i][6] + ')'); }
+    const all = live[homeKey_(rows[i][1])] || [], saw = String(rows[i][8] || '').trim(), sawK = saw ? seenKey_(saw.split('|')[0], saw.split('|').slice(1).join('|')) : '';
+    const hit = all.filter(x => x.buyer ? sawK.split('|')[1] === x.seen.split('|')[1] : sawK === x.seen);
+    const why = !all.length ? 'no offer is marked Accepted' : all.length > 1 ? all.length + ' offers are marked Accepted' : !saw ? 'it does not say which offer it was for' : 'the accepted offer changed after this was written (now ' + all[0].seen + ')';
+    if (all.length === 1 && hit.length === 1) sh.getRange(i + 1, 3).setValue(hit[0].key);
+    else sh.getRange(i + 1, 7).setValue('Needs your look: ' + why + ' (was ' + rows[i][6] + ')'); }
 }
 function mutualState_(get) {   // { homeKey: { confirmed, offer, evidence[], withdrawn: [offer keys whose newest word is a broker withdrawal] } }
-  const out = {}, live = mutualLive_(get), rows = {}, valid = x => x.link && x.by;
+  const out = {}, live = {}, rows = {}, valid = x => x.link && x.by;
+  Object.entries(mutualLive_(get)).forEach(([k, xs]) => { live[k] = xs.map(x => x.key); });
   get('Mutual acceptance').slice(1).forEach(r => { const k = homeKey_(r[1]), o = String(r[2] || '').trim(); if (!k || !o) return;
     (rows[k + '\n' + o] = rows[k + '\n' + o] || []).push({ ev: String(r[3] || '').trim().toLowerCase(), link: String(r[4] || '').trim(), by: String(r[5] || '').trim(), st: String(r[6] || '').trim().toLowerCase() });
     out[k] = out[k] || { confirmed: false, offer: '', evidence: [], withdrawn: [] }; });
@@ -1606,8 +1612,8 @@ function ripple_() {
   const mutual = mutualState_(get);   // under contract only on positive evidence for the accepted offer (see mutualState_)
   Object.keys(now).forEach(k => { const m = mutual[k] || {}, p = prev[k] || {};
     if (m.confirmed) { now[k].accepted = 1; now[k].offer = m.offer; }
-    else if (p.accepted && p.offer && (m.withdrawn || []).indexOf(p.offer) >= 0) now[k].withdrawn = 1;   // Chris withdrew the very offer that was confirmed
-    else if (p.accepted && p.offer) { now[k].offer = p.offer; now[k].held = 1; } });   // confirmed before, not now (price changed, reopened): stays as it is; never undone silently
+    else if ((p.accepted || p.held) && p.offer && (m.withdrawn || []).indexOf(p.offer) >= 0) now[k].withdrawn = 1;   // Chris withdrew the very offer that was confirmed
+    else if ((p.accepted || p.held) && p.offer) { now[k].offer = p.offer; now[k].held = 1; } });   // confirmed before, not now: held as is (and still undoable), never undone silently   // confirmed before, not now (price changed, reopened): stays as it is; never undone silently
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''); if (/closed|sold/i.test(st)) now[k].closed = 1; });   // a Deals note no longer makes a home "under contract"
   get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) now[k].appt = String(r[11]); if (/ready|deliver/i.test(r[2])) now[k].photos = 1; });
   Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
@@ -1681,7 +1687,7 @@ function buyerRipple_(ss, log) {
   tab_('Buyer deals', ['When', 'Code', 'Address', 'Status']);
   const sh = ss.getSheetByName('Buyers'), hs = ss.getSheetByName('Buyer homes'), ds = ss.getSheetByName('Deals'); if (!sh || !hs || !ds) return;
   const bv = sh.getDataRange().getValues(), homes = hs.getDataRange().getValues().slice(1), deals = {}, mutual = mutualState_(n => { const t = ss.getSheetByName(n); return t ? t.getDataRange().getValues() : []; });
-  ds.getDataRange().getValues().slice(1).forEach(r => { if (r[1] && !/list|sell/i.test(String(r[2] || ''))) deals[homeKey_(r[1])] = r; });
+  ds.getDataRange().getValues().slice(1).forEach(r => { if (r[1] && isBuyerSide_(r[2])) deals[homeKey_(r[1])] = r; });
   Object.keys(deals).forEach(k => {
     const d = deals[k], st = String(d[3] || ''), to = /closed|sold/i.test(st) ? 'Keys' : (mutual[k] || {}).confirmed ? 'Under contract' : ''; if (!to) return;   // under contract only on evidence
     const rows = homes.filter(r => r[1] && homeKey_(r[2]) === k && !/removed/i.test(String(r[7] || '')));

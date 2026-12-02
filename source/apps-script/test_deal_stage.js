@@ -22,8 +22,8 @@ const contract = o => o.pub === 'Under contract' || /pending/i.test(o.seller) ||
 const setOffer = st => w => w.b.getSheetByName('Offers').getRange(2, 10).setValue(st);
 const key = (price) => '4242 practice ln|' + OFFER_AT + '|' + (price || 640000);
 const evidence = (ev, o) => w => { const sh = w.b.getSheetByName('Mutual acceptance') || w.b.insertSheet('Mutual acceptance');
-  if (!sh.getLastRow()) sh.appendRow(['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note']);
-  sh.appendRow([new Date(), F.HOME, o && 'offer' in o ? o.offer : '', ev, o && 'link' in o ? o.link : 'https://mail.google.com/mail/#all/practice', o && 'by' in o ? o.by : 'Chris', (o && o.st) || 'Confirmed', '']); };
+  if (!sh.getLastRow()) sh.appendRow(['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note', 'Seen']);
+  sh.appendRow([new Date(), F.HOME, o && 'offer' in o ? o.offer : '', ev, o && 'link' in o ? o.link : 'https://mail.google.com/mail/#all/practice', o && 'by' in o ? o.by : 'Chris', (o && o.st) || 'Confirmed', '', o && 'seen' in o ? o.seen : F.SECRET.buyers + '|640000']); };
 
 // 1. free text never moves anything clients see
 ['Accepted - waiting on seller initials', 'Mutual acceptance NOT confirmed', 'Mutual acceptance not confirmed', 'Pending review', 'Under contract?', 'accepted pending initials', 'Not accepted', 'Received'].forEach(st => {
@@ -79,7 +79,7 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
   evidence('Broker confirmed in Office', { offer: key(), st: 'Withdrawn' })(w); setOffer('Not accepted')(w); pass15(w);
   t(/active/i.test(st(w).listing), 'setup: withdrawing A puts the home back on the market');
-  addOffer(w, '2026-12-01 09:00', 655000, 'Accepted'); evidence('Broker confirmed in Office')(w); pass15(w);
+  addOffer(w, '2026-12-01 09:00', 655000, 'Accepted'); evidence('Broker confirmed in Office', { seen: 'Second buyers|655000' })(w); pass15(w);
   t(/pending/i.test(st(w).listing), 'setup: confirming B makes it Pending');
   w.b.getSheetByName('Offers').getRange(3, 6).setValue(660000); pass15(w);   // an amendment changes B's price
   const s = st(w); t(/pending/i.test(s.listing) && /pending/i.test(s.seller) && s.pub === 'Under contract', 'a price change on the confirmed offer, with an old withdrawal of another offer on file, does not put the home back on the market (' + s.listing + ')');
@@ -97,7 +97,27 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   t(tab(w, 'Mutual acceptance')[1][2] === key() && /pending/i.test(st(w).listing), 'a price stored as "$640,000.00" gives the same offer key (' + tab(w, 'Mutual acceptance')[1][2] + ')'); }
 { // buyer side: a buyer deal with Chris's confirmation moves the buyer's portal
   const w = world(d => { d.Buyers = [['Code', 'Name', 'Email', 'Phone', 'Stage'], ['BY-PRACTICE1', 'Pat Buyer', 'b@example.invalid', '', 'Offer']]; d['Buyer homes'] = [['When', 'Code', 'Address', 'Price', 'Link', 'Note', 'Status', 'Ours'], [new Date(), 'BY-PRACTICE1', '88 Buyside Ct', '', '', '', '', 'Our deal']]; d.Offers = [d.Offers[0]]; d.Deals.push([new Date(), '88 Buyside Ct', 'Buyer', 'Offer accepted', 500000, '', '', '', '', '']); });
-  w.E.call('ripple_'); const sh = w.b.insertSheet('Mutual acceptance'); sh.appendRow(['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note']); sh.appendRow([new Date(), '88 Buyside Ct', '', 'Broker outbound email', 'https://mail.google.com/mail/#all/x', 'Chris', 'Confirmed', '']); pass15(w);
+  w.E.call('ripple_'); const sh = w.b.insertSheet('Mutual acceptance'); sh.appendRow(['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note', 'Seen']); sh.appendRow([new Date(), '88 Buyside Ct', '', 'Broker outbound email', 'https://mail.google.com/mail/#all/x', 'Chris', 'Confirmed', '', '|500000']); pass15(w);
   t(tab(w, 'Buyers')[1][4] === 'Under contract', "a buyer deal with Chris's confirmation moves the buyer's portal to Under contract (" + tab(w, 'Buyers')[1][4] + ')'); }
+// 12. second review (Dec 2): undo after a hold; a confirmation never binds to a revision nobody saw; a new buyer deal needs new evidence
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
+  const k = tab(w, 'Mutual acceptance')[1][2];
+  w.b.getSheetByName('Offers').getRange(2, 6).setValue(645000); pass15(w); pass15(w); pass15(w);   // an amendment, then several passes
+  t(/pending/i.test(st(w).listing), 'setup: held after the amendment');
+  evidence('Broker confirmed in Office', { offer: k, st: 'Withdrawn', seen: '' })(w); setOffer('Not accepted')(w); pass15(w);
+  t(/active/i.test(st(w).listing) && st(w).tl.indexOf('Back on the market') >= 0, 'a held offer can still be withdrawn: the home goes back on the market (' + st(w).listing + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w);   // Chris taps at $640k
+  w.b.getSheetByName('Offers').getRange(2, 6).setValue(660000); pass15(w);                                      // a counter lands before the engine's pass
+  const m = tab(w, 'Mutual acceptance')[1]; t(!m[2] && /changed after this was written/.test(String(m[6])), 'a confirmation for $640k does not bind to a $660k counter (' + m[6] + ')');
+  t(!/pending/i.test(st(w).listing), 'and nothing moves'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office', { seen: '' })(w); pass15(w);
+  t(/does not say which offer/.test(String(tab(w, 'Mutual acceptance')[1][6])), 'a confirmation that does not say which offer it was for is held for Chris'); }
+{ const mk = d => { d.Buyers = [['Code', 'Name', 'Email', 'Phone', 'Stage'], ['BY-PRACTICE1', 'Pat Buyer', 'b@example.invalid', '', 'Offer']]; d['Buyer homes'] = [['When', 'Code', 'Address', 'Price', 'Link', 'Note', 'Status', 'Ours'], [new Date(), 'BY-PRACTICE1', '88 Buyside Ct', '', '', '', '', 'Our deal']]; d.Offers = [d.Offers[0]]; d.Deals.push(['2026-11-20 10:00', '88 Buyside Ct', 'Purchase', 'Offer accepted', 500000, '', '', '', '', '']); };
+  const w = world(mk); w.E.call('ripple_'); const sh = w.b.insertSheet('Mutual acceptance'); sh.appendRow(['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note', 'Seen']);
+  sh.appendRow([new Date(), '88 Buyside Ct', '', 'Broker outbound email', 'https://mail.google.com/mail/#all/x', 'Chris', 'Confirmed', '', '|500000']); pass15(w);
+  t(tab(w, 'Buyers')[1][4] === 'Under contract', 'a buyer deal whose side reads "Purchase" can be confirmed (one buyer-side test everywhere)');
+  w.b.getSheetByName('Deals').getRange(2, 4).setValue('Terminated'); w.b.getSheetByName('Deals').appendRow(['2026-12-01 10:00', '88 Buyside Ct', 'Purchase', 'Offer accepted', 500000, '', '', '', '', '']);
+  const m = w.E.call('mutualState_', n => w.b.getSheetByName(n) ? w.b.getSheetByName(n).getDataRange().getValues() : []);
+  t(!(m['88 buyside ct'] || {}).confirmed, 'a new buyer deal on the same home needs new evidence (the old confirmation does not carry over)'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

@@ -36,9 +36,11 @@ jobs:
         run: python3 source/checks/copy_check.py --social
       - name: Answer pages
         run: for J in source/answers/*.json source/answers/tests/fixture.json; do if [ -f "$J" ]; then python3 source/answers/build_answers.py --check "$J"; fi; done
-      - name: Build the Desk and open it in a real browser
+      - name: Build the Desk and the Office from source and open them in a real browser
         run: |
           rm -rf /tmp/app && cp -r source/app /tmp/app && cd /tmp/app
           python3 build.py https://claude.ai/artifact/E6iKnuAbJ77ML5sArMqhEq >/dev/null
           cd "$GITHUB_WORKSPACE"
-          python3 source/checks/open_check.py /tmp/app/index.html "$GITHUB_WORKSPACE/office/index.html"
+          python3 source/office/inject_sites.py source/office/index.html source/office/sites.json /tmp/office.html
+          sed -i 's/__MY_EMAILS__/[]/' /tmp/office.html
+          python3 source/checks/open_check.py /tmp/app/index.html /tmp/office.html

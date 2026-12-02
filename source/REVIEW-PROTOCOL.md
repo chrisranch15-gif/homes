@@ -13,6 +13,13 @@ Set by Chris's founder's mandate, Dec 1, 2026. This file is the protocol of reco
 the Office or the Desk's saving code, deadline or money logic, privacy or access control, or more than about 100 lines. (CLAUDE.md rule 24.)
 Copy, content (listing, guide, answer and social JSON) and small style fixes go straight to main through the normal checks.
 
+## 1b. Changes that need Chris before merging (checked before every merge, whatever the verdict)
+Destructive changes · major infrastructure migrations · significant new expenses · removing an existing capability · material changes to
+an approved design · changes to client-facing behavior or communication permissions · merging independent projects · commercial users ·
+locked business or privacy rules · repository visibility or permissions · wider AI access to sensitive information. Such a pull request
+gets the label `needs-chris` and waits for his written OK (in a Claude conversation, not a GitHub comment, since every comment shows as
+his account).
+
 ## 2. The flow for a significant change
 1. Claude builds on a branch named `claude/<short-name>`.
 2. The **Checks** GitHub Action (`.github/workflows/checks.yml`) runs on the pull request: Desk tests, engine tests, copy rules, answer pages,
@@ -22,14 +29,20 @@ Copy, content (listing, guide, answer and social JSON) and small style fixes go 
    - `VERDICT: NO BLOCKERS FOUND @ <commit sha>`
    - `VERDICT: CHANGES REQUIRED @ <commit sha>`
    - `VERDICT: INSUFFICIENT EVIDENCE @ <commit sha>`
-5. Claude's **review watcher** (scheduled task, about hourly at :41; `source/playbooks/review-watcher.md`) finds the verdict without Chris relaying it:
+5. **Only pull requests into `main` are merged.** A pull request stacked on another (base is a `claude/…` branch) is reviewed early but
+   never merged into its parent. When the parent merges, Claude rebases the child onto `main`, retargets it to `main`, waits for green Checks
+   on the new head and asks for a fresh review of that head. Earlier verdicts on the stacked commits don't carry over. Merging is not
+   deploying: the deploy is a separate step with its own verification (section 5), and nothing is called live until that step checks it.
+6. Claude's **review watcher** (scheduled task, about hourly at :41; `source/playbooks/review-watcher.md`) finds the verdict without Chris relaying it:
    - CHANGES REQUIRED or INSUFFICIENT EVIDENCE: fix what's justified, push, and reply with what changed and, for any finding not taken, the
      evidence why. The reply ends with `REVIEW:CHATGPT re-review requested @ <new commit sha>`.
-   - NO BLOCKERS FOUND **for the pull request's current head commit**, with Checks green: Claude merges (squash), then verifies the deploy
-     (section 5). A verdict for an older commit doesn't count once new commits are pushed.
-6. **Three rounds at most.** If the fourth verdict is still not NO BLOCKERS FOUND, Claude stops, labels the pull request `needs-chris`, and
-   puts one plain-language line in Chris's Needs you: what we disagree on and what each side recommends.
-7. Optional suggestions are answered once (taken, or "not now, because …") and never hold up a release on their own.
+   - NO BLOCKERS FOUND **for the pull request's current head commit**, with Checks green, base `main`, and no founder decision needed
+     (section 1b): Claude merges (squash), then deploys and verifies (section 5). A verdict for an older commit doesn't count once new commits
+     are pushed. The verdict is advice, not authorization: Claude decides to merge only after its own check of these conditions.
+7. **Three rounds at most.** If the third verdict is still not NO BLOCKERS FOUND, Claude stops after answering it: no further pushes on that
+   pull request, label `needs-chris`, and one plain-language line in Chris's Needs you saying what we disagree on and what each side
+   recommends. The watcher never waits for a fourth verdict.
+8. Optional suggestions are answered once (taken, or "not now, because …") and never hold up a release on their own.
 
 ## 3. The review package (pull request description)
 `REVIEW:CHATGPT` on the first line, then: project and repo · the exact commit · objective and business reason · requirements it meets ·

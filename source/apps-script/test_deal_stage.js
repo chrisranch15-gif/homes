@@ -143,7 +143,7 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   const sd = office.slice(office.indexOf('async function sellerDatesSheet('), office.indexOf('// "This feels off"'));
   t(/uc = \/\^\(contract\|closed\)\$\/\.test\(stageOf\(a\)\.key\)/.test(sd) && /\$\{stageOf\(a\)\.key === 'contract' \? '<label[^`]*name="pend" checked/.test(sd), 'Office: the pending-view switch is offered (and ticked) only when under contract');
   t(/await loadSheet\(\); const ucNow = \/\^\(contract\|closed\)\$\/\.test\(stageOf\(a\)\.key\)/.test(sd) && /pend = stageOf\(a\)\.key === 'contract' && f\.get\('pend'\)/.test(sd) && /if \(pend \|\| closed\) runSocialNow/.test(sd) && /closed = ucNow &&/.test(sd), 'Office: on Publish the stage is re-checked before Sellers Pending or the under-contract posts');
-  t(/if \(ask && ask\.tap && \/confirmed\/i\.test\(ask\.status\)/.test(office), 'Office: the "Submitted" line shows only for an Office or Desk tap');
+  t(/if \(ask && ask\.tap && !ask\.withdraw && \/confirmed\|needs your look: no offer\/i\.test\(ask\.tapStatus\)/.test(office), 'Office: the "Submitted" line shows only for an Office or Desk tap');
   t(/'mutual-confirm': async/.test(desk) && /Desk tap/.test(desk) && /'Withdrawn', 'Not accepted after all'/.test(desk) && /did not read back/.test(desk), 'Desk: confirm and withdraw mutual acceptance like the Office, with a read-back');
   t(/the Sheet changed since this page opened/.test(desk.slice(desk.indexOf('async function offerSetStatus('), desk.indexOf('function offerBlock('))), 'Desk: offer status writes check the row is still the one shown'); }
 // 15. second fresh review (Dec 2): Chris's Active survives offer edits; withdraw the confirmed key; closed homes keep their steps
@@ -230,13 +230,47 @@ const result = w => String(tab(w, 'Mutual acceptance').slice(-1)[0][9] || '');
   t(/^Already under contract/.test(result(w)), 'a second tap while already under contract says nothing changed (' + result(w) + ')'); }
 { const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8'), desk = fs.readFileSync(path.join(__dirname, '../app/src/extras.js'), 'utf8');
   [['Office', office], ['Desk', desk]].forEach(([n, src]) => {
-    t(/offerSeen\((ex\[0\]|o)\), ''\]/.test(src), n + ': the tap writes the exact offer reviewed (all its terms) in Seen');
+    t(/, seen, ''\]\]/.test(src) && /a: r\[3\] \|\| '', p: r\[5\][^\n]*s: r\[15\] \|\| '', t: r\[16\] \|\| ''/.test(src), n + ': the tap writes the exact offer reviewed (all its terms) in Seen');
     t(!/Recorded\. Sellers/.test(src) && /Submitted\. It shows as Under contract only after the system has checked and applied it/.test(src), n + ': the tap says Submitted, never Recorded/under contract');
-    t(/Verified: under contract everywhere/.test(src) && /\/\^applied\/i\.test\(ask\.result\) && (stageOf\(a\)\.key === 'contract'|pendingDeal\(\))/.test(src), n + ': "Under contract" is shown only after the engine wrote Applied and the status changed');
+    t(/Verified: under contract everywhere/.test(src) && /\/\^applied \.\*under contract\/i\.test\(res\) && (stageOf\(a\)\.key === 'contract'|pendingDeal\(\))/.test(src), n + ': "Under contract" is shown only after the engine wrote Applied and the status changed');
     t(/Mutual acceptance'!A\d?:J5000/.test(src), n + ': reads the Result column'); }); }
 { const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
   w.b.getSheetByName('Listings').getRange(2, 4).setValue('Active'); pass15(w);
   tap(w, seenOf(tab(w, 'Offers')[1]), 'not a time'); w.b.getSheetByName('Mutual acceptance').getRange(w.b.getSheetByName('Mutual acceptance').getLastRow(), 1).setValue('sometime Tuesday'); pass15(w);
   t(/pending/i.test(st(w).listing) && /^Applied/.test(result(w)), 'a new tap counts even when its date cell cannot be read (' + st(w).listing + ' / ' + result(w) + ')'); }
+// 19. fresh review of the Dec 2 asks: honest withdrawal results; no false "new evidence" flag; a tap from before Chris's Active or withdrawal never counts; displayed text matches
+const lastTap = w => String(tab(w, 'Mutual acceptance').filter(r => /^(office|desk) tap/i.test(String(r[4] || ''))).slice(-1)[0][9] || '');
+const flags = w => tab(w, 'What happened').filter(r => /new paperwork or email evidence/i.test(String(r[2]))).length;
+const setL = v => w => w.b.getSheetByName('Listings').getRange(2, 4).setValue(v);
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w); setL('Under contract')(w); pass15(w);
+  evidence('Broker confirmed in Office', { offer: key(), st: 'Withdrawn', link: 'Office tap 2026-12-02 12:40' })(w); setOffer('Not accepted')(w); pass15(w);
+  t(/active/i.test(st(w).listing) && st(w).pub !== 'Under contract' && /^Applied .*back on the market/.test(lastTap(w)), 'a withdrawal when Listings says "Under contract" really goes back on the market, and only then says Applied (' + st(w).listing + ' / ' + lastTap(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w); setL('Sold')(w); pass15(w);
+  evidence('Broker confirmed in Office', { offer: key(), st: 'Withdrawn', link: 'Office tap 2026-12-02 12:40' })(w); pass15(w);
+  t(/^Not applied/.test(lastTap(w)) && !/^Applied/.test(lastTap(w)), 'a withdrawal on a closed home never says Applied (' + lastTap(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w); setL('Active')(w); pass15(w); pass15(w);
+  t(flags(w) === 0, 'setting a home Active after a confirmation does not claim new paperwork or email evidence (' + flags(w) + ')');
+  evidence('Paperwork checked')(w); evidence('Independent audit')(w); pass15(w);
+  t(flags(w) === 1 && /active/i.test(st(w).listing), 'real new evidence afterwards is flagged once and does not move it (' + flags(w) + ', ' + st(w).listing + ')');
+  evidence('Broker outbound email')(w); pass15(w); t(flags(w) === 2, 'more new evidence later is flagged again (' + flags(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); setOffer('Not accepted')(w); pass15(w);   // tap parked: nothing accepted
+  setL('Pending')(w); pass15(w); setL('Active')(w); pass15(w); setOffer('Accepted')(w); pass15(w); pass15(w);
+  t(/active/i.test(st(w).listing) && /^Not applied: this tap was made before/.test(lastTap(w)), 'a parked tap from before Chris set the home Active never moves it later (' + st(w).listing + ' / ' + lastTap(w) + ')'); }
+{ const w = world(d => { d.Listings[1][3] = 'Pending'; }); w.E.call('ripple_'); setOffer('Accepted')(w); pass15(w);
+  setL('Active')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);   // Active and a tap in the same 15-minute window
+  t(/active/i.test(st(w).listing) && /^Not applied: this tap was made before \(or about when\)/.test(lastTap(w)) && flags(w) === 0, 'a tap in the same window as Chris\'s Active is not applied, says why, and claims no new paperwork (' + lastTap(w) + ')');
+  tap(w, seenOf(tab(w, 'Offers')[1]), '2026-12-03 09:00'); pass15(w); t(/pending/i.test(st(w).listing) && /^Applied/.test(lastTap(w)), 'his next tap moves it (' + st(w).listing + ')'); }
+{ const w = world(d => { d.Offers[1][8] = 0.03; d.Offers[1][13] = new Date('2026-12-15T20:00:00Z'); d.Offers[1][14] = new Date('2026-12-07T20:00:00Z'); });   // a percent credit and date cells
+  w.E.call('ripple_'); setOffer('Accepted')(w); const shown = w.b.getSheetByName('Offers').getDataRange().getDisplayValues()[1];
+  tap(w, seenOf(shown)); pass15(w); t(/pending/i.test(st(w).listing) && /^Applied/.test(lastTap(w)), 'the Office\'s displayed copy of date and percent cells matches (' + lastTap(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); const r = tab(w, 'Offers')[1];
+  tap(w, JSON.stringify({ b: r[2], a: r[3], p: r[5], w: r[0], f: r[6], e: r[7], c: r[8], d: r[13], i: r[14], m: r[12], s: 'SOC 2.5%', t: r[16] || '' })); pass15(w);
+  t(!/pending/i.test(st(w).listing), 'a tap on different selling-office compensation terms does not bind (' + lastTap(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Paperwork checked')(w); evidence('Independent audit')(w);
+  setOffer('Replaced')(w); w.b.getSheetByName('Offers').appendRow([new Date(Date.now() + 3600e3), F.HOME, tab(w, 'Offers')[1][2], '', '', 640000, 'Cash', '', '', 'Accepted']); pass15(w);
+  t(!/pending/i.test(st(w).listing), 'paperwork rows (buyers | price) never bind to a replacement offer received after they were written (' + st(w).listing + ')'); }
+{ const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8'), desk = fs.readFileSync(path.join(__dirname, '../app/src/extras.js'), 'utf8');
+  t(/data-seen="\$\{esc\(offerSeen\(ex\[0\]\)\)\}"/.test(office) && /offerSeen\(ex\[0\]\) !== seen/.test(office) && /, seen, ''\]\]/.test(office), 'Office: the tap writes the offer as it was drawn on screen, and refuses if it changed');
+  t(/data-seen="\$\{esc\(ui\.mutualSure \|\| offerSeen\(ex\[0\]\)\)\}"/.test(desk) && /offerSeen\(ex\[0\]\) !== seen/.test(desk) && /, seen, ''\]\]/.test(desk), 'Desk: the same, on both taps'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

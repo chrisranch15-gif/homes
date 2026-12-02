@@ -60,7 +60,11 @@ reach the Sheet, the Office or the portal today.
 - "Not accepted after all" (tap twice) withdraws the confirmed offer and puts the home back on the market everywhere.
 - Your own Listings status always wins: Active puts it back on the market; Pending shows it under contract.
 - If the offer changes while you're looking at it (a refresh brings in new terms), the tap is refused and the offer is shown again to review.
-- A tap made before, or in the same 15 minutes as, your Active or withdrawal doesn't count: the Office says so, and you tap again if it still stands.
+- A tap made before, or in the same 15 minutes as, your Active doesn't count: the Office says so, and you tap again if it still stands. A Confirm
+  tapped after "Not accepted after all" does count, since the order is clear; the withdrawal then says it wasn't applied.
+- A Confirm tapped while no offer is marked Accepted waits up to two hours for you to mark one; after that, tap again.
+- If the terms are amended after you confirmed, the home stays under contract and the Office asks you to confirm the new terms. Paperwork on
+  the amended terms doesn't approve them; only your tap does.
 - Buyer-side deals: don't add the "Buyers" or "Buyer homes" tabs yet. Buyer-deal confirmation needs a stable deal ID first (it is off while those tabs don't exist).
 
 **Either way:** keep contract deadlines on your calendar. The TC's dates are a second opinion until you've signed off the deadline worksheet.

@@ -367,5 +367,25 @@ const setL = v => w => w.b.getSheetByName('Listings').getRange(2, 4).setValue(v)
   t(/pending/i.test(st(w).listing) && td.filter(x => /Public page: mark it under contract/.test(x)).length === 2 && td.filter(x => /^social:Under contract/.test(x)).length === 2 && td.filter(x => /Pending package/.test(x)).length === 2, 'after Chris sets Active himself, the next contract queues its own page update, posts and package once (' + td.filter(x => /contract|package/i.test(x)).join(', ') + ')');
   t(fnk.filter(x => /^pending:/.test(x)).length === fnk.filter(x => /^pending:/.test(x)).filter((x, i, a) => a.indexOf(x) === i).length, 'no follower notice key is made twice');
   pass15(w); w.E.call('watch_'); t(tab(w, 'To do').length - 1 === td.length, 'and nothing is queued again on later passes'); }
+// 22. independent review of f32d1a7
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);   // confirmed by his tap
+  w.b.getSheetByName('Offers').getRange(2, 7).setValue('FHA'); pass15(w);   // amended terms: held
+  evidence('Paperwork checked')(w); evidence('Independent audit')(w); pass15(w); pass15(w);   // paperwork and audit on the amended terms, no new tap
+  const conf = tab(w, 'Mutual acceptance').slice(1).filter(r => /^confirmed$/i.test(String(r[6]))).pop();
+  t(/pending/i.test(st(w).listing) && /^held:/i.test(String(conf[7] || '')), 'amended terms stay held for Chris even after paperwork and audit on them; the Office still asks him to confirm (' + String(conf[7]).slice(0, 30) + ')');
+  tap(w, seenOf(tab(w, 'Offers')[1]), '2026-12-03 09:00'); pass15(w);
+  const conf2 = tab(w, 'Mutual acceptance').slice(1).filter(r => /^confirmed$/i.test(String(r[6]))).pop();
+  t(/pending/i.test(st(w).listing) && !/^held:/i.test(String(conf2[7] || '')) && /^Already under contract/.test(lastTap(w)), 'his tap on the amended terms clears the hold (' + lastTap(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Paperwork checked', { seen: 'x|1' })(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
+  setL('Active')(w); pass15(w); pass15(w);
+  w.b.getSheetByName('Mutual acceptance').deleteRow(2);   // a row deleted from the tab shifts every later row up
+  tap(w, seenOf(tab(w, 'Offers')[1]), '2026-12-03 09:00'); pass15(w);
+  t(/pending/i.test(st(w).listing) && /^Applied/.test(lastTap(w)), 'a new tap counts even after a row above it was deleted (' + lastTap(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);   // parked: nothing accepted
+  const sh = w.b.getSheetByName('Mutual acceptance'); sh.getRange(2, 1).setValue(new Date(Date.now() - 3 * 3600e3)); setOffer('Accepted')(w); pass15(w); pass15(w);
+  t(!/pending/i.test(st(w).listing) && /within two hours/.test(lastTap(w)), 'a tap parked for hours never binds when an offer is marked accepted later (' + lastTap(w) + ')'); }
+{ const w = world(d => { d.Listings[1][3] = 'Pending'; }); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
+  setL('Sold')(w); pass15(w); const mem = JSON.parse(w.E.call('bigGet_', w.E.ctx.PropertiesService.getScriptProperties(), 'ripple'))['4242 practice ln'];
+  t(!mem.cyc, 'closing is not counted as a return to the market (cyc ' + mem.cyc + ')'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

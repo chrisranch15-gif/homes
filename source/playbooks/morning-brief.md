@@ -20,6 +20,9 @@ Sheet 1ROkc-18VbSn7kkLZYrTyJYiooMDLbBxYR0SSWItll2E (Google Sheets connector):
 - Open house feedback: rows with "Shared with sellers" = "No".
 - Listings, Sellers, Seller prep, Home facts, Photo shoots, Showing schedule, Showings: what's due or stuck.
 - Research: a row with a blank "Chris's call" (the week's one idea) goes under Waiting on Chris.
+- **System health** (Dec 2, 2026; the engine can't report its own failure, so the brief checks it): the Heartbeats tab's "Engine (watch)" row
+  (older than 1 hour = the engine stopped: top of the brief); and, with the scheduled-task list tool, each Ranch task's last run: FAILED, or no
+  run when one was due, goes at the top in one plain line ("The nightly audit didn't run last night"). Never "all systems normal" filler.
 - TC shadow: open rows starting "URGENT" (including "URGENT: Auditor:") with no column I and no call in TC feedback.
 Gmail (the connected mailbox, which is Chris's KW mailbox; last 24 hours): Corefact QR scan alerts, open house host recaps, Rainier Real Estate Photography (Anthony)
 photo-ready emails, unanswered emails from sellers.

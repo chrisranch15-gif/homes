@@ -30,6 +30,7 @@ http.createServer((req, res) => {
     return;
   }
   if (u.pathname === '/__practice/ripple') { E.cache.clear(); E.call('ripple_'); saveProps(); res.writeHead(200); return res.end('ok'); }   // the engine's 15-minute timer, on demand
+  if (u.pathname === '/__practice/pass') { E.cache.clear(); E.call('syncShowings'); saveProps(); res.writeHead(200); return res.end('ok'); }   // one 15-minute pass, on demand
   if (u.pathname === '/__practice/log') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ mail: E.log.mail, drafts: E.log.drafts, fetches: E.log.fetches, writes })); }
   let p = path.join(ROOT, decodeURIComponent(u.pathname)); if (!p.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
   if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html');

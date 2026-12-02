@@ -171,6 +171,7 @@ function doGet(e) {   // a broken moment shows "maintenance" on the portals, nev
 function doGet_(e) {
   const p = (e && e.parameter) || {};
   if (p.api === 'ping') return out_({ ok: true, at: new Date().toISOString() });
+  if (p.api === 'health') { const c = CacheService.getScriptCache(), hit = c.get('health'); if (hit) return out_(JSON.parse(hit)); const h = health_(); c.put('health', JSON.stringify(h), 60); return out_(h); }
   if (p.api === 'seller') { if (sellerAuth_(p.code)) freshen_(); return out_(sellerView_(p.code)); }   // only a real portal code can wake the engine
   if (p.api === 'buyer') { if (buyerAuth_(p.code)) freshen_(); return out_(buyerView_(p.code)); }
   if (p.api === 'openhouses') return out_(openHouses_(p.page));
@@ -248,8 +249,17 @@ function parseShowing_(subject, body) {
   return { type: /PREVIEW/i.test(head[1]) ? 'Agent preview' : 'Showing', status, address: head[3].trim() + (head[4] ? ', ' + head[4].trim() : ''), home: homeKey_(head[3]), when,
     end: tm ? tm[2] : '', agent: A[0] && !/\d/.test(A[0]) ? A[0] : '', brokerage: A[1] && !/\d{3}/.test(A[1]) ? A[1] : '', phone, email };
 }
-function syncShowings() {
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return;
+function syncShowings() {   // the engine's 15-minute pass: every step runs and reports, even when one step can't (quiet monitoring, Dec 2, 2026)
+  const beat = {}, step = (name, fn) => { const t0 = Date.now(); try { const r = fn(); beat[name] = { ok: r !== false, ms: Date.now() - t0, note: r === false ? 'skipped: busy' : '' }; } catch (e) { beat[name] = { ok: false, ms: Date.now() - t0, note: String(e).slice(0, 160) }; console.log(name + ': ' + e); } };
+  step('Showings', showingsStep_);
+  step('Photos', () => syncPhotos()); step('Watch', () => watch_()); step('Title', () => titleWatch_()); step('Follower notices', () => sendFollowerNotices_());
+  step('Open house reminders', () => ohReminders_()); step('Deal contacts', () => dealContactsWatch_()); step('Draft links', () => draftLinks_());
+  step('Ripple', () => { const l = LockService.getScriptLock(); if (!l.tryLock(20000)) return false; try { ripple_(); } finally { l.releaseLock(); } });   // never two at once (freshen_ takes the same lock)
+  step('Neighbors', () => neighborsTick_());
+  try { heartbeat_(beat); } catch (e) { console.log('heartbeat: ' + e); }
+}
+function showingsStep_() {
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return false;   // busy: this step waits for the next pass; the others still run
   try {
     const rank = { Requested: 1, Rescheduled: 1, Confirmed: 2, Declined: 3, Cancelled: 3 };
     const sched = tab_('Showing schedule', SCHEDULE_HEADERS), agents = tab_('Showing agents', SHOWING_AGENT_HEADERS);
@@ -275,15 +285,29 @@ function syncShowings() {
       if (ar > 0) agents.getRange(ar + 1, 1, 1, arow.length).setValues([arow]); else { agents.appendRow(arow); av.push(arow); }
     });
   } finally { lock.releaseLock(); }
-  try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
-  try { watch_(); } catch (e) { console.log('watch: ' + e); }
-  try { titleWatch_(); } catch (e) { console.log('title: ' + e); }
-  try { sendFollowerNotices_(); } catch (e) { console.log('notices: ' + e); }
-  try { ohReminders_(); } catch (e) { console.log('oh reminders: ' + e); }
-  try { dealContactsWatch_(); } catch (e) { console.log('contacts: ' + e); }
-  try { draftLinks_(); } catch (e) { console.log('draft links: ' + e); }
-  { const l = LockService.getScriptLock(); if (l.tryLock(20000)) { try { ripple_(); } catch (e) { console.log('ripple: ' + e); } finally { l.releaseLock(); } } }   // never two at once (freshen_ takes the same lock)
-  try { neighborsTick_(); } catch (e) { console.log('neighbors: ' + e); }
+}
+/* Heartbeats: one row per step of the 15-minute pass, rewritten in one write. "Engine (watch)" keeps the name and columns the
+   urgent watch already reads. failures in a row count up until the step works again. */
+const HEARTBEAT_HEADERS = ['Job', 'Watch ran', 'Last ok', 'Result', 'Failures in a row', 'Detail'];
+function heartbeat_(beat) {
+  const sh = tab_('Heartbeats', HEARTBEAT_HEADERS), old = {}, now = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm');
+  sh.getDataRange().getValues().slice(1).forEach(r => { old[r[0]] = r; });
+  const allOk = Object.keys(beat).every(k => beat[k].ok), rows = [['Engine (watch)', now, allOk ? now : (old['Engine (watch)'] || [])[2] || '', allOk ? 'ok' : 'some steps failed', allOk ? 0 : Number((old['Engine (watch)'] || [])[4] || 0) + 1, '']];
+  Object.keys(beat).forEach(k => { const b = beat[k], o = old[k] || []; rows.push([k, now, b.ok ? now : o[2] || '', b.ok ? 'ok' : 'failed', b.ok ? 0 : Number(o[4] || 0) + 1, b.note]); });
+  sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, rows.length), HEARTBEAT_HEADERS.length).clearContent();
+  sh.getRange(2, 1, rows.length, HEARTBEAT_HEADERS.length).setValues(rows);
+}
+/* The health answer (?api=health): how the engine is doing, with no client data, for a check that runs outside Google and Claude. */
+function health_() {
+  const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues().slice(1) : []; }, now = Date.now(), tz = 'America/Los_Angeles';
+  const t = v => { if (v instanceof Date) return v.getTime(); const m = /^(\d{4})-(\d\d)-(\d\d) (\d{1,2}):(\d\d)/.exec(String(v || '')); if (!m) return 0;
+    const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]), off = Number(Utilities.formatDate(new Date(guess), tz, 'Z').slice(0, 3)); return guess - off * 36e5; };
+  const beats = get('Heartbeats').map(r => ({ job: String(r[0]), ageMin: r[1] ? Math.round((now - t(r[1])) / 6e4) : null, ok: String(r[3]) === 'ok', failsInRow: Number(r[4]) || 0 }));
+  const todo = get('To do'), waiting = todo.filter(r => r[1] && !String(r[5] || '').trim()), doing = todo.filter(r => /^doing$/i.test(String(r[5] || '').trim()));
+  const oldest = waiting.reduce((m, r) => Math.max(m, now - t(r[0])), 0);
+  const soon = get('TC shadow').filter(r => r[4] && !/done|handled/i.test(String(r[5] || '')) && (d => d > now && d - now < 12 * 36e5)(t(r[4]) || new Date(r[4]).getTime())).length;
+  return { ok: true, at: new Date().toISOString(), beats, waiting: waiting.length, oldestWaitingMin: Math.round(oldest / 6e4), doing: doing.length,
+    staleDoing: doing.filter(r => now - t(r[6] || r[0]) > 2 * 36e5).length, deadlineSoon: soon > 0 };
 }
 
 /* ---------- Rainier Real Estate Photography (HD Photo Hub): orders and finished photos, from email ---------- */

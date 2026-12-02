@@ -377,7 +377,7 @@ function dealBlock() {
   const sd = sellerDates(), day = v => /^\d{4}-\d\d-\d\d/.test(v || '') ? new Date(String(v).slice(0, 10) + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
   const now = new Date().toISOString().slice(0, 10), rows = Object.entries(sd);
   return `<div class="sharebar" id="deal"><div class="eyebrow">Under contract · closing ${esc(day(o[13]) || o[13] || 'date to come')}</div>
-    <p class="small muted" style="margin:6px 0 0">${esc(String(o[2] || '').replace(/\s*\(.*\)/, ''))} · ${esc(o[6] || '')}. Inspection, appraisal and signing stay on watch here as they’re booked.</p>
+    <p class="small muted" style="margin:6px 0 0">${o[2] ? esc([String(o[2]).replace(/\s*\(.*\)/, ''), o[6]].filter(Boolean).join(' · ')) + '. ' : 'No offer is marked Accepted on the Offers tab. '}Inspection, appraisal and signing stay on watch here as they’re booked.</p>
     ${rows.length ? `<div class="list" style="margin-top:12px">${rows.map(([m, x]) => { const dn = x.done != null ? x.done : !!(x.d && String(x.d).slice(0, 10) < now); return `<div style="${dn ? 'opacity:.55' : ''}"><span aria-hidden="true">${dn ? '✓' : '●'}</span><span><b>${esc(m)}</b>${x.note ? `<br><span class="small muted">${esc(String(x.note).slice(0, 120))}</span>` : ''}</span><span class="when">${esc(day(x.d) || 'to come')}</span></div>`; }).join('')}</div>` : '<p class="small muted" style="margin-top:10px">Contract dates appear here once your TC reads the signed agreement.</p>'}</div>`;
 }
 function sellerBlock() {
@@ -498,16 +498,17 @@ function offerRowNo(r) { const i = (ui.offerRows || []).indexOf(r); return i >= 
 /* Deal stage, same as the Office: the engine alone decides it (Code.gs mutualState_). mutualAsk() = the newest confirmation row for this home. */
 function mutualAsk() { const k = homeKeyJs(street()), r = (ui.mutualRows || []).filter(x => homeKeyJs(x[1]) === k).pop(); if (!r) return null;
   return { offer: String(r[2] || ''), status: String(r[6] || ''), evidence: String(r[3] || ''), look: /^needs your look/i.test(String(r[6] || '')), held: /^held:/i.test(String(r[7] || '')), stamp: String(r[4] || '') }; }
+function confirmedKey() { const k = homeKeyJs(street()), r = (ui.mutualRows || []).filter(x => homeKeyJs(x[1]) === k && String(x[2] || '').trim() && /^confirmed$/i.test(String(x[6] || '').trim()) && /^(broker|paperwork|independent)/i.test(String(x[3] || ''))).pop(); return r ? String(r[2]).trim() : ''; }   // the offer the engine confirmed
 function exactAccepted() { const k = homeKeyJs(street()); return (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && /^accepted$/i.test(String(r[9] || '').trim())); }
 function mutualLine() { const ask = mutualAsk(), ex = exactAccepted(), uc = !!pendingDeal(), sure = ui.mutualSure ? 'Tap again: mutual acceptance with ' + esc(offerWho(ex[0] || [])) : 'Confirm mutual acceptance';
   const btn = ex.length === 1 ? `<button class="chip" data-act="mutual-confirm">${sure}</button>` : '<span class="small muted">Mark exactly one offer accepted first.</span>';
-  if (uc && ask && ask.held) return `<p class="small" style="margin:12px 0 6px"><b>Still shown as under contract.</b> The offer you confirmed changed afterwards. If mutual acceptance still stands on the changed offer, confirm it again; if not, tap “Not accepted after all”.</p><div class="chips">${btn}</div>`;
+  if (uc && ask && ask.held) return `<p class="small" style="margin:12px 0 6px"><b>Still shown as under contract.</b> The offer you confirmed changed afterwards (its price, or it was reopened or a second offer was marked accepted). If mutual acceptance still stands on the changed offer, confirm it again; if not, tap “Not accepted after all”.</p><div class="chips">${btn}</div>`;
   if (uc) return `<p class="small muted" style="margin:12px 0 0">Under contract. Your sellers, the public page and followers see it that way.${ask && ask.look ? ' ' + esc(ask.status) : ''}</p>`;
   if (ask && !ask.look && /confirmed/i.test(ask.status) && !ask.offer && /^broker/i.test(ask.evidence)) return '<p class="small muted" style="margin:12px 0 0">Your confirmation is recorded. Sellers, the public page and followers update within 15 minutes.</p>';
   return `<p class="small" style="margin:12px 0 6px"><b>Not under contract yet.</b> ${ask && ask.look ? esc(ask.status) + '. ' : ''}Your sellers, the public page and followers still see it as for sale. When you have mutual acceptance (signed by both sides, every change initialed), confirm it here.</p><div class="chips">${btn}</div>`; }
 async function offerSetStatus(acceptRow) { const k = homeKeyJs(street()), ups = [];
   (ui.offerRows || []).forEach(r => { if (homeKeyJs(r[1]) !== k || /withdrawn|rejected|expired/i.test(r[9] || '')) return; const n = offerRowNo(r), st = String(r[9] || '');
-    const to = acceptRow ? (n === acceptRow ? 'Accepted' : /^received|^countered/i.test(st) ? 'Not accepted' : st) : (offerAccepted(r) || /not accepted/i.test(st) ? 'Received' : st);
+    const to = acceptRow ? (n === acceptRow ? 'Accepted' : /^received|^countered/i.test(st) || offerAccepted(r) ? 'Not accepted' : st) : (offerAccepted(r) || /not accepted/i.test(st) ? 'Received' : st);
     if (to !== st) ups.push({ n, r, to }); });
   for (const u of ups) { const fresh = liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!A' + u.n + ':J' + u.n }))[0] || [];   // the row may have moved since this page loaded (same check as the Office)
     if (homeKeyJs(fresh[1]) !== homeKeyJs(u.r[1]) || String(fresh[2] || '') !== String(u.r[2] || '') || String(fresh[9] || '') !== String(u.r[9] || '')) throw new Error('the Sheet changed since this page opened. Refresh and try again; nothing was changed'); }
@@ -802,8 +803,8 @@ Object.assign(A, {
   'offer-accept': async (el) => { const n = +el.dataset.r; if (ui.offerSure !== n) { ui.offerSure = n; return render(); }
     ui.offerSure = null; try { await offerSetStatus(n); toast('Marked accepted. The other offers stay saved.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } render(); },
   'offer-reopen': async () => { if (!ui.reopenSure) { ui.reopenSure = 1; return render(); } ui.reopenSure = 0;
-    try { const uc = !!pendingDeal(), ask = mutualAsk(); await offerSetStatus(0);
-      if (uc && ask && ask.offer && /confirmed/i.test(ask.status)) { const st = liveNow(); await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A1", values: [[st, street(), ask.offer, 'Broker confirmed in Office', 'Desk tap ' + st, 'Agent, on the Desk', 'Withdrawn', 'Not accepted after all', '']] });
+    try { const uc = !!pendingDeal(), ck = confirmedKey(); await offerSetStatus(0);
+      if (uc && ck) { const st = liveNow(); await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A1", values: [[st, street(), ck, 'Broker confirmed in Office', 'Desk tap ' + st, 'Agent, on the Desk', 'Withdrawn', 'Not accepted after all', '']] }).catch(() => { throw new Error('offers reopened, but the withdrawal did not save. Tap “Not accepted after all” again'); });
         toast('Back to comparing offers. Sellers, the public page and followers go back to for sale within 15 minutes.'); }
       else if (uc) toast('Offers reopened. The home still shows Under contract because its Listings status says Pending: change it there if it is back on the market.');
       else toast('Back to comparing offers.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } liveLoad(true); render(); },

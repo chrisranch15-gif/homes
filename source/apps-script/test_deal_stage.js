@@ -141,10 +141,37 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   const card = office.slice(office.indexOf("Mutual acceptance · ${r[1]}") - 700, office.indexOf("Mutual acceptance · ${r[1]}"));
   t(/stageOf\(r\[1\]\)\.key !== 'contract'\) return/.test(card), 'Office: the "Congratulations" card shows only once the engine has the home under contract');
   const sd = office.slice(office.indexOf('async function sellerDatesSheet('), office.indexOf('// "This feels off"'));
-  t(/uc = stageOf\(a\)\.key === 'contract'/.test(sd) && /\$\{uc \? '<label[^`]*name="pend" checked/.test(sd), 'Office: the pending-view switch is offered (and ticked) only when under contract');
-  t(/await loadSheet\(\); const ucNow = stageOf\(a\)\.key === 'contract'/.test(sd) && /pend = ucNow && f\.get\('pend'\)/.test(sd) && /if \(pend \|\| closed\) runSocialNow/.test(sd) && /closed = ucNow &&/.test(sd), 'Office: on Publish the stage is re-checked before Sellers Pending or the under-contract posts');
+  t(/uc = \/\^\(contract\|closed\)\$\/\.test\(stageOf\(a\)\.key\)/.test(sd) && /\$\{uc \? '<label[^`]*name="pend" checked/.test(sd), 'Office: the pending-view switch is offered (and ticked) only when under contract');
+  t(/await loadSheet\(\); const ucNow = \/\^\(contract\|closed\)\$\/\.test\(stageOf\(a\)\.key\)/.test(sd) && /pend = ucNow && f\.get\('pend'\)/.test(sd) && /if \(pend \|\| closed\) runSocialNow/.test(sd) && /closed = ucNow &&/.test(sd), 'Office: on Publish the stage is re-checked before Sellers Pending or the under-contract posts');
   t(/ask\.offer && \/\^broker\/i\.test\(ask\.evidence\)/.test(office), 'Office: "Your confirmation is recorded" only for a broker confirmation');
   t(/'mutual-confirm': async/.test(desk) && /Desk tap/.test(desk) && /'Withdrawn', 'Not accepted after all'/.test(desk) && /did not read back/.test(desk), 'Desk: confirm and withdraw mutual acceptance like the Office, with a read-back');
   t(/the Sheet changed since this page opened/.test(desk.slice(desk.indexOf('async function offerSetStatus('), desk.indexOf('function offerBlock('))), 'Desk: offer status writes check the row is still the one shown'); }
+// 15. second fresh review (Dec 2): Chris's Active survives offer edits; withdraw the confirmed key; closed homes keep their steps
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
+  w.b.getSheetByName('Listings').getRange(2, 4).setValue('Active'); pass15(w);
+  w.b.getSheetByName('Offers').getRange(2, 6).setValue(641000); pass15(w); w.b.getSheetByName('Offers').getRange(2, 6).setValue(640000); pass15(w); pass15(w);
+  const s = st(w); t(/active/i.test(s.listing) && s.pub !== 'Under contract' && !/pending/i.test(s.seller), "probe A: a price edited and edited back does not undo Chris's Active (" + s.listing + ' / ' + s.pub + ')');
+  t(!tab(w, 'What happened').some(r => /still shown as under contract/i.test(String(r[2]))), 'no "still shown as under contract" message while the home is Active');
+  setOffer('Received')(w); pass15(w); setOffer('Accepted')(w); pass15(w); pass15(w);
+  t(/active/i.test(st(w).listing), "probe B: reopened and re-accepted with no new confirmation does not undo Chris's Active (" + st(w).listing + ')');
+  evidence('Broker confirmed in Office')(w); pass15(w);
+  t(/pending/i.test(st(w).listing) && st(w).pub === 'Under contract', 'a new confirmation tap after that does move it (' + st(w).listing + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
+  w.b.getSheetByName('Offers').getRange(2, 6).setValue(645000); pass15(w); w.b.getSheetByName('Offers').getRange(2, 6).setValue(640000); pass15(w);
+  t(!/^held:/i.test(String(tab(w, 'Mutual acceptance')[1][7])) && /pending/i.test(st(w).listing), 'a held confirmation that matches again loses its "Held" mark'); }
+{ const w = world(); w.E.call('ripple_'); const tl = w.b.getSheetByName('Seller timeline') || w.b.insertSheet('Seller timeline'); tl.appendRow([new Date(), F.HOME, 'Mutual acceptance', '', '']);
+  setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
+  t(tab(w, 'Seller timeline').some(r => r[1] === F.HOME && r[2] === 'Mutual acceptance' && r[4] === 'Done'), 'a Mutual acceptance step published early is ticked when the home goes under contract'); }
+{ const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8'), desk = fs.readFileSync(path.join(__dirname, '../app/src/extras.js'), 'utf8');
+  const ro = office.slice(office.indexOf("else if (a === 'offerreopen')"), office.indexOf("else if (a === 'copylink')")), rd = desk.slice(desk.indexOf("'offer-reopen': async"), desk.indexOf("'mutual-confirm': async"));
+  t(/confirmedKey\(x\)/.test(ro) && /\[\[stamp, x, ck,/.test(ro) && !/ask\.offer/.test(ro), 'Office: "Not accepted after all" withdraws the offer the engine confirmed, not the newest row (probe D)');
+  t(/confirmedKey\(\)/.test(rd) && /street\(\), ck,/.test(rd) && !/ask\.offer/.test(rd), 'Desk: the same');
+  t(/uc = \/\^\(contract\|closed\)\$\/\.test\(stageOf\(a\)\.key\)/.test(office) && /ucNow = \/\^\(contract\|closed\)\$\//.test(office), 'Office: a closed home keeps its Mutual acceptance and Closing day steps in the seller-dates form');
+  t((office.match(/\|\| offerAccepted\(r\) \? 'Not accepted'/g) || []).length === 1 && /\|\| offerAccepted\(r\) \? 'Not accepted'/.test(desk), 'accepting one offer un-accepts any earlier accepted one (Office and Desk)'); }
+// probe D in the engine: a withdrawal on the confirmed key puts the home back even when a newer parked row exists
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
+  evidence('Paperwork checked', { seen: 'someone else|1' })(w); pass15(w);
+  evidence('Broker confirmed in Office', { offer: key(), st: 'Withdrawn' })(w); setOffer('Not accepted')(w); pass15(w);
+  t(/active/i.test(st(w).listing) && st(w).tl.indexOf('Back on the market') >= 0, 'withdrawing the confirmed key works with a newer parked row on file (' + st(w).listing + ')'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

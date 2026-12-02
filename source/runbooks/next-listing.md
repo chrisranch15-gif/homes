@@ -42,12 +42,20 @@ reach the Sheet, the Office or the portal today.
     runs the launch check, and asks you before pushing. Pushing `main` is what publishes.
 13. **After it's live:** open the live page and the portal. The nightly website check covers it from then on.
 
-## Offers and contract (until the deal-stage fix is live)
+## Offers and contract
+**Until the deal-stage fix (PR 9) is live:**
 - **Don't tap "<buyer> accepted" in the Office until you have mutual acceptance.** Today that tap immediately shows "Under contract"
   to your sellers, on the public page and to followers. Log offers and compare them, but leave them "Received".
 - When it is mutual, tap "accepted" (or set the Listings status to Pending yourself). That is your explicit call.
 - If an offer was marked accepted early: set it back with "Not accepted after all", then check the public page and the portal.
-- **Contract deadlines:** keep them on your calendar. The TC's dates are a second opinion until you've signed off the deadline worksheet.
+
+**Once it is live:**
+- Tapping "accepted" is private: it starts the paperwork check only. Clients see "Under contract" after you tap "Confirm mutual acceptance"
+  (Office or Desk, tap twice) or after the paperwork check and the independent audit both pass.
+- "Not accepted after all" (tap twice) withdraws the confirmed offer and puts the home back on the market everywhere.
+- Your own Listings status always wins: Active puts it back on the market; Pending shows it under contract.
+
+**Either way:** keep contract deadlines on your calendar. The TC's dates are a second opinion until you've signed off the deadline worksheet.
 
 ## If something fails
 | What | What you'll see | What to do |

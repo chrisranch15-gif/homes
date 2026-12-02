@@ -36,6 +36,8 @@ jobs:
         run: python3 source/checks/copy_check.py --social
       - name: Answer pages
         run: for J in source/answers/*.json source/answers/tests/fixture.json; do if [ -f "$J" ]; then python3 source/answers/build_answers.py --check "$J"; fi; done
+      - name: Golden Listing Test (a fictional home through the real page builder, checked on phone and desktop)
+        run: python3 source/checks/golden_listing.py
       - name: Build the Desk and the Office from source and open them in a real browser
         run: |
           rm -rf /tmp/app && cp -r source/app /tmp/app && cd /tmp/app

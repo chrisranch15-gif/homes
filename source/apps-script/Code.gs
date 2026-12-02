@@ -171,6 +171,7 @@ function doGet(e) {   // a broken moment shows "maintenance" on the portals, nev
 function doGet_(e) {
   const p = (e && e.parameter) || {};
   if (p.api === 'ping') return out_({ ok: true, at: new Date().toISOString() });
+  if (p.api === 'health') { const pr = PropertiesService.getScriptProperties(); return out_({ ok: true, at: new Date().toISOString(), watchAt: pr.getProperty('WATCH_AT') || '', dealMailAt: pr.getProperty('DEAL_MAIL_AT') || '' }); }   // times only, nothing private
   if (p.api === 'seller') { if (sellerAuth_(p.code)) freshen_(); return out_(sellerView_(p.code)); }   // only a real portal code can wake the engine
   if (p.api === 'buyer') { if (buyerAuth_(p.code)) freshen_(); return out_(buyerView_(p.code)); }
   if (p.api === 'openhouses') return out_(openHouses_(p.page));
@@ -276,7 +277,7 @@ function syncShowings() {
     });
   } finally { lock.releaseLock(); }
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
-  try { watch_(); } catch (e) { console.log('watch: ' + e); }
+  try { watch_(); PropertiesService.getScriptProperties().setProperty('WATCH_AT', new Date().toISOString()); } catch (e) { console.log('watch: ' + e); }   // WATCH_AT: the outside check (api=health) sees a stopped engine
   try { titleWatch_(); } catch (e) { console.log('title: ' + e); }
   try { sendFollowerNotices_(); } catch (e) { console.log('notices: ' + e); }
   try { ohReminders_(); } catch (e) { console.log('oh reminders: ' + e); }
@@ -313,6 +314,91 @@ function ownAddrs_() { if (ownAddrs_.v) return ownAddrs_.v; const o = {}, extra 
   [AGENT_EMAIL].concat(GmailApp.getAliases(), extra).forEach(x => { if (x) o[String(x).toLowerCase().replace(/\+[^@]*@/, '@')] = 1; }); return (ownAddrs_.v = o); }
 function othersCount_(msgs) { const own = ownAddrs_();
   return msgs.filter(m => !m.isDraft() && !m.isInTrash() && !(String(m.getFrom()).toLowerCase().match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/g) || []).some(e => own[e.replace(/\+[^@]*@/, '@')])).length; }
+/* ---------- Deal mail, in ordinary code (Dec 2, 2026; practice-tested, switched on only with Chris's OK) ----------
+   Every new message on a home that is launching, on the market or pending becomes one row on the "Deal mail" tab, matched to its listing by
+   (1) the thread it belongs to (an earlier message or Chris's own choice), (2) the address in it (house number plus the first word of the street),
+   or (3) a known person on that deal (Deal contacts, the sellers, the buyer's agent on an offer). A message that could be more than one home
+   is held as "Which deal?" for Chris to pick. No AI runs, and nothing is sent: the Office and the Desk read this tab.
+   Script property DEAL_MAIL: unset = off (nothing changes); "shadow" = rows are written next to the old To do rows; "on" = the old
+   "New email" To do rows stop, so routine deal mail never starts an AI session. */
+const DEAL_MAIL_HEADERS = ['When', 'Message', 'Thread', 'Listing', 'Could be', 'From', 'Subject', 'Matched by', 'Flag', 'Status', 'Link', 'Desk'];
+const DEAL_LIVE_RX = /preparing|ready for review|coming soon|active|for sale|live|pending|under contract|contingent/i, DEAL_DEAD_RX = /removed|sold|closed|withdrawn|expired|cancel/i;
+function dealIndex_(get) {   // the homes deal mail can belong to, and the people on each
+  const RXE = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, em = v => (String(v || '').match(RXE) || []).map(e => e.toLowerCase());
+  const homes = {}, who = {}, add = (a, desk) => { const k = homeKey_(a); if (k && !homes[k]) homes[k] = { address: String(a).trim(), desk: /^https:\/\//.test(String(desk || '')) ? String(desk) : '' }; return k; };
+  get('Listings').slice(1).forEach(r => { if (r[0] && DEAL_LIVE_RX.test(String(r[3] || '')) && !DEAL_DEAD_RX.test(String(r[3] || ''))) add(r[0], r[6]); });
+  const offers = get('Offers').slice(1).filter(r => r[1] && /received|countered|accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|withdrawn|rejected|expired/i.test(String(r[9] || '')));
+  offers.forEach(r => { const k = homeKey_(r[1]); if (!homes[k]) { const l = get('Listings').slice(1).filter(x => homeKey_(x[0]) === k)[0]; if (l && DEAL_DEAD_RX.test(String(l[3] || ''))) return; add(l ? l[0] : r[1], l ? l[6] : ''); } });
+  const tie = (e, k) => { if (!k || !homes[k]) return; who[e] = who[e] || []; if (who[e].indexOf(k) < 0) who[e].push(k); };
+  const dc = {}; get('Deal contacts').slice(1).forEach(r => em(r[3]).forEach(e => { dc[homeKey_(r[0]) + '|' + e] = String(r[1] || ''); }));   // the newest row per home and address wins
+  Object.keys(dc).forEach(x => { const i = x.lastIndexOf('|'); if (!/^\s*remove\s*$/i.test(dc[x])) tie(x.slice(i + 1), x.slice(0, i)); });
+  const sel = get('Sellers'), hd = (sel[0] || []).map(h => String(h).toLowerCase().trim()), ec = hd.indexOf('emails'), hc = hd.indexOf('home');
+  if (ec >= 0 && hc >= 0) sel.slice(1).forEach(r => em(r[ec]).forEach(e => tie(e, homeKey_(r[hc]))));
+  offers.forEach(r => em(r[12]).forEach(e => tie(e, homeKey_(r[1]))));
+  return { homes, who };
+}
+function dealAddrRx_(k) {   // "19917 145th" -> matches "19917 145th St E" and "19917 E 145th", never a bare 19917 (a price, a phone number)
+  const p = k.split(' '); return new RegExp('\\b' + p[0] + '\\s+(?:[nsew]\\.?\\s+)?' + (/^[nsew]$/.test(p[1]) && p[2] ? p[2] : p[1]).replace(/[^a-z0-9]/g, '') + '\\b', 'i');
+}
+function matchDealMail_(m, idx, memory) {   // m: { thread, from, to, cc, subject, body } -> { homes: [keys], by } or null (not deal mail)
+  const RXE = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, em = v => (String(v || '').match(RXE) || []).map(e => e.toLowerCase().replace(/\+[^@]*@/, '@'));
+  const keep = k => !!idx.homes[k];
+  if (memory && memory[m.thread] && keep(memory[m.thread].home)) return { homes: [memory[m.thread].home], by: memory[m.thread].by === 'Chris' ? 'You assigned this thread' : 'Earlier message in this thread' };
+  const text = String(m.subject || '') + ' ' + String(m.body || '').slice(0, 6000);
+  const named = Object.keys(idx.homes).filter(k => dealAddrRx_(k).test(text));
+  const people = []; em([m.from, m.to, m.cc].join(',')).forEach(e => (idx.who[e] || []).forEach(k => { if (people.indexOf(k) < 0) people.push(k); }));
+  if (named.length) return { homes: named, by: named.length > 1 ? 'Names more than one home' : people.indexOf(named[0]) >= 0 ? 'Address and a person on the deal' : 'Address in the email' };
+  if (people.length) return { homes: people, by: people.length > 1 ? 'Sender is on more than one deal' : 'A person on this deal' };
+  return null;
+}
+function dealMailFlag_(m, idx) {   // plain-word rules for what can cost money or a deadline; a flag never decides anything, it only puts it first
+  const t = String(m.subject || '') + ' ' + String(m.body || '').slice(0, 6000);
+  if (/\b(wire|wiring|routing number|account number|bank (details|info|instructions)|new bank)\b/i.test(t)) return 'Money or wire instructions: call escrow at a number you look up yourself';
+  const from = (String(m.from || '').match(/@([\w.-]+\.[a-z]{2,})/i) || [])[1];
+  if (from) { const known = {}; Object.keys(idx.who).forEach(e => { known[e.split('@')[1]] = 1; }); const d = from.toLowerCase();
+    if (!known[d] && Object.keys(known).some(k => k !== d && k.length > 5 && editDist_(k, d) <= 2)) return 'Look-alike address: one or two letters off someone on the deal'; }
+  if (/\b(35R|terminat\w*|rescind\w*|rescission|22A|notice to perform|cancel(l?ation)? of (the )?(agreement|contract))\b/i.test(t)) return 'A notice that can start or end a deadline';
+  if (/inspection (response|reply|notice)|form 35\b/i.test(t)) return 'Inspection response';
+  if (/apprais(al|ed)/i.test(t)) return 'Appraisal';
+  return '';
+}
+function editDist_(a, b) { if (Math.abs(a.length - b.length) > 2) return 9; let p = []; for (let j = 0; j <= b.length; j++) p[j] = j;
+  for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; }
+function dealMail_(get) {   // one pass: search, match, write one row per new message. Returns the number of rows added.
+  const idx = dealIndex_(get), keys = Object.keys(idx.homes); if (!keys.length) return 0;
+  const sh = tab_('Deal mail', DEAL_MAIL_HEADERS), rows = sh.getDataRange().getValues().slice(1), seen = {}, memory = {};
+  rows.forEach(r => { seen[r[1]] = 1; const k = homeKey_(r[3]); if (r[2] && k && !/which deal/i.test(String(r[9] || ''))) memory[r[2]] = { home: k, by: /assigned/i.test(String(r[9] || '')) ? 'Chris' : '' }; });
+  const own = ownAddrs_(), mine = f => (String(f || '').toLowerCase().match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/g) || []).some(e => own[e.replace(/\+[^@]*@/, '@')]);
+  const qs = [], words = keys.map(k => { const p = k.split(' '); return '"' + p[0] + ' ' + (/^[nsew]$/.test(p[1]) && p[2] ? p[2] : p[1]) + '"'; });
+  for (let i = 0; i < words.length; i += 8) qs.push('newer_than:2d (' + words.slice(i, i + 8).join(' OR ') + ')');
+  const people = Object.keys(idx.who); for (let i = 0; i < people.length; i += 5) qs.push('newer_than:2d (' + people.slice(i, i + 5).map(e => 'from:' + e + ' OR to:' + e + ' OR cc:' + e).join(' OR ') + ')');
+  const threads = {}, cache = CacheService.getScriptCache();
+  qs.forEach(q => GmailApp.search(q, 0, 100).forEach(t => { threads[t.getId()] = t; }));
+  const out = [], when = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), cutoff = Date.now() - 3 * 864e5;
+  Object.keys(threads).forEach(id => { const t = threads[id], quick = 'dmq|' + id + ':' + t.getMessageCount(); if (cache.get(quick)) return;
+    t.getMessages().forEach(m => {
+      if (seen[m.getId()] || (m.isDraft && m.isDraft()) || (m.isInTrash && m.isInTrash()) || mine(m.getFrom()) || m.getDate().getTime() < cutoff) return;
+      if (m.getHeader && m.getHeader('List-Unsubscribe')) return;   // newsletters, even from a party, aren't deal mail
+      const mm = { thread: id, from: m.getFrom(), to: m.getTo(), cc: m.getCc(), subject: m.getSubject(), body: m.getPlainBody() };
+      const hit = matchDealMail_(mm, idx, memory); if (!hit) return;
+      const one = hit.homes.length === 1, h = one ? idx.homes[hit.homes[0]] : null;
+      out.push([when, m.getId(), id, one ? h.address : '', one ? '' : hit.homes.map(k => idx.homes[k].address).join(' / '), clean_(m.getFrom(), 120), clean_(m.getSubject() || '(no subject)', 200),
+        hit.by, dealMailFlag_(mm, idx), one ? 'New' : 'Which deal?', 'https://mail.google.com/mail/u/0/#all/' + id, one ? h.desk : '']);
+      seen[m.getId()] = 1; if (one && !memory[id]) memory[id] = { home: hit.homes[0], by: '' }; });
+    cache.put(quick, '1', 21600); });
+  out.forEach(r => sh.appendRow(r));
+  return out.length;
+}
+function dealMailSet_(d) {   // the Office or the Desk: pick the home for a "Which deal?" message, or mark one handled. Found by message id, never row number.
+  const sh = tab_('Deal mail', DEAL_MAIL_HEADERS), v = sh.getDataRange().getValues(); let row = -1;
+  v.forEach((r, i) => { if (i && String(r[1]) === String(d.id || '')) row = i + 1; }); if (row < 0) return { ok: false, reason: 'That message isn’t on the Deal mail list.' };
+  const r = v[row - 1];
+  if (d.listing) { const want = homeKey_(d.listing), ok = String(r[4] || r[3]).split(' / ').filter(a => homeKey_(a) === want)[0] || (dealIndex_(n => { const s2 = book_().getSheetByName(n); return s2 ? s2.getDataRange().getValues() : []; }).homes[want] || {}).address;
+    if (!ok) return { ok: false, reason: 'That home isn’t one of your live listings.' };
+    sh.getRange(row, 4).setValue(ok); sh.getRange(row, 10).setValue('Assigned'); return { ok: true, listing: ok }; }   // later messages in this thread follow it
+  if (d.status === 'Done') { sh.getRange(row, 10).setValue('Done'); return { ok: true }; }
+  return { ok: false, reason: 'Nothing to change.' };
+}
 function partyMail_(get, live, acceptedOffers, seen) {
   const RXE = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, em = v => (String(v || '').match(RXE) || []).map(e => e.toLowerCase());
   const bare = e => e.replace(/\+[^@]*@/, '@'), own = {};
@@ -362,14 +448,16 @@ function watch_() {
   get('Deals').slice(1).forEach(r => { if (r[1] && !/closed|cancel|terminat/i.test(r.join(' '))) live[homeKey_(r[1])] = String(r[1]); });   // column B is the address (A is the date)
   // 3. new email on a live deal or offer -> the TC drafts what to send (matched by street number; HOA board mail never matches)
   const nums = Object.keys(live).map(k => k.split(' ')[0]).filter(n => /^\d{3,6}$/.test(n));
-  if (nums.length) GmailApp.search('newer_than:1d -from:me {' + nums.join(' ') + '}', 0, 40).forEach(t => {
+  const dm = String(PropertiesService.getScriptProperties().getProperty('DEAL_MAIL') || '').toLowerCase();
+  if (dm === 'shadow' || dm === 'on') { try { dealMail_(get); PropertiesService.getScriptProperties().setProperty('DEAL_MAIL_AT', new Date().toISOString()); } catch (e) { console.error('dealMail_: ' + e); } }
+  if (dm !== 'on' && nums.length) GmailApp.search('newer_than:1d -from:me {' + nums.join(' ') + '}', 0, 40).forEach(t => {
     const text = t.getFirstMessageSubject() + ' ' + t.getMessages().slice(-1)[0].getPlainBody().slice(0, 3000), n = nums.filter(x => new RegExp('\\b' + x + '\\b').test(text))[0]; if (!n) return;
     const k = Object.keys(live).filter(x => x.indexOf(n + ' ') === 0)[0];
     todo_('tc', live[k], 'New email: ' + t.getFirstMessageSubject(), 'mailx:' + t.getId() + ':' + othersCount_(t.getMessages()), seen); });
   // 3a. mail from or to anyone on a live deal, even when it never names the address (Chris, Dec 1, 2026: "once we go pending on a deal,
   // all emails from all parties that are involved in that deal must be part of the watch without fail"). A signed 35R and a closing-date
   // question came in with the address only inside the PDF, so the street-number search above never saw them.
-  try { partyMail_(get, live, offers.filter(accepted), seen).forEach(x => todo_('tc', x.a, (x.many ? 'Which deal? ' : '') + 'New email: ' + x.subj, x.ref, seen)); }
+  if (dm !== 'on') try { partyMail_(get, live, offers.filter(accepted), seen).forEach(x => todo_('tc', x.a, (x.many ? 'Which deal? ' : '') + 'New email: ' + x.subj, x.ref, seen)); }
   catch (e) { console.error('partyMail_: ' + e); }   // a Gmail hiccup must never stop the deadline checks below; the next run tries again
   // 3b. appraisal timing is judgment, not a timer: the TC run handles it (tc.md section 4, Appraisal), never the engine (Chris, Nov 30, 2026)
   // 4. deadlines: a TC deadline check three times a weekday while a deal is live (8 AM, noon, 4 PM); once at noon on weekends
@@ -1348,6 +1436,7 @@ function officePost_(d) {
   try {
     if (d.op === 'ping') { const me = Session.getEffectiveUser().getEmail(); let al = []; try { al = GmailApp.getAliases(); } catch (e) { } return { ok: true, me: me, emails: [me].concat(al).map(x => String(x).toLowerCase()), ai: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY') }; }
     if (d.op === 'tool') return { ok: true, result: officeCall_(d.server, d.name, d.input) };
+    if (d.op === 'dealMail') return dealMailSet_(d);
     if (d.op === 'listingStatus') {                       // remove (or restore) a listing: the row stays, only Status changes
       const sh = tab_('Listings', ['Address']), v = sh.getRange(1, 1, sh.getLastRow(), 1).getDisplayValues(), want = String(d.address || '').trim();
       let row = -1; v.forEach((r, i) => { if (i && String(r[0]).trim() === want) row = i + 1; });

@@ -19,7 +19,7 @@ function makeMailbox(opts) {
       _m: m, _t: t,
       getId: () => m.id, getFrom: () => m.from, getTo: () => m.to || '', getCc: () => m.cc || '', getBcc: () => m.bcc || '', getReplyTo: () => m.replyTo || '',
       getSubject: () => m.subject, getDate: () => new Date(m.date), getPlainBody: () => m.body || '', getBody: () => (m.html || m.body || ''),
-      getAttachments: () => (m.files || []).map(n => ({ getName: () => n })), getThread: () => Thread(t), getRawContent: () => 'Subject: ' + m.subject + '\r\n\r\n' + (m.body || ''),
+      getAttachments: () => (m.files || []).map(n => ({ getName: () => n })), isDraft: () => false, isInTrash: () => false, getHeader: h => ((m.headers || {})[h] || ''), getThread: () => Thread(t), getRawContent: () => 'Subject: ' + m.subject + '\r\n\r\n' + (m.body || ''),
       reply: (body, o2) => { log.calls.push('reply'); return add(t, { from: me, to: m.replyTo || m.from, subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'reply' }); },
       replyAll: (body, o2) => { log.calls.push('replyAll'); return add(t, { from: me, to: [m.replyTo || m.from, m.to].filter(Boolean).join(','), cc: m.cc || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'replyAll' }); },
       createDraftReply: (body, o2) => { log.calls.push('createDraftReply'); return draft({ thread: t.id, to: m.replyTo || m.from, cc: (o2 && o2.cc) || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {} }); }
@@ -56,13 +56,13 @@ function makeMailbox(opts) {
     while ((m = rx.exec(q))) {
       if (m[2]) out.push({ neg: !!m[1], op: m[2].toLowerCase(), v: m[3].replace(/^["(]|[")]$/g, '') });
       else if (m[5] !== undefined) out.push({ neg: !!m[4], words: [m[5]] });
-      else if (m[6] !== undefined) out.push({ any: m[6].split(/\s+OR\s+/i).map(x => x.replace(/^"|"$/g, '').trim()).filter(Boolean) });
+      else if (m[6] !== undefined) out.push({ any: m[6].split(/\s+OR\s+/i).map(x => x.trim()).filter(Boolean) });
       else if (m[7] && m[7].toUpperCase() !== 'OR') out.push({ neg: m[7][0] === '-', words: [m[7].replace(/^-/, '')] });
     } return out; }
   const has = (t, w) => t.messages.some(m => (m.subject + ' ' + (m.body || '') + ' ' + m.from + ' ' + (m.to || '')).toLowerCase().indexOf(String(w).toLowerCase()) >= 0);
   function match(t, tk) {
     const last = t.messages[t.messages.length - 1];
-    if (tk.any) return tk.any.some(w => has(t, w));
+    if (tk.any) return tk.any.some(w => tokens(/^"/.test(w) || !/\w+:/.test(w) ? '"' + w.replace(/"/g, '') + '"' : w).every(x => match(t, x)));   // each alternative is its own query (from:x OR to:x)
     if (tk.words) { const ok = tk.words.every(w => has(t, w)); return tk.neg ? !ok : ok; }
     let ok;
     switch (tk.op) {

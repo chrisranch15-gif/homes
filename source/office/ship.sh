@@ -31,6 +31,9 @@ python3 "$HOMES/source/checks/test_copy_rules.py" >/dev/null || { echo "NOT SHIP
 for J in "$HOMES"/source/answers/*.json "$HOMES"/source/answers/tests/fixture.json; do if [ -f "$J" ]; then python3 "$HOMES/source/answers/build_answers.py" --check "$J" >/dev/null; fi; done
 node "$HOMES/source/apps-script/test_party_mail.js" >/dev/null || { echo "NOT SHIPPING: engine mail test failed"; exit 1; }
 node "$HOMES/source/checks/test_office_logic.js" || { echo "NOT SHIPPING: Office logic test failed"; exit 1; }
+node "$HOMES/source/practice/test_deal_mail.js" >/dev/null || { echo "NOT SHIPPING: deal mail test failed (node source/practice/test_deal_mail.js)"; exit 1; }
+node "$HOMES/source/practice/test_tc_draft.js" >/dev/null || { echo "NOT SHIPPING: Draft TC reply test failed (node source/practice/test_tc_draft.js)"; exit 1; }
+python3 "$HOMES/source/checks/test_engine_watch.py" >/dev/null || { echo "NOT SHIPPING: engine watch test failed"; exit 1; }
 python3 "$HOMES/source/checks/test_print_pieces.py" || { echo "NOT SHIPPING: a printed sheet has no brokerage disclosure"; exit 1; }
 python3 "$HOMES/source/checks/test_ship_order.py" || { echo "NOT SHIPPING: ship.sh would change the repos before its checks"; exit 1; }
 python3 "$HOMES/source/checks/test_social_made.py" >/dev/null || { echo "NOT SHIPPING: social set times test failed"; exit 1; }

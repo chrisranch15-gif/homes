@@ -923,7 +923,7 @@ function render() {
     <div class="group">${S.cal ? (todayList(d).length ? todayList(d).map(x => x.show ? showingRow(x, d) : (e => { const t = new Date(e.start); const allDay = String(e.start).length <= 10; return `<div class="row plain"><div class="timecol" style="width:64px;flex:none;font-size:14px;color:var(--muted)">${allDay ? 'All day' : t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}${t.getDate() !== d.getDate() ? '<br>' + t.toLocaleDateString('en-US', { weekday: 'short' }) : ''}</div><div class="body"><div class="t">${esc(e.title)}</div>${e.where ? `<div class="s">${esc(e.where)}</div>` : ''}</div>${e.invite ? `<div class="acts"><button class="pill" data-act="rsvp" data-id="${esc(e.id)}" data-c="${esc(e.cal)}" data-v="accepted">Accept</button><button class="pill ghost" data-act="rsvp" data-id="${esc(e.id)}" data-c="${esc(e.cal)}" data-v="declined">Decline</button></div>` : e.link ? `<a class="pill ghost" href="${esc(e.link)}" target="_blank" rel="noopener">Open</a>` : ''}</div>`; })(x.e)).join('') : '<div class="empty">Nothing on the calendar today or tomorrow.</div>')
       : `<div class="row"><div class="ico">${I.cal}</div><div class="body"><div class="t">Connect Google Calendar</div><div class="s">Your day appears here, and “Tell Ranch” can add showings and open houses. Connect it in claude.ai → Settings → Connectors.</div></div></div>`}</div></section>
 
-  <section aria-label="Inbox" data-tone="mail" id="inbox"><div class="h2row"><h2>Inbox, sorted</h2><button class="linkbtn" data-act="inbox" ${S.busy.inbox ? 'disabled' : ''}>${S.busy.inbox ? 'Loading…' : 'Refresh'}</button></div>
+  <section aria-label="Inbox" data-tone="mail" id="inbox"><div class="h2row"><h2>Inbox, sorted</h2><span style="display:flex;gap:12px">${S.officeMode ? '<button class="linkbtn" data-act="prefs">Draft preferences</button>' : ''}<button class="linkbtn" data-act="inbox" ${S.busy.inbox ? 'disabled' : ''}>${S.busy.inbox ? 'Loading…' : 'Refresh'}</button></span></div>
     ${inboxHtml()}
     <p class="note">Sorted by plain rules: deal emails and new leads first, then people waiting on you. Read and reply here; replies go out from your Gmail when you press Send, or wait in your drafts. Tap ✕ when one is handled.</p></section>
 
@@ -1095,11 +1095,12 @@ function readSheet(m) {
     if (!$('#sheet') || !$('#sheet h3') || $('#sheet h3').textContent !== m.subject) return;   // he moved on
     const ms = (g && g.messages) || [];
     sheet(head + ms.map(x => `<div class="draftbox"><div class="s" style="margin-bottom:6px"><b style="color:var(--text)">${esc(String(x.sender || '').replace(/<.*>/, '').replace(/"/g, '').trim())}</b> · ${esc(new Date(x.date).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div>${esc(String(x.plaintextBody || x.snippet || '').replace(/\n\s*On .{10,120}wrote:[\s\S]*$/, '').replace(/\n{3,}/g, '\n\n').trim()).replace(/\n/g, '<br>')}${(x.attachments || []).length ? `<div class="s" style="margin-top:6px">Attached: ${x.attachments.map(f => esc(f.filename)).join(', ')}</div>` : ''}</div>`).join('')
-      + `<div class="acts" style="margin-top:12px">${m.kind !== 'auto' ? `<button class="pill" data-act="reply" data-id="${esc(m.id)}">Reply</button>` : ''}${m.url ? `<a class="pill ghost" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>` : ''}<button type="button" class="pill ghost" data-act="close">Close</button></div>`);
+      + `<div class="acts" style="margin-top:12px">${m.kind !== 'auto' ? `<button class="pill" data-act="reply" data-id="${esc(m.id)}">Reply</button>` : ''}${m.kind !== 'auto' && S.officeMode ? `<button class="pill ghost" data-act="tcdraft" data-id="${esc(m.id)}">Draft TC reply</button>` : ''}${m.url ? `<a class="pill ghost" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>` : ''}<button type="button" class="pill ghost" data-act="close">Close</button></div>`);
   }).catch(e => sheet(head + `<div class="s">Couldn’t open it here (${esc(e.message || 'try again')}).${m.url ? ` <a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>` : ''}</div>`));
 }
 function replySheet(m) {
-  sheet(`<p class="date">Reply</p><h3>${esc(m.subject)}</h3><p class="s" style="margin:-4px 0 14px">${esc(m.from)}</p>
+  const ai = m.ai, aiNote = ai ? `<div class="draftbox" style="margin-bottom:12px"><div class="s">A starting draft for you to edit. Nothing goes until you send it.</div>${ai.decision ? `<div class="s" style="margin-top:6px"><b style="color:var(--text)">Your call:</b> ${esc(ai.decision)}</div>` : ''}${(ai.missing || []).length ? `<div class="s" style="margin-top:6px"><b style="color:var(--text)">Not on file, so left out:</b> ${ai.missing.map(esc).join(' · ')}</div>` : ''}<div class="s" style="margin-top:6px">${esc(ai.model === 'claude-haiku-5-5' ? 'Quick model' : 'Stronger model')} · ${ai.facts} deal facts · ${ai.prefs} of your preferences · about ${ai.cents < 0.1 ? 'a tenth of a cent' : ai.cents.toFixed(2) + '¢'}${ai.model === 'claude-haiku-5-5' ? ` · <button type="button" class="linkbtn" data-act="tcdraft" data-id="${esc(m.id)}" data-tier="standard">Redo with the stronger model (about 20× the cost)</button>` : ''}</div></div>` : '';
+  sheet(`<p class="date">Reply</p><h3>${esc(m.subject)}</h3><p class="s" style="margin:-4px 0 14px">${esc(m.from)}</p>${aiNote}
   <form id="replyf"><div class="field"><label for="rb">Your reply</label><textarea id="rb" name="body">${esc(m.reply || '')}</textarea></div>
   <p class="s" id="rto" style="margin:0 0 10px"></p>
   <div class="acts"><button type="button" class="pill" id="rsend">Send</button><button type="submit" class="pill ghost">Save to drafts</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
@@ -1112,7 +1113,7 @@ function replySheet(m) {
     const bs = [...f.querySelectorAll('button')], b = how === 'send' ? $('#rsend') : f.querySelector('[type=submit]'), back = () => { bs.forEach(z => { z.disabled = false; }); };
     bs.forEach(z => { z.disabled = true; });
     try {
-      if (how === 'send' && pend) { b.textContent = 'Sending…'; await tool('Gmail', 'send_message', { draftId: pend.id }); pend = null; markDone(m, 'replied'); render(); close(); return toast('Sent.'); }   // second tap: exactly the draft he saw addressed
+      if (how === 'send' && pend) { b.textContent = 'Sending…'; await tool('Gmail', 'send_message', { draftId: pend.id }); pend = null; markDone(m, 'replied'); render(); if (ai && body !== String(m.reply || '').trim()) return rememberSheet(m.reply, body, ai.home, 'Sent.'); close(); return toast('Sent.'); }   // second tap: exactly the draft he saw addressed
       b.textContent = how === 'send' ? 'Getting it ready…' : 'Saving…';
       const r = await mail('draft', { replyToMessageId: m.msgId, body: f.body.value, orig: f.body.defaultValue, kind: 'reply', aud: '', home: m.subject || '' });
       if (how === 'send' && r && r.id) {   // Gmail chose the recipients from the thread: read them back and show them before anything goes
@@ -1120,11 +1121,44 @@ function replySheet(m) {
         if (!d || !(d.toRecipients || []).length) throw new Error('Gmail didn’t address the reply. It’s in your drafts');
         pend = { id: r.id }; back(); b.textContent = 'Tap again to send · ' + who2(d); const l = $('#rto'); if (l) l.textContent = who2(d); return; }
       markDone(m, 'drafted'); render(); const u = (r && r.viewUrl) || 'https://mail.google.com/mail/u/0/#drafts';
-      sheet(`<p class="date">Saved to your Gmail drafts</p><h3>${how === 'send' ? 'Send it from Gmail' : 'Saved for later'}</h3><p class="s" style="margin:-4px 0 16px">Your reply is in Gmail, in the same thread.</p><div class="acts"><a class="pill" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a><button type="button" class="pill ghost" data-act="close">Done</button></div>`); }
+      sheet(`<p class="date">Saved to your Gmail drafts</p><h3>${how === 'send' ? 'Send it from Gmail' : 'Saved for later'}</h3><p class="s" style="margin:-4px 0 16px">Your reply is in Gmail, in the same thread.</p><div class="acts"><a class="pill" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>${ai && body !== String(m.reply || '').trim() ? `<button type="button" class="pill ghost" id="remb">Remember this</button>` : ''}<button type="button" class="pill ghost" data-act="close">Done</button></div>`); const rb = $('#remb'); if (rb) rb.onclick = () => rememberSheet(m.reply, body, ai.home, 'Saved to drafts'); }
     catch (err) { back(); const s2 = $('#rsend'), sv = f.querySelector('[type=submit]'); if (s2) s2.textContent = pend ? s2.textContent : 'Send'; if (sv) sv.textContent = 'Save to drafts'; toast((how === 'send' ? 'Not sent — ' : 'Not saved — ') + (err.message || 'try again')); } };
   $('#rsend').onclick = () => go('send');
   $('#rb').oninput = reset;   // changed after it was addressed: start over, so what goes is what he saw
   $('#replyf').onsubmit = e => { e.preventDefault(); go('draft'); };
+}
+async function tcDraft(m, tier) {   // a tap: the engine drafts from the thread, the deal's verified facts and his approved guidance; he edits and sends
+  S.mref = Object.assign({}, S.mref, { [m.id]: m });
+  sheet(`<p class="date">${esc(m.deal || 'Reply')}</p><h3>${esc(m.subject)}</h3><div class="s">Drafting a reply from this thread and the deal’s facts…</div>`);
+  try { const r = await engine({ op: 'tcDraft', threadId: m.id, home: m.deal || '', tier: tier === 'standard' ? 'standard' : 'quick' });
+    if (!r || !r.ok) throw new Error((r && r.reason) || 'try again');
+    replySheet(Object.assign({}, m, { msgId: r.msgId || m.msgId, reply: r.body, ai: { missing: r.missing || [], decision: r.decision || '', model: r.model, cents: +r.cents || 0, facts: r.facts || 0, prefs: r.prefs || 0, home: r.home || m.deal || '' } }));
+  } catch (e) { sheet(`<p class="date">Reply</p><h3>${esc(m.subject)}</h3><div class="s">Couldn’t draft it (${esc(e.message || 'try again')}). You can still write the reply yourself.</div><div class="acts" style="margin-top:12px"><button class="pill" data-act="reply" data-id="${esc(m.id)}">Write it myself</button><button type="button" class="pill ghost" data-act="close">Close</button></div>`); }
+}
+function rememberSheet(orig, edited, home, lead) {   // optional: he writes the lesson, or asks for a suggestion from his edit; nothing is saved until he taps Save
+  const dealOk = /^\d+\s+\S/.test(String(home || ''));
+  sheet(`<p class="date">${esc(lead || 'Saved')}</p><h3>Remember this?</h3><p class="s" style="margin:-4px 0 14px">Optional. Write what future drafts should do, or let me suggest it from your edit. You check it before it’s saved.</p>
+  <form id="remf"><div class="field"><label for="pref">What should I remember?</label><textarea id="pref" name="t" placeholder="e.g. With escrow, skip the greeting and lead with the date"></textarea></div>
+  <div class="acts" style="margin:-4px 0 12px"><button type="button" class="pill ghost" id="remsug">Suggest from my edit</button><span class="s" id="remnote"></span></div>
+  <div class="field"><label>Use it for</label><label class="s"><input type="radio" name="sc" value="all" checked> All my drafts</label>${dealOk ? `<label class="s"><input type="radio" name="sc" value="deal"> Only ${esc(String(home).split(',')[0])}</label>` : ''}</div>
+  <div class="field"><label for="aud">Who it’s for</label><select id="aud" name="aud"><option value="any">Anyone</option><option value="client">My clients</option><option value="professional">Escrow, title, lenders, agents</option></select></div>
+  <div class="acts"><button class="pill">Save</button><button type="button" class="pill ghost" data-act="close">Not now</button></div></form>`);
+  let src = 'written';
+  $('#remsug').onclick = async () => { const b = $('#remsug'), n = $('#remnote'); b.disabled = true; n.textContent = 'Comparing…';
+    try { const r = await engine({ op: 'prefSuggest', orig, edited, home: home || '' }); if (!r.ok) throw new Error(r.reason);
+      $('#pref').value = r.preference; src = 'suggested'; $('#aud').value = r.audience || 'any'; if (r.deal && $('#remf').sc[1]) $('#remf').sc[1].checked = true;
+      n.textContent = 'Suggested' + (r.deal ? ' (looks specific to this deal)' : '') + '. Change it as you like.'; }
+    catch (e) { n.textContent = 'Couldn’t suggest one (' + (e.message || 'try again') + ').'; } b.disabled = false; };
+  $('#pref').oninput = () => { if (src === 'suggested') src = 'suggested'; };
+  $('#remf').onsubmit = async e => { e.preventDefault(); const f = e.target, t = f.t.value.trim(); if (!t) return toast('Write it first, or tap Not now.');
+    try { const r = await engine({ op: 'prefSave', text: t, scope: (f.sc.value || 'all'), home: home || '', audience: f.aud.value, source: src }); if (!r.ok) throw new Error(r.reason); close(); toast('Saved. Future drafts will use it.'); }
+    catch (err) { toast('Not saved — ' + (err.message || 'try again')); } };
+}
+async function prefsSheet() {   // view, edit or remove his approved draft preferences
+  sheet('<p class="date">Drafts</p><h3>Your draft preferences</h3><div class="s">Loading…</div>');
+  try { const r = await engine({ op: 'prefList' }); const ps = (r && r.prefs) || [];
+    sheet(`<p class="date">Drafts</p><h3>Your draft preferences</h3><p class="s" style="margin:-4px 0 14px">Every Draft TC reply follows these. Edit or remove any of them.</p>${ps.length ? ps.map(p => `<div class="draftbox" style="margin-bottom:10px"><div class="s" style="margin-bottom:6px">${esc(p.scope)} · ${esc(p.audience === 'any' ? 'anyone' : p.audience === 'client' ? 'my clients' : 'professionals')}</div><textarea class="prefed" data-id="${esc(p.id)}" aria-label="Preference">${esc(p.text)}</textarea><div class="acts" style="margin-top:6px"><button type="button" class="pill ghost" data-act="prefsave" data-id="${esc(p.id)}">Save change</button><button type="button" class="pill ghost" data-act="prefdel" data-id="${esc(p.id)}">Remove</button></div></div>`).join('') : '<div class="empty">None yet. After you edit a drafted reply, tap Remember this.</div>'}<div class="acts"><button type="button" class="pill ghost" data-act="close">Close</button></div>`);
+  } catch (e) { sheet(`<p class="date">Drafts</p><h3>Your draft preferences</h3><div class="s">Couldn’t load them (${esc(e.message || 'try again')}).</div>`); }
 }
 const SOC_OFFERED = 2.5; // buyer brokerage compensation the listing offers (Specific Term 17a); per listing later
 function socCheck(r) { const pct = v => { const n = parseFloat(String(v || '').replace(/[^\d.]/g, '')); return isNaN(n) ? null : n; }, a = pct(r[15]), b = pct(r[16]), price = +String(r[5]).replace(/[^\d.]/g, '') || 0, base = a == null ? SOC_OFFERED : a;
@@ -1790,6 +1824,10 @@ document.addEventListener('click', async e => {
     try { const r = await dealMailSave(b.dataset.m, a === 'dmdone' ? { status: 'Done' } : { listing: b.dataset.a });
       if (!r.ok) throw new Error(r.reason || 'Not saved'); toast(a === 'dmdone' ? 'Cleared.' : 'Saved. Later emails in this thread go to ' + showAddr(r.listing) + ' too.'); await loadSheet(); render(); }
     catch (e) { b.disabled = false; toast('Not saved — ' + (e.message || 'try again')); } }
+  else if (a === 'tcdraft') { const m = (S.inbox || []).find(t => t.id === b.dataset.id) || (S.mref || {})[b.dataset.id]; if (m) tcDraft(m, b.dataset.tier); }
+  else if (a === 'prefs') prefsSheet();
+  else if (a === 'prefsave' || a === 'prefdel') { const id = b.dataset.id, t = ((document.querySelector('.prefed[data-id="' + id + '"]') || {}).value || '').trim();
+    engine(a === 'prefdel' ? { op: 'prefSet', id, remove: true } : { op: 'prefSet', id, text: t }).then(r => { if (!r.ok) throw new Error(r.reason); toast(a === 'prefdel' ? 'Removed.' : 'Saved.'); if (a === 'prefdel') prefsSheet(); }).catch(e => toast('Not changed — ' + (e.message || 'try again'))); }
   else if (a === 'readmail') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) readSheet(m); }
   else if (a === 'listing') deskView(x);
   else if (a === 'listingold') listingSheet(x);

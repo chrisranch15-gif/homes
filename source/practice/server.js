@@ -20,8 +20,13 @@ const PROPS = STATE + '.props';   // the engine's Script properties survive a re
 const MAIL = arg('--mail', ''), ME = arg('--me', 'agent@practice.invalid');
 const box = MAIL ? makeMailbox({ me: ME, threads: JSON.parse(fs.readFileSync(MAIL, 'utf8')) }) : null;
 const ai = [], ops = {};
-const fakeAi = (u, o) => { ai.push({ url: u, at: Date.now(), body: String((o && o.payload) || '').slice(0, 400) });
-  return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ content: [{ type: 'text', text: '[]' }], usage: { input_tokens: 0, output_tokens: 0 } }) }; };
+// The pretend model: counts every call and answers the two on-request features with a fixed reply, so the screens can be rehearsed
+// without a key or spend. Usage numbers are a typical Draft TC reply's size (about 2,000 tokens in, 180 out), not measured.
+const fakeAi = (u, o) => { const pay = String((o && o.payload) || ''), p = (() => { try { return JSON.parse(pay); } catch (e) { return {}; } })(), text = ((p.messages || [])[0] || {}).content || '';
+  ai.push({ url: u, at: Date.now(), model: p.model, body: pay.slice(0, 400), prompt: text });
+  const out = /You draft one email reply/.test(text) ? { body: 'Hi Pat,\n\nThanks for the update. Closing is still on track for the date in our agreement. Could you send the preliminary title report when it’s ready?\n\nThanks,\nChris', missing: ['Appraisal date'], decision: '' }
+    : /An agent edited a draft/.test(text) ? { preference: 'With escrow and title, skip the small talk and lead with the ask.', audience: 'professional', deal: false } : [];
+  return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(out) }], usage: /You draft/.test(text) ? { input_tokens: 2000, output_tokens: 180 } : { input_tokens: 400, output_tokens: 40 } }) }; };
 const E = loadEngine({ gmail: box ? box.GmailApp : undefined, me: ME, fetch: fakeAi, books: { P: book }, props: fs.existsSync(PROPS) ? JSON.parse(fs.readFileSync(PROPS, 'utf8')) : { SHEET_ID: 'P' } });
 const saveProps = () => fs.writeFileSync(PROPS, JSON.stringify(E.props));
 

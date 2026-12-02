@@ -1421,15 +1421,123 @@ function officeCall_(server, name, a) {
   }
   throw new Error(server + ' isn\u2019t connected in the office yet.');
 }
-function officeAi_(prompt, opts) {
-  const key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
+// ---- AI on request for the Office and the Desk (Dec 2, 2026) ----
+// One door, shared with the Concierge: the same models (AI_MODELS), prices (askCost_), log ("Concierge log", Route = the feature)
+// and daily ceiling per agent (AI_DAILY_CAP_CENTS). Nothing here runs on a schedule or on its own: each call is a tap.
+function aiCall_(feature, prompt, o) {   // -> { result (parsed JSON), model, usage, cents }
+  o = o || {}; const props = PropertiesService.getScriptProperties(), key = props.getProperty('ANTHROPIC_API_KEY'), agent = AGENT_NAME;
   if (!key) throw new Error('AI key not set yet.');
+  const cap = Number(props.getProperty('AI_DAILY_CAP_CENTS') || 100);
+  if (askSpentToday_(agent) >= cap) throw new Error('Today’s AI budget ($' + (cap / 100).toFixed(2) + ') is used up. Nothing was sent to the model.');
+  const tier = o.tier === 'standard' ? 'standard' : 'quick', model = AI_MODELS[tier];
   const r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify({ model: (opts && opts.model) || 'claude-haiku-5-5', max_tokens: 4000, messages: [{ role: 'user', content: String(prompt) + '\n\nReply with JSON only.' }] }) });
-  const j = JSON.parse(r.getContentText()); if (r.getResponseCode() !== 200) throw new Error((j.error && j.error.message) || 'AI error');
+    payload: JSON.stringify({ model: model, max_tokens: o.max || 1500, messages: [{ role: 'user', content: String(prompt) + '\n\nReply with JSON only.' }] }) });
+  const j = JSON.parse(r.getContentText() || '{}'), ok = r.getResponseCode() === 200, cents = ok ? askCost_(model, j.usage) : 0;
+  askLog_(agent, '[' + feature + '] ' + String(o.listing || ''), feature, model, j.usage || {}, cents, ok ? 'ok' : 'error: ' + ((j.error && j.error.message) || r.getResponseCode()));
+  if (!ok) throw new Error((j.error && j.error.message) || 'AI error');
   const t = (j.content || []).map(c => c.text || '').join('').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
-  return JSON.parse(t);
+  return { result: JSON.parse(t), model: model, usage: j.usage || {}, cents: Math.round(cents * 1000) / 1000 };
+}
+
+// ---- Draft TC reply (a tap in the Office or the Desk; never automatic) ----
+// What the model gets: the one thread (the last 6 messages, quoted history cut), the deal's verified facts from the Sheet (Listings and the
+// accepted offer; buyer-side names left out when the email is from the sellers; never seller notes, TC chats or private rows), the approved
+// guidance below (from source/voice.md, source/tc/voice.md and tc.md "Drafting", all approved by the agent), and the agent's approved
+// draft preferences. It returns a draft he edits and sends himself, and the facts it needed but didn't have.
+const TC_GUIDE = [
+  'Write as the agent, in the first person ("I", or "we" for the team). Never mention AI, a system, automation or a bot.',
+  'Warm, direct, specific, human. Short sentences. Lead with the answer. Dates with the weekday ("Tuesday, December 1").',
+  'Professionals (title, escrow, lenders, other agents, their TCs): short. One warm opener, the one ask, a warm close. No recap of terms they know. Include the property address in the subject or first line.',
+  'Our own clients (the sellers): no address needed. Updates follow four beats: what happened, what is next, what to expect, expectations set low. Empathy first on sensitive news.',
+  'Urgent, with a smile: push nicely, always on the next step.',
+  'Decisions belong to the agent and the sellers (repairs, price, credits, concessions, extensions, date changes). When the email asks for one, the draft is the holding line ("Let me check with the sellers and get back to you"); never propose terms nobody stated.',
+  'The draft must be safe to send exactly as written: no notes, brackets, placeholders or options inside it. If a fact is missing, leave it out of the draft and list it under missing.',
+  'Never include wire or bank instructions, inspection report contents, or any private fact about the sellers (why they are selling, money, health, family, timing pressure, lowest price).',
+  'Sellers never get the buyer’s, buyer’s agent’s or buyer’s lender’s names or contact details; buyer’s agents never get seller information.',
+  'Use only facts in DEAL FACTS or the thread. Never invent a date, amount, name or status.',
+  'No sign-off block: end with a short sign-off line and the agent’s first name.'
+];
+function tcFacts_(home, fromSeller) {   // -> { facts: [lines], missing: [labels], address }
+  const get = n => { const sh = book_().getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
+  const k = homeKey_(home), L = get('Listings').slice(1).filter(r => homeKey_(r[0]) === k)[0];
+  const facts = [], missing = [], fmt = v => v instanceof Date ? Utilities.formatDate(v, 'America/Los_Angeles', 'EEEE, MMMM d, yyyy') : String(v == null ? '' : v).trim();
+  if (!L) return { facts: [], missing: ['Which listing this is about'], address: '' };
+  facts.push('Address: ' + L[0] + (L[1] ? ', ' + L[1] : ''), 'Listing status: ' + fmt(L[3]));
+  if (fmt(L[2])) facts.push('List price: ' + fmt(L[2]));
+  const o = get('Offers').slice(1).filter(r => homeKey_(r[1]) === k && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|withdrawn|rejected|expired/i.test(String(r[9] || ''))).pop();
+  if (o) {
+    [['Sale price', 5], ['Financing', 6], ['Earnest money', 7], ['Closing date', 13], ['Inspection deadline', 14]].forEach(x => { const v = fmt(o[x[1]]); if (v) facts.push(x[0] + ': ' + v); else missing.push(x[0]); });
+    if (fmt(o[0])) facts.push('Mutual acceptance: ' + fmt(o[0]));
+    if (!fromSeller) { if (fmt(o[3])) facts.push('Buyer’s agent: ' + fmt(o[3]) + (fmt(o[4]) ? ' (' + fmt(o[4]) + ')' : '')); }
+  } else missing.push('Accepted offer terms (none on the Offers tab)');
+  return { facts: facts, missing: missing, address: String(L[0]) };
+}
+function draftPrefs_(home) {   // the agent's approved preferences: every "All drafts" one, plus this deal's own
+  const sh = book_().getSheetByName('Draft preferences'); if (!sh) return [];
+  const k = homeKey_(home);
+  return sh.getDataRange().getValues().slice(1).filter(r => /^approved$/i.test(String(r[4])) && (/^all/i.test(String(r[1])) || (k && homeKey_(r[1]) === k)))
+    .map(r => (String(r[2]) && !/^any$/i.test(String(r[2])) ? '(' + r[2] + ') ' : '') + String(r[3]).slice(0, 400));
+}
+function threadText_(id) {
+  const t = GmailApp.getThreadById(String(id || '')); if (!t) throw new Error('That email isn’t in the mailbox.');
+  const ms = t.getMessages().filter(m => !m.isDraft() && !m.isInTrash()).slice(-6);
+  return { t: t, ms: ms, text: ms.map(m => 'From: ' + m.getFrom() + '\nTo: ' + m.getTo() + (m.getCc() ? '\nCc: ' + m.getCc() : '') + '\nDate: ' + m.getDate().toISOString().slice(0, 16) + '\nSubject: ' + m.getSubject() + '\n\n'
+    + String(m.getPlainBody() || '').replace(/\n\s*On .{10,160}wrote:[\s\S]*$/, '').replace(/\n>.*$/gm, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2500)).join('\n\n-----\n\n') };
+}
+function tcDraft_(d) {
+  const th = threadText_(d.threadId), last = th.ms[th.ms.length - 1];
+  const RXE = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, from = (String(last.getFrom()).match(RXE) || [''])[0].toLowerCase();
+  let home = String(d.home || '');
+  if (!home) { const idx = dealIndex_(n => { const s2 = book_().getSheetByName(n); return s2 ? s2.getDataRange().getValues() : []; }), m = matchDealMail_({ thread: th.t.getId(), from: last.getFrom(), to: last.getTo(), cc: last.getCc(), subject: last.getSubject(), body: last.getPlainBody() }, idx, null);
+    if (m && m.homes.length === 1) home = idx.homes[m.homes[0]].address; }
+  const sel = book_().getSheetByName('Sellers'), sv = sel ? sel.getDataRange().getValues() : [], hd = (sv[0] || []).map(h => String(h).toLowerCase().trim()), ec = hd.indexOf('emails');
+  const fromSeller = ec >= 0 && sv.slice(1).some(r => (String(r[ec]).toLowerCase().match(RXE) || []).indexOf(from) >= 0);
+  const f = home ? tcFacts_(home, fromSeller) : { facts: [], missing: ['Which listing this is about'], address: '' }, prefs = draftPrefs_(home);
+  const prompt = 'You draft one email reply for ' + AGENT_NAME + ' (' + BRAND + '), a listing agent, to the newest message in the thread below. '
+    + (fromSeller ? 'The newest message is from the agent’s own clients, the sellers.' : 'The newest message is from someone else on the deal.')
+    + '\n\nRULES (approved by the agent):\n- ' + TC_GUIDE.join('\n- ')
+    + (prefs.length ? '\n\nTHE AGENT’S APPROVED PREFERENCES:\n- ' + prefs.join('\n- ') : '')
+    + '\n\nDEAL FACTS (verified, from the agent’s records):\n' + (f.facts.length ? f.facts.join('\n') : '(none on file)')
+    + '\n\nTHREAD (oldest first):\n' + th.text
+    + '\n\nReturn {"body": the reply text only (no subject), "missing": [short labels of facts the reply needed that are not in DEAL FACTS or the thread], "decision": "" or one line naming the decision that belongs to the agent or the sellers}.';
+  const r = aiCall_('Draft TC reply', prompt, { tier: d.tier === 'standard' ? 'standard' : 'quick', listing: f.address, max: 1200 });
+  const out = r.result || {};
+  return { ok: true, body: String(out.body || '').trim(), missing: f.missing.concat((out.missing || []).map(String)).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 8),
+    decision: String(out.decision || ''), home: f.address, msgId: last.getId(), model: r.model, inTok: r.usage.input_tokens || 0, outTok: r.usage.output_tokens || 0, cents: r.cents, prefs: prefs.length, facts: f.facts.length };
+}
+
+// ---- Remember this: draft preferences the agent approves (Dec 2, 2026) ----
+// Tab "Draft preferences": When | Scope ("All drafts" or the deal's address) | Audience | Preference | Status (Approved / Removed) | Source | Id.
+// prefSuggest only proposes (one logged model call, on his tap); nothing is saved until prefSave, which is his approval.
+const PREF_HEADERS = ['When', 'Scope', 'Audience', 'Preference', 'Status', 'Source', 'Id'];
+function prefSuggest_(d) {
+  const a = String(d.orig || '').slice(0, 4000), b = String(d.edited || '').slice(0, 4000);
+  if (!a.trim() || !b.trim() || a.trim() === b.trim()) return { ok: false, reason: 'There’s no edit to compare.' };
+  const r = aiCall_('Remember this: compare', 'An agent edited a draft email before sending it. Suggest ONE short, general preference (under 25 words, in the second person, e.g. "Open with the date, not a greeting") that explains the edit and would help future drafts. No names, addresses, phone numbers, emails or amounts. If the edit only fixes a one-off fact for this deal, say so with "deal": true.\n\nDRAFT:\n' + a + '\n\nAS EDITED:\n' + b + '\n\nReturn {"preference": "...", "audience": "client" | "professional" | "any", "deal": true | false}.', { tier: 'quick', listing: d.home || '', max: 300 });
+  const o = r.result || {};
+  return { ok: true, preference: String(o.preference || '').slice(0, 300), audience: /^(client|professional)$/.test(o.audience) ? o.audience : 'any', deal: !!o.deal, cents: r.cents, model: r.model };
+}
+function prefSave_(d) {
+  const text = clean_(d.text, 400); if (!text) return { ok: false, reason: 'Write the preference first.' };
+  const scope = d.scope === 'deal' && homeKey_(d.home) ? clean_(d.home, 120) : 'All drafts', id = Utilities.getUuid().slice(0, 8);
+  tab_('Draft preferences', PREF_HEADERS).appendRow([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), scope, /^(client|professional)$/.test(d.audience) ? d.audience : 'any', text, 'Approved', d.source === 'suggested' ? 'Suggested from an edit, approved' : 'Written', id]);
+  return { ok: true, id: id, scope: scope };
+}
+function prefList_() { const sh = book_().getSheetByName('Draft preferences'); if (!sh) return { ok: true, prefs: [] };
+  return { ok: true, prefs: sh.getDataRange().getValues().slice(1).filter(r => /^approved$/i.test(String(r[4]))).map(r => ({ id: String(r[6]), scope: String(r[1]), audience: String(r[2]), text: String(r[3]), when: String(r[0]), source: String(r[5]) })) }; }
+function prefSet_(d) {   // edit or remove, found by id
+  const sh = book_().getSheetByName('Draft preferences'); if (!sh) return { ok: false, reason: 'No preferences yet.' };
+  const v = sh.getDataRange().getValues(); let row = -1; v.forEach((r, i) => { if (i && String(r[6]) === String(d.id || '')) row = i + 1; });
+  if (row < 0) return { ok: false, reason: 'That preference isn’t there any more.' };
+  if (d.remove) { sh.getRange(row, 5).setValue('Removed'); return { ok: true }; }
+  const t = clean_(d.text, 400); if (!t) return { ok: false, reason: 'Write the preference first.' }; sh.getRange(row, 4).setValue(t); return { ok: true };
+}
+function aiUse_() {   // this month, from the Concierge log: calls and cost by feature (the Anthropic console holds the bill itself)
+  const m = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM'), by = {};
+  tab_('Concierge log', ASK_LOG_HEADERS).getDataRange().getValues().slice(1).filter(r => r[0] && Utilities.formatDate(new Date(r[0]), 'America/Los_Angeles', 'yyyy-MM') === m && r[3] !== 'lookup')
+    .forEach(r => { const f = String(r[3]); by[f] = by[f] || { calls: 0, cents: 0 }; by[f].calls++; by[f].cents += Number(r[9]) || 0; });
+  return { ok: true, month: m, capCentsPerDay: Number(PropertiesService.getScriptProperties().getProperty('AI_DAILY_CAP_CENTS') || 100), by: by };
 }
 function officePost_(d) {
   if (!officeOk_(d.key)) return { ok: false, reason: 'locked' };
@@ -1446,7 +1554,13 @@ function officePost_(d) {
     }
     if (d.op === 'ask') return ask_(d);                       // the Concierge: lookup first, cheapest model that fits, every call logged
     if (d.op === 'askReport') return askReport_();            // repeated questions worth turning into an answer, a button or a workflow
-    if (d.op === 'ai') return { ok: true, result: officeAi_(d.prompt, d.opts) };
+    if (d.op === 'ai') return { ok: true, result: aiCall_('Office: ' + clean_(d.feature || 'request', 40), d.prompt, { tier: 'quick', max: 4000 }).result };
+    if (d.op === 'tcDraft') return tcDraft_(d);
+    if (d.op === 'prefSuggest') return prefSuggest_(d);
+    if (d.op === 'prefSave') return prefSave_(d);
+    if (d.op === 'prefList') return prefList_();
+    if (d.op === 'prefSet') return prefSet_(d);
+    if (d.op === 'aiUse') return aiUse_();
     if (d.op === 'story') {                                  // Unlisted hunt stories from past off-market deals
       const f = d.story || {}, c = k => clean_(f[k], 600);
       tab_('Unlisted stories', ['Added', 'Neighborhood', 'Year', 'Address (private)', 'They wanted', 'How we found it', 'Consult to keys', 'Why it never listed', 'Client quote', 'Can share', 'Photo', 'Level', 'Status'])

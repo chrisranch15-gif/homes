@@ -1196,7 +1196,7 @@ const SIGN_SETS = { '19917': [['gallery', 'Gallery'], ['noir', 'Noir'], ['daylig
 const STAGES = [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Under contract'], ['closed', 'Closed']];
 function stageOf(a) {
   const l = listings().find(x => hk(x.address) === hk(a)) || { address: a }, st = String(l.status || ''), d = deals().filter(x => hk(x.address) === hk(a)).slice(-1)[0], acc = offersFor(a).find(offerAccepted);
-  if (/sold|closed/i.test(st) || (d && /closed|sold/i.test(d.status || ''))) return { key: 'closed', label: 'Closed', since: d && d.closing };
+  if (/sold|closed/i.test(st) || (d && /closed|sold/i.test(d.status || '') && !/active|live|for sale|coming soon|pending|contract/i.test(st))) return { key: 'closed', label: 'Closed', since: d && d.closing };
   if (/pending|contract/i.test(st)) return { key: 'contract', label: 'Under contract', since: (d && d.contract) || (acc && toDate(acc[0])), closing: d && d.closing };   // evidence or Chris's own Listings status; never a Deals note or an offer's free text
   if (l.page && /active|live|coming soon|for sale/i.test(st)) return { key: 'live', label: /coming soon/i.test(st) ? 'Coming soon' : 'Live', since: l.listed };
   return { key: 'ready', label: 'Getting ready' };

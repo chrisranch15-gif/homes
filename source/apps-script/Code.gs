@@ -204,7 +204,7 @@ function pageStatus_(page) {
   let stage = 'live', label = '';
   if (row) { const k = homeKey_(row[0]), st = String(row[3] || '');
     const d = vals('Deals').filter(r => homeKey_(r[1]) === k).pop(), ds = d ? String(d[3] || '') : '';
-    if (/sold|closed/i.test(st) || /closed|sold/i.test(ds)) { stage = 'closed'; label = 'Sold'; }
+    if (/sold|closed/i.test(st) || (/closed|sold/i.test(ds) && !/active|live|for sale|coming soon|pending|contract/i.test(st))) { stage = 'closed'; label = 'Sold'; }   // Chris's Listings status wins over an older Deals row (a relisted home is not Sold)
     else if (/pending|contract/i.test(st)) { stage = 'contract'; label = 'Under contract'; }   // the Listings status: set Pending by ripple_ only on evidence (mutualState_), or by Chris; his Active wins
     else if (/coming soon/i.test(st)) { stage = 'soon'; label = 'Coming soon'; }
     else if (/active|live|for sale/i.test(st)) { stage = 'live'; label = 'For sale'; }
@@ -902,17 +902,24 @@ function sellerView_(code) {
   const pick = (name, headers, map) => tab_(name, headers).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home).map(map).sort((a, b) => b.at - a.at).slice(0, 25);
   const srow = tab_('Sellers', SELLER_HEADERS).getDataRange().getValues().slice(1).filter(x => String(x[0]).toUpperCase() === sel.code)[0] || [], closedOn = srow[7];
   const stmt = /^https:\/\/(drive|docs)\.google\.com\//.test(String(srow[9] || '')) ? String(srow[9]) : '';   // only a Google Drive link, only after closing
-  let status = sel.status;   // the portal never shows under contract unless the Listings status says so (the one home of that fact): a stale Office or Desk tab, or a hand edit, that writes Pending to the Sellers tab changes nothing the sellers see
-  if (/pending|contract/i.test(String(status))) { const lsh = book_().getSheetByName('Listings'), lrow = (lsh ? lsh.getDataRange().getValues() : []).slice(1).filter(r => r[0] && homeKey_(r[0]) === homeKey_(sel.home) && !/removed/i.test(String(r[3] || ''))).pop();
-    if (lrow && !/pending|contract|sold|closed/i.test(String(lrow[3] || ''))) status = 'Active'; }
-  return { ok: true, sellers: sel.names, home: sel.home, page: sel.page, listed: sel.listed, status: status, closed: closedOn ? new Date(closedOn).getTime() : null, statement: closedOn ? stmt : '',
+  /* The portal shows under contract or closed only when the Listings status says so (the one home of that fact): a stale Office or Desk tab,
+     or a hand edit, that writes Pending or Closed to the Sellers tab, or contract steps to the Seller timeline, changes nothing the sellers see.
+     A home back on the market shows none of the earlier contract's steps. */
+  const lsh = book_().getSheetByName('Listings'), lrow = (lsh ? lsh.getDataRange().getValues() : []).slice(1).filter(r => r[0] && homeKey_(r[0]) === homeKey_(sel.home) && !/removed/i.test(String(r[3] || ''))).pop(), lst = lrow ? String(lrow[3] || '') : '';
+  const ucL = !lrow || /pending|contract/i.test(lst), doneL = !lrow || /sold|closed/i.test(lst), STEP = /^(mutual acceptance|earnest money|home inspection|inspection|hoa |buyers.{0,2} information|appraisal|financing|loan approval|signing with escrow|closing day)/i;
+  let backAt = 0; try { backAt = (JSON.parse(bigGet_(PropertiesService.getScriptProperties(), 'ripple') || '{}')[homeKey_(sel.home)] || {}).backAt || 0; } catch (e) { backAt = 0; }
+  let status = sel.status;
+  if (/pending|contract/i.test(String(status)) && !ucL && !doneL) status = lst || 'Active';
+  if (/closed/i.test(String(status)) && !doneL) status = ucL ? 'Pending' : (lst || 'Active');
+  const showClosed = doneL ? closedOn : '', stepOk = r => !STEP.test(String(r[2]).trim()) || ((ucL || doneL) && !(backAt && (new Date(r[0]).getTime() || 0) < backAt));
+  return { ok: true, sellers: sel.names, home: sel.home, page: sel.page, listed: sel.listed, status: status, closed: showClosed ? new Date(showClosed).getTime() : null, statement: showClosed ? stmt : '',
     photoDay: sel.photoDay, prep: prepView_(sel.code), facts: factsView_(sel.code),
     metrics: { visitors: Object.keys(seen).length, visitors7: Object.keys(seen7).length, shared, scans, tours: count('Tour request'), following: count('Following the home'), questions: count('Question about the home') },
     updates: pick('Seller updates', UPDATE_HEADERS, r => ({ at: new Date(r[0]).getTime(), title: String(r[2]), text: String(r[3]), from: String(r[4]) })),
     marketing: sellerSteps_(tab_('Marketing', MARKETING_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home).map(r => ({ at: new Date(r[0]).getTime(), what: String(r[2]), reach: String(r[3]) }))
       .concat(tab_('Photo shoots', SHOOT_HEADERS).getDataRange().getValues().slice(1).filter(r => (r[3] || r[11]) && homeKey_(sel.home) && homeKey_(r[1]) === homeKey_(sel.home)).map(r => ({ at: new Date(r[6] || r[10]).getTime(), what: 'Photos ordered', reach: '' })))).slice(0, 25),   // only a confirmed order (Rainier's order number or appointment), never a request or draft   // filter first, then keep 25, so early milestones never drop off
     schedule: schedule_(sel.home),
-    timeline: tab_('Seller timeline', TIMELINE_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home && r[2]).map(r => ({ at: r[0] ? new Date(r[0]).getTime() : null, what: String(r[2]), note: String(r[3] || ''), done: /done|complete/i.test(String(r[4] || '')) })),
+    timeline: tab_('Seller timeline', TIMELINE_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home && r[2] && stepOk(r)).map(r => ({ at: r[0] ? new Date(r[0]).getTime() : null, what: String(r[2]), note: String(r[3] || ''), done: /done|complete/i.test(String(r[4] || '')) })),
     showings: pick('Showings', SHOWING_HEADERS, r => ({ at: new Date(r[0]).getTime(), interest: String(r[2]), feedback: String(r[3]) })),
     portals: latest_(tab_('Portals', PORTAL_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home), 2, r => ({ at: new Date(r[0]).getTime(), site: String(r[2]), views: num_(r[3]), saves: num_(r[4]), notes: String(r[5] || '') })),
     market: tab_('Market', MARKET_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home || String(r[1]) === '*').map(r => ({ month: r[0] instanceof Date ? Utilities.formatDate(r[0], 'America/Los_Angeles', 'yyyy-MM') : String(r[0]).slice(0, 7), area: String(r[2]), median: num_(r[3]), sold: num_(r[4]), active: num_(r[5]), dom: num_(r[6]), moi: num_(r[7]), stl: num_(r[8]), source: String(r[9] || '') })).sort((a, b) => a.month < b.month ? -1 : 1),
@@ -1618,7 +1625,7 @@ function mutualState_(get, before) {   // before: { homeKey: [row ids on file at
     if (!last) return;
     const li = rs.map(x => x.st).lastIndexOf('withdrawn'), W = rs[li];
     const old = (before || {})[k] || [], cur = rs.slice(li + 1).filter(x => !W || (x.when && W.when && x.when > W.when) || (old.indexOf(W.id) >= 0 && old.indexOf(x.id) < 0)), has = ev => cur.some(x => x.ev === ev && valid(x));   // after his withdrawal, a row counts only if it is both below it on the tab and dated later (Chris, Dec 2, 2026: keep the newest Confirm only when it provably came after)
-    if (last.st === 'withdrawn' || (W && !cur.length)) { out[k].withdrawn.push(o); return; }   // only Chris withdraws, with a link and his name; a Confirm whose order against it is unclear (same minute, or dated earlier) leaves the withdrawal standing, and he confirms again
+    if (last.st === 'withdrawn' || (W && !cur.length)) { out[k].withdrawn.push(o); (out[k].wid = out[k].wid || {})[o] = W.id; return; }   // only Chris withdraws, with a link and his name; a Confirm whose order against it is unclear (same minute, or dated earlier) leaves the withdrawal standing, and he confirms again
     if ((live[k] || []).length !== 1 || live[k][0] !== o) return;      // not the one offer that is accepted now (countered, amended, replaced, reopened), or more than one candidate
     const who = x => x.by.toLowerCase().replace(/\s+/g, ' ').trim(), doc = x => x.link.replace(/[?#].*$/, '').replace(/\/+$/, '');
     const emails = cur.filter(x => x.ev === 'broker outbound email' && valid(x)); if (emails.length) out[k].emails = cur.filter(x => x.ev === 'broker outbound email' && valid(x)).map(x => ({ i: x.i, id: x.id, when: x.when }));   // brought to Chris, never evidence on its own
@@ -1661,7 +1668,7 @@ function ripple_() {
   const mutual = mutualState_(get, before);   // a row written after a pass that already had his withdrawal on file is provably later, whatever its clock says
   const liveKey = {}; Object.entries(mutualLive_(get)).forEach(([k, xs]) => { if (xs.length === 1 && !xs[0].buyer) liveKey[k] = xs[0].key; });   // under contract only on positive evidence for the accepted offer (see mutualState_)
   Object.keys(now).forEach(k => { const m = mutual[k] || {}, p = prev[k] || {}, UC = /pending|contract/i;
-    const SC = /sold|closed/i, left = (UC.test(p.status || '') || SC.test(p.status || '')) && !UC.test(now[k].status || '') && !SC.test(now[k].status || ''), wd = !m.confirmed && (p.accepted || p.held || p.was) && p.offer && [p.offer, p.amend, p.held ? liveKey[k] : ''].some(x => x && (m.withdrawn || []).indexOf(x) >= 0);   // while held: a withdrawal of the offer accepted now (the amended one) counts too   // Chris set it back to for sale / withdrew the very offer that was confirmed
+    const SC = /sold|closed/i, left = (UC.test(p.status || '') || SC.test(p.status || '')) && !UC.test(now[k].status || '') && !SC.test(now[k].status || ''), wd = !m.confirmed && (p.accepted || p.held || p.was) && p.offer && ([p.offer, p.amend].some(x => x && (m.withdrawn || []).indexOf(x) >= 0) || (p.held && liveKey[k] && (m.withdrawn || []).indexOf(liveKey[k]) >= 0 && ((p.since || {}).ids || []).indexOf((m.wid || {})[liveKey[k]]) < 0));   // while held: a new withdrawal of the offer accepted now (the amended one) counts too, never one already on file   // while held: a withdrawal of the offer accepted now (the amended one) counts too   // Chris set it back to for sale / withdrew the very offer that was confirmed
     const reset = !!(p.used || p.reset || left || wd), since = sinceAt[k] = (left || wd || (reset && !p.since)) ? mark(k) : p.since;
     now[k].reset = reset ? 1 : 0; now[k].since = since; now[k].used = p.used ? 1 : 0; now[k].cyc = (p.cyc || 0) + (left ? 1 : 0); now[k].backAt = left ? T : p.backAt;   // cyc: returns to the market so far; each contract after one gets its own page task, posts, package and notice (same keys as before for a first contract)
     const applied = p.applied || ((p.accepted || p.held || p.was) ? p.offer : ''), fresh = !!m.confirmed && (!reset || (m.taps || []).some(x => after(x, since)));   // applied: the offer revision clients were last shown under contract on
@@ -1691,7 +1698,7 @@ function ripple_() {
       const where = ['Office and Desk']; o.moved = 1;
       if (lr && !/pending|contract|sold|closed/i.test(listingsSh.getRange(lr, 4).getValue())) { listingsSh.getRange(lr, 4).setValue('Pending'); o.status = 'Pending'; where.push('Listings: Pending'); }   // remembered as Pending, so Chris setting it Active later is seen as leaving the contract
       if (sr && !/pending|closed/i.test(sellers.getRange(sr, 6).getValue())) { sellers.getRange(sr, 6).setValue('Pending'); where.push('seller portal: Under contract'); }
-      if (!hasTl(a, 'mutual')) { tl.appendRow([new Date(), a, 'Mutual acceptance', '', 'Done']); where.push('seller timeline'); }
+      if (!hasTl(a, 'mutual') || o.cyc) { tl.appendRow([new Date(), a, 'Mutual acceptance', '', 'Done']); where.push('seller timeline'); }   // a contract after a return to the market gets its own step (the portal hides the earlier contract's steps)
       else tlv.forEach((r, i) => { if (i && homeKey_(r[1]) === k && /^mutual acceptance$/i.test(String(r[2]).trim()) && !/^done/i.test(String(r[4] || ''))) { tl.getRange(i + 1, 5).setValue('Done'); where.push('seller timeline: Mutual acceptance done'); } });   // a step published early gets ticked
       const ck = k + (o.cyc ? ':' + o.cyc : '');   // each contract after a return to the market is its own transition (same keys as before for a first contract)
       todo_('marketing', a, 'Public page: mark it under contract', 'page-pending:' + ck, seen); where.push('public page queued');
@@ -1760,7 +1767,7 @@ function ripple_() {
       else if (!key) continue;
       else if (o.closed) out = 'Not applied: this home is closed';
       else if (o.moved && o.offer === key && /pending|contract/i.test(lst)) out = 'Applied ' + stamp + ': under contract';
-      else if (((mutual[k] || {}).withdrawn || []).indexOf(key) >= 0 && !after({ i: i, id: mutualRowId_(r), when: new Date(r[0]).getTime() || 0 }, sinceAt[k])) out = 'Not applied: it is not clear this was tapped after your \u201cNot accepted after all\u201d (the same minute, or earlier), so the home went back on the market. Tap Confirm mutual acceptance again if it still stands';
+      else if (((mutual[k] || {}).withdrawn || []).indexOf(key) >= 0 && !after({ i: i, id: mutualRowId_(r), when: new Date(r[0]).getTime() || 0 }, sinceAt[k])) out = 'Not applied: it is not clear this was tapped after your \u201cNot accepted after all\u201d (the same minute, or earlier)' + (o.withdrawn ? ', so the home went back on the market' : '') + '. Tap Confirm mutual acceptance again if it still stands';
       else if ((mutual[k] || {}).offer !== key) out = 'Not applied: this offer is no longer the one accepted';
       else if (o.unheld && o.offer === key && /pending|contract/i.test(lst)) out = 'Applied ' + stamp + ': the changed terms are confirmed';
       else if (/pending|contract/i.test(lst)) out = 'Already under contract: nothing changed';

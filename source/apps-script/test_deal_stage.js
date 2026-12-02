@@ -450,5 +450,26 @@ const setL = v => w => w.b.getSheetByName('Listings').getRange(2, 4).setValue(v)
   setL('Sold')(w); pass15(w); w.E.call('watch_');
   const n = tab(w, 'To do').slice(1).filter(r => /Public page: mark it sold/.test(String(r[3]))).length, s2 = tab(w, 'To do').slice(1).filter(r => /^Sold$/.test(String(r[3]))).length;
   t(n === 2 && s2 === 2, 'the second sale queues its own page task and sold posts (' + n + ', ' + s2 + ')'); }
+// 26. independent review of f2249d5, and stale-screen writes to the seller timeline
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
+  w.b.getSheetByName('Deals').appendRow([new Date(Date.now() - 60000), F.HOME, 'Listing', 'Closed', 640000, '', '', '', '', '']); setL('Sold')(w); pass15(w);
+  setL('Active')(w); pass15(w); w.E.cache.clear(); const p1 = st(w).pub;
+  tap(w, seenOf(tab(w, 'Offers')[1]), '2026-12-05 09:00'); pass15(w); w.E.cache.clear(); const p2 = st(w).pub;
+  t(p1 === 'For sale' && p2 === 'Under contract', 'a relisted home after a sale: the public page says For sale, then Under contract, not Sold (' + p1 + ', ' + p2 + ')');
+  const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8');
+  t(/d && \/closed\|sold\/i\.test\(d\.status \|\| ''\) && !\/active\|live\|for sale\|coming soon\|pending\|contract\/i\.test\(st\)/.test(office), 'Office: the Listings status beats an older Deals Closed row');
+  const v = w.E.get({ api: 'seller', code: F.CODE }), muts = (v.timeline || []).filter(x => /mutual/i.test(x.what));
+  t(muts.length === 1 && muts[0].at > Date.now() - 600000, 'the second contract shows its own Mutual acceptance step, not the first one (' + muts.length + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);   // review P2: an old withdrawal of a key that becomes the accepted one again
+  const k640 = tab(w, 'Mutual acceptance')[1][2];
+  evidence('Broker confirmed in Office', { offer: k640, st: 'Withdrawn', link: 'Office tap 2026-12-02 12:40 · w1', when: '2026-12-02 12:40' })(w); pass15(w); t(/active/i.test(st(w).listing), 'setup: withdrawn');
+  w.b.getSheetByName('Offers').getRange(2, 6).setValue(630000); pass15(w); tap(w, seenOf(tab(w, 'Offers')[1]), '2026-12-03 09:00'); pass15(w); t(/pending/i.test(st(w).listing), 'setup: re-contracted at the new price');
+  w.b.getSheetByName('Offers').getRange(2, 6).setValue(640000); pass15(w); pass15(w); pass15(w);
+  t(/pending/i.test(st(w).listing), 'amended back to an offer withdrawn long ago: stays under contract and held, never back on the market by itself (' + st(w).listing + ')'); }
+{ const w = world(); w.E.call('ripple_');   // a stale Office's seller-dates form on a home that is for sale
+  const sh = w.b.getSheetByName('Sellers'), i = tab(w, 'Sellers').findIndex(r => r[0] === F.CODE);
+  w.b.getSheetByName('Seller timeline').appendRow([new Date(), F.HOME, 'Mutual acceptance', '', 'Done']); w.b.getSheetByName('Seller timeline').appendRow([new Date(), F.HOME, 'Closing day', '', '']);
+  sh.getRange(i + 1, 6, 1, 3).setValues([['Closed', '', new Date()]]); const v = w.E.get({ api: 'seller', code: F.CODE });
+  t(v.ok && !/closed|pending/i.test(String(v.status)) && !v.closed && !(v.timeline || []).some(x => /mutual|closing/i.test(x.what)), 'contract steps or Closed written to the portal by a stale screen never show while Listings says for sale (' + v.status + ', ' + (v.timeline || []).map(x => x.what).join('/') + ')'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

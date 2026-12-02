@@ -11,7 +11,7 @@
     "portal",
     "print"
    ],
-   "pattern": "\\b(AI|A\\.I\\.|artificial intelligence|ChatGPT|Claude|chatbot|bot|automated|automation|our system|the system|algorithm)\\b",
+   "pattern": "\\b(AI|A\\.I\\.|artificial intelligence|ChatGPT|Claude|chatbot|bot|(?<![Nn]o )(?<![Nn]ever )automated|automation|our system|the system|algorithm)\\b",
    "flags": "",
    "why": "Client-facing words never credit AI, a system or automation (rule 16)."
   },

@@ -497,5 +497,24 @@ const setL = v => w => w.b.getSheetByName('Listings').getRange(2, 4).setValue(v)
 { const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8'), desk = fs.readFileSync(path.join(__dirname, '../app/src/extras.js'), 'utf8');
   t(/sameHome\(r\[1\], a\) && !\/\^earlier contract\/i\.test\(String\(r\[4\] \|\| ''\)\.trim\(\)\)\)\.forEach/.test(office) && /sameHome\(r\[1\], a\) && !\/\^earlier contract\/i\.test\(String\(r\[4\] \|\| ''\)\.trim\(\)\)\) mine\.push/.test(office) && /r\[2\] && !\/\^earlier contract\/i/.test(desk),
     'Office and Desk seller-dates never read, show or overwrite an earlier contract\'s steps'); }
+// 29. independent review of 2398c99: steps are marked when the home leaves, restored if the same offer comes back
+const tlWhat = w => (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).map(x => x.what);
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);   // A: a step published while Active belongs to the next contract
+  w.b.getSheetByName('Seller timeline').appendRow(['2026-12-04', F.HOME, 'Home inspection', 'first buyers', '']);
+  evidence('Broker confirmed in Office', { offer: key(), st: 'Withdrawn', link: 'Office tap 2026-12-02 12:40 · w1', when: '2026-12-02 12:40' })(w); setOffer('Not accepted')(w); pass15(w);
+  const r = tab(w, 'Offers')[1]; w.b.getSheetByName('Offers').appendRow([new Date(Date.now() + 3600e3), F.HOME, 'Second buyers', r[3], r[4], 650000, 'Cash', '', '', 'Accepted']); pass15(w);
+  w.b.getSheetByName('Seller timeline').appendRow(['2026-12-20', F.HOME, 'Appraisal', 'ordered', '']);   // published while for sale
+  tap(w, seenOf(w.b.getSheetByName('Offers').getDataRange().getDisplayValues().filter(x => x[2] === 'Second buyers')[0]), '2026-12-05 09:00'); pass15(w);
+  const wh = tlWhat(w); t(/pending/i.test(st(w).listing) && wh.indexOf('Appraisal') >= 0 && wh.indexOf('Home inspection') < 0 && wh.filter(x => /mutual/i.test(x)).length === 1, 'a step published while the home was for sale shows for the new contract; the first buyers\' steps don\'t (' + st(w).listing + ' / ' + lastTap(w) + ' / ' + wh.join(' / ') + ')'); }
+{ const w = world(d => { d.Listings[1][3] = 'Pending'; d.Offers[1][9] = 'Accepted'; }); w.E.call('ripple_'); pass15(w);   // B: Pending at deploy (no archive memory), Active by mistake, undone
+  w.b.getSheetByName('Seller timeline').appendRow([new Date(), F.HOME, 'Mutual acceptance', '', 'Done']); w.b.getSheetByName('Seller timeline').appendRow(['2026-12-04', F.HOME, 'Home inspection', '', '']);
+  setL('Active')(w); pass15(w); setL('Pending')(w); pass15(w);
+  const wh = tlWhat(w); t(wh.indexOf('Home inspection') >= 0 && wh.filter(x => /mutual/i.test(x)).length === 1, 'a home Pending at deploy keeps its steps through an Active set by mistake and undone (' + wh.join(' / ') + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);   // C: a different buyer after his Active, Pending typed by Chris
+  w.b.getSheetByName('Seller timeline').appendRow(['2026-12-04', F.HOME, 'Home inspection', 'first buyers', 'Done']);
+  setL('Active')(w); setOffer('Terminated')(w); pass15(w);
+  const r = tab(w, 'Offers')[1]; w.b.getSheetByName('Offers').appendRow([new Date(Date.now() + 3600e3), F.HOME, 'Second buyers', r[3], r[4], 650000, 'Cash', '', '', 'Accepted']); pass15(w);
+  setL('Pending')(w); pass15(w);
+  const wh = tlWhat(w); t(wh.indexOf('Home inspection') < 0, 'a different buyer\'s contract never shows the earlier buyers\' steps (' + wh.join(' / ') + ')'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

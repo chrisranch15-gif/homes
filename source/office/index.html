@@ -574,7 +574,7 @@ function tcSheet(a) {
   const sd = {}; rs.filter(r => /^seller date:/i.test(r[2] || '')).forEach(r => { sd[String(r[2]).replace(/^seller date:\s*/i, '')] = r; });
   const dates = Object.entries(sd).map(([m, r]) => ({ m, t: dueAt(r[3]), note: r[4] }));
   // what the sellers see wins: a step marked Done on the Seller timeline tab is done here too (greyed), with its published date and note
-  ((S.sheet && S.sheet.sellertl) || []).filter(r => sameHome(r[1], a) && r[2]).forEach(r => { let x = dates.find(d => d.m === r[2]); if (!x) dates.push(x = { m: r[2] });
+  ((S.sheet && S.sheet.sellertl) || []).filter(r => sameHome(r[1], a) && r[2] && !/^earlier contract/i.test(String(r[4] || '').trim())).forEach(r => { let x = dates.find(d => d.m === r[2]); if (!x) dates.push(x = { m: r[2] });
     if (r[0]) x.t = dueAt(r[0]); if (r[3]) x.note = r[3]; x.done = /^done/i.test(String(r[4] || '').trim()); });
   dates.sort((p, q) => (p.done === q.done ? 0 : p.done ? -1 : 1) || (p.t || 9e15) - (q.t || 9e15));
   const card = r => { const k = shadowKey(r), urgent = /^urgent/i.test(r[2] || '');
@@ -771,7 +771,7 @@ function needs() {
     out.push({ kind: 'people', ico: I.phone, t: `${r[1]} · ${r[2]}`, s: [r[6], r[5]].filter(Boolean).join(' · '), acts: [tel ? `<a class="pill" href="tel:${esc(tel)}">Call</a>` : '', tel ? `<a class="pill ghost" href="sms:${esc(tel)}">Text</a>` : '', r[4] ? `<a class="pill ghost" href="mailto:${esc(r[4])}">Email</a>` : '', `<button class="pill ghost" data-act="leaddone" data-k="${esc('lead:' + r[0] + '|' + (r[4] || r[3]))}" data-a="${esc(r[1] + ' · ' + r[2])}">Handled</button>`].join('') });
   });
   inboxView().open.filter(m => m.kind === 'deal' && m.urgency === 'now').slice(0, 4).forEach(m => out.unshift({ ico: I.doc, t: `Deal · ${m.subject}`, s: `${m.from.replace(/<.*>/, '').replace(/"/g, '').trim()}${m.why ? ' · ' + m.why : ''}`, acts: `${m.url ? `<a class="pill" href="${esc(m.url)}" target="_blank" rel="noopener">Open in Gmail</a>` : ''}<button class="pill ghost" data-act="goinbox">Reply from inbox</button>` }));
-  { const tl = (S.sheet && S.sheet.sellertl) || [], seen = {};
+  { const tl = ((S.sheet && S.sheet.sellertl) || []).filter(r => !/^earlier contract/i.test(String(r[4] || '').trim())), seen = {};
     shadowRows().filter(r => /mutual acceptance/i.test(r[2] || '') && !/^urgent: soc|not confirmed|waiting|pending your/i.test(r[2] || '')).forEach(r => { const n = (String(r[1]).match(/^\d{3,6}/) || [r[1]])[0];
       if (stageOf(r[1]).key !== 'contract') return;   // congratulations only once the engine has the home under contract (a TC note alone is not acceptance)
       if (seen[n] || tl.some(x => String(x[1]).indexOf(n) === 0)) return; seen[n] = 1;

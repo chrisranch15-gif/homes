@@ -34,5 +34,27 @@ if (!/socialAfterDates\(n, f\.get\('pend'\), closed\)/.test(html)) fails.push('s
 // 3. ...and records the ask (Hub done socnow:<n>:<ev>, as the button does), so publishing again before the set ships doesn't queue it twice
 if (!/socialAfterDates\(n, f\.get\('pend'\), closed\);[^\n]*'socnow:' \+ n \+ ':' \+ ev/.test(html)) fails.push('seller-dates submit does not record the socnow ask');
 
+// 4. The inbox sorts with plain rules and no AI (Chris, Dec 2, 2026): opening or refreshing it makes zero model calls
+{
+  const DEAL_WORDS = (/const DEAL_WORDS = '([^']+)'/.exec(html) || [])[1];
+  const homeOf = new Function(grab('homeOf') + '; return homeOf;')();
+  const plainSort = new Function('DEAL_WORDS', 'homeOf', grab('plainSort') + '; return plainSort;')(DEAL_WORDS, homeOf);
+  const AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;
+  const ls = [{ address: '19917 145th St E' }, { address: '13157 175th Ave SE' }, { address: '239 S 301st St' }, { address: '77 Other Home Rd' }];
+  const s = (subject, snippet, from, extra) => plainSort(Object.assign({ subject, snippet, from: from || 'Pat <pat@x.com>' }, extra || {}), ls, AUTO);
+  check('inbox: address names the listing', s('Inspection response - 19917 145th St E', '').deal, '19917 145th St E');
+  check('inbox: directional street', s('Escrow for 239 S 301st', '').deal, '239 S 301st St');
+  check('inbox: a bare number (a price) is not a listing', s('Offer at 19917 dollars over', '').deal, '');
+  check('inbox: deal words make it a deal', [s('Earnest money receipt', '').kind, s('Earnest money receipt', '').urgency], ['deal', 'now']);
+  check('inbox: two listings are flagged, not guessed', [s('Files for 19917 145th and 13157 175th', '').deal, s('Files for 19917 145th and 13157 175th', '').why], ['', 'Mentions more than one of your homes']);
+  check('inbox: automated sender', [s('Weekly rates', '', 'noreply@news.com').kind, s('Weekly rates', '', 'noreply@news.com').urgency], ['auto', 'fyi']);
+  check('inbox: website lead', [s('New lead: tour request', '', 'Ranch Leads <leads@x.com>').kind, s('New lead: tour request', '', 'Ranch Leads <leads@x.com>').urgency], ['lead', 'now']);
+  check('inbox: a person waiting', [s('Monday meeting', 'Still on?').kind, s('Monday meeting', 'Still on?').urgency], ['person', 'today']);
+  check('inbox: answered already', s('Inspection 19917 145th', '', '', { replied: true }).urgency, 'fyi');
+  check('inbox: never pre-writes a reply', s('Inspection 19917 145th', '').reply, '');
+}
+if (/caps\.sample\.json\(`You sort email/.test(html)) fails.push('the inbox still calls AI to sort on load');
+if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no longer uses the plain sort');
+
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Office logic: all passed');

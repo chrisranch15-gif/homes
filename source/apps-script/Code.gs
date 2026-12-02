@@ -1579,7 +1579,7 @@ function mutualState_(get) {   // { homeKey: { confirmed, offer, evidence[], wit
   const out = {}, live = {}, rows = {}, valid = x => x.link && x.by;
   Object.entries(mutualLive_(get)).forEach(([k, xs]) => { live[k] = xs.map(x => x.key); });
   get('Mutual acceptance').slice(1).forEach(r => { const k = homeKey_(r[1]), o = String(r[2] || '').trim(); if (!k || !o) return;
-    (rows[k + '\n' + o] = rows[k + '\n' + o] || []).push({ ev: String(r[3] || '').trim().toLowerCase(), link: String(r[4] || '').trim(), by: String(r[5] || '').trim(), st: String(r[6] || '').trim().toLowerCase() });
+    (rows[k + '\n' + o] = rows[k + '\n' + o] || []).push({ when: new Date(r[0]).getTime() || 0, ev: String(r[3] || '').trim().toLowerCase(), link: String(r[4] || '').trim(), by: String(r[5] || '').trim(), st: String(r[6] || '').trim().toLowerCase() });
     out[k] = out[k] || { confirmed: false, offer: '', evidence: [], withdrawn: [] }; });
   Object.keys(rows).forEach(ko => { const [k, o] = ko.split('\n'), rs = rows[ko].filter(x => x.st === 'confirmed' || (x.st === 'withdrawn' && valid(x) && MUTUAL_BROKER.indexOf(x.ev) >= 0)), last = rs[rs.length - 1];
     if (!last) return;
@@ -1587,7 +1587,8 @@ function mutualState_(get) {   // { homeKey: { confirmed, offer, evidence[], wit
     const cur = rs.slice(rs.map(x => x.st).lastIndexOf('withdrawn') + 1), has = ev => cur.some(x => x.ev === ev && valid(x));
     if ((live[k] || []).indexOf(o) < 0) return;                         // not the offer that is accepted now (countered, replaced, reopened)
     const broker = MUTUAL_BROKER.filter(has), paper = has(MUTUAL_PAPER) && has(MUTUAL_AUDIT);
-    if (broker.length || paper) { out[k].confirmed = true; out[k].offer = o; out[k].evidence = broker.length ? broker : [MUTUAL_PAPER, MUTUAL_AUDIT]; out[k].n = rows[ko].filter(x => x.st === 'confirmed' && valid(x)).length; } });
+    if (broker.length || paper) { out[k].confirmed = true; out[k].offer = o; out[k].evidence = broker.length ? broker : [MUTUAL_PAPER, MUTUAL_AUDIT]; out[k].wn = rows[ko].filter(x => x.st === 'withdrawn' && valid(x) && MUTUAL_BROKER.indexOf(x.ev) >= 0).length;
+      out[k].tap = Math.max(0, ...rows[ko].filter(x => x.st === 'confirmed' && valid(x) && /^(office|desk) tap/i.test(x.link)).map(x => x.when)); } });   // wn: Chris's withdrawals of this offer; tap: his newest Office/Desk confirmation   // wn: how many times Chris has withdrawn this offer
   return out;
 }
 
@@ -1611,8 +1612,10 @@ function ripple_() {
   tab_('Mutual acceptance', MUTUAL_HEADERS); mutualResolve_(ss);
   const mutual = mutualState_(get);   // under contract only on positive evidence for the accepted offer (see mutualState_)
   Object.keys(now).forEach(k => { const m = mutual[k] || {}, p = prev[k] || {};
-    now[k].used = Object.assign({}, p.used || (p.accepted && p.offer ? { [p.offer]: 1e9 } : {}));   // confirmations already acted on, per offer key (cutover: an old engine's accepted offer counts as used)
-    if (m.confirmed) { now[k].accepted = 1; now[k].offer = m.offer; now[k].fresh = (m.n || 1) > (now[k].used[m.offer] || 0); now[k].used[m.offer] = Math.max(m.n || 1, now[k].used[m.offer] || 0); }   // only a confirmation row not acted on yet moves the home
+    now[k].used = Object.assign({}, p.used || {});   // offer keys that already moved the home -> Chris's withdrawal count at that moment
+    if (!p.used && p.accepted && p.offer) now[k].used[p.offer] = { wn: m.offer === p.offer ? (m.wn || 0) : 0, tap: m.offer === p.offer ? (m.tap || 0) : 0 };   // cutover: an old engine's accepted offer counts as used
+    if (m.confirmed) { const u = now[k].used[m.offer]; now[k].accepted = 1; now[k].offer = m.offer;
+      now[k].fresh = !u || (m.wn || 0) > u.wn || (m.tap || 0) > u.tap; now[k].used[m.offer] = { wn: m.wn || 0, tap: m.tap || 0 }; }   // an offer moves the home once; again only after Chris withdraws it or taps Confirm anew (late clerk, email-log or audit rows never do)
     else if ((p.accepted || p.held || p.was) && p.offer && (m.withdrawn || []).indexOf(p.offer) >= 0) now[k].withdrawn = 1;   // Chris withdrew the very offer that was confirmed
     else if ((p.accepted || p.held || p.was) && p.offer) { now[k].offer = p.offer; now[k].held = /pending|contract/i.test(now[k].status || '') ? 1 : 0; now[k].was = 1; } });   // "held" (shown as under contract) only while the Listings status still says so   // confirmed before, not now: held as is (and still undoable), never undone silently
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''); if (/closed|sold/i.test(st)) now[k].closed = 1; });   // a Deals note no longer makes a home "under contract"

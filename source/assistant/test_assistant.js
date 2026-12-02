@@ -89,7 +89,7 @@ const levels = notes => notes.map(n => n.items.map(i => i.level).join('+')).join
 { let st = {}; const starts = [], notes = []; const todos = [{ When: iso(NOW - 30 * H), Job: 'tc', Why: 'Done long ago', Ref: 'tc|x', Status: 'Done', Agent: 'agent-chris' }];
   for (let i = 0; i < 14; i++) { const r = check({ todos, heartbeat: { at: NOW + i * H - 6e5 }, state: st, now: NOW + i * H, start: (j, r) => starts.push(j), notify: n => notes.push(n) }); st = r.state; }
   t(starts.length === 0 && notes.length === 0, 'an empty hourly check, 14 times in a day: 0 AI sessions, 0 notifications');
-  const { lastCheck, badReads, ...rest } = st; t(JSON.stringify(rest) === JSON.stringify({ started: {}, incidents: {}, closed: {}, closedTold: {} }) && badReads === 0, 'and it remembers nothing but the time of the last check');
+  const { lastCheck, badReads, ...rest } = st; t(JSON.stringify(rest) === JSON.stringify({ started: {}, incidents: {}, closed: {}, closedTold: {}, startFails: {} }) && badReads === 0, 'and it remembers nothing but the time of the last check');
   let st2 = {}; const n2 = [], s2 = [];
   for (let i = 0; i < 14; i++) st2 = check({ todos: [], heartbeat: { at: NOW + i * H - 6e5 }, state: st2, now: NOW + i * H, start: j => s2.push(j), notify: n => n2.push(n) }).state;
   t(s2.length === 0 && n2.length === 0, 'an empty To do list all day: 0 sessions, 0 notifications'); }
@@ -234,6 +234,34 @@ const levels = notes => notes.map(n => n.items.map(i => i.level).join('+')).join
     w.add('listing', 'Listings', undefined, 'L-orphan', { Address: '1 Orphan Rd', Status: 'Active' });
     const nobody = createAccess({ hash: sha, keys: [{ keyHash: sha('k-no-agent-00000000000001'), workflow: 'agent' }] });
     t(!nobody.principal('k-no-agent-00000000000001') && !w.access.filter(P, w.store.records).some(r => r.deal === 'L-orphan'), 'a key with no agent is no key, and a record with no agent is seen by nobody'); }
+  // the second review's findings
+  { let st = {}; const starts = []; const rows = [{ When: iso(NOW), Job: 'inbox', Ref: 'inbox|q', Status: '', Agent: 'agent-chris' }, { When: iso(NOW - 3 * H), Job: 'tc', Ref: 'tc|old', Status: 'Doing', Agent: 'agent-chris' }];
+    const r1 = check({ todos: rows, heartbeat: { at: NOW }, state: st, now: NOW, start: j => starts.push(j), notify: () => { throw new Error('mail quota'); } });
+    const got = []; const r2 = check({ todos: rows, heartbeat: { at: NOW + 9e5 }, state: r1.state, now: NOW + 9e5, start: j => starts.push(j), notify: n => got.push(n) });
+    t(starts.length === 1 && got.length === 1 && /tc job/.test(got[0].text), 'a notification that fails to send never starts a job twice, and is sent on the next pass'); }
+  { let st = {}; const notes = []; const rows = [{ When: iso(NOW), Job: 'social', Ref: 'social|z', Status: '', Agent: 'agent-chris' }];
+    for (let m = 0; m <= 180; m += 15) st = check({ todos: rows, heartbeat: { at: NOW + m * 6e4 }, state: st, now: NOW + m * 6e4, start: () => { throw new Error('no token'); }, notify: n => notes.push(n) }).state;
+    t(notes.length === 1 && /couldn’t be started/.test(notes[0].text), 'a job that can’t be started for 2 hours raises one alert (' + notes.length + ')'); }
+  { let st = {}; const notes = [];
+    for (let m = 0; m <= 120; m += 15) st = check({ todos: [], heartbeat: null, state: st, now: NOW + m * 6e4, start: () => {}, notify: n => notes.push(n) }).state;
+    t(levels(notes) === 'new,worse', 'no heartbeat at all is reported, then once more as it goes on (' + levels(notes) + ')');
+    let s2 = { started: { 'agent-chris|old': Date.parse('2026-11-01T18:00:00Z') } };
+    s2 = check({ todos: [], heartbeat: { at: NOW }, state: s2, now: NOW, start: () => {}, notify: () => {} }).state;
+    t(!Object.keys(s2.started).length, 'an empty list still lets month-old ledger entries go'); }
+  { const w = world(), g = w.gw();
+    const r = await g.ask(KEYS.assist, { q: 'What is the septic inspection date?', deal: 'L-4242-practice', fresh: async () => { throw new Error('gmail down'); } });
+    const r2 = await g.ask(KEYS.chris, { q: 'photos go up?', deal: 'L-4242-practice', answerFromRecords: () => { throw new Error('bug'); } });
+    t(r.ok && r.route === 'missing' && /couldn’t be reached/.test(r.missing.join()) && r2.ok, 'a failing fresh pull or lookup is answered plainly, never thrown at the screen');
+    const w3 = world(), g3 = w3.gw({ dailyCapCents: 0.0035 }); await g3.ask(KEYS.assist, { q: 'A hard photos question', deal: 'L-4242-practice' });
+    t(w3.logRows.map(x => x.route).join() === 'small,capped', 'an escalation stopped by the ceiling is logged as capped');
+    const w4 = world(), g4 = w4.gw({ providers: { anthropic: { call: async () => null } } }); await g4.ask(KEYS.assist, { q: 'When do photos go up for 4242?', deal: 'L-4242-practice' });
+    t(w4.logRows.slice(-1)[0].route === 'small', 'a call that went through with an empty answer is logged as made, not as an error'); }
+  t(T.stamp(T.parse('2026-03-08 02:30')) === '2026-03-08 03:30' && T.stamp(T.parse('2026-11-01 01:30')) === '2026-11-01 01:30' && T.parse('2026-02-30') === null && T.parse('2026-12-03 24:00') === null,
+    'clock changes and impossible dates: a skipped 2:30 AM moves to 3:30, Feb 30 and 24:00 are not times');
+  t(T.parse('2026-12-03T09:30:00.000') === T.parse('2026-12-03 09:30') && T.parse('2026-12-03 9:30 PM') === T.parse('2026-12-03 21:30'), 'seconds with fractions and AM/PM are read');
+  { const w = world(), P = w.P('chris'); w.add('todo', 'To do', 'agent-chris', 'L-4242-practice', { When: new Date(NOW - 3 * H), Job: 'tc', Why: 'Reply', Ref: 'tc|d', Status: 'Doing' });
+    const j = holdups(w.store, P, w.access, 'L-4242-practice', NOW).find(h => /^job-stalled/.test(h.code));
+    t(j && j.what.indexOf(T.stamp(NOW - 3 * H)) >= 0 && !/GMT|Standard Time/.test(j.what), 'a To do time the Sheet turned into a date prints as Pacific time (' + (j && j.what) + ')'); }
   console.log((fail ? 'FAIL' : 'PASS') + ': assistant foundation (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
   if (!process.env.ASSIST_TZ_CHILD) for (const tz of ['UTC', 'America/Los_Angeles', 'Asia/Tokyo']) {
     const r = require('child_process').spawnSync(process.execPath, [__filename], { env: Object.assign({}, process.env, { TZ: tz, ASSIST_TZ_CHILD: '1' }), encoding: 'utf8' });

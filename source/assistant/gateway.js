@@ -43,18 +43,20 @@ function createGateway(o) {
   }
   const cite = r => ({ tab: r.tab, row: r.row, kind: r.kind });
 
-  async function ask(key, req) { try { return await ask0(key, req); } catch (e) { if (e && e.handled) return { ok: false, reason: e.message }; throw e; } }
+  async function ask(key, req) { try { return await ask0(key, req); } catch (e) { return { ok: false, reason: e && e.handled ? e.message : 'The assistant couldn\u2019t answer just now.' }; } }   // nothing is ever thrown at a screen
   async function ask0(key, req) {
     const p = access.principal(key);
     if (!p) return { ok: false, reason: 'Not signed in.' };                                          // no provider call, nothing logged under anyone's name
     if (req.deal && !access.filter(p, store.records.filter(r => r.kind === 'listing' || r.kind === 'deal')).some(r => r.deal === req.deal))
       return { ok: false, reason: 'No such deal.' };
     // 3. records first
-    if (req.answerFromRecords) { const a = req.answerFromRecords(p); if (a) { record(p, req, 'records', '', '', {}); return Object.assign({ ok: true, route: 'records', usage: { provider: 'none', cents: 0 } }, a); } }
+    if (req.answerFromRecords) { let a = null; try { a = req.answerFromRecords(p); } catch (e) { a = null; }   // a lookup that fails falls through to the search
+      if (a) { record(p, req, 'records', '', '', {}); return Object.assign({ ok: true, route: 'records', usage: { provider: 'none', cents: 0 } }, a); } }
     if (req.capability === 'image') return image(p, req);
     let hits = search(p, req);
     if (!hits.length && req.fresh) {                                                                    // 4. pull fresh information once; it is used for this answer only and never saved here
-      const pulled = (await req.fresh(p) || []).filter(r => r && r.kind !== 'guidance' && r.agent === p.agent && (!req.deal || r.deal === req.deal) && access.sees(p, r));
+      let got = []; try { got = await req.fresh(p) || []; } catch (e) { got = []; req = Object.assign({}, req, { missingHint: (req.missingHint || []).concat(['a fresh look (it couldn\u2019t be reached just now)']) }); }
+      const pulled = got.filter(r => r && r.kind !== 'guidance' && r.agent === p.agent && (!req.deal || r.deal === req.deal) && access.sees(p, r));
       hits = search(p, req, pulled);
     }
     if (!hits.length) {
@@ -69,7 +71,7 @@ function createGateway(o) {
     let tier = JUDGMENT.test(req.q) || req.judgment ? 'large' : 'small';
     let res = await call(p, req, ai, k, tier, { model: MODELS[tier], system: o.rules, context, q: req.q });
     if (tier === 'small' && res.needsMore) {                                                             // escalate once, if the ceiling allows
-      if (spent(p.agent, now()) >= cap) return { ok: true, route: 'capped', text: 'This needs a closer look, and today\u2019s AI budget is used up; here is what the records say.', sources: hits.map(cite) };
+      if (spent(p.agent, now()) >= cap) { record(p, req, 'capped', '', '', {}); return { ok: true, route: 'capped', text: 'This needs a closer look, and today\u2019s AI budget is used up; here is what the records say.', sources: hits.map(cite) }; }
       tier = 'large'; res = await call(p, req, ai, k, 'escalated', { model: MODELS.large, system: o.rules, context, q: req.q });
     }
     const used = (res.cited || []).map(i => hits[i]).filter(Boolean);
@@ -77,8 +79,8 @@ function createGateway(o) {
       usage: { provider: 'anthropic', model: MODELS[tier] } };
   }
   async function call(p, req, ai, k, route, body) {                // one provider call, always logged; a failure is logged and reported, never thrown at the screen
-    try { const res = await ai.call(k, body); record(p, req, route, 'anthropic', body.model, res.usage || {}); return res; }
-    catch (e) { record(p, req, 'error', 'anthropic', body.model, {}); const err = new Error('The assistant couldn\u2019t answer just now.'); err.handled = true; throw err; }
+    let res; try { res = await ai.call(k, body); } catch (e) { record(p, req, 'error', 'anthropic', body.model, {}); const err = new Error('The assistant couldn\u2019t answer just now.'); err.handled = true; throw err; }
+    res = res || {}; record(p, req, route, 'anthropic', body.model, res.usage || {}); return res;   // a call that went through is logged as made, even if its answer is empty
   }
   async function image(p, req) {
     const im = providers.openai, k = secret('OPENAI_API_KEY');

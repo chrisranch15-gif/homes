@@ -1,7 +1,7 @@
 # One assistant, a second agent, and AI that costs nothing when there's nothing to do
 
-Status (Dec 2, 2026): design plus a tested prototype in `source/assistant/` (70 checks, each run again with the server clock in UTC, Pacific
-and Tokyo: `node source/assistant/test_assistant.js`). An independent review found 14 problems in the first version; all are fixed and each has a check.
+Status (Dec 2, 2026): design plus a tested prototype in `source/assistant/` (80 checks, each run again with the server clock in UTC, Pacific
+and Tokyo: `node source/assistant/test_assistant.js`). Two independent reviews found 14, then 8 more, problems; all are fixed and each has a check.
 Nothing here is wired into the engine, the Office or the Desk, and nothing live has changed. Every live step at the end needs Chris's OK.
 
 ## Order of work

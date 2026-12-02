@@ -8,10 +8,17 @@ function parse(v) {                                    // a Date, epoch ms, ISO 
   if (v instanceof Date) return isNaN(v.getTime()) ? null : v.getTime();
   if (typeof v === 'number') return isFinite(v) ? v : null;
   const s = String(v || '').trim(); if (!s) return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(s);
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*([AaPp][Mm])?)?$/.exec(s);
   if (!m) { const n = /[zZ]|[+-]\d{2}:?\d{2}$/.test(s) ? Date.parse(s) : NaN; return isNaN(n) ? null : n; }   // anything else must carry its own zone
-  const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || (m[4] === undefined ? 12 : 0)), +(m[5] || 0), +(m[6] || 0));   // a bare date means noon
-  let ms = wall - offset(wall); ms = wall - offset(ms); return ms;
+  let h = m[4] === undefined ? 12 : +m[4];                                   // a bare date means noon
+  if (m[7]) { if (h < 1 || h > 12) return null; h = h % 12 + (/p/i.test(m[7]) ? 12 : 0); }
+  const Y = +m[1], M = +m[2], D = +m[3], mi = +(m[5] || 0), se = +(m[6] || 0);
+  if (M < 1 || M > 12 || D < 1 || D > 31 || h > 23 || mi > 59 || se > 59) return null;
+  const wall = Date.UTC(Y, M - 1, D, h, mi, se);
+  if (new Date(wall).getUTCDate() !== D) return null;                         // Feb 30 and the like are not dates
+  const before = offset(wall - 864e5 / 2), after = offset(wall + 864e5 / 2);   // the offsets either side of any clock change that day
+  const fits = [wall - before, wall - after].filter(ms => offset(ms) === wall - ms).sort((a, b) => a - b);
+  return fits.length ? fits[0] : wall - before;                               // the first of a repeated hour; a skipped hour (spring forward) moves ahead
 }
 const day = ms => { const p = parts(ms); return p.year + '-' + p.month + '-' + p.day; };
 const stamp = ms => { const p = parts(ms); return day(ms) + ' ' + p.hour + ':' + p.minute; };

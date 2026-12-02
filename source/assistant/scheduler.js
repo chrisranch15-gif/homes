@@ -27,7 +27,7 @@ const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 function check(input) {
   const now = input.now, quiet = input.quiet || isQuiet;
   const state = JSON.parse(JSON.stringify(input.state || {}));
-  ['started', 'incidents', 'closed', 'closedTold'].forEach(k => { state[k] = state[k] || {}; });
+  ['started', 'incidents', 'closed', 'closedTold', 'startFails'].forEach(k => { state[k] = state[k] || {}; });
   const started = [], failed = [], news = [];
   const okRead = Array.isArray(input.todos);
   state.badReads = okRead ? 0 : (state.badReads || 0) + 1;
@@ -40,7 +40,9 @@ function check(input) {
     if (!state.started[lk(r)]) { const g = (r.Agent || '') + '\u0000' + r.Job; (fresh[g] = fresh[g] || { agent: r.Agent || '', job: r.Job, refs: [] }).refs.push(r.Ref); } });
   Object.keys(fresh).sort().forEach(g => {
     const f = fresh[g];
-    try { input.start(f.job, f.refs, f.agent); } catch (e) { failed.push({ job: f.job, agent: f.agent, error: String(e && e.message || e) }); return; }
+    const fk = f.agent + '|' + f.job;
+    try { input.start(f.job, f.refs, f.agent); } catch (e) { failed.push({ job: f.job, agent: f.agent, error: String(e && e.message || e) }); state.startFails[fk] = state.startFails[fk] || now; return; }
+    delete state.startFails[fk];
     f.refs.forEach(ref => { state.started[f.agent + '|' + ref] = now; });
     started.push(f);
   });
@@ -52,8 +54,11 @@ function check(input) {
     const since = /^doing$/i.test(s) ? (handed || T.parse(r.When)) : !s ? handed : null;
     if (since && now - since > STALL) problems['stalled:' + lk(r)] = { what: 'the ' + r.Job + ' job for "' + (r.Why || r.Ref) + '" hasn’t finished', since };
   });
+  Object.keys(state.startFails).forEach(fk => { if (!Object.keys(fresh).some(g => g.replace('\u0000', '|') === fk)) delete state.startFails[fk];   // nothing left to start
+    else if (now - state.startFails[fk] > STALL) problems['start:' + fk] = { what: 'the ' + fk.split('|').pop() + ' job couldn’t be started since ' + T.stamp(state.startFails[fk]), since: state.startFails[fk] }; });
   const beat = input.heartbeat ? T.parse(input.heartbeat.at) : null;
-  if (!beat || now - beat > ENGINE_STALE) problems.engine = { what: 'the engine hasn’t finished a pass' + (beat ? ' since ' + T.stamp(beat) : ''), since: beat || now, urgent: true };
+  if (beat) delete state.noBeatSince; else state.noBeatSince = state.noBeatSince || now;
+  if (!beat || now - beat > ENGINE_STALE) problems.engine = { what: 'the engine hasn’t finished a pass' + (beat ? ' since ' + T.stamp(beat) : ''), since: beat || state.noBeatSince, urgent: true };
   if (state.badReads >= 3) problems.reads = { what: 'the To do list couldn’t be read ' + state.badReads + ' times in a row', since: now };
 
   // 3. incidents: open once, say it once, again once if it doubles, quiet at night, quiet on a flap
@@ -71,10 +76,13 @@ function check(input) {
   });
   Object.keys(state.incidents).forEach(k => { if (!problems[k]) { state.closed[k] = now; state.closedTold[k] = state.incidents[k].told; delete state.incidents[k]; } });   // cleared: closed without a notification
   Object.keys(state.closed).forEach(k => { if (now - state.closed[k] > COOLDOWN) { delete state.closed[k]; delete state.closedTold[k]; } });
-  if (news.length) input.notify({ count: news.length, items: news, text: news.length === 1 ? cap(news[0].what) + '.' : news.length + ' things need a look: ' + news.map(n => n.what).join('; ') + '.' });
+  if (news.length) try { input.notify({ count: news.length, items: news, text: news.length === 1 ? cap(news[0].what) + '.' : news.length + ' things need a look: ' + news.map(n => n.what).join('; ') + '.' }); }
+  catch (e) {   // not delivered: those notices are tried again next pass; the jobs started above stay recorded, so nothing starts twice
+    news.forEach(n => { const inc = state.incidents[n.key]; if (!inc) return; if (n.level === 'new') { inc.told = 0; inc.toldAge = 0; } else inc.again = 0; });
+    news.length = 0; state.notifyFailed = now; }
 
-  // 4. the ledger forgets a row only when it is done, or gone for a day (an empty or failed read forgets nothing)
-  if (rows.length) Object.keys(state.started).forEach(k => {
+  // 4. the ledger forgets a row when it is done, or when it has been gone from the list for a day (a failed read forgets nothing)
+  if (okRead) Object.keys(state.started).forEach(k => {
     const r = rows.find(x => lk(x) === k);
     if (r ? /^(done|skipped)/i.test(String(r.Status || '')) : now - state.started[k] > KEEP) delete state.started[k]; });
 

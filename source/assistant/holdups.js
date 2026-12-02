@@ -60,9 +60,9 @@ function holdups(store, p, access, id, now) {
   });
   mine('todo').forEach(r => {
     const s = String(r.fields.Status || ''), when = T.parse(r.fields.When);
-    if (!s && when && now - when > 2 * HOUR) out.push({ code: 'job-waiting:' + r.row, what: 'The ' + r.fields.Job + ' job for "' + r.fields.Why + '" has been waiting since ' + r.fields.When + '.', since: when,
+    if (!s && when && now - when > 2 * HOUR) out.push({ code: 'job-waiting:' + r.row, what: 'The ' + r.fields.Job + ' job for "' + r.fields.Why + '" has been waiting since ' + T.stamp(when) + '.', since: when,
       sources: [src(r, ['When', 'Job', 'Why', 'Status'])], next: { kind: 'open', where: 'health' } });
-    if (/^doing$/i.test(s) && when && now - when > 2 * HOUR) out.push({ code: 'job-stalled:' + r.row, what: 'The ' + r.fields.Job + ' job for "' + r.fields.Why + '" started ' + r.fields.When + ' and hasn’t finished.', since: when,
+    if (/^doing$/i.test(s) && when && now - when > 2 * HOUR) out.push({ code: 'job-stalled:' + r.row, what: 'The ' + r.fields.Job + ' job for "' + r.fields.Why + '" started ' + T.stamp(when) + ' and hasn’t finished.', since: when,
       sources: [src(r, ['When', 'Job', 'Why', 'Status'])], next: { kind: 'open', where: 'health' } });
   });
   return out.sort((a, b) => (a.since || now) - (b.since || now));   // the oldest hold-up first

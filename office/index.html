@@ -626,7 +626,7 @@ async function sellerDatesSheet(a) {
       const ci = pre.findIndex(x => x.m === 'Closing day'), closed = ci >= 0 && f.get('done' + ci) && f.get('d' + ci);
       if (f.get('pend') || closed) { const sel = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Sellers!A1:H300' })).values || [], i = sel.findIndex((r, j) => j > 0 && sameHome(r[2], a));
         if (i > 0) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: closed ? 'Sellers!F' + (i + 1) + ':H' + (i + 1) : 'Sellers!F' + (i + 1), values: closed ? [['Closed', sel[i][6] || '', f.get('d' + ci)]] : [['Pending']] }); }
-      if (f.get('pend') || closed) runSocialNow(a, closed ? 'sold' : 'pending');
+      { const ev = socialAfterDates(n, f.get('pend'), closed); if (ev) { runSocialNow(a, ev); if (n) append('Hub done', [[nowStamp(), 'socnow:' + n + ':' + ev, 'asked for ' + ev + ' posts', '']]).then(() => loadSheet().then(render)).catch(() => {}); } }   // recorded like the button, so a second publish doesn't ask again
       close(); toast(closed ? 'Closed. Their portal now shows the thank-you view.' : 'Published. Their portal shows it the next time they open it.'); } catch (err) { b.disabled = false; b.textContent = 'Publish to the sellers’ portal'; toast('Didn’t publish: ' + (err.message || 'try again')); } };
 }
 // "This feels off" on a check-in: the same as Change it, but quiet (no toast, no reopening the sheet) and it throws if nothing was saved
@@ -1545,6 +1545,8 @@ function queueJob(job, address, why) {
 }
 function hasSocial(n, ev) { return SOCIAL.some(x => x.key === String(n) && x.event === ev) || doneIds().has('socnow:' + n + ':' + ev); }
 function runSocialNow(listing, moment) { queueJob('social', listing, moment); }
+// publishing the sellers' dates asks for the under-contract (or sold) posts only when that set isn't made or asked for yet (Dec 2, 2026)
+function socialAfterDates(n, pend, closed) { const ev = closed ? 'sold' : pend ? 'pending' : ''; return ev && !hasSocial(n, ev) ? ev : ''; }
 function runLaunchNow(listing, photos) { queueJob('launch', listing, photos ? 'Photos are in: the sellers\u2019 photo preview first' : 'Chris tapped Launch'); }
 const noFx = v => String(v || '').replace(/^[=+\-@]/, "'$&");   // a note that starts with - or = stays text in the Sheet
 // Wake the hourly check right now for something the engine also queues (it writes the To do row within 15 minutes, so nothing is lost

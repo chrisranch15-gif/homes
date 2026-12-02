@@ -130,6 +130,9 @@ print('pending packages:', len(pend))
 
 # ---------- Social posts waiting for Chris's OK (source/marketing/social.py → marketing/<key>/social-<event>.json) ----------
 soc = []
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from social_made import stable_made
+try: prev_soc = json.load(open(os.path.join(R, 'source', 'office', 'social.json')))
+except Exception: prev_soc = []
 for f in sorted(glob.glob(os.path.join(R, 'marketing', '*', 'social-*.json'))):
     d = json.load(open(f))
     for p in d['posts']:
@@ -146,6 +149,7 @@ for f in sorted(glob.glob(os.path.join(R, 'marketing', '*', 'social-*.json'))):
     try: made = subprocess.run(['git', '-C', R, 'log', '-1', '--format=%cI', '--', src], capture_output=True, text=True).stdout.strip()
     except Exception: pass
     if not made: made = datetime.datetime.fromtimestamp(os.path.getmtime(src if os.path.exists(src) else f)).astimezone().isoformat(timespec='seconds')
+    made = stable_made(prev_soc, d['key'], d['event'], d['posts'], made)   # unchanged copy keeps the time it already had
     soc.append({'key': d['key'], 'address': d['address'], 'event': d['event'], 'title': d['title'], 'area': d.get('area', ''), 'made': made, 'posts': d['posts']})
 soc.sort(key=lambda x: x['made'])   # oldest first; the Office and the Desk show the newest status first
 open(os.path.join(R, 'source', 'office', 'social.json'), 'w').write(json.dumps(soc, indent=0))

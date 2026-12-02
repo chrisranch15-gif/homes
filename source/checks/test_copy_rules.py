@@ -14,6 +14,14 @@ cases = [  # (text, kind, rule id, should it trip?)
     ('Testville suits people who want quiet.', 'print', 'fair-housing', True),
     ('Trails connect across the community.', 'print', 'fair-housing', False),
     ('Hi Christian, thanks for the update.', 'client', 'fair-housing', False),
+    # page words kept in a JSON file whose built page carries the disclosure (papercut 2026-11-25, seen again 4 times)
+    ('A quiet street with trails out back.', 'print', 'kw-disclosure', True),
+    ('A quiet street with trails out back.', 'page', 'kw-disclosure', False),
+    ('Tehaleh has great schools.', 'page', 'fair-housing', True),
+    ('Our automated system sends you updates.', 'page', 'ai-credit', True),
+    ('Chris Ranch · Keller Williams Realty Puget Sound', 'print', 'kw-disclosure', False),
+    # a misspelled kind must never pass silently
+    ('Tehaleh has great schools.', 'prnt', 'unknown-kind', True),
 ]
 bad = 0
 for text, kind, rule, trips in cases:

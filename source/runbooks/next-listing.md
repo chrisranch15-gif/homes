@@ -52,6 +52,7 @@ reach the Sheet, the Office or the portal today.
 **Once it is live:**
 - Tapping "accepted" is private: it starts the paperwork check only. Clients see "Under contract" after you tap "Confirm mutual acceptance"
   (Office or Desk, tap twice) or, the first time only, after the paperwork check and the independent audit both pass.
+- A note that your own sent email confirms it doesn't move anything by itself: the Office asks you to open the email and tap Confirm.
 - Your Confirm applies to the exact offer you were looking at (buyers, price, received time and terms). If a replacement offer comes in,
   even from the same buyers at the same price, the tap is not applied and the Office tells you why.
 - After the tap the Office says "Submitted". It says "Under contract (verified …)" only once the system has applied it and the status changed.

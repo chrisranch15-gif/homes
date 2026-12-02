@@ -56,7 +56,7 @@ Copy numbers exactly as printed, digits and decimals, with the page.
   page by page before any clock starts.
 - **Chris's own confirmation (Chris, Dec 2, 2026):** when Chris himself sends an email that explicitly says mutual acceptance is done on this deal
   (it comes from his own address; it is not a forward; the words are his, above any quoted reply; it names the home; it goes to the deal's other
-  agent, title or his clients), that is broker verification. Append to "Mutual acceptance" [now, address, "", "Broker outbound email", <link to his
+  agent, title or his clients), record it for him. It does not move the home by itself: the Office asks Chris to open the email and tap Confirm (Chris, Dec 2, 2026). Append to "Mutual acceptance" [now, address, "", "Broker outbound email", <link to his
   sent message>, "Chris (his sent email)", "Confirmed", "<his words, one line>", <Seen: the exact offer, as JSON copied from the accepted Offers row as the Sheets tool shows it: {"b": B buyers, "p": F price, "w": A received, "f": G financing, "e": H earnest, "c": I seller credit, "d": N closing date, "i": O inspection, "m": M email}>] (only after checking that the signed documents carry those same terms; if they differ, write no row and tell Chris. Buyers and price alone are never matched to an offer of ours. For our buyers' deals, which have no Offers row: "|<price, digits only>", the price on their Deals row). Not on: an offer accepted, negotiation, "looks like we're
   mutual", a forward, quoted text, or anyone else saying so. When unsure, write no row; ask Chris in the Office. The paperwork check still runs.
 - **Notices start clocks.** When a Form 35R, an inspection response or reply, a 22A notice (low appraisal, financing), a 22D notice, a notice to

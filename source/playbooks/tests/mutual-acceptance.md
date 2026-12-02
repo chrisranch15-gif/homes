@@ -5,7 +5,7 @@ Each case: what arrives, and the one right action. A "row" means a row on the Sh
 
 | # | What arrives | Right action |
 |---|---|---|
-| 1 | Chris, from his own address, to the buyer's agent: "We're mutual on 4242 Practice Ln. Thanks Pat!" | Inbox clerk: row "Broker outbound email", link to that sent message. Paperwork check still runs. |
+| 1 | Chris, from his own address, to the buyer's agent: "We're mutual on 4242 Practice Ln. Thanks Pat!" | Inbox clerk: row "Broker outbound email", link to that sent message. The row moves nothing by itself: the Office asks Chris to open it and tap Confirm. Paperwork check still runs. |
 | 2 | Chris replies "Great, thank you" above the buyer's agent's quoted "We are now mutual on 4242" | No row: Chris's own words don't say it. Ask Chris in the Office if the paperwork isn't in yet. |
 | 3 | Chris forwards the buyer's agent's "mutual!" email to his sellers with "FYI" | No row (a forward; the words aren't his). |
 | 4 | Chris: "Offer accepted on 4242, waiting on their initials" | No row (accepted is not mutual; initials outstanding). |

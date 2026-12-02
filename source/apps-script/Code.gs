@@ -387,7 +387,7 @@ function watch_() {
   get('Home facts').slice(1).forEach(r => { if (r[0] && String(r[3] || '').trim()) todo_('marketing', r[1], 'Sellers saved upgrades', 'facts:' + homeKey_(r[1]) + ':' + String(r[3]).length, seen); });   // a new to-do only when the upgrades list itself changes
   get('Home facts').slice(1).forEach(r => { const ans = [r[7], r[8], r[9]].map(x => String(x || '').trim()).filter(Boolean), n = ans.length, st = ans.join(' '); if (r[0] && st && !/sold|closed/i.test(lstat[homeKey_(r[1])] || '')) todo_('marketing', r[1], 'Sellers shared their story: rewrite the page words with it', 'story:' + homeKey_(r[1]) + (n > 1 ? ':' + n : ''), seen); });   // again when another of the three answers is added (one answer keeps the old ref, so no burst)   // love, a day here, the neighborhood
   get('Sellers').slice(1).forEach(r => { if (r[0] && /closed/i.test(r[5]) && !r[9]) todo_('marketing', r[2], 'Find the settlement statement', 'settle:' + r[0], seen); });
-  try { health_(ss, get); } catch (e) { }   // never let the health check stop the watch itself
+  try { health_(ss, get); } catch (e) { console.log('health: ' + e); }   // never let the health check stop the watch itself (a stale heartbeat shows it)
 }
 // The Marketing tab is Chris's working log. Sellers see only these milestones, in seller words, once each, with no
 // notes, links or sourcing (Chris, Nov 30, 2026: "very back end... not something a seller should see"). Anything
@@ -1752,43 +1752,105 @@ function neighbors_() {
 }
 
 // ---------- Health (Dec 2, 2026, founder's mandate: "Independent health monitoring. Failure and stale-job alerts.") ----------
-// Every engine pass stamps "watch ran", then looks for work that's stuck. A problem becomes ONE "URGENT: System:" row in TC shadow (top of
-// Needs you and the morning brief), once a day per problem, and only marked sent after the row is really written. "Health ok" is stamped
-// only after the check finished; an error is recorded, never hidden. The engine can't report its own death, so the hourly urgent-watch task
-// checks the heartbeat from outside and pushes Chris if it's stale. Tested: source/apps-script/test_health.js.
-// todoRows: the To do tab. toMs(text) turns a Pacific "yyyy-MM-dd HH:mm" into epoch ms (null if it can't). nowMs, hourPT: the time now.
-// dayStartMs: 8:00 AM Pacific today (seller questions may wait overnight; their clock starts at 8).
-function healthFindings_(todoRows, toMs, nowMs, hourPT, dayStartMs) {
-  const out = [], workHours = hourPT >= 9 && hourPT < 20, hrs = ms => (nowMs - ms) / 36e5;
-  let oldest = 0, stuck = [], badTime = 0;
-  (todoRows || []).slice(1).forEach(r => {
-    if (!r || !r.some(x => String(x).trim())) return;
-    const st = String(r[5] || '').trim(), job = String(r[1] || ''), at = toMs(r[0]);
-    if (!st) { if (at == null) { badTime++; return; }
-      const from = /^seller-question$/i.test(job) ? Math.max(at, dayStartMs) : at; if (from <= nowMs) oldest = Math.max(oldest, hrs(from)); }
-    if (/^doing$/i.test(st)) { const claimed = toMs(r[6]); if (claimed == null) { badTime++; return; }   // G holds the claim time while Doing
-      if (hrs(claimed) > 3) stuck.push(job + ' (' + String(r[3] || '').slice(0, 40) + ')'); }
+// Every engine pass stamps "Watch ran", then looks for work that's stuck. Each distinct problem (an incident: its kind plus the To do row's own
+// Ref, and for a stuck job its claim time) becomes one "URGENT: System:" row in TC shadow (top of Needs you and the morning brief), once while it
+// lasts; when it clears, its mark goes, so if it happens again it alerts again. An incident is marked sent only after its row reads back from
+// the Sheet; after an append that failed or whose outcome wasn't known, the next pass looks for that row first, so it is never written twice.
+// "Health ok" is stamped only when the whole check finished; a failure goes in "Last error" with its time. The engine can't report its own
+// death, so the morning brief checks these stamps from outside (morning-brief.md; that scheduled task is configured outside this repo).
+// Times: stamps the engine writes here are UTC epoch ms; To do times are Pacific "yyyy-MM-dd HH:mm" (read DST-correct below). Future or
+// unreadable times count as unknown and alert. Tested: source/apps-script/test_health.js.
+function ptOffsetH_(ms) {   // hours Pacific is behind UTC at this instant (US rules since 2007: 2nd Sunday of March to 1st Sunday of November, 2 AM)
+  const y = new Date(ms).getUTCFullYear(), sun = (mo, n) => 1 + (7 - new Date(Date.UTC(y, mo, 1)).getUTCDay()) % 7 + 7 * (n - 1);
+  return ms >= Date.UTC(y, 2, sun(2, 2), 10) && ms < Date.UTC(y, 10, sun(10, 1), 9) ? 7 : 8;
+}
+function ptMs_(y, mo, d, h, mi) { const g = Date.UTC(y, mo - 1, d, h + 8, mi); return ptOffsetH_(g - 36e5) === 7 ? g - 36e5 : g; }   // Pacific wall time -> epoch ms
+function ptParts_(ms) { const t = new Date(ms - ptOffsetH_(ms) * 36e5); return { y: t.getUTCFullYear(), mo: t.getUTCMonth() + 1, d: t.getUTCDate(), h: t.getUTCHours(), mi: t.getUTCMinutes() }; }
+// A cell's time as epoch ms, or null when it's missing, unreadable or more than 5 minutes in the future. Reads epoch ms (a number or digits),
+// ISO with Z or an offset, a Sheets date, or the older Pacific "yyyy-MM-dd HH:mm".
+function healthMs_(v, nowMs) {
+  let ms = null;
+  if (v instanceof Date) ms = v.getTime();
+  else if (typeof v === 'number') ms = v;
+  else { const t = String(v == null ? '' : v).trim().replace(/^'/, ''); let m;
+    if (/^\d{12,14}$/.test(t)) ms = Number(t);
+    else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(t)) ms = Date.parse(t);
+    else if ((m = /^(\d{4})-(\d{2})-(\d{2}) (\d{1,2}):(\d{2})$/.exec(t))) { const [y, mo, d, h, mi] = m.slice(1).map(Number), u = new Date(Date.UTC(y, mo - 1, d));
+      if (u.getUTCMonth() === mo - 1 && u.getUTCDate() === d && h < 24 && mi < 60) ms = ptMs_(y, mo, d, h, mi); } }
+  return typeof ms === 'number' && isFinite(ms) && ms > 0 && ms <= nowMs + 5 * 60e3 ? ms : null;
+}
+function healthHash_(s) { let h = 5381; s = String(s); for (let i = 0; i < s.length; i++) h = (h * 33 + s.charCodeAt(i)) >>> 0; return h.toString(36); }   // short ids, no addresses
+// The incidents in the To do tab right now: [{ key, id, what, hrs }]. Deal mail (inbox rows) is urgent: late after 1.5 hours, 8 AM–10 PM (the
+// urgent watch runs 7 AM–9:49 PM). Everything else: late after 2.5 hours, 9 AM–8 PM. A seller question's clock starts at 8 AM (quiet hours).
+// Doing over 3 hours from its claim time (G) = a shift stopped partway (dispatch resets one after 2 hours, so that didn't happen either).
+function healthFindings_(todoRows, nowMs) {
+  const p = ptParts_(nowMs), dayStart = ptMs_(p.y, p.mo, p.d, 8, 0), hrs = ms => (nowMs - ms) / 36e5, out = [];
+  let oldest = null, oldestUrgent = null;
+  (todoRows || []).slice(1).forEach((r, i) => {
+    if (!r || !r.some(x => String(x == null ? '' : x).trim())) return;
+    const st = String(r[5] || '').trim(), job = String(r[1] || '').trim(), why = String(r[3] || '').trim(), ref = String(r[4] || '').trim() || 'row ' + (i + 2);
+    const what = job + ' (' + why.slice(0, 40) + ')', bad = () => { out.push({ key: 'time', id: 'time:' + healthHash_(ref), what }); };
+    if (!st) { const at = healthMs_(r[0], nowMs); if (at == null) return bad();
+      const urgent = /^inbox$/i.test(job) || (/^tc$/i.test(job) && /^(new email|which deal\?|mutual acceptance|pull from the documents)/i.test(why));
+      const w = { ref, what, age: hrs(/^seller-question$/i.test(job) ? Math.max(at, dayStart) : at) };
+      if (urgent) { if (!oldestUrgent || w.age > oldestUrgent.age) oldestUrgent = w; } else if (!oldest || w.age > oldest.age) oldest = w;
+      return; }
+    if (/^doing$/i.test(st)) { const claimed = healthMs_(r[6], nowMs); if (claimed == null) return bad();
+      if (hrs(claimed) > 3) out.push({ key: 'stuck', id: 'stuck:' + healthHash_(ref + '@' + claimed), what, hrs: Math.floor(hrs(claimed)) }); }
   });
-  if (workHours && oldest > 2.5) out.push({ key: 'queue', text: 'Work has waited ' + Math.floor(oldest) + ' hours with no shift picking it up. The hourly check may not be running.' });
-  if (stuck.length) out.push({ key: 'stuck', text: stuck.length + ' job' + (stuck.length > 1 ? 's have' : ' has') + ' been in progress over 3 hours: ' + stuck.slice(0, 3).join('; ') + '. A shift may have stopped partway.' });
-  if (badTime) out.push({ key: 'time', text: badTime + ' To do row' + (badTime > 1 ? 's have' : ' has') + ' a missing or unreadable time, so I can\'t tell how long it has waited.' });
+  if (p.h >= 8 && p.h < 22 && oldestUrgent && oldestUrgent.age > 1.5) out.push({ key: 'urgent', id: 'urgent:' + healthHash_(oldestUrgent.ref), what: oldestUrgent.what, hrs: Math.floor(oldestUrgent.age) });
+  if (p.h >= 9 && p.h < 20 && oldest && oldest.age > 2.5) out.push({ key: 'queue', id: 'queue:' + healthHash_(oldest.ref), what: oldest.what, hrs: Math.floor(oldest.age) });
   return out;
 }
+function healthText_(key, g) {
+  const list = g.slice(0, 3).map(f => f.what).join('; ') + (g.length > 3 ? '; and ' + (g.length - 3) + ' more' : ''), s = g.length > 1;
+  if (key === 'urgent') return 'Deal mail has waited ' + g[0].hrs + ' hours unread: ' + list + '. The urgent watch may not be running.';
+  if (key === 'queue') return 'Work has waited ' + g[0].hrs + ' hours with no shift picking it up: ' + list + '. The hourly check may not be running.';
+  if (key === 'stuck') return g.length + ' job' + (s ? 's have' : ' has') + ' been in progress over 3 hours: ' + list + '. A shift may have stopped partway.';
+  return g.length + ' To do row' + (s ? 's have' : ' has') + ' a missing, unreadable or future time, so I can\'t tell how long ' + (s ? 'they have' : 'it has') + ' waited: ' + list + '.';
+}
+// One alert row per kind for the incidents not yet sent. State, script property healthOpen: { id: { sent: token } or { pending: token } }.
+// sh: the TC shadow tab (null is fine when nothing needs writing). Returns { sent, resolved, waiting }; saves state, then throws, if an append failed.
+function healthAlert_(found, sh, props, nowMs, stamp) {
+  const open = JSON.parse(props.getProperty('healthOpen') || '{}'), live = {}, errs = [], save = () => props.setProperty('healthOpen', JSON.stringify(open));
+  found.forEach(f => { live[f.id] = f; });
+  let resolved = 0, sent = 0, waiting = 0;
+  Object.keys(open).forEach(id => { if (!live[id]) { delete open[id]; resolved++; } });   // cleared: if it happens again, that's a new alert
+  const need = found.filter(f => !(open[f.id] && open[f.id].sent));
+  if (need.length && !sh) throw new Error('TC shadow tab missing');
+  const tag = (id, t) => 'health:' + id + '#' + t;
+  const tags = () => { const n = sh.getLastRow(), k = Math.min(500, n - 1); return k > 0 ? sh.getRange(n - k + 1, 5, k, 1).getValues().map(r => String(r[0])).join('\n') : ''; };
+  const pend = need.filter(f => open[f.id] && open[f.id].pending);
+  if (pend.length) { const t = tags(); pend.forEach(f => { if (t.indexOf(tag(f.id, open[f.id].pending)) >= 0) open[f.id] = { sent: open[f.id].pending }; }); }   // the last append did land
+  const groups = {}; need.filter(f => !(open[f.id] && open[f.id].sent)).forEach(f => { (groups[f.key] = groups[f.key] || []).push(f); });
+  Object.keys(groups).forEach(key => {
+    const g = groups[key], token = nowMs.toString(36), mark = g.map(f => tag(f.id, token)).join(' ');
+    g.forEach(f => { open[f.id] = { pending: token }; }); save();   // the intent first, so a retry knows which row to look for
+    try { sh.appendRow(["'" + stamp, 'All deals', 'URGENT: System: ' + healthText_(key, g), stamp.slice(0, 10), 'Engine health check. Fill column I once it is handled. ' + mark, '', '', 'Internal note for Chris', '']); }
+    catch (e) { errs.push('alert append: ' + String(e && e.message || e).slice(0, 120)); }
+    const t = tags(); g.forEach(f => { if (t.indexOf(tag(f.id, token)) >= 0) { open[f.id] = { sent: token }; sent++; } else waiting++; });   // sent only once it reads back
+  });
+  if (resolved || pend.length || Object.keys(groups).length) save();
+  if (errs.length) throw new Error(errs.join('; '));
+  if (waiting) throw new Error(waiting + ' alert(s) not found after writing; will look again next pass');
+  return { sent, resolved, waiting };
+}
 function health_(ss, get) {
-  const tz = 'America/Los_Angeles', now = new Date(), stamp = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), day = stamp.slice(0, 10);
-  const H = ['Job', 'Watch ran', 'Result', 'Expected every', 'Health ok', 'Last error'], hb = tab_('Heartbeats', H), hv = hb.getDataRange().getValues();
-  let row = 0; for (let i = 1; i < hv.length; i++) if (hv[i][0] === 'Engine (watch)') { row = i + 1; break; }
-  if (!row) { hb.appendRow(['Engine (watch)', '', '', '15 minutes', '', '']); row = hb.getLastRow(); }
-  hb.getRange(row, 2).setValue("'" + stamp);
+  const nowMs = Date.now(), stamp = Utilities.formatDate(new Date(nowMs), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm');
+  const H = ['Job', 'Watch ran', 'Result', 'Expected every', 'Health ok', 'Last error', 'Watch ran (ms)', 'Health ok (ms)', 'Last error (ms)'], hb = tab_('Heartbeats', H);
+  if (String(hb.getRange(1, 7).getValue()) !== H[6]) hb.getRange(1, 1, 1, H.length).setValues([H]);   // a tab from before the ms columns
+  const hv = hb.getDataRange().getValues(); let row = 0; for (let i = 1; i < hv.length; i++) if (hv[i][0] === 'Engine (watch)') { row = i + 1; break; }
+  if (!row) { hb.appendRow(['Engine (watch)', '', '', '15 minutes', '', '', '', '', '']); row = hb.getLastRow(); }
+  hb.getRange(row, 2).setValue("'" + stamp); hb.getRange(row, 7).setValue("'" + nowMs);   // ms as text: Sheets would show a 13-digit number as 1.8E+12
   try {
-    const toMs = v => { if (v instanceof Date) return v.getTime(); const t = String(v || '').trim().replace(/^'/, ''); if (!/^\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}$/.test(t)) return null; try { return Utilities.parseDate(t, tz, 'yyyy-MM-dd H:mm').getTime(); } catch (e) { return null; } };
-    const dayStart = Utilities.parseDate(day + ' 8:00', tz, 'yyyy-MM-dd H:mm').getTime();
-    const found = healthFindings_(get('To do'), toMs, now.getTime(), Number(Utilities.formatDate(now, tz, 'H')), dayStart);
-    const props = PropertiesService.getScriptProperties(), sh = ss.getSheetByName('TC shadow');
-    found.forEach(f => { const once = 'health|' + f.key + '|' + day; if (props.getProperty(once)) return; if (!sh) throw new Error('TC shadow tab missing');
-      sh.appendRow(["'" + stamp, 'All deals', 'URGENT: System: ' + f.text, day, 'Engine health check. Fill column I once it is handled.', '', '', 'Internal note for Chris', '']);
-      props.setProperty(once, '1'); });   // marked sent only after the row is written
-    Object.keys(props.getProperties()).forEach(k => { const m = /^health\|[^|]+\|(\d{4}-\d{2}-\d{2})$/.exec(k); if (m && m[1] < day) props.deleteProperty(k); });   // keep only today's marks
-    hb.getRange(row, 3).setValue(found.length ? found.length + ' problem(s) flagged' : 'ok'); hb.getRange(row, 5).setValue("'" + stamp);
-  } catch (e) { hb.getRange(row, 3).setValue('health check failed'); hb.getRange(row, 6).setValue("'" + stamp + ' ' + String(e && e.message || e).slice(0, 200)); }
+    const found = healthFindings_(get('To do'), nowMs), props = PropertiesService.getScriptProperties();
+    const lk = LockService.getScriptLock(), held = lk.hasLock(); if (!held && !lk.tryLock(10000)) throw new Error('busy: another engine pass held the lock');
+    let r; try { r = healthAlert_(found, ss.getSheetByName('TC shadow'), props, nowMs, stamp); } finally { if (!held) lk.releaseLock(); }
+    props.getKeys().forEach(k => { if (/^health\|/.test(k)) props.deleteProperty(k); });   // the once-a-day marks from the first version
+    hb.getRange(row, 3).setValue((found.length ? found.length + ' open problem(s)' + (r.sent ? ', ' + r.sent + ' new alert(s)' : '') : 'ok') + (r.resolved ? ', ' + r.resolved + ' cleared' : ''));
+    hb.getRange(row, 5).setValue("'" + stamp); hb.getRange(row, 8).setValue("'" + nowMs);   // last: only a finished check counts
+  } catch (e) {
+    try { hb.getRange(row, 3).setValue('health check failed'); hb.getRange(row, 6).setValue("'" + stamp + ' ' + String(e && e.message || e).slice(0, 200)); hb.getRange(row, 9).setValue("'" + nowMs); }
+    catch (e2) { console.log('health: ' + e + ' / ' + e2); }
+  }
 }

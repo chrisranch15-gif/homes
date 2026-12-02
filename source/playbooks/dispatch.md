@@ -20,7 +20,7 @@ Column B, except:
 ## Not waiting right now
 - seller-question rows between 8 PM and 8 AM Pacific (quiet hours): don't pick them and don't count them in step 0.
 - Weekends and Washington legal holidays: a tc "Deadline check" row with nothing due today or the next business day gets "Waiting: weekend".
-- A "Doing" row older than 2 hours means a shift died: set it back to blank and take it.
+- A "Doing" row claimed more than 2 hours ago (its G) means a shift died: set it back to blank and take it.
 
 ## Each run
 0. **The cheap check comes first** (in the task's message): no waiting row and no job named in the message means the run already ended "Quiet."
@@ -36,8 +36,9 @@ Column B, except:
    8. **marketing**, then **social**
    9. **growth**, then **research**
    An inbox shift never starts while an inbox row is "Doing" (two sweeps would log the same email twice); pick the next job instead.
-2. Set "Doing" on every waiting row of that job (by the rules above), with the claim time in G as "YYYY-MM-DD HH:mm" Pacific (the
-   health check measures how long a row has been in progress from it; the finished row's G is then the done time). Attach and clone homes. Also clone office (to /home/claude/office) for
+2. Set "Doing" on every waiting row of that job (by the rules above), with the claim time in G as UTC epoch milliseconds (`date +%s%3N`;
+   the engine's health check measures how long a row has been in progress from it, and flags one still Doing after 3 hours, or with a G it
+   can't read or that's in the future; older "YYYY-MM-DD HH:mm" Pacific claims still read). The finished row's G is then the done time. Attach and clone homes. Also clone office (to /home/claude/office) for
    launch, marketing, social and any job that will ship the Office or the Desk. Read CLAUDE.md, locked-rules.md, improve.md, voice.md and that
    job's playbook. No other playbook.
 3. Do the job:

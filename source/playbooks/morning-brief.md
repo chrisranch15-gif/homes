@@ -20,9 +20,16 @@ Sheet 1ROkc-18VbSn7kkLZYrTyJYiooMDLbBxYR0SSWItll2E (Google Sheets connector):
 - Open house feedback: rows with "Shared with sellers" = "No".
 - Listings, Sellers, Seller prep, Home facts, Photo shoots, Showing schedule, Showings: what's due or stuck.
 - Research: a row with a blank "Chris's call" (the week's one idea) goes under Waiting on Chris.
-- **System health** (Dec 2, 2026; the engine can't report its own failure, so the brief checks it): the Heartbeats tab's "Engine (watch)" row
-  (older than 1 hour = the engine stopped: top of the brief); and, with the scheduled-task list tool, each Ranch task's last run: FAILED, or no
-  run when one was due, goes at the top in one plain line ("The nightly audit didn't run last night"). Never "all systems normal" filler.
+- **System health** (Dec 2, 2026; the engine can't report its own failure, so the brief checks it): the Heartbeats tab's "Engine (watch)" row.
+  Read the ms columns (UTC epoch milliseconds; the Pacific columns beside them are only for reading by eye) and compare with now:
+  - "Watch ran (ms)" older than 1 hour (it's stamped every 15 minutes) = the engine stopped.
+  - "Health ok (ms)" older than 1 hour = the health check isn't finishing, so stuck work may not be flagged.
+  - "Last error (ms)" newer than "Health ok (ms)" = the last health check failed; quote the "Last error" text.
+  - A blank, unreadable or future value counts as a problem ("can't tell when the engine last ran"), never as fine.
+  Any of these goes at the top of the brief in one plain line. Also, with the scheduled-task list tool, each Ranch task's last run: FAILED, or
+  no run when one was due, goes at the top in one plain line ("The nightly audit didn't run last night"). Never "all systems normal" filler.
+  This check is only as reliable as the morning brief's own scheduled task, which is configured outside this repo (in the scheduled tasks
+  list), not here; if the brief doesn't arrive, nothing else reports a stopped engine.
 - TC shadow: open rows starting "URGENT" (including "URGENT: Auditor:") with no column I and no call in TC feedback.
 Gmail (the connected mailbox, which is Chris's KW mailbox; last 24 hours): Corefact QR scan alerts, open house host recaps, Rainier Real Estate Photography (Anthony)
 photo-ready emails, unanswered emails from sellers.

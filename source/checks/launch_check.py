@@ -25,6 +25,9 @@ def main(key, sheet=None):
     L = json.load(open(rec_p)); check(os.path.exists(page_p), 'the page %s.html is built' % key)
     if not os.path.exists(page_p): return
     h = open(page_p).read(); v = visible(h)
+    core = [('price', 'price')] + ([('acres', 'acres')] if L.get('kind') == 'land' else [('bedrooms', 'beds'), ('baths', 'baths'), ('square feet', 'sqft')])
+    missing = [n for n, k in core if not L.get(k)]
+    check(not missing, 'every core fact is verified in the record' + ('' if not missing else ': not yet ' + ', '.join(missing) + ' (left off the page until confirmed)'), soft=True)
     if L.get('price'): check('$%s' % format(int(L['price']), ',') in v, 'price on the page is the record\'s ($%s)' % format(int(L['price']), ','))
     if L.get('beds'): check(re.search(r'\b%s\s*bed' % L['beds'], v, re.I) is not None, 'beds on the page are the record\'s (%s)' % L['beds'])
     if L.get('baths'): check(str(L['baths']) in v, 'baths on the page are the record\'s (%s)' % L['baths'])
@@ -49,7 +52,8 @@ def main(key, sheet=None):
         check(len(lrow) == 1, 'exactly one Listings row for this home in the Sheet (found %d)' % len(lrow))
         if lrow:
             r = lrow[0]; sp = int(re.sub(r'[^\d]', '', str(r[2])) or 0)
-            check(sp == int(L.get('price') or 0), 'the Sheet\'s price ($%s) is the record\'s' % format(sp, ','))
+            if sp or L.get('price'): check(sp == int(L.get('price') or 0), 'the Sheet\'s price ($%s) is the record\'s' % format(sp, ','))
+            else: check(False, 'no price yet in the Sheet or the record', soft=True)
             names = [n.strip() for n in re.split(r',| and |&', str(r[4] if len(r) > 4 else '')) if len(n.strip()) > 2]
             leak = [n for n in names if n in h]
             check(not leak, 'the sellers\' names are not in the public page source' + ('' if not leak else ' (found %d)' % len(leak)))

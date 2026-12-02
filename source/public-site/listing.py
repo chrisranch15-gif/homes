@@ -14,13 +14,13 @@ def build(key):
     ph = lambda s, w='': f'photos/{key}/{s}{"-800" if w else ""}.webp'
     title_of = lambda s: P[s]['title'] if s in P else s
     A = AGENT; addr = L['address']; place = f"{L['city']}, {L['state']}"
-    price = '${:,.0f}'.format(L['price']); land = L.get('kind') == 'land'
+    price = '${:,.0f}'.format(L['price']) if L.get('price') else 'Price to come'; land = L.get('kind') == 'land'   # an unset price never shows as $0
     soon = not L.get('mls')  # not on NWMLS yet: private preview, noindex, no MLS number
     sq = L.get('sqft') if not L.get('sqft_note') else None  # sqft_note = sources disagree; stays hidden until confirmed
-    facts = [f"{L['acres']} acres", L.get('parcels_note', '')] if land else [f"{L['beds']} bed", f"{L['baths']} bath", '{:,} sq ft'.format(sq) if sq else '']
+    facts = [f"{L['acres']} acres", L.get('parcels_note', '')] if land else [f"{L['beds']} bed" if L.get('beds') else '', f"{L['baths']} bath" if L.get('baths') else '', '{:,} sq ft'.format(sq) if sq else '']   # an unverified fact is left off, never guessed
     facts = [f for f in facts if f]
     spec = (''.join(f'<div><b>{E(str(v))}</b><span>{E(k)}</span></div>' for k, v in L['spec']) if land else
-            f"<div><b>{L['beds']}</b><span>Bedrooms</span></div><div><b>{E(str(L['baths']))}</b><span>Baths</span></div>" + (f"<div><b>{'{:,}'.format(sq)}</b><span>Square feet</span></div>" if sq else '')) + f"<div><b>{price}</b><span>{'Coming soon' if soon else 'MLS #' + E(L['mls'])}</span></div>"
+            (f"<div><b>{L['beds']}</b><span>Bedrooms</span></div>" if L.get('beds') else '') + (f"<div><b>{E(str(L['baths']))}</b><span>Baths</span></div>" if L.get('baths') else '') + (f"<div><b>{'{:,}'.format(sq)}</b><span>Square feet</span></div>" if sq else '')) + f"<div><b>{price}</b><span>{'Coming soon' if soon else 'MLS #' + E(L['mls'])}</span></div>"
     # Page words publish only when final (Chris, Nov 30, 2026): written from the sellers' own story or by Chris himself.
     # Until then ("words": "draft") the page shows the photos and the facts grid only, no lede or story.
     final = L.get('words', 'final') == 'final'
@@ -29,7 +29,7 @@ def build(key):
     details = ''.join(f'<div><dt>{E(k)}</dt><dd>{E(v)}</dd></div>' for k, v in L.get('details', []))
     more = (f'<div class="story">{story}</div>' if story else '') + (f'<dl class="dets">{details}</dl>' if details else '')
     url = f"{A['origin']}/{key}"
-    desc = f"{addr}, {place}: {', '.join(facts)}, listed at {price}. {lede + ' ' if lede else ''}Presented by {A['name']}, {A['team']}."
+    desc = f"{addr}, {place}: {', '.join(facts)}, {'listed at ' + price if L.get('price') else 'price to come'}. {lede + ' ' if lede else ''}Presented by {A['name']}, {A['team']}."
     order = [s for _, g in L['groups'] for s in g if s in P]
     gal = ''.join(f'<section class="g"><h3>{E(name)}</h3><div class="grid">' + ''.join(
         f'<button type="button" class="ph" data-i="{order.index(s)}" aria-label="Open photo: {E(title_of(s))}"><img loading="lazy" src="{ph(s, 1)}" alt="{E(title_of(s))}"></button>'
@@ -39,7 +39,7 @@ def build(key):
     cfg = json.dumps({'api': API, 'key': key, 'listing': addr, 'photos': [{'src': ph(s), 'alt': title_of(s)} for s in order]})
     ld = json.dumps({'@context': 'https://schema.org', '@type': L.get('type', 'SingleFamilyResidence'), 'name': addr, 'url': url,
                      'address': {'@type': 'PostalAddress', 'streetAddress': addr, 'addressLocality': L['city'], 'addressRegion': L['state']},
-                     **({} if land else {'numberOfRooms': L['beds'], **({'floorSize': {'@type': 'QuantitativeValue', 'value': sq, 'unitCode': 'FTK'}} if sq else {})}),
+                     **({} if land else {**({'numberOfRooms': L['beds']} if L.get('beds') else {}), **({'floorSize': {'@type': 'QuantitativeValue', 'value': sq, 'unitCode': 'FTK'}} if sq else {})}),
                      'image': f"{A['origin']}/photos/{key}/{L['hero']}.jpg"})
     page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{E(addr)}, {E(place)} · {price} · {E(A['team'])}</title>

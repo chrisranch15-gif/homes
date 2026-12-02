@@ -35,7 +35,7 @@ Full text: `CLAUDE.md` (map and standing rules) and `source/playbooks/locked-rul
 | The Desk | One listing's workspace (deal, contacts, drafts, marketing, social) | `source/app/src/*.js`, built by `source/office/ship.sh`; a claude.ai artifact per listing and office.ranchpnw.com/desk |
 | Portals | Seller portal (timeline, showings, questions, marketing results) and buyer portal | served by the engine; pages in the homes repo |
 | The engine | Google Apps Script: form intake, portals' data, watching mail every 15 minutes, queuing work, rippling one change everywhere | `source/apps-script/Code.gs` (~1,600 lines), auto-deployed by the `engine-deploy` GitHub Action |
-| Data | One Google Sheet, 30+ tabs: Leads, Listings, Sellers, Deals, Offers, Deal contacts, TC shadow (the deal log), TC feedback, TC chats, Seller timeline, Seller questions, To do (the job queue), Marketing changes, Improvement review, Papercuts, Edits, Tone reports, Social, Documents, Research, … | Chris's Google account |
+| Data | One Google Sheet, about 60 tabs: Leads, Listings, Sellers, Deals, Offers, Deal contacts, TC shadow (the deal log), TC feedback, TC chats, Seller timeline, Seller questions, To do (the job queue), Marketing changes, Improvement review, Papercuts, Edits, Tone reports, Social, Documents, Research, … | Chris's Google account |
 | Builders | Listing pages, print pieces in three looks, social carousels, town guides, answer pages, photo previews | `source/public-site/`, `source/marketing/`, `source/guides/`, `source/answers/` (Python) |
 | Films | Listing films from photos (Runway), every clip saved and reused | `source/video/`, `listing-film` GitHub Action |
 | Checks | Copy checker (voice, Fair Housing, phone, AI credit), page open check, Desk tests (45), engine mail test, nightly site check | `source/checks/`, `source/app/src/tests.js`, `source/apps-script/test_party_mail.js`, `site-check` Action |
@@ -100,7 +100,7 @@ with a test replay → Chris approves in the Office → applied at once → the 
   engineer and chief-of-staff files added about 5,500. The longest: tc.md (3,100), listing-marketing.md (2,000), inbox-clerk.md (1,900).
 - Each recurring task re-reads CLAUDE.md, the locked rules and its playbook on every run; usage grows with rulebook length.
 - Deal mail latency is up to ~45 minutes (engine 15 + shifts every 30).
-- Everything depends on one Google Sheet with 30+ tabs and column-position conventions; a renamed column breaks readers silently.
+- Everything depends on one Google Sheet with about 60 tabs and column-position conventions; a renamed column breaks readers silently.
 
 ## 9. Where a reviewer could help simplify (my own candidates, not decisions)
 1. **Shorter rulebooks:** move repeated rules (voice, addresses, inspection reports, quiet hours) to one shared file each job reads, and cut each

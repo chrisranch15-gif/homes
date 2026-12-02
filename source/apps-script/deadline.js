@@ -10,4 +10,5 @@ try {
   if (a[0] === 'money') { const c = F.percentOfCents_(a[1], a[2]); console.log(F.dollars_(c) + '  (' + a[2] + ' of ' + F.dollars_(Math.round(Number(String(a[1]).replace(/[$,]/g, '')) * 100)) + ')'); }
   else if (a[0] === 'closing') { const r = F.namedClosingDate_(a[1]); console.log(r.date + (r.moved ? '  (moved from ' + a[1] + ': weekend or legal holiday)' : '')); }
   else { const r = F.form21Deadline_(a[0], a[1], { possession: a[2] === 'possession' }); const wd = new Date(r.date + 'T12:00:00Z').toUTCString().slice(0, 3); console.log(wd + ' ' + r.date + (r.ends ? ' ' + r.ends : '') + '  (' + r.rule + ')'); }
+  console.log(a[0] === 'money' ? 'Default calculation (arithmetic only); verify the price and percent against the signed contract.' : F.form21Basis_() + '.');
 } catch (e) { console.error('Error: ' + e.message); process.exit(1); }

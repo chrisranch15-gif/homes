@@ -50,5 +50,13 @@ refuses(() => F.percentOfCents_(650000, '2.55555'), 'more than 4 decimals in a p
 eq(F.percentOfCents_('1234.57', '3'), 3704, 'rounds half up to the cent with whole-number math (37.0371 -> $37.04)');
 eq(F.percentOfCents_('100.50', '2.5'), 251, '2.5% of $100.50 is $2.51 (2.5125 rounds half up)');
 eq(F.form21Deadline_('2026-12-02', 10).rule.indexOf('signed documents win') > 0, true, 'every answer says it is the default rule and the signed documents win');
+// Price format (review round 2): one canonical shape only; malformed strings are refused, never squeezed into another amount.
+['65 0000', '1,2,3', '$$500', '1,00', '12,3456', '$1,234.567', '1 234', '0,650', '$ 500', '1,234,56'].forEach(s => refuses(() => F.percentOfCents_(s, '2.5'), 'malformed price "' + s + '" is refused'));
+eq(F.percentOfCents_('$650,000', '2.5'), 1625000, '$650,000 is read');
+eq(F.percentOfCents_('650000', '2.5'), 1625000, '650000 is read');
+eq(F.percentOfCents_('650,000.50', '2'), 1300001, '650,000.50 is read (2% = $13,000.01)');
+eq(F.percentOfCents_('$1,234.5', '2'), 2469, '$1,234.5 is read as $1,234.50 (2% = $24.69)');
+eq(F.percentOfCents_('  $650,000  ', '2.5'), 1625000, 'outer spaces are trimmed');
+eq(F.form21Deadline_('2026-12-02', 10).basis.indexOf('not yet broker-confirmed') > 0, true, 'every answer records its basis and that the form revision is unconfirmed');
 if (bad) { console.error(bad + ' failed'); process.exit(1); }
 console.log('PASS: Form 21 day counting, WA legal holidays and money to the cent');

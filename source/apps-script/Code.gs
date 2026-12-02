@@ -1786,17 +1786,23 @@ function form21Deadline_(eventDate, days, opts) {
   if (opts.possession) { d.setUTCDate(d.getUTCDate() + n); rule = 'possession: calendar days, never moved'; }
   else if (n <= 5) { let left = n; while (left > 0) { d.setUTCDate(d.getUTCDate() + 1); if (isBusinessDay_(d)) left--; } rule = n + ' business days (5 or fewer: no weekends or WA legal holidays)'; }
   else { d.setUTCDate(d.getUTCDate() + n); const moved = !isBusinessDay_(d); d = nextBusinessDay_(d); rule = n + ' calendar days' + (moved ? ', last day moved to the next business day' : ''); }
-  return { date: ymd_(d), ends: opts.possession ? '' : '9:00 PM Pacific', rule: rule + ' (default Form 21 rule; the signed documents win)' };
+  return { date: ymd_(d), ends: opts.possession ? '' : '9:00 PM Pacific', rule: rule + ' (default Form 21 rule; the signed documents win)', basis: form21Basis_() };
 }
+// Where these rules come from, printed with every answer. The NWMLS Form 21 revision and its riders have not been confirmed by the managing
+// broker yet; when they are, name the revision here (and only then).
+function form21Basis_() { return 'Default calculation from the NWMLS Form 21 computation-of-time rule as written in Code.gs (form revision not yet broker-confirmed); verify against the signed contract'; }
 // A date the parties named (closing): on a weekend or legal holiday it moves to the next business day. County recording-office closures
 // beyond legal holidays aren't known here.
 function namedClosingDate_(date) { const d = dayOf_(date), b = nextBusinessDay_(d); return { date: ymd_(b), moved: ymd_(b) !== ymd_(d) }; }
 // Money to the cent with whole-number arithmetic: price "650000" / "$650,000.00", percent "2.5" / "2.5%" (up to 4 decimals). Rounds half up
 // to the cent. A percent under 0.1 or over 20 is refused (0.025 and 25 are the slips we've seen): confirm it with Chris, never reinterpret.
 function percentOfCents_(price, percent) {
-  const p = String(price == null ? '' : price).replace(/[$,\s]/g, ''), m = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(p);
-  if (!m || !(Number(m[1]) > 0 || Number(m[2] || 0) > 0)) throw new Error('Price must be dollars like 650000 or $650,000.00: ' + price);
-  const cents = BigInt(m[1]) * 100n + BigInt(((m[2] || '') + '00').slice(0, 2));
+  // One canonical shape only (review round 2): an optional single $, digits plain or grouped by threes with commas, up to 2 decimals. Only the
+  // outside is trimmed; "65 0000", "1,2,3", "$$500" and "1,00" are refused, never squeezed into a different amount.
+  const m = /^\$?((?:[1-9]\d{0,2}(?:,\d{3})+)|(?:0|[1-9]\d*))(?:\.(\d{1,2}))?$/.exec(String(price == null ? '' : price).trim());
+  const whole = m ? m[1].replace(/,/g, '') : '';
+  if (!m || whole.length > 10 || !(Number(whole) > 0 || Number(m[2] || 0) > 0)) throw new Error('Price must be dollars like 650000 or $650,000.00: ' + price);
+  const cents = BigInt(whole) * 100n + BigInt(((m[2] || '') + '00').slice(0, 2));
   const t = String(percent == null ? '' : percent).trim().replace(/%$/, ''), q = /^(\d{1,2})(?:\.(\d{1,4}))?$/.exec(t);
   if (!q) throw new Error('Percent must be written like 2.5 or 2.5%: ' + percent);
   const bp = BigInt(q[1]) * 10000n + BigInt(((q[2] || '') + '0000').slice(0, 4));   // percent x 10,000

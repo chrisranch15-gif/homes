@@ -63,7 +63,7 @@ that address means don't make another.
   there's no packet draft, and hand the TC a To do row (D "From paperwork: open escrow and send the signed agreement to <company>").
 - (The engine already queues the under-contract social set and marketing package on mutual acceptance; nothing to fire.)
 
-## 4. Seller dates from the contract (Chris, Nov 25, 2026: pre-filled from the contract, never left for him to type)
+## 4. Seller dates from the contract (dates from deadline.js, see below) (Chris, Nov 25, 2026: pre-filled from the contract, never left for him to type)
 On mutual acceptance of one of OUR listings, from the signed Form 21 and addenda, log ONE TC shadow row per step, in order: C exactly
 "Seller date: <step>", D the date (blank if not set yet), E a short warm note to the SELLERS in Chris's voice (no buyer-side names or details),
 H "Seller timeline". Run copy_check --kind client on every note; no timing we don't control. Steps: Mutual acceptance; Earnest money deposited (Specific Term 7 days, 2 if blank); Home inspection (blank until an
@@ -72,7 +72,7 @@ only if checked); Buyers' information review ends (Specific Term 15 days, skip i
 buyers actually receive the resale certificate; blank until then, because late delivery moves it); Appraisal ordered, Appraisal visit, Appraisal report due (blank until known in writing; skip for cash); Financing check-in
 (22A: the day the seller may give Notice to Perform under 2(a), 21 days if blank, or the automatic waiver date under 2(b); skip for cash);
 Signing with escrow (blank until title books it); Closing day (Specific Term 11). Skip a step that doesn't apply. Once per deal (check for
-existing "Seller date:" rows). Day counting per Form 21: 5 days or fewer count business days (no weekends or legal holidays, including
+existing "Seller date:" rows). Day counting: run `node source/apps-script/deadline.js <date> <days>` for every date (tested Form 21 code); never count by hand. For reference, Form 21: 5 days or fewer count business days (no weekends or legal holidays, including
 Thanksgiving and the Friday after); 6 or more count calendar days; a last day on a weekend or holiday moves to the next business day (except
 Possession); periods end at 9:00 PM on the last day.
 If 22D item 7 is checked on our listing, the sellers owe the resale certificate: hand the TC a To do row (D "From paperwork: order the HOA resale

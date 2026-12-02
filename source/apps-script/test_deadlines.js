@@ -1,0 +1,40 @@
+// Tests for the Form 21 day counting and money in Code.gs (Dec 2, 2026). Every case is a real pattern from Chris's deals or his past misses.
+const F = require('./form21_load.js');
+let bad = 0; const eq = (got, want, what) => { if (got !== want) { bad++; console.error('FAIL', what, '· got', got, 'want', want); } };
+const D = (e, n, o) => F.form21Deadline_(e, n, o).date;
+// The planted-miss deal: mutual Wed Dec 2, 2026, 10-day inspection -> Sat Dec 12 -> Mon Dec 14, 9 PM.
+eq(D('2026-12-02', 10), '2026-12-14', '10 calendar days landing on Saturday move to Monday');
+eq(F.form21Deadline_('2026-12-02', 10).ends, '9:00 PM', 'periods end at 9 PM');
+// A 35R on Friday Dec 4 with a 3-day response: business days -> Wed Dec 9.
+eq(D('2026-12-04', 3), '2026-12-09', '3 business days skip the weekend');
+// Thanksgiving week: mutual Wed Nov 25, 2026 + 3 business days skips Thanksgiving, Native American Heritage Day and the weekend -> Wed Dec 2.
+eq(D('2026-11-25', 3), '2026-12-02', 'short periods skip Thanksgiving and the Friday after');
+// Earnest money 2 days after Tue Nov 24, 2026 -> Wed 25 is day 1, Thu 26 holiday, Fri 27 holiday -> Mon Nov 30.
+eq(D('2026-11-24', 2), '2026-11-30', 'earnest money across Thanksgiving');
+// Exactly 5 counts business days; 6 counts calendar days.
+eq(D('2026-12-04', 5), '2026-12-11', '5 days = business days');
+eq(D('2026-12-04', 6), '2026-12-10', '6 days = calendar days');
+// Weekend-rule holidays (RCW 1.16.050): Christmas 2027 is a Saturday (observed Fri Dec 24); July 4, 2027 is a Sunday (observed Mon Jul 5);
+// New Year's 2028 is a Saturday (observed Fri Dec 31, 2027).
+eq(F.isBusinessDay_(F.dayOf_('2027-12-24')), false, 'Christmas on Saturday: Friday is the holiday');
+eq(F.isBusinessDay_(F.dayOf_('2027-07-05')), false, 'July 4 on Sunday: Monday is the holiday');
+eq(F.isBusinessDay_(F.dayOf_('2027-12-31')), false, 'New Year on Saturday: Dec 31 is the holiday');
+eq(F.isBusinessDay_(F.dayOf_('2026-06-19')), false, 'Juneteenth');
+eq(F.isBusinessDay_(F.dayOf_('2026-11-11')), false, 'Veterans Day');
+eq(F.isBusinessDay_(F.dayOf_('2026-01-19')), false, 'MLK Day 2026 (third Monday)');
+eq(F.isBusinessDay_(F.dayOf_('2026-05-25')), false, 'Memorial Day 2026 (last Monday)');
+eq(F.isBusinessDay_(F.dayOf_('2026-12-03')), true, 'an ordinary Thursday');
+// Possession never moves; a named closing on a weekend moves to the next business day.
+eq(D('2026-12-02', 10, { possession: true }), '2026-12-12', 'possession is not moved off a Saturday');
+eq(F.namedClosingDate_('2026-12-12').date, '2026-12-14', 'closing on Saturday moves to Monday');
+eq(F.namedClosingDate_('2026-12-25').date, '2026-12-28', 'closing on Christmas (Friday) moves to Monday');
+eq(F.namedClosingDate_('2026-12-30').moved, false, 'a weekday closing stays');
+// Money: the decimal slip and the wrong-commission miss.
+eq(F.percentOfCents_(650000, '2.5%'), 1625000, '2.5% of $650,000 is $16,250.00');
+eq(F.dollars_(F.percentOfCents_('$775,000', '2.5')), '$19,375.00', 'commas and $ are read');
+eq(F.percentOfCents_(812345, 3), 2437035, 'rounds to the cent');
+let threw = 0; try { F.percentOfCents_(650000, '25%'); } catch (e) { threw = 1; } eq(threw, 1, '25% is refused as a likely decimal slip');
+threw = 0; try { F.percentOfCents_(650000, 0.025); } catch (e) { threw = 1; } eq(threw, 1, '0.025 is refused as a fraction typed as a percent');
+threw = 0; try { D('12/2/2026', 3); } catch (e) { threw = 1; } eq(threw, 1, 'ambiguous dates are refused');
+if (bad) { console.error(bad + ' failed'); process.exit(1); }
+console.log('PASS: Form 21 day counting, WA legal holidays and money to the cent');

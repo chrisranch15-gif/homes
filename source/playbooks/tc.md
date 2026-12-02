@@ -90,6 +90,9 @@ From the inbox clerk's "Mutual acceptance" row and the paperwork clerk's dates:
 - If Deal history shows trouble with this lender, title company or inspector, say so early in a row.
 
 ## 4. Deadlines (every shift, every live deal)
+**Never count days or money by hand** (Dec 2, 2026): every date comes from `node source/apps-script/deadline.js <event date> <days>`
+(add `possession` for possession; `closing <date>` for a named closing) and every percent from `node source/apps-script/deadline.js money <price> <percent>`.
+That tested code holds the Form 21 rules and Washington's legal holidays. Your job is reading the right inputs from the signed documents.
 Periods end at 9:00 PM on their last day. Track every clock, including the ones notices start: the seller's response to a 35R, the buyer's reply,
 22A and 22D notice windows, notices to perform, extensions; on our buyers' deals, their own inspection notice and 22A waiver dates (missing one
 can waive our client's contingency and put their earnest money at risk).

@@ -28,6 +28,7 @@ python3 "$HOMES/source/checks/copy_check.py" --social
 # Answer pages: every page file (and the builder's test) must pass its checks
 for J in "$HOMES"/source/answers/*.json "$HOMES"/source/answers/tests/fixture.json; do if [ -f "$J" ]; then python3 "$HOMES/source/answers/build_answers.py" --check "$J" >/dev/null; fi; done
 node "$HOMES/source/apps-script/test_party_mail.js" >/dev/null || { echo "NOT SHIPPING: engine mail test failed"; exit 1; }
+node "$HOMES/source/apps-script/test_deadlines.js" >/dev/null || { echo "NOT SHIPPING: deadline math test failed"; exit 1; }
 python3 "$HOMES/source/marketing/build_assets.py"
 SRC=$(mktemp); python3 "$HOMES/source/office/inject_sites.py" "$HOMES/source/office/index.html" "$HOMES/source/office/sites.json" "$SRC"
 

@@ -1752,27 +1752,43 @@ function neighbors_() {
 }
 
 // ---------- Health (Dec 2, 2026, founder's mandate: "Independent health monitoring. Failure and stale-job alerts.") ----------
-// Every engine pass stamps its own heartbeat and looks for work that's stuck. A problem becomes ONE "URGENT: System:" row in TC shadow, so it
-// shows at the top of Needs you and in the morning brief, at most once a day per problem. The morning brief checks the engine's heartbeat
-// (the engine can't report its own death) and the scheduled tasks' last runs. Tested: source/apps-script/test_health.js.
-function healthFindings_(todoRows, nowMs, hourPT) {
-  const out = [], workHours = hourPT >= 9 && hourPT < 20, age = v => { const t = v instanceof Date ? v.getTime() : Date.parse(String(v).replace(' ', 'T')); return isNaN(t) ? 0 : (nowMs - t) / 36e5; };
-  let oldestWaiting = 0, stuck = [];
-  (todoRows || []).slice(1).forEach(r => { const st = String(r[5] || '').trim(), h = age(r[0]);
-    if (!st && !/^seller-question$/i.test(String(r[1] || ''))) oldestWaiting = Math.max(oldestWaiting, h);
-    if (/^doing$/i.test(st) && h > 3) stuck.push(String(r[1]) + ' (' + String(r[3] || '').slice(0, 40) + ')'); });
-  if (workHours && oldestWaiting > 2.5) out.push({ key: 'queue', text: 'Work has waited ' + Math.floor(oldestWaiting) + ' hours with no shift picking it up. The hourly check may not be running.' });
+// Every engine pass stamps "watch ran", then looks for work that's stuck. A problem becomes ONE "URGENT: System:" row in TC shadow (top of
+// Needs you and the morning brief), once a day per problem, and only marked sent after the row is really written. "Health ok" is stamped
+// only after the check finished; an error is recorded, never hidden. The engine can't report its own death, so the hourly urgent-watch task
+// checks the heartbeat from outside and pushes Chris if it's stale. Tested: source/apps-script/test_health.js.
+// todoRows: the To do tab. toMs(text) turns a Pacific "yyyy-MM-dd HH:mm" into epoch ms (null if it can't). nowMs, hourPT: the time now.
+// dayStartMs: 8:00 AM Pacific today (seller questions may wait overnight; their clock starts at 8).
+function healthFindings_(todoRows, toMs, nowMs, hourPT, dayStartMs) {
+  const out = [], workHours = hourPT >= 9 && hourPT < 20, hrs = ms => (nowMs - ms) / 36e5;
+  let oldest = 0, stuck = [], badTime = 0;
+  (todoRows || []).slice(1).forEach(r => {
+    if (!r || !r.some(x => String(x).trim())) return;
+    const st = String(r[5] || '').trim(), job = String(r[1] || ''), at = toMs(r[0]);
+    if (!st) { if (at == null) { badTime++; return; }
+      const from = /^seller-question$/i.test(job) ? Math.max(at, dayStartMs) : at; if (from <= nowMs) oldest = Math.max(oldest, hrs(from)); }
+    if (/^doing$/i.test(st)) { const claimed = toMs(r[6]); if (claimed == null) { badTime++; return; }   // G holds the claim time while Doing
+      if (hrs(claimed) > 3) stuck.push(job + ' (' + String(r[3] || '').slice(0, 40) + ')'); }
+  });
+  if (workHours && oldest > 2.5) out.push({ key: 'queue', text: 'Work has waited ' + Math.floor(oldest) + ' hours with no shift picking it up. The hourly check may not be running.' });
   if (stuck.length) out.push({ key: 'stuck', text: stuck.length + ' job' + (stuck.length > 1 ? 's have' : ' has') + ' been in progress over 3 hours: ' + stuck.slice(0, 3).join('; ') + '. A shift may have stopped partway.' });
+  if (badTime) out.push({ key: 'time', text: badTime + ' To do row' + (badTime > 1 ? 's have' : ' has') + ' a missing or unreadable time, so I can\'t tell how long it has waited.' });
   return out;
 }
 function health_(ss, get) {
   const tz = 'America/Los_Angeles', now = new Date(), stamp = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), day = stamp.slice(0, 10);
-  const hb = tab_('Heartbeats', ['Job', 'Last run', 'Result', 'Expected every']), hv = hb.getDataRange().getValues();
+  const H = ['Job', 'Watch ran', 'Result', 'Expected every', 'Health ok', 'Last error'], hb = tab_('Heartbeats', H), hv = hb.getDataRange().getValues();
   let row = 0; for (let i = 1; i < hv.length; i++) if (hv[i][0] === 'Engine (watch)') { row = i + 1; break; }
-  if (row) hb.getRange(row, 2, 1, 2).setValues([["'" + stamp, 'ok']]); else hb.appendRow(['Engine (watch)', "'" + stamp, 'ok', '15 minutes']);
-  const found = healthFindings_(get('To do'), now.getTime(), Number(Utilities.formatDate(now, tz, 'H')));
-  if (!found.length) return;
-  const props = PropertiesService.getScriptProperties(), sh = ss.getSheetByName('TC shadow'); if (!sh) return;
-  found.forEach(f => { const once = 'health|' + f.key + '|' + day; if (props.getProperty(once)) return; props.setProperty(once, '1');
-    sh.appendRow(["'" + stamp, 'All deals', 'URGENT: System: ' + f.text, day, 'Engine health check. Fill column I once it is handled.', '', '', 'Internal note for Chris', '']); });
+  if (!row) { hb.appendRow(['Engine (watch)', '', '', '15 minutes', '', '']); row = hb.getLastRow(); }
+  hb.getRange(row, 2).setValue("'" + stamp);
+  try {
+    const toMs = v => { if (v instanceof Date) return v.getTime(); const t = String(v || '').trim().replace(/^'/, ''); if (!/^\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}$/.test(t)) return null; try { return Utilities.parseDate(t, tz, 'yyyy-MM-dd H:mm').getTime(); } catch (e) { return null; } };
+    const dayStart = Utilities.parseDate(day + ' 8:00', tz, 'yyyy-MM-dd H:mm').getTime();
+    const found = healthFindings_(get('To do'), toMs, now.getTime(), Number(Utilities.formatDate(now, tz, 'H')), dayStart);
+    const props = PropertiesService.getScriptProperties(), sh = ss.getSheetByName('TC shadow');
+    found.forEach(f => { const once = 'health|' + f.key + '|' + day; if (props.getProperty(once)) return; if (!sh) throw new Error('TC shadow tab missing');
+      sh.appendRow(["'" + stamp, 'All deals', 'URGENT: System: ' + f.text, day, 'Engine health check. Fill column I once it is handled.', '', '', 'Internal note for Chris', '']);
+      props.setProperty(once, '1'); });   // marked sent only after the row is written
+    Object.keys(props.getProperties()).forEach(k => { const m = /^health\|[^|]+\|(\d{4}-\d{2}-\d{2})$/.exec(k); if (m && m[1] < day) props.deleteProperty(k); });   // keep only today's marks
+    hb.getRange(row, 3).setValue(found.length ? found.length + ' problem(s) flagged' : 'ok'); hb.getRange(row, 5).setValue("'" + stamp);
+  } catch (e) { hb.getRange(row, 3).setValue('health check failed'); hb.getRange(row, 6).setValue("'" + stamp + ' ' + String(e && e.message || e).slice(0, 200)); }
 }

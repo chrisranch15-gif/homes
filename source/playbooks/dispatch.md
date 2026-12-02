@@ -36,7 +36,8 @@ Column B, except:
    8. **marketing**, then **social**
    9. **growth**, then **research**
    An inbox shift never starts while an inbox row is "Doing" (two sweeps would log the same email twice); pick the next job instead.
-2. Set "Doing" on every waiting row of that job (by the rules above). Attach and clone homes. Also clone office (to /home/claude/office) for
+2. Set "Doing" on every waiting row of that job (by the rules above), with the claim time in G as "YYYY-MM-DD HH:mm" Pacific (the
+   health check measures how long a row has been in progress from it; the finished row's G is then the done time). Attach and clone homes. Also clone office (to /home/claude/office) for
    launch, marketing, social and any job that will ship the Office or the Desk. Read CLAUDE.md, locked-rules.md, improve.md, voice.md and that
    job's playbook. No other playbook.
 3. Do the job:

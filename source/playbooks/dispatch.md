@@ -64,7 +64,7 @@ Column B, except:
    items and photos in.
 
 ## The urgent watch
-A second scheduled task ("Ranch urgent watch", at :04, :34 and :49 past each hour, 7 AM–10 PM) does the cheap check for inbox rows only
+A second scheduled task ("Ranch urgent watch (deal mail)", at :49 past each hour, 7 AM–9:49 PM) does the cheap check for inbox rows only
 (new deal mail, mutual acceptance). If one is waiting and none is "Doing", it runs this playbook with the job set to **inbox**; otherwise "Quiet."
-With the hourly check at :19, deal mail is read within about 30 minutes of arriving (the engine notices within 15, a shift starts within 15), and
-the clerk's URGENT pushes reach Chris that fast.
+With the hourly check at :19, a shift can start every 30 minutes, so deal mail is read within about 45 minutes of arriving (the engine notices
+within 15). Scheduled tasks can't run more often than hourly each, so this is the fastest it goes without a third task.

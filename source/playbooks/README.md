@@ -7,7 +7,7 @@ this repo). That way every instruction has a history, a review, and one place to
 
 | Job | Playbook | Runs |
 |---|---|---|
-| Inbox clerk: reads every deal email and document, logs it, hands off | `inbox-clerk.md` | hourly check + urgent watch (deal mail read within ~30 min) |
+| Inbox clerk: reads every deal email and document, logs it, hands off | `inbox-clerk.md` | hourly check + urgent watch (deal mail read within ~45 min) |
 | Paperwork clerk: every page signed and initialed, mutual packet, seller dates | `paperwork.md` | on hand-off from the inbox clerk |
 | Transaction coordinator: deadlines, drafts, seller updates (shadow mode) | `tc.md` | on hand-off, deadline checks 8 AM / noon / 4 PM |
 | Auditor: independent second check of every deal, draft and settlement statement | `auditor.md` | nightly 3:13 AM, and right away on money documents |

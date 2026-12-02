@@ -42,6 +42,20 @@ reach the Sheet, the Office or the portal today.
     runs the launch check, and asks you before pushing. Pushing `main` is what publishes.
 13. **After it's live:** open the live page and the portal. The nightly website check covers it from then on.
 
+## Approving without the Office buttons (while the wrong-row issue is open)
+Approve in the Claude conversation, not with the Office's Approve taps. Each step is shown to you before it is written, and read back after.
+1. **Facts:** send the price, beds, baths and square feet with their source. Claude updates the one listing record, rebuilds, and runs the launch check.
+2. **Photos:** say which go in or out and which leads. Every photo has a number (01–29); health or family details stay out of the gallery unless you say otherwise.
+3. **Words:** the page shows photos and facts only until the sellers' story is in. Claude drafts the page words and MLS remarks for you to edit in the conversation.
+4. **Seller portal:** "set up the portal". Claude shows the exact Sellers row (a long random code), writes it, and reads it back.
+5. **Sellers' photo email:** "draft the photo email". It is a Gmail draft in your mailbox; you read it and send it.
+6. **Going public:** after the MLS number, "publish <key>". Claude shows what will change, pushes `main`, opens the live page, and confirms.
+
+## Private preview before anything is public
+Photos come in through the Drive connector (no "Anyone with the link" sharing needed). The page is built in a private workspace, with
+forms and visit tracking switched off, and published as a private claude.ai page only you can open. Nothing goes into the public repo
+until you approve publishing.
+
 ## Offers and contract (until the deal-stage fix is live)
 - **Don't tap "<buyer> accepted" in the Office until you have mutual acceptance.** Today that tap immediately shows "Under contract"
   to your sellers, on the public page and to followers. Log offers and compare them, but leave them "Received".

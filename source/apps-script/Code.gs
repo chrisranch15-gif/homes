@@ -373,9 +373,10 @@ function dealMail_(get) {   // one pass: search, match, write one row per new me
   for (let i = 0; i < words.length; i += 8) qs.push('newer_than:2d (' + words.slice(i, i + 8).join(' OR ') + ')');
   const people = Object.keys(idx.who); for (let i = 0; i < people.length; i += 5) qs.push('newer_than:2d (' + people.slice(i, i + 5).map(e => 'from:' + e + ' OR to:' + e + ' OR cc:' + e).join(' OR ') + ')');
   const threads = {}, cache = CacheService.getScriptCache();
-  qs.forEach(q => GmailApp.search(q, 0, 100).forEach(t => { threads[t.getId()] = t; }));
+  qs.forEach(q => { for (let start = 0; start < 500; start += 100) { const page = GmailApp.search(q, start, 100); page.forEach(t => { threads[t.getId()] = t; }); if (page.length < 100) break; } });   // every page, so a busy title desk can't crowd out the others
+  const sig = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, keys.join('|') + '#' + Object.keys(idx.who).join('|'))).slice(0, 12);   // a new home or contact re-reads every thread
   const out = [], when = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), cutoff = Date.now() - 3 * 864e5;
-  Object.keys(threads).forEach(id => { const t = threads[id], quick = 'dmq|' + id + ':' + t.getMessageCount(); if (cache.get(quick)) return;
+  Object.keys(threads).forEach(id => { const t = threads[id], quick = 'dmq|' + sig + '|' + id + ':' + t.getMessageCount(); if (cache.get(quick)) return;
     t.getMessages().forEach(m => {
       if (seen[m.getId()] || (m.isDraft && m.isDraft()) || (m.isInTrash && m.isInTrash()) || mine(m.getFrom()) || m.getDate().getTime() < cutoff) return;
       if (m.getHeader && m.getHeader('List-Unsubscribe')) return;   // newsletters, even from a party, aren't deal mail
@@ -1429,12 +1430,13 @@ function aiCall_(feature, prompt, o) {   // -> { result (parsed JSON), model, us
   o = o || {}; const props = PropertiesService.getScriptProperties(), key = props.getProperty('ANTHROPIC_API_KEY'), agent = AGENT_NAME;
   if (!key) throw new Error('AI key not set yet.');
   const cap = Number(props.getProperty('AI_DAILY_CAP_CENTS') || 100);
-  if (askSpentToday_(agent) >= cap) throw new Error('Today’s AI budget ($' + (cap / 100).toFixed(2) + ') is used up. Nothing was sent to the model.');
+  if (askSpentToday_(agent) >= cap) throw new Error('Today’s AI budget ($' + (cap / 100).toFixed(2) + ', shared by the Concierge, Draft TC reply and the Office’s AI buttons) is used up. Nothing was sent to the model. Raise AI_DAILY_CAP_CENTS in Script Properties to allow more.');
   const tier = o.tier === 'standard' ? 'standard' : 'quick', model = AI_MODELS[tier];
   const r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
     payload: JSON.stringify({ model: model, max_tokens: o.max || 1500, messages: [{ role: 'user', content: String(prompt) + '\n\nReply with JSON only.' }] }) });
-  const j = JSON.parse(r.getContentText() || '{}'), ok = r.getResponseCode() === 200, cents = ok ? askCost_(model, j.usage) : 0;
+  let j; try { j = JSON.parse(r.getContentText() || '{}'); } catch (e) { j = { error: { message: 'The AI service answered with an error (' + r.getResponseCode() + ')' } }; }
+  const ok = r.getResponseCode() === 200 && !j.error, cents = ok ? askCost_(model, j.usage) : 0;
   askLog_(agent, '[' + feature + '] ' + String(o.listing || ''), feature, model, j.usage || {}, cents, ok ? 'ok' : 'error: ' + ((j.error && j.error.message) || r.getResponseCode()));
   if (!ok) throw new Error((j.error && j.error.message) || 'AI error');
   const t = (j.content || []).map(c => c.text || '').join('').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
@@ -1475,7 +1477,7 @@ function tcFacts_(home, fromSeller) {   // -> { facts: [lines], missing: [labels
   const o = get('Offers').slice(1).filter(r => homeKey_(r[1]) === k && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|withdrawn|rejected|expired/i.test(String(r[9] || ''))).pop();
   if (o) {
     [['Sale price', 5], ['Financing', 6], ['Earnest money', 7], ['Closing date', 13], ['Inspection deadline', 14]].forEach(x => { const v = fmt(o[x[1]]); if (v) facts.push(x[0] + ': ' + v); else missing.push(x[0]); });
-    if (fmt(o[0])) facts.push('Mutual acceptance: ' + fmt(o[0]));
+    const dl = get('Deals').slice(1).filter(r => homeKey_(r[1]) === k).pop(); if (dl && fmt(dl[7])) facts.push('Mutual acceptance (contract date): ' + fmt(dl[7]));   // the Deals tab's contract date, never the date the offer came in
     if (!fromSeller) { if (fmt(o[3])) facts.push('Buyer’s agent: ' + fmt(o[3]) + (fmt(o[4]) ? ' (' + fmt(o[4]) + ')' : '')); }
   } else missing.push('Accepted offer terms (none on the Offers tab)');
   return { facts: facts, missing: missing, address: String(L[0]) };
@@ -1493,16 +1495,19 @@ function threadText_(id) {
     + String(m.getPlainBody() || '').replace(/\n\s*On .{10,160}wrote:[\s\S]*$/, '').replace(/\n>.*$/gm, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2500)).join('\n\n-----\n\n') };
 }
 function tcDraft_(d) {
-  const th = threadText_(d.threadId), last = th.ms[th.ms.length - 1];
-  const RXE = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, from = (String(last.getFrom()).match(RXE) || [''])[0].toLowerCase();
+  const th = threadText_(d.threadId), own = ownAddrs_(), RXE = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, addrs = v => (String(v || '').toLowerCase().match(RXE) || []).map(e => e.replace(/\+[^@]*@/, '@'));
+  const theirs = th.ms.filter(m => !addrs(m.getFrom()).some(e => own[e])), last = theirs[theirs.length - 1] || th.ms[th.ms.length - 1];   // reply to the newest message someone else wrote
+  if (!last) return { ok: false, reason: 'That thread has no messages to answer.' };
+  const people = addrs([last.getFrom(), last.getTo(), last.getCc()].join(',')).filter(e => !own[e]);   // everyone the reply can reach
   let home = String(d.home || '');
   if (!home) { const idx = dealIndex_(n => { const s2 = book_().getSheetByName(n); return s2 ? s2.getDataRange().getValues() : []; }), m = matchDealMail_({ thread: th.t.getId(), from: last.getFrom(), to: last.getTo(), cc: last.getCc(), subject: last.getSubject(), body: last.getPlainBody() }, idx, null);
     if (m && m.homes.length === 1) home = idx.homes[m.homes[0]].address; }
   const sel = book_().getSheetByName('Sellers'), sv = sel ? sel.getDataRange().getValues() : [], hd = (sv[0] || []).map(h => String(h).toLowerCase().trim()), ec = hd.indexOf('emails');
-  const fromSeller = ec >= 0 && sv.slice(1).some(r => (String(r[ec]).toLowerCase().match(RXE) || []).indexOf(from) >= 0);
+  const sellerAddrs = {}; if (ec >= 0) sv.slice(1).forEach(r => addrs(r[ec]).forEach(e => { sellerAddrs[e] = 1; }));
+  const fromSeller = people.some(e => sellerAddrs[e]);   // any seller on the reply: no buyer-side names in what the model gets
   const f = home ? tcFacts_(home, fromSeller) : { facts: [], missing: ['Which listing this is about'], address: '' }, prefs = draftPrefs_(home);
   const prompt = 'You draft one email reply for ' + AGENT_NAME + ' (' + BRAND + '), a listing agent, to the newest message in the thread below. '
-    + (fromSeller ? 'The newest message is from the agent’s own clients, the sellers.' : 'The newest message is from someone else on the deal.')
+    + (fromSeller ? 'The agent’s own clients, the sellers, are on this email.' : 'The newest message is from someone else on the deal.')
     + '\n\nRULES (approved by the agent):\n- ' + TC_GUIDE.join('\n- ')
     + (prefs.length ? '\n\nTHE AGENT’S APPROVED PREFERENCES:\n- ' + prefs.join('\n- ') : '')
     + '\n\nDEAL FACTS (verified, from the agent’s records):\n' + (f.facts.length ? f.facts.join('\n') : '(none on file)')
@@ -1528,7 +1533,7 @@ function prefSuggest_(d) {
 function prefSave_(d) {
   const text = clean_(d.text, 400); if (!text) return { ok: false, reason: 'Write the preference first.' };
   const scope = d.scope === 'deal' && homeKey_(d.home) ? clean_(d.home, 120) : 'All drafts', id = Utilities.getUuid().slice(0, 8);
-  tab_('Draft preferences', PREF_HEADERS).appendRow([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), scope, /^(client|professional)$/.test(d.audience) ? d.audience : 'any', text, 'Approved', d.source === 'suggested' ? 'Suggested from an edit, approved' : 'Written', id]);
+  tab_('Draft preferences', PREF_HEADERS).appendRow([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), scope, /^(client|professional)$/.test(d.audience) ? d.audience : 'any', text, 'Approved', d.source === 'suggested' ? 'Suggested from an edit, approved' : d.source === 'suggested, then edited' ? 'Suggested from an edit, rewritten and approved' : 'Written', id]);
   return { ok: true, id: id, scope: scope };
 }
 function prefList_() { const sh = book_().getSheetByName('Draft preferences'); if (!sh) return { ok: true, prefs: [] };

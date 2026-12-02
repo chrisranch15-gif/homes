@@ -1146,10 +1146,10 @@ function rememberSheet(orig, edited, home, lead) {   // optional: he writes the 
   let src = 'written';
   $('#remsug').onclick = async () => { const b = $('#remsug'), n = $('#remnote'); b.disabled = true; n.textContent = 'Comparing…';
     try { const r = await engine({ op: 'prefSuggest', orig, edited, home: home || '' }); if (!r.ok) throw new Error(r.reason);
-      $('#pref').value = r.preference; src = 'suggested'; $('#aud').value = r.audience || 'any'; if (r.deal && $('#remf').sc[1]) $('#remf').sc[1].checked = true;
+      $('#pref').value = sug = r.preference; src = 'suggested'; $('#aud').value = r.audience || 'any'; if (r.deal && $('#remf').sc[1]) $('#remf').sc[1].checked = true;
       n.textContent = 'Suggested' + (r.deal ? ' (looks specific to this deal)' : '') + '. Change it as you like.'; }
     catch (e) { n.textContent = 'Couldn’t suggest one (' + (e.message || 'try again') + ').'; } b.disabled = false; };
-  $('#pref').oninput = () => { if (src === 'suggested') src = 'suggested'; };
+  let sug = ''; $('#pref').oninput = () => { if (src === 'suggested' && $('#pref').value.trim() !== sug) src = 'suggested, then edited'; };
   $('#remf').onsubmit = async e => { e.preventDefault(); const f = e.target, t = f.t.value.trim(); if (!t) return toast('Write it first, or tap Not now.');
     try { const r = await engine({ op: 'prefSave', text: t, scope: (f.sc.value || 'all'), home: home || '', audience: f.aud.value, source: src }); if (!r.ok) throw new Error(r.reason); close(); toast('Saved. Future drafts will use it.'); }
     catch (err) { toast('Not saved — ' + (err.message || 'try again')); } };

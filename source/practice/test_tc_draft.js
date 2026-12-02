@@ -17,6 +17,7 @@ const sheet = () => ({
 });
 const threads = [
   { id: 'tPat', messages: [{ from: 'Pat Agent <pat@buyeragent.invalid>', to: ME, subject: 'Closing - 4242 Practice Ln E', body: 'Hi Chris, are we still on for closing? Also can the buyers do a walkthrough Friday?\n\nOn Mon, Someone wrote:\n> old quoted text QUOTED-OLD', daysAgo: 0.2 }] },
+  { id: 'tLast', messages: [{ from: 'Sam Sample <sam@sellers.invalid>', to: ME, subject: 'Closing', body: 'When do we close?', daysAgo: 0.3 }, { from: 'Chris <' + ME + '>', to: 'sam@sellers.invalid', subject: 'Re: Closing', body: 'Checking now.', daysAgo: 0.1 }] },
   { id: 'tSam', messages: [{ from: 'Sam Sample <sam@sellers.invalid>', to: ME, subject: 'Quick question', body: 'Hi Chris, when do we close on 4242 Practice Ln E?', daysAgo: 0.1 }] }
 ];
 function setup(props, reply) {
@@ -43,6 +44,7 @@ console.log('1. Draft TC reply to the buyer’s agent');
   ok(r.missing.indexOf('Walkthrough time') >= 0 && r.missing.indexOf('Inspection deadline') >= 0, 'missing facts are listed (from the model and from the empty Inspection cell)');
   ok(/walkthrough/i.test(r.decision), 'a decision that is his is named, not answered');
   ok(r.home === '4242 Practice Ln E' && r.msgId, 'finds the deal from the email and replies to its newest message');
+  ok(!/Mutual acceptance/.test(pr), 'no mutual date unless the Deals tab has a contract date (the offer\u2019s received date is never used)');
   ok(S.box.log.sent.length === 0 && S.box.log.drafts.length === 0, 'nothing is sent or saved to Gmail');
   const lg = S.tab('Concierge log'); ok(lg.length === 2 && lg[1][3] === 'Draft TC reply' && lg[1][5] === 2000 && lg[1][6] === 180, 'logged once: feature, model, tokens');
   ok(Math.abs(r.cents - 0.029) < 1e-9, 'cost from token counts: 0.029 cents (2,000 in and 180 out on the quick model)');
@@ -51,9 +53,12 @@ console.log('1. Draft TC reply to the buyer’s agent');
 }
 console.log('\n2. Draft TC reply to the sellers');
 { const S = setup(); const r = S.post({ op: 'tcDraft', threadId: 'tSam' }); const pr = S.sent[0].messages[0].content;
-  ok(r.ok && /from the agent’s own clients, the sellers/.test(pr), 'knows the email is from his sellers');
+  ok(r.ok && /sellers, are on this email/.test(pr), 'knows the email is from his sellers');
   ok(!/Pat Agent|Planted Realty|pat@/.test(pr), 'the buyer’s agent and brokerage are left out when writing to the sellers');
-  ok(!/PRIVATE/.test(pr), 'and no private notes'); }
+  ok(!/PRIVATE/.test(pr), 'and no private notes');
+  const r2 = S.post({ op: 'tcDraft', threadId: 'tLast' }), pr2 = S.sent[1].messages[0].content;
+  ok(r2.ok && !/Pat Agent|Planted Realty/.test(pr2) && /sellers, are on this email/.test(pr2), 'he wrote last to his sellers: still treated as a seller email, no buyer-side names');
+  ok(r2.msgId === S.box.threads.find(t => t.id === 'tLast').messages[0].id, 'and the reply answers the sellers\u2019 message, not his own'); }
 console.log('\n3. The budget and the key');
 { const S = setup({ AI_DAILY_CAP_CENTS: '0.05' }); S.post({ op: 'tcDraft', threadId: 'tPat' }); S.post({ op: 'tcDraft', threadId: 'tPat' });
   const r = S.post({ op: 'tcDraft', threadId: 'tPat' });

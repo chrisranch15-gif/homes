@@ -95,4 +95,10 @@ console.log('\n5. Switching');
   ok(S.todo().some(r => /New email/.test(r[3])), 'shadow: the old rows still come, so the two can be compared');
   const on = setup(T, 'on'); on.pass(); ok(on.rows().length > 0 && !on.todo().some(r => /New email|Which deal/.test(r[3])), 'on: deal mail goes to Deal mail only; no To do row wakes an AI session');
   const h = on.E.get({ api: 'health' }); ok(h.ok && 'watchAt' in h && h.dealMailAt, 'the health check shows when deal mail last ran (times only)'); }
+console.log('\nA contact added after the email arrived');
+{ const S = setup([{ id: 'tLate', messages: [M('Nia New <nia@newtitle.invalid>', 'Preliminary report', 'Attached.', 0.1)] }], 'on'); S.pass();
+  ok(S.rows().length === 0, 'unknown sender: not deal mail yet');
+  S.E.books.P.getSheetByName('Deal contacts').rows.push(['4242 Practice Ln E', 'Title', 'Nia', 'nia@newtitle.invalid', '', 'Chris']);
+  S.E.call('watch_');   // cache kept, as between two real passes
+  ok(S.rows().length === 1 && S.rows()[0][3] === '4242 Practice Ln E', 'once Chris adds her to Deal contacts, the next pass picks the email up'); }
 console.log('\nRESULT: ' + n + ' checks, ' + bad + ' failed'); process.exit(bad ? 1 : 0);

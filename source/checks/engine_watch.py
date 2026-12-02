@@ -23,7 +23,8 @@ def decide(health, state, now, deal_mail_on=False):
     if health is None: problems['unreachable'] = 'The engine could not be reached.'
     else:
         w = ts(health.get('watchAt'))
-        if not w: problems['nowatch'] = 'The engine has no record of finishing a 15-minute pass.'
+        if 'watchAt' not in health: pass   # the engine with api=health isn't deployed yet: nothing to judge, no notice
+        elif not w: problems['nowatch'] = 'The engine has no record of finishing a 15-minute pass.'
         elif now - w > WATCH_STALE: problems['stale'] = 'The engine has not finished its 15-minute pass since %s.' % datetime.fromtimestamp(w, timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
         if deal_mail_on:
             d = ts(health.get('dealMailAt'))

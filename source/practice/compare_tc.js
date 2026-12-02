@@ -22,7 +22,10 @@ const sheet = { Listings: [['Address', 'City', 'Price', 'Status'], [H, 'Bonney L
   Offers: [['Received', 'Address', 'Buyers', "Buyer's agent", 'Brokerage', 'Price', 'Financing', 'Earnest money', 'Seller credit asked', 'Status', 'Response due', 'Notes', 'Doc', 'Closing', 'Inspection'],
     ['2026-11-20', H, 'B', 'Pat Agent', 'Sample Realty', 640000, 'Conventional', 10000, '', 'Accepted', '', '', 'pat@buyeragent.invalid', '2026-12-30', '2026-12-05']],
   'Deal contacts': [['Home', 'Role', 'Name', 'Email'], [H, 'Escrow', 'Erin', 'erin@escrow.invalid'], [H, 'Lender', 'Lou', 'lou@lender.invalid'], [H, 'Title', 'Tia', 'tia@title.invalid']] };
-const realFetch = (u, o) => { const out = execFileSync('curl', ['-sS', u, '-H', 'content-type: application/json', '-H', 'anthropic-version: 2023-06-01', '-H', 'x-api-key: ' + process.env.ANTHROPIC_API_KEY, '--data-binary', '@-'], { input: o.payload }).toString();
+const realFetch = (u, o) => {   // the key goes to curl on stdin (a config line), never on its command line where other programs could read it
+  const cfg = 'header = "x-api-key: ' + process.env.ANTHROPIC_API_KEY.replace(/["\\]/g, '') + '"\nheader = "content-type: application/json"\nheader = "anthropic-version: 2023-06-01"\ndata-binary = "@' + require('path').join(require('os').tmpdir(), 'tc-compare-body.json') + '"\n';
+  require('fs').writeFileSync(require('path').join(require('os').tmpdir(), 'tc-compare-body.json'), o.payload);
+  const out = execFileSync('curl', ['-sS', u, '-K', '-'], { input: cfg }).toString();
   return { getResponseCode: () => (/"type":"error"/.test(out) ? 500 : 200), getContentText: () => out }; };
 const box = makeMailbox({ me: ME, threads });
 const E = loadEngine({ books: { P: new Book('P', JSON.parse(JSON.stringify(sheet))) }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY, ANTHROPIC_API_KEY: 'from-env', AI_DAILY_CAP_CENTS: '50' }, gmail: box.GmailApp, me: ME, fetch: realFetch });

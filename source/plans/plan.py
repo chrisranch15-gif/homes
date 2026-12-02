@@ -1,5 +1,5 @@
 """Personal launch plan: one JSON file per seller -> a private, unlisted page.
-Usage: python3 plan.py data/<name>.json  -> writes /home/claude/homes/plan/<token>.html
+Usage: python3 plan.py data/<name>.json  -> writes a private file (PRIVATE_PLANS folder, never the public repo); share it privately
 """
 import json, re, sys, html, os, datetime
 
@@ -266,7 +266,8 @@ if __name__ == '__main__':
     d = json.load(open(sys.argv[1]))
     if not re.fullmatch(r'(sample-)?[0-9a-f]{10,}', str(d.get('token', ''))):   # the link never carries a client's name (Chris, Nov 30, 2026)
         sys.exit('token must be random hex (e.g. ' + __import__('secrets').token_hex(8) + '), never names')
-    out = f'/home/claude/homes/plan/{d["token"]}.html'
+    out = os.path.join(os.environ.get('PRIVATE_PLANS', os.path.expanduser('~/private-plans')), d['token'] + '.html')   # never into the public repo (Dec 2, 2026)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     open(out, 'w').write(build(d))
     print(out)

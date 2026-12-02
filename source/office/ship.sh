@@ -24,6 +24,7 @@ for J in "$HOMES"/source/marketing/pieces/*.json; do K=$(basename "$J" .json); M
 for J in "$HOMES"/source/marketing/social/*-*.json; do B=$(basename "$J" .json); K=${B%%-*}; EV=${B#*-}; M="$HOMES/marketing/$K/social-$EV.json"
   if [ ! -f "$M" ] || [ "$J" -nt "$M" ] || [ "$HOMES/source/marketing/social.py" -nt "$M" ]; then python3 "$HOMES/source/marketing/social.py" "$K" "$EV" all; fi; done
 # Every caption and slide passes the copy checker (source/checks/copy_rules.json) before it can ship
+(cd "$HOMES" && python3 source/checks/private_paths.py) || { echo "NOT SHIPPING: a private page is in the public repo"; exit 1; }
 python3 "$HOMES/source/checks/copy_check.py" --social
 python3 "$HOMES/source/checks/test_copy_rules.py" >/dev/null || { echo "NOT SHIPPING: copy rule fixtures failed"; exit 1; }
 # Answer pages: every page file (and the builder's test) must pass its checks

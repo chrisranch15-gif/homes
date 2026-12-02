@@ -13,7 +13,7 @@ scheduled in Metricool. Nothing posts on its own.
 - **Specific beats superlative.** "Mount Rainier from the primary suite" beats "stunning views". Never "dream home", "won't last", "must see".
 - **Speaks as Chris** ("I", "we"). Warm, direct, human. Never mentions AI, a system or automation.
 - **Every fact is verified** from the listing record (`source/marketing/pieces/<key>.json` or `source/listings/<key>.json`).
-  No buyer or seller names, no offer counts, no price talk on pending posts unless Chris says so.
+  No buyer or seller names, no offer counts, no price talk on pending posts unless Chris says so. When he says so ("it was multiple offers"), record it once as `"approved_claims": ["multiple offers"]` in `source/marketing/pieces/<key>.json`, use it in the story, and the copy checker lets it through for that listing (Chris, Dec 1, 2026: "that is something that's important to tell about the story").
 - **Per network:** Instagram ends with name · team · phone · KW line, then 4–6 local hashtags.
   Facebook: no hashtags, one link. Google: no hashtags, under 1,500 characters, name and phone in the text. Stories: no caption, two frames.
 - **Photos:** only photos of this home. Keep Holly's mountain photos off any slide set that carries the Anthony Jones credit.

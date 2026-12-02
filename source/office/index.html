@@ -402,6 +402,10 @@ const isCheckin = r => /^check-in ready|^decision for chris:/i.test(r[2] || '');
    "Option A · <label> (recommended)" then "Subject: …", a blank line and the body. G = "To: … | CC: … | Reply to: <message id>".
    Nothing lives in Gmail drafts until Chris picks: the pick opens that email to edit and send; "Save to Gmail drafts" is there too. */
 const isDecision = r => /^decision for chris:/i.test(r[2] || '');
+function ciDay(v) { const t = String(v || '').trim(), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(t); return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : t.slice(0, 10); }   // the Sheet may show 12/7/2026
+// a check-in for a later day shows "Goes out Tue, Dec 1" and no Send until that day (Chris, Nov 30, 2026: it could go a day early by mistake)
+function ciLater(r) { if (isDecision(r)) return ''; const d = ciDay(r[3]), today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && d > today ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : ''; }
 function decisionOpts(r) { return String(r[5] || '').split(/\r?\n\s*={3,}\s*(?=\r?\n)/).map((blk, i) => { const m = /^\s*option\s+([A-Z])\s*[·:\-–—]\s*(.*)\r?\n/i.exec(blk); if (!m) return null;
   const rest = blk.slice(m[0].length), sm = /^\s*subject:[ \t]*(.*)\r?\n?/i.exec(rest), rec = /\(recommended\)/i.test(m[2]);
   return { key: m[1].toUpperCase(), label: m[2].replace(/\s*\(recommended\)\s*/i, '').trim(), rec, subject: sm ? sm[1].trim() : '', body: (sm ? rest.slice(sm[0].length) : rest).replace(/^\s*\n/, '').trim() }; }).filter(Boolean); }
@@ -528,8 +532,8 @@ function tcCheckinHtml(r, k) { const c = checkinParts(r), ed = (S.tcCi || {})[k]
     <div class="field" style="margin:0 0 8px"><label>Subject</label><input name="subject" value="${esc(ed.subject)}"></div>
     <div class="field" style="margin:0 0 6px"><label>Message</label><textarea name="body" rows="10" style="min-height:220px">${esc(ed.body)}</textarea></div>
     <p class="s" style="margin:0 0 8px">${S.officeMode ? 'Sends from your Gmail. Add your sign-off in the message.' : 'Your Gmail signature is added when it sends.'}</p>
-    <div class="acts"><button class="pill" type="button" data-act="tccisend" data-k="${esc(k)}">${S.tcSure === k ? 'Tap again to send to ' + esc(emailsIn(ed.to).join(', ')) : 'Approve & send'}</button>${dec ? `<button class="pill ghost" type="button" data-act="tcdecdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="pill ghost" type="button" data-act="tccall" data-k="${esc(k)}" data-v="Skipped">Skip</button><button class="pill ghost" type="button" data-act="tcfix" data-k="${esc(k)}">Change it</button>${typeof ImproveUI !== 'undefined' ? ImproveUI.toneLink('Office', 'TC check-in · ' + (r[1] || ''), ed.body, '') : ''}</div></form></div>`; }
-async function tcCheckinSend(k) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return;
+    <div class="acts">${ciLater(r) ? `<span class="tag" title="It can't be sent early">Goes out ${esc(ciLater(r))}</span>` : `<button class="pill" type="button" data-act="tccisend" data-k="${esc(k)}">${S.tcSure === k ? 'Tap again to send to ' + esc(emailsIn(ed.to).join(', ')) : 'Approve & send'}</button>`}${dec ? `<button class="pill ghost" type="button" data-act="tcdecdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="pill ghost" type="button" data-act="tccall" data-k="${esc(k)}" data-v="Skipped">Skip</button><button class="pill ghost" type="button" data-act="tcfix" data-k="${esc(k)}">Change it</button>${typeof ImproveUI !== 'undefined' ? ImproveUI.toneLink('Office', 'TC check-in · ' + (r[1] || ''), ed.body, '') : ''}</div></form></div>`; }
+async function tcCheckinSend(k) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return; if (ciLater(r)) return toast('This one goes out ' + ciLater(r) + '.');
   const c = checkinParts(r), ed = (S.tcCi || {})[k] || c, to = emailsIn(ed.to), cc = emailsIn(ed.cc);
   if (!to.length) { S.tcSure = null; tcSheet(r[1]); return toast('Add who it goes to first.'); }
   if (/\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { S.tcSure = null; tcSheet(r[1]); return toast('Fill in the [Chris: …] spot first.'); }
@@ -626,7 +630,8 @@ async function sellerDatesSheet(a) {
       close(); toast(closed ? 'Closed. Their portal now shows the thank-you view.' : 'Published. Their portal shows it the next time they open it.'); } catch (err) { b.disabled = false; b.textContent = 'Publish to the sellers’ portal'; toast('Didn’t publish: ' + (err.message || 'try again')); } };
 }
 async function tcCall(k, call, note) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return;
-  try { await append('TC feedback', [[nowStamp(), r[1], k, call, note || '']]); toast(call === 'Skipped' ? 'Skipped. Your TC learns from that too.' : 'Saved. Your TC reads this on its next run.'); await loadSheet(); render(); tcSheet(r[1]); } catch (e) { toast('Not saved — try again.'); } }
+  try { await append('TC feedback', [[nowStamp(), r[1], k, call, noFx(note || '')]]); if (call === 'Change it') fireNow('tc · ' + r[1] + ' · Change it now: ' + note);   // no means not yet: the engine queues it too, this wakes the TC now (Chris, Dec 1, 2026)
+    toast(call === 'Skipped' ? 'Skipped. Your TC learns from that too.' : call === 'Change it' ? 'Got it. Your TC is rewriting it; the new version comes back here.' : 'Saved. Your TC reads this on its next run.'); await loadSheet(); render(); tcSheet(r[1]); } catch (e) { toast('Not saved — try again.'); } }
 function business() {
   const ds = deals(), y = new Date().getFullYear(), gci = d => d.gci || (d.price && d.pct ? d.price * d.pct / 100 : 0);
   const closed = ds.filter(d => /closed|sold/i.test(d.status) && d.closing && new Date(d.closing).getFullYear() === y);
@@ -1538,9 +1543,13 @@ function queueJob(job, address, why) {
 function hasSocial(n, ev) { return SOCIAL.some(x => x.key === String(n) && x.event === ev) || doneIds().has('socnow:' + n + ':' + ev); }
 function runSocialNow(listing, moment) { queueJob('social', listing, moment); }
 function runLaunchNow(listing, photos) { queueJob('launch', listing, photos ? 'Photos are in: the sellers\u2019 photo preview first' : 'Chris tapped Launch'); }
-async function socRedo(set, note) {   // a social set Chris turned down, with what to change: a Redo row (listing-marketing.md JOB 2) and the job fires now
-  await append('Marketing changes', [[nowStamp(), set.address, 'Social posts · ' + set.event, note, 'Redo', '', 'Chris asked for a redo of the ' + set.event + ' posts']]);
-  runMarketingNow(set.address, 'Social posts · ' + set.event, 'Redo: ' + note); }
+const noFx = v => String(v || '').replace(/^[=+\-@]/, "'$&");   // a note that starts with - or = stays text in the Sheet
+// Wake the hourly check right now for something the engine also queues (it writes the To do row within 15 minutes, so nothing is lost
+// if this can't reach it, as on office.ranchpnw.com). No To do row here, so the same job never runs twice.
+function fireNow(what) { tool('Claude Code Remote', 'fire_trigger', { trigger_id: DISPATCH_TASK, text: 'From the Office, do this now: ' + what }).catch(() => { }); }
+async function socRedo(set, note) {   // a social set Chris turned down, with what to change: a Redo row (listing-marketing.md JOB 2); the engine queues it, and this wakes it now
+  await append('Marketing changes', [[nowStamp(), set.address, 'Social posts · ' + set.event, noFx(note), 'Redo', '', 'Chris asked for a redo of the ' + set.event + ' posts']]);
+  fireNow('marketing · ' + set.address + ' · Social posts · ' + set.event + ': Redo: ' + note); }
 async function runMarketingNow(listing, piece, change) { queueJob('marketing', listing, (piece || 'all') + ': ' + change); return true; }
 const LAUNCH_LOOKS = [['editorial', 'Estate Editorial'], ['arch', 'Modern Architectural'], ['heritage', 'Warm Heritage']];
 const LAUNCH_PRINT = [['postcard-listed', 'Just Listed postcard (neighbors)', 1], ['postcard-contract', 'Under contract postcard', 1], ['postcard-sold', 'Just sold postcard', 1], ['preview-invite', 'Neighbors’ preview invitation', 0], ['lookbook', 'Lookbook', 1], ['room-cards', 'Room story cards', 1], ['talkers', 'Silent talkers', 1], ['signs', 'Open house signs', 1]];
@@ -1750,16 +1759,17 @@ document.addEventListener('click', async e => {
   else if (a === 'ndecline') { const k = b.dataset.k, t = b.dataset.t, it = needs().find(x => nkey(x) === k), soc = it && it.soc;   // a declined social set with a why gets redone now (Chris, Dec 1, 2026)
     sheet(`<p class="date">Decline</p><h3>${esc(t)}</h3><form id="declf"><div class="field"><label for="dw">What’s not right? ${soc ? '' : '(optional)'}</label><textarea id="dw" name="w" ${soc ? 'required ' : ''}placeholder="Wrong photo on the first post"></textarea></div><p class="s" style="margin:-4px 0 14px">Nothing goes out. ${soc ? 'Tell me what to change and I’ll redo these posts right away. The new ones come back here for your OK.' : 'What you write here goes into your weekly review so the next one is better.'}</p><div class="acts"><button class="pill">Decline</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
     $('#declf').onsubmit = async e => { e.preventDefault(); const w = e.target.w.value.trim();
-      if (w && soc) { const btn = e.target.querySelector('button'); btn.disabled = true; try { await socRedo(soc, w); } catch (err) { btn.disabled = false; return toast('Couldn’t start the redo, so nothing changed. Try again in a moment.'); } }
+      if (w && soc) { const btn = e.target.querySelector('button'); btn.disabled = true;
+        try { await socRedo(soc, w); } catch (err) { btn.disabled = false; return toast('Couldn’t start the redo, so nothing changed. Try again in a moment.'); } }
       markDone({ id: k, subject: t }, 'declined'); if (w) append('Papercuts', [[nowStamp(), 'Chris', 'Office · ' + t, '', '', 'Declined: ' + w, '', 'New', '', 'from Chris']]).catch(() => { });
-      close(); render(); toast(w ? (soc ? 'Declined. I’m redoing them with your note; they’ll be back here for your OK.' : 'Declined. Your note is in the weekly review.') : 'Declined.'); }; }
+      close(); render(); toast(w ? (soc ? 'Got it. I’m redoing them with your note; they come back here for your OK.' : 'Declined. Your note is in the weekly review.') : 'Declined.'); }; }
   else if (a === 'pendposted') { append('Hub done', [[nowStamp(), 'pend:' + b.dataset.k, 'pending package posted', '']]).then(() => { toast('Nice. Marked posted.'); loadSheet().then(render); }).catch(() => toast('Not saved. Try again.')); }
   else if (a === 'mchgview') pageWordsSheet(+b.dataset.i);
   else if (a === 'mchg' && b.dataset.v === 'Redo') { const row = +b.dataset.row, r = ((S.sheet && S.sheet.mchanges) || [])[row - 2] || [];   // "Not quite" asks what to change, then the redo starts now (Chris, Dec 1, 2026: no means not yet)
     sheet(`<p class="date">Not quite</p><h3>${esc(r[2] || 'Marketing change')} · ${esc(r[1] || '')}</h3><form id="mredof"><div class="field"><label for="mrw">What should change?</label><textarea id="mrw" name="w" required placeholder="Shorter, and lead with the view"></textarea></div><p class="s" style="margin:-4px 0 14px">I’ll redo it with your note right away. The new version comes back here for your OK.</p><div class="acts"><button class="pill">Redo it</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
     $('#mredof').onsubmit = async e => { e.preventDefault(); const w = e.target.w.value.trim(); if (!w) return; const btn = e.target.querySelector('button'); btn.disabled = true;
-      try { await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Marketing changes'!D" + row + ':E' + row, values: [[(String(r[3] || '') + ' · Chris: ' + w).replace(/^ · /, '').replace(/^[=+\-@]/, "'$&"), 'Redo']] });
-        runMarketingNow(r[1] || '', r[2] || '', 'Redo: ' + w); close(); toast('Got it. I’m redoing it now; it comes back here for your OK.'); loadSheet().then(render); }
+      try { await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Marketing changes'!D" + row + ':E' + row, values: [[noFx((String(r[3] || '') + ' · Chris: ' + w).replace(/^ · /, '')), 'Redo']] });
+        fireNow('marketing · ' + (r[1] || '') + ' · ' + (r[2] || '') + ': Redo: ' + w); close(); toast('Got it. I’m redoing it; it comes back here for your OK.'); loadSheet().then(render); }
       catch (err) { btn.disabled = false; toast('Not saved. Try again.'); } }; }
   else if (a === 'mchg') { const row = b.dataset.row, v2 = b.dataset.v;
     tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Marketing changes'!E" + row, values: [[v2]] })
@@ -1882,7 +1892,7 @@ document.addEventListener('click', async e => {
   else if (a === 'tcview') { const v = b.dataset.k + '#' + b.dataset.i; S.tcView = S.tcView === v ? null : v; const el = $('#sheet'); tcSheet(el && el.dataset.tc); }
   else if (a === 'tceditx') { S.tcEdit = null; const el = $('#sheet'); tcSheet(el && el.dataset.tc); }
   else if (a === 'tccopy') { const r = ((S.sheet && S.sheet.shadow) || []).find(r => shadowKey(r) === b.dataset.k); try { await navigator.clipboard.writeText(r ? r[5] : ''); toast('Draft copied.'); } catch (err) { toast('Couldn’t copy on this device.'); } }
-  else if (a === 'tcfix') { const box = document.createElement('div'); box.className = 'form'; box.innerHTML = `<textarea rows="3" placeholder="What would you change, or say instead?" style="width:100%"></textarea><div class="acts" style="margin-top:8px"><button class="pill" type="button">Save</button></div>`; b.parentElement.replaceWith(box); box.querySelector('textarea').focus(); box.querySelector('button').onclick = () => { const t = box.querySelector('textarea').value.trim(); if (t) tcCall(b.dataset.k, 'Change it', t); }; }
+  else if (a === 'tcfix') { const box = document.createElement('div'); box.className = 'form'; box.innerHTML = `<textarea rows="3" placeholder="What would you change, or say instead?" style="width:100%"></textarea><div class="acts" style="margin-top:8px"><button class="pill" type="button">Save</button></div>`; b.parentElement.replaceWith(box); box.querySelector('textarea').focus(); box.querySelector('button').onclick = ev => { const t = box.querySelector('textarea').value.trim(); if (t) { ev.target.disabled = true; tcCall(b.dataset.k, 'Change it', t); } }; }
   else if (a === 'kit') kitSheet(x);
   else if (a === 'rsvp') { b.disabled = true; try { await tool('Google Calendar', 'respond_to_event', { calendarId: b.dataset.c, eventId: b.dataset.id, responseStatus: b.dataset.v }); toast(b.dataset.v === 'accepted' ? 'Accepted.' : 'Declined.'); await loadCalendar(); render(); } catch (err) { b.disabled = false; toast('Didn’t go through — ' + (err.message || 'try again')); } }
   else if (a === 'market') marketSheet(x);

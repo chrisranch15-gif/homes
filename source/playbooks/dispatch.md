@@ -22,9 +22,12 @@ Status: blank = waiting · "Doing" = a run has it · "Done" · "Waiting: <why>" 
    - **social** → social-posts.md, for that listing and moment (Under contract, Sold, Just listed, Open house invite, or Fresh posts when Chris tapped "Create social posts").
    - **research** → researcher.md, the "Research cadence" section (weekly scan, weekly AI-visibility measure, and the
      monthly deep dive on the first Tuesday). Never applies changes to client-facing words; proposes them.
+   - **review** → weekly-review.md step 5 for that one row only ("Not quite", "None of these" or "I don't understand" on an
+     improvement): rework it now and put it back on the same row for Chris's OK today (Chris, Dec 1, 2026: "nothing like that can
+     wait a full week. Real estate moves too quick").
    - **marketing** → listing-marketing.md: "Pending package" = JOB 1, a change = JOB 2, "Sellers saved upgrades" = JOB 3,
      "Find the settlement statement" = JOB 4, "Sellers shared their story" = JOB 5, "Public page: mark it …" = JOB 6,
-     "New price" = JOB 7.
+     "New price" = JOB 7, "Redo: …" = JOB 2 (Chris said not quite or declined with a note: do it first).
 3. When a job is finished set Status "Done", G the time, H one plain line of what you did. If it can't finish yet
    (photos not downloadable, a statement not arrived), set "Waiting: <why>" and leave it; the engine adds a fresh row
    when something changes. Never leave a row on "Doing".

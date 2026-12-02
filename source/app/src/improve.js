@@ -51,7 +51,8 @@ const ImproveUI = (() => {
     busy[row] = 'Saving…'; H.render();
     try { await set(`'Improvement review'!J${row}:K${row}`, [[v, note || '']]); const x = review.find(y => y.row === +row); if (x) { x.r[9] = v; x.r[10] = note || ''; }
       if (v === 'Approve') fire(REVIEW_TASK, `Chris approved improvement row ${row} ("${x ? x.r[2] : ''}"). Apply it now: weekly-review.md step 5 for this row only.`);
-      delete busy[row]; H.toast(v === 'Approve' ? 'Approved. Your playbook is updated after a quick test.' : v === 'Skip' ? 'Skipped.' : v === 'Not quite' ? 'Got it. It comes back reworked next week.' : v === 'None of these' ? 'Got it. New versions come back with your note in mind.' : 'I’ll explain it more simply next week.'); }
+      if (v === 'Not quite' || v === 'None of these' || v === "I don't understand") fire(REVIEW_TASK, `Chris said "${v}" on improvement row ${row} ("${x ? x.r[2] : ''}")${note ? ' with this note: ' + note : ''}. Rework it now, today, on the same row for his OK: weekly-review.md step 5 for this row only.`);   // no means not yet: reworked the same day (Chris, Dec 1, 2026)
+      delete busy[row]; H.toast(v === 'Approve' ? 'Approved. Your playbook is updated after a quick test.' : v === 'Skip' ? 'Skipped.' : v === 'Not quite' ? 'Got it. I’m reworking it; it comes back here today.' : v === 'None of these' ? 'Got it. New versions come back today with your note in mind.' : 'I’ll explain it more simply. It comes back here today.'); }
     catch (err) { busy[row] = 'Not saved. Try again.'; }
     H.render();
   }

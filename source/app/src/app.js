@@ -824,8 +824,8 @@ function desk() {
   const s = l.saved;
   return deskShell('desk', `<div class="narrow" style="padding:0">
   <p class="say">${pendingDeal() ? 'Under contract' + (pendingDeal()[13] ? ', closing ' + new Date(pendingDeal()[13] + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '') + '.' : realStage() ? esc({ 'Live': 'Live and working.', 'Coming soon': 'Coming soon, quietly building interest.', 'Getting ready': 'Getting ready to launch.', 'Under contract': 'Under contract.', 'Closed': 'Closed.' }[realStage()] || realStage()) : ui.listRows ? esc(lead) : 'Checking where this listing stands.'} ${n <= 3 ? words[n] : n + ' decisions are yours.'}</p>
-  ${whatChangedDesk()}${pendingDeal() ? dealBlock() + tcBlock() + needsTiles() + offerBlock() + sellerBlock() + improveBlock() + tellBlock() + assetsBlock() + shareBar() + showBlock() + `<div style="opacity:.6">${ohBlock()}</div>` + photoBlock()
-    : offerBlock() + tcBlock() + needsTiles() + sellerBlock() + improveBlock() + shareBar() + ohBlock() + assetsBlock() + showBlock() + tellBlock() + photoBlock()}
+  ${whatChangedDesk()}${pendingDeal() ? dealBlock() + tcBlock() + needsTiles() + mchBlock() + offerBlock() + sellerBlock() + improveBlock() + tellBlock() + assetsBlock() + shareBar() + showBlock() + `<div style="opacity:.6">${ohBlock()}</div>` + photoBlock()
+    : offerBlock() + tcBlock() + needsTiles() + mchBlock() + sellerBlock() + improveBlock() + shareBar() + ohBlock() + assetsBlock() + showBlock() + tellBlock() + photoBlock()}
 
   ${n ? `<div class="decisions">${ds.slice(0, 2).map(decisionCard).join('')}</div>${n > 2 ? `<details style="margin-top:20px"><summary class="btn ghost" style="display:inline-flex">${n - 2} more</summary><div class="decisions" style="margin-top:20px">${ds.slice(2).map(decisionCard).join('')}</div></details>` : ''}`
     : `<div class="decision" style="margin-top:40px"><div class="t">All quiet. The Concierge is handling the rest.</div><div class="d">You’ll see something here only when a fact conflicts, a judgment call is needed, a connection breaks, or pricing and contracts are involved.</div></div>`}

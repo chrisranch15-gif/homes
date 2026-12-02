@@ -307,6 +307,12 @@ function todo_(job, address, why, ref, seen) {
    (Sellers tab "Emails"), and the buyer's agent on the accepted offer. Returns one to-do per new thread from the last day that has
    any of them in From, To or Cc. A shared address (one title desk on two deals) goes to the deal whose street number the thread names;
    if none is named, every deal it could be. Chris's own addresses never count as a party. Exact header addresses only. */
+// How many messages in a thread came from someone else (not Chris, not a draft). A thread only wakes the TC when this number grows,
+// so Chris's own replies and drafts never queue a run (Chris, Dec 1, 2026: "count only mail from other people").
+function ownAddrs_() { if (ownAddrs_.v) return ownAddrs_.v; const o = {}, extra = String(PropertiesService.getScriptProperties().getProperty('OWN_EMAILS') || '').split(/[,\s]+/);   // OWN_EMAILS: any other address the agent sends from
+  [AGENT_EMAIL].concat(GmailApp.getAliases(), extra).forEach(x => { if (x) o[String(x).toLowerCase().replace(/\+[^@]*@/, '@')] = 1; }); return (ownAddrs_.v = o); }
+function othersCount_(msgs) { const own = ownAddrs_();
+  return msgs.filter(m => !m.isDraft() && !m.isInTrash() && !(String(m.getFrom()).toLowerCase().match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/g) || []).some(e => own[e.replace(/\+[^@]*@/, '@')])).length; }
 function partyMail_(get, live, acceptedOffers, seen) {
   const RXE = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, em = v => (String(v || '').match(RXE) || []).map(e => e.toLowerCase());
   const bare = e => e.replace(/\+[^@]*@/, '@'), own = {};
@@ -323,9 +329,10 @@ function partyMail_(get, live, acceptedOffers, seen) {
     for (let start = 0; start < 500; start += 100) { const page = GmailApp.search(q, start, 100); page.forEach(t => threads.push(t)); if (page.length < 100) break; }
   }
   threads.forEach(t => {
-      const ref = 'mail:' + t.getId() + ':' + t.getMessageCount(); if (done[ref] || seen['tc|' + ref] || cache.get('pm|' + ref)) return; done[ref] = 1;
+      const quick = 'pmq|' + t.getId() + ':' + t.getMessageCount(); if (cache.get(quick)) return; cache.put(quick, '1', 21600);   // nothing new in the thread at all: no need to read its messages (Gmail quota)
+      const all = t.getMessages(), ref = 'mailx:' + t.getId() + ':' + othersCount_(all); if (done[ref] || seen['tc|' + ref] || cache.get('pm|' + ref)) return; done[ref] = 1;   // mailx: counts only other people's mail (mail: counted everything)
       const skip = () => cache.put('pm|' + ref, '1', 21600);   // not deal mail: don't read it again for 6 hours (Gmail quota)
-      const msgs = t.getMessages().filter(m => !m.isDraft() && !m.isInTrash()); if (!msgs.length) return skip();
+      const msgs = all.filter(m => !m.isDraft() && !m.isInTrash()); if (!msgs.length) return skip();
       if (msgs.every(m => m.getHeader('List-Unsubscribe'))) return skip();   // newsletters from a party aren't deal mail
       const homes = [], only = [], put = (a, k) => { if (a.indexOf(k) < 0) a.push(k); };
       msgs.forEach(m => em(m.getFrom() + ' ' + m.getTo() + ' ' + m.getCc()).forEach(e => { const ks = who[e] || []; ks.forEach(k => put(homes, k)); if (ks.length === 1) put(only, ks[0]); }));
@@ -358,7 +365,7 @@ function watch_() {
   if (nums.length) GmailApp.search('newer_than:1d -from:me {' + nums.join(' ') + '}', 0, 40).forEach(t => {
     const text = t.getFirstMessageSubject() + ' ' + t.getMessages().slice(-1)[0].getPlainBody().slice(0, 3000), n = nums.filter(x => new RegExp('\\b' + x + '\\b').test(text))[0]; if (!n) return;
     const k = Object.keys(live).filter(x => x.indexOf(n + ' ') === 0)[0];
-    todo_('tc', live[k], 'New email: ' + t.getFirstMessageSubject(), 'mail:' + t.getId() + ':' + t.getMessageCount(), seen); });
+    todo_('tc', live[k], 'New email: ' + t.getFirstMessageSubject(), 'mailx:' + t.getId() + ':' + othersCount_(t.getMessages()), seen); });
   // 3a. mail from or to anyone on a live deal, even when it never names the address (Chris, Dec 1, 2026: "once we go pending on a deal,
   // all emails from all parties that are involved in that deal must be part of the watch without fail"). A signed 35R and a closing-date
   // question came in with the address only inside the PDF, so the street-number search above never saw them.
@@ -374,6 +381,8 @@ function watch_() {
   get('Seller questions').slice(1).forEach((r, i) => { if (r[4] && /^(new|held)?$/i.test(String(r[8] || '').split(' ')[0])) todo_('seller-question', r[2], r[4], 'q:' + (i + 2), seen); });
   get('Marketing changes').slice(1).forEach((r, i) => { if (r[3] && /^(requested|new)?$/i.test(String(r[4] || ''))) todo_('marketing', r[1], r[2] + ': ' + r[3], 'mc:' + (i + 2), seen); });
   get('Marketing changes').slice(1).forEach((r, i) => { if (r[3] && /^approved$/i.test(String(r[4] || '').trim())) todo_('marketing', r[1], 'Approved: ' + r[2] + ': ' + r[3], 'mca:' + (i + 2), seen); });   // Chris's OK starts the job right away
+  get('Marketing changes').slice(1).forEach((r, i) => { if (r[3] && /^redo$/i.test(String(r[4] || '').trim())) todo_('marketing', r[1], 'Redo: ' + r[2] + ': ' + r[3], 'mcr:' + (i + 2) + ':' + String(r[3]).length, seen); });   // "Not quite" / a declined set: redo it now (Chris, Dec 1, 2026: no means not yet); a new note is a new to-do
+  get('Improvement review').slice(1).forEach((r, i) => { const v = String(r[9] || '').trim(); if (r[2] && /^(not quite|none of these|i don't understand)$/i.test(v)) todo_('review', 'All', v + ' on improvement row ' + (i + 2) + ': ' + String(r[10] || ''), 'imp:' + (i + 2) + ':' + v + ':' + String(r[10] || '').length, seen); });   // reworked the same day, not next week
   const lstat = {}; get('Listings').slice(1).forEach(r => { if (r[0]) lstat[homeKey_(r[0])] = String(r[3] || ''); });
   get('Home facts').slice(1).forEach(r => { if (r[0] && String(r[3] || '').trim()) todo_('marketing', r[1], 'Sellers saved upgrades', 'facts:' + homeKey_(r[1]) + ':' + String(r[3]).length, seen); });   // a new to-do only when the upgrades list itself changes
   get('Home facts').slice(1).forEach(r => { const ans = [r[7], r[8], r[9]].map(x => String(x || '').trim()).filter(Boolean), n = ans.length, st = ans.join(' '); if (r[0] && st && !/sold|closed/i.test(lstat[homeKey_(r[1])] || '')) todo_('marketing', r[1], 'Sellers shared their story: rewrite the page words with it', 'story:' + homeKey_(r[1]) + (n > 1 ? ':' + n : ''), seen); });   // again when another of the three answers is added (one answer keeps the old ref, so no burst)   // love, a day here, the neighborhood

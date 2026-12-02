@@ -44,6 +44,22 @@ function needsTiles() {
   if (!out.length) return '';
   return `<div class="eyebrow" style="color:var(--muted);margin:8px 0 12px">Everything else</div><div class="ntiles">${out.map(([id, t, n, sub, c, path]) => `<a href="#" class="ntile" data-scroll="${id}" style="--tone:${c}"><span class="nt-top"><span class="nt-i" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${path}</svg></span><span class="nt-n">${n}</span></span><span class="nt-t">${esc(t)}</span><span class="nt-s">${esc(sub)}</span></a>`).join('')}</div>`;
 }
+/* Marketing changes for this home (page words, a changed piece): Approve or "Not quite" with a note, the same as the Office (Chris, Dec 1, 2026) */
+function mchParts(t) { const part = (k, nx) => { const m = new RegExp(k + ':\\s*([\\s\\S]*?)(?=\\n\\s*(?:' + nx + '):|$)', 'i').exec(t); return m ? m[1].trim() : ''; };
+  return { lede: part('LEDE', 'STORY|MLS REMARKS'), story: part('STORY', 'MLS REMARKS|LEDE'), mls: part('MLS REMARKS', 'LEDE|STORY') }; }
+function mchBlock() {
+  if (!isStaff() || !ui.mchRows) return '';
+  const k = homeKeyJs(street()), rows = ui.mchRows.map((r, i) => ({ r, row: i + 1 })).filter(x => x.row > 1 && /^ready/i.test(x.r[4] || '') && homeKeyJs(x.r[1]) === k);   // a redone row comes back here when it's Ready again
+  if (!rows.length) return '';
+  const para = t => String(t || '').split(/\n\s*\n/).map(x => `<p style="margin:0 0 10px;line-height:1.55">${esc(x.trim())}</p>`).join('');
+  return `<div id="mchanges" style="margin-top:44px"><h2 class="serif" style="font-size:26px;margin:0 0 4px">Waiting for your OK</h2><p class="small muted" style="margin:0 0 14px">Approve it, or tell me what's not quite right and I'll redo it now.</p>
+  ${rows.map(({ r, row }) => { const pw = /^page words$/i.test(String(r[2] || '').trim()), p = pw ? mchParts(String(r[6] || '')) : null; if (p && !p.lede && !p.story && !p.mls) p.story = String(r[6] || '');
+    return `<div class="card" style="padding:18px;margin-bottom:12px"><div class="eyebrow">${esc(pw ? 'New page words' : (r[2] || 'Marketing change'))}</div><p style="margin:6px 0 10px">${esc(r[3] || '')}</p>
+    ${pw ? `<details style="margin:8px 0"><summary style="cursor:pointer;font-weight:600;min-height:44px">The listing page story</summary>${p.lede ? `<p style="font-weight:600">${esc(p.lede)}</p>` : ''}${para(p.story)}</details>${p.mls ? `<details style="margin:8px 0"><summary style="cursor:pointer;font-weight:600;min-height:44px">Suggested MLS remarks · ${p.mls.length} characters</summary>${para(p.mls)}<button class="chip" type="button" data-act="mch-copy" data-row="${row}">Copy the MLS remarks</button></details>` : ''}` : (r[6] ? `<p class="small muted">${esc(r[6])}</p>` : '')}
+    ${/^https?:\/\//.test(r[5] || '') ? `<a class="btn text small" href="${esc(r[5])}" target="_blank" rel="noopener">See it</a>` : ''}
+    ${ui.mchNot === row ? `<form data-form="mch-redo" data-row="${row}" style="margin-top:8px"><div class="field"><label>What should change?</label><textarea name="note" rows="3" required></textarea></div><div class="chips"><button class="btn" type="submit">Redo it</button><button class="chip" type="button" data-act="mch-notx">Cancel</button></div></form>`
+      : `<div class="chips" style="margin-top:8px"><button class="btn" type="button" data-act="mch-ok" data-row="${row}">${pw ? 'Approve the page words' : 'Approve'}</button><button class="chip" type="button" data-act="mch-not" data-row="${row}">Not quite</button></div>`}</div>`; }).join('')}</div>`;
+}
 function followersBlock() {
   const fs = L().followers.filter(f => f.active);
   if (!fs.length) return '';
@@ -223,8 +239,20 @@ Object.assign(A, {
 });
 ui.q = ui.q || {};
 function keepQuick(f) { if (!f) return; ['address', 'price', 'beds', 'baths', 'sqft', 'highlights', 'photos', 'seller', 'sellerEmail', 'tone'].forEach(k => { if (f.elements[k]) ui.q[k] = f.elements[k].value; }); ['photosReady', 'launchOk'].forEach(k => { if (f.elements[k]) ui.q[k] = f.elements[k].checked; }); }
+Object.assign(A, {
+  'mch-ok': async el => { const row = +el.dataset.row; el.disabled = true;
+    try { await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!E" + row, values: [['Approved']] }); if ((ui.mchRows || [])[row - 1]) ui.mchRows[row - 1][4] = 'Approved'; toast('Approved. It replaces the old version on the next run.'); render(); }
+    catch (e) { el.disabled = false; toast('Not saved. Try again.'); } },
+  'mch-not': el => { ui.mchNot = +el.dataset.row; render(); },
+  'mch-notx': () => { ui.mchNot = null; render(); },
+  'mch-copy': async el => { const r = (ui.mchRows || [])[+el.dataset.row - 1] || [], t = mchParts(String(r[6] || '')).mls; try { await navigator.clipboard.writeText(t); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } }
+});
+Object.assign(FORMS, { 'mch-redo': async f => { const row = +f.dataset.row, r = (ui.mchRows || [])[row - 1] || [], w = f.elements.note.value.trim(); if (!w) return; const b = f.querySelector('[type=submit]'); if (b) b.disabled = true;
+  try { await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!D" + row + ':E' + row, values: [[noFxJs((String(r[3] || '') + ' · Chris: ' + w).replace(/^ · /, '')), 'Redo']] });
+    deskFire('marketing · ' + (r[1] || '') + ' · ' + (r[2] || '') + ': Redo: ' + w); r[4] = 'Redo'; ui.mchNot = null; toast('Got it. I’m redoing it; it comes back here for your OK.'); render(); }
+  catch (e) { if (b) b.disabled = false; toast('Not saved. Try again.'); } } });
 Object.assign(FORMS, { 'tc-ci': () => { }, 'tc-fix': async f => { const k = f.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k), t = f.elements.note.value.trim(); if (!r || !t) return;
-    ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Change it' }); ui.tcFix = null; render(); await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Change it', t], 'Saved. Your TC reads this on its next run.'); } });
+    ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Change it' }); ui.tcFix = null; render(); if (await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Change it', noFxJs(t)], 'Got it. Your TC is rewriting it; the new version comes back here.')) deskFire('tc · ' + r[1] + ' · Change it now: ' + t); } });   // no means not yet: the engine queues it, this wakes it now (Chris, Dec 1, 2026)
 Object.assign(FORMS, { 'tc-edit': f => { const b = f.querySelector('[type=submit]'); if (b) { b.disabled = true; b.textContent = 'Saving…'; } tcSaveDesk(f.dataset.k, f.subject.value, f.body.value); } });
 Object.assign(FORMS, {
   follow: async f => { const c = readContact(f); if (!c) return; if (!(await submitLead(f, 'follow', c))) return; const r = E.emit(LID, 'follow.created', { name: c.name, contact: c.email, consent: true, source: session.attribution || 'story' });
@@ -251,10 +279,13 @@ function deskJob(job, why) {
   return callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'To do'!A1", values: [[when, job, street(), why, job + '|desk:' + Date.now().toString(36), '', '', '']] })
     .then(() => callTool('Claude Code Remote', 'fire_trigger', { trigger_id: 'trig_01HavDAbqKXYeY9L2VnxYPoi', text: 'From the Desk, do this now: ' + job + ' · ' + street() + ' · ' + why }).catch(() => { }));
 }
-function deskSocRedo(set, note) {   // same as the Office: a Redo row in Marketing changes (listing-marketing.md JOB 2), then the job fires now
+const noFxJs = v => String(v || '').replace(/^[=+\-@]/, "'$&");   // a note that starts with - or = stays text in the Sheet
+// Wake the hourly check now for something the engine also queues (its To do row comes within 15 minutes either way), so nothing runs twice
+function deskFire(what) { return callTool('Claude Code Remote', 'fire_trigger', { trigger_id: 'trig_01HavDAbqKXYeY9L2VnxYPoi', text: 'From the Desk, do this now: ' + what }).catch(() => { }); }
+function deskSocRedo(set, note) {   // same as the Office: a Redo row in Marketing changes (listing-marketing.md JOB 2); the engine queues it, this wakes it now
   const when = new Date().toLocaleString('sv-SE', { timeZone: 'America/Los_Angeles' }).slice(0, 16);
-  return callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1", values: [[when, set.address, 'Social posts · ' + set.event, note, 'Redo', '', 'Chris asked for a redo of the ' + set.event + ' posts']] })
-    .then(() => deskJob('marketing', 'Social posts · ' + set.event + ': Redo: ' + note)); }
+  return callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1", values: [[when, set.address, 'Social posts · ' + set.event, noFxJs(note), 'Redo', '', 'Chris asked for a redo of the ' + set.event + ' posts']] })
+    .then(() => { deskFire('marketing · ' + set.address + ' · Social posts · ' + set.event + ': Redo: ' + note); }); }
 const PORTAL_URL = 'https://homes.ranchpnw.com/sellers';
 function sellerNames() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(); return (r && String(r[4] || '').trim()) || 'your sellers'; }   // from the Listings tab, never baked into the public page
 function portalCode() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(); return r ? String(r[7] || '') : ''; }   // read from the Listings tab at run time: a portal code never sits in page source
@@ -284,8 +315,9 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A2:E2000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K60' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null)
-    ]).then(r => { ui.tlRows = liveRows(r[11]); ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null)
+    ]).then(r => { ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -505,6 +537,9 @@ function tcHtmlText(h) { try { const b = new DOMParser().parseFromString(String(
 function tcBodyOf(d) { const p = tcParts(d); return (p.sig || p.quote || !(d && d.plaintextBody)) && p.main ? tcHtmlText(p.main) : String((d && d.plaintextBody) || '').trim(); }
 const tcTextHtml = t => '<div dir="ltr">' + esc(String(t || '')).replace(/\n/g, '<br>') + '</div>';
 const tcEmails = s => [...new Set(String(s || '').match(/[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [])];
+// a check-in for a later day shows "Goes out Tue, Dec 1" and no Send until that day (same as the Office)
+function tcCiLater(r) { if (/^decision for chris:/i.test(r[2] || '')) return ''; const v = String(r[3] || '').trim(), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(v), d = m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : v.slice(0, 10), today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && d > today ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : ''; }
 /* Check-ins: routine touch-bases the TC writes into the sheet (not Gmail): "Check-in ready:" rows, F = "Subject: …" + body, G = "To: … | CC: …".
    The agent edits, then Approve & send (twice) sends it from Gmail with the Gmail signature; Skip and Change it go to TC feedback. */
 const tcIsCheckin = r => /^check-in ready|^decision for chris:/i.test(r[2] || '');   // decisions are check-ins with choices
@@ -535,7 +570,7 @@ async function tcRemakeDesk(before, subject, body) { const p = tcParts(before); 
   await tcRelinkDesk(before.id, made.viewUrl || ('https://mail.google.com/mail/#drafts?compose=' + made.id));
   await callTool('Gmail', 'delete_draft', { draftId: before.id }).catch(() => { });
   return made.id; }
-async function tcCheckinSendDesk(k) { const r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return;
+async function tcCheckinSendDesk(k) { const r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; if (tcCiLater(r)) return toast('This one goes out ' + tcCiLater(r) + '.');
   const c = tcCheckinOf(r), ed = (ui.tcCi || {})[k] || c, to = tcEmails(ed.to), cc = tcEmails(ed.cc);
   if (!to.length) { ui.tcSure = null; render(); return toast('Add who it goes to first.'); }
   if (/\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { ui.tcSure = null; render(); return toast('Fill in the [Chris: …] spot first.'); }
@@ -606,7 +641,7 @@ function tcBlock() {
         <div class="field"><label>Subject</label><input name="subject" value="${esc(ed.subject)}"></div>
         <div class="field"><label>Message</label><textarea name="body" rows="10" style="min-height:220px">${esc(ed.body)}</textarea></div>
         <p class="small muted" style="margin:0 0 8px">Your Gmail signature is added when it sends.</p>
-        <div class="chips"><button class="chip" type="button" data-act="tc-ci-send" data-k="${esc(k)}">${ui.tcSure === k ? 'Tap again to send to ' + esc(tcEmails(ed.to).join(', ')) : 'Approve & send'}</button>${dec ? `<button class="chip" type="button" data-act="tc-decdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="chip" type="button" data-act="tc-skip" data-k="${esc(k)}">Skip</button><button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it</button></div></form>${fix(k)}</div>`; };
+        <div class="chips">${tcCiLater(r) ? `<span class="chip" style="cursor:default">Goes out ${esc(tcCiLater(r))}</span>` : `<button class="chip" type="button" data-act="tc-ci-send" data-k="${esc(k)}">${ui.tcSure === k ? 'Tap again to send to ' + esc(tcEmails(ed.to).join(', ')) : 'Approve & send'}</button>`}${dec ? `<button class="chip" type="button" data-act="tc-decdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="chip" type="button" data-act="tc-skip" data-k="${esc(k)}">Skip</button><button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it</button></div></form>${fix(k)}</div>`; };
   const card = r => { if (tcIsCheckin(r)) return ciCard(r);
     const id = tcDraftIdOf(r), d = (ui.tcDraft || {})[id], k = tcKey(r), link = esc(/^https:\/\/mail\.google\.com\//.test(String(r[5] || '')) ? r[5] : 'https://mail.google.com/mail/#drafts');
     const title = esc(String(r[2]).replace(/^gmail draft created:\s*/i, '').replace(/\s*\(.*$/, ''));

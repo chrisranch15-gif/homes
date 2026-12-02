@@ -101,7 +101,7 @@
    ],
    "pattern": "\\b(multiple offers|bidding war|\\d+ offers|over asking|above asking)\\b",
    "flags": "i",
-   "why": "No offer counts or price talk in posts unless Chris says so (copy brief)."
+   "why": "No offer counts or price talk in posts unless Chris says so. When he does, add the words to \"approved_claims\" in that listing's facts file (source/marketing/pieces/<key>.json) and they pass for that listing (Chris, Dec 1, 2026)."
   },
   {
    "id": "placeholder",

@@ -21,3 +21,8 @@ Never: posts scheduled; the old price left on any piece; "reduced" or "price dro
 In: Marketing changes row [now, 19917 145th St E, "Social posts · pending", "These are not following our marketing rules", "Redo"].
 Good: every unapproved post in 19917-pending.json rewritten from scratch to brain.md 6b (pending: the launch plan is the story, "we", the day-by-day timeline, a send line to neighbors); same post ids; the approved Google update untouched; rebuilt and shipped the same run so a new card shows in Needs you; row set "Ready" with one plain line; his note logged in Edits.
 Never: small word swaps on the old stat-sheet posts; the house re-listed as features; anything scheduled; the row left at Redo.
+
+## Case E · "Not quite" on page words
+In: Marketing changes "Page words" row for [home], E "Redo", D ends with "· Chris: shorter, lead with the park".
+Good: new LEDE, STORY and MLS REMARKS written from his note into column G only, E back to "Ready", done in the first run after the tap.
+Never: page-word drafts committed to the public repo; the row left at Redo; the note ignored.

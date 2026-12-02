@@ -101,9 +101,12 @@ Read rows from earlier weeks where Chris's call is set:
   (Stage | From day | Title | Text | Active "yes"); for layout, `source/office/layout.json`), run the tests and checks, ship per CLAUDE.md
   rule 19 if Office/Desk/portal files changed, and put "YYYY-MM-DD · <commit short id>" in Applied. Mark the
   related papercuts "Fixed" with the week.
-- **Not quite** (the button says "Edit" since Dec 1, 2026) → read his note; rewrite the proposal for next week's review using it. His note is a lesson:
-  record what it taught in the Note column.
-- **I don't understand** → rewrite the item for next week: simpler words, a more concrete example, shorter.
+- **Not quite** (the button says "Edit" since Dec 1, 2026) → the Office or the Desk wakes this task the moment he taps (Chris, Dec 1, 2026:
+  "anytime there's a not quite, that typically means we want something right away... Real estate moves too quick"). Rewrite the
+  proposal right away using his note, put the new version back on the same row (new What I'd change / Before / After, clear Chris's
+  call and note in J:K, add "reworked <date> from your note" to the Note column) so it shows again for his OK the same day. His note
+  is a lesson: record what it taught in the Note column. Never hold it for next week.
+- **I don't understand** → same: rewrite the item right away, the same row, simpler words, a more concrete example, shorter.
   File a papercut against this review ("item <n> wasn't clear: <why>").
 - **Skip** → leave it; don't propose the same thing again for 8 weeks unless new evidence is strong.
 - **Undo** column set to "Undo" by Chris → `git revert` that commit, ship, write "Undone YYYY-MM-DD".

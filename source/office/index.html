@@ -168,7 +168,7 @@ function inboxView() { const done = doneIds(), all = S.inbox || [];
   return { open: all.filter(m => !done.has(m.id) && !m.replied), replied: all.filter(m => !done.has(m.id) && m.replied), cleared: all.filter(m => done.has(m.id)) }; }
 function store(k, v) { try { if (v === undefined) return localStorage.getItem('ranch.' + k); localStorage.setItem('ranch.' + k, v); } catch (e) { return null; } }
 function payloadOf(r) { let p = r && (r.payload !== undefined ? r.payload : r); if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) {} } if (p && p.content && Array.isArray(p.content)) { const t = p.content.find(c => c.type === 'text'); if (t) { try { p = JSON.parse(t.text); } catch (e) { p = t.text; } } } return p; }
-// Every Sheet write is confirmed or kept and retried (Durable, source/app/src/durable.js); everything else goes straight through.
+// Every Sheet write is confirmed, or kept for Chris and never sent twice on its own (Durable, source/app/src/durable.js); everything else goes straight through.
 function tool(server, name, input) { return typeof Durable !== 'undefined' ? Durable.call(server, name, input) : rawTool(server, name, input); }
 async function rawTool(server, name, input) { if (!caps.mcp) throw new Error('Open Ranch on claude.ai to connect your accounts.');
   if (server === 'Gmail' && !S.officeMode && (name === 'create_draft' || name === 'send_message')) {   // in office mode the engine runs the same check
@@ -2069,7 +2069,7 @@ function socSheet(key) { S.socKey = key; const set = SOCIAL.find(x => x.key === 
   const c = $('#sheet .card'); if (c) { c.style.maxWidth = '1180px'; c.style.width = 'calc(100vw - 32px)'; c.style.maxHeight = '92vh'; c.style.overflow = 'auto'; } }
 /* ---------- start ---------- */
 S.theme = store('theme') || 'daylight';
-if (typeof Durable !== 'undefined') Durable.start(rawTool, null, () => true, () => !!caps.mcp);   // before sign-in too, so the not-saved bar and retries work in every copy
+if (typeof Durable !== 'undefined') Durable.start(rawTool, null, () => true, () => !!caps.mcp, 'office');   // before sign-in too, so the not-saved bar and retries work in every copy
 try { const c = JSON.parse(store('sheet') || 'null'); if (c && c.out && Date.now() - c.at < 7 * 864e5) { S.sheet = c.out; S.at = c.at; } } catch (e) { }
 render();
 async function quietRefresh() { if (!caps.mcp || S.busy.all || S.busy.quiet) return; S.busy.quiet = true; try { await loadSheet(); render(); if (!S.busy.inbox && Date.now() - (S.inboxAt || 0) > 5 * 60e3) loadInbox(); } finally { S.busy.quiet = false; } }

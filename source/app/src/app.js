@@ -139,7 +139,7 @@ function loadLocal() { try { const s = localStorage.getItem('lc.state'); return 
 async function connect() {
   const got = await Promise.all(['user', 'sample', 'downloads', 'db', 'mcp'].map(n => claude.use(n).catch(() => null)));
   caps.user = got[0]; caps.sample = got[1]; caps.downloads = got[2]; caps.db = got[3]; caps.mcp = got[4];
-  if (typeof Durable !== 'undefined') Durable.start(rawCallTool, null, () => isStaff(), () => !!caps.mcp);   // only Chris's own saves are kept and retried; a seller or visitor viewing the Desk never sees the not-saved bar
+  if (typeof Durable !== 'undefined') Durable.start(rawCallTool, null, () => isStaff(), () => !!caps.mcp, 'desk');   // only Chris's own saves are kept and retried; a seller or visitor viewing the Desk never sees the not-saved bar
   // office.ranchpnw.com/desk has no account storage yet: say so once, plainly, instead of letting it look saved everywhere.
   if (!caps.db && window.RANCH_ENGINE_CHECKS) { try { if (!localStorage.getItem('ranch.deskLocalNote')) { localStorage.setItem('ranch.deskLocalNote', '1'); setTimeout(() => toast('Desk changes made here are saved on this device. Use the Desk in Claude to have them everywhere.'), 2500); } } catch (e) {} }
   if (caps.db) {
@@ -162,7 +162,7 @@ const DRIVE_FOLDER = '1qBHJvrWKuWVllv-gFdT-FKr5JJuLTmA1';
 const settings = () => (DB.settings = DB.settings || { gmail: 'off' });
 const conn = () => (DB.connections = DB.connections || {});
 function payloadOf(r) { let p = r && (r.payload !== undefined ? r.payload : r); if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) {} } if (p && p.content && Array.isArray(p.content)) { const t = p.content.find(c => c.type === 'text'); if (t) { try { p = JSON.parse(t.text); } catch (e) { p = t.text; } } } return p; }
-// Every Sheet write is confirmed or kept and retried (Durable, src/durable.js); everything else goes straight through.
+// Every Sheet write is confirmed, or kept for Chris and never sent twice on its own (Durable, src/durable.js); everything else goes straight through.
 function callTool(server, tool, input) { return typeof Durable !== 'undefined' ? Durable.call(server, tool, input) : rawCallTool(server, tool, input); }
 async function rawCallTool(server, tool, input) { if (!caps.mcp) throw { code: 'unavailable', message: 'Connections aren’t available in this view.' };
   if (server === 'Gmail' && !window.RANCH_ENGINE_CHECKS && (tool === 'create_draft' || tool === 'send_message')) {   // office.ranchpnw.com/desk: the engine checks instead

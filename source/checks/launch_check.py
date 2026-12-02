@@ -8,10 +8,11 @@ older than its record (rebuild needed). With --sheet (the Listings and Sellers t
 and status. Prints ok / FAIL / CHECK (needs a person) lines and exits 1 on any FAIL."""
 import json, os, re, sys, html
 R = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-fails, notes = [], []
+fails, notes, oks = [], [], []
+QUIET = '--json' in sys.argv
 def check(ok, what, soft=False):
-    print(('ok    ' if ok else ('CHECK ' if soft else 'FAIL  ')) + what)
-    if not ok: (notes if soft else fails).append(what)
+    if not QUIET: print(('ok    ' if ok else ('CHECK ' if soft else 'FAIL  ')) + what)
+    (oks if ok else notes if soft else fails).append(what)
 def visible(h): return html.unescape(re.sub(r'<[^>]+>', ' ', re.sub(r'<(script|style)[\s\S]*?</\1>', ' ', h)))
 def robots(h):
     m = re.search(r'<meta\s+[^>]*name=["\']robots["\'][^>]*>', h, re.I); c = re.search(r'content=["\']([^"\']*)', m.group(0), re.I) if m else None
@@ -62,7 +63,13 @@ def main(key, sheet=None):
             check(len({re.sub(r'\W', '', str(x).lower()) for x in sts.values() if x}) <= 1, 'the record, Listings and Sellers agree on status: ' + ', '.join('%s "%s"' % kv for kv in sts.items()), soft=True)
             code = str(srow[0][0]) if srow else ''
             check(len(re.sub(r'[^A-Za-z0-9]', '', code)) >= 10, 'the seller portal code is long enough (10+ letters and numbers)' if code else 'the home has a seller portal code', soft=True)
-    print(('FAILED: %d' % len(fails)) if fails else ('READY FOR REVIEW' + (' (with %d to look at)' % len(notes) if notes else '')))
+    state = 'blocked' if fails else 'needs your look' if notes else 'ready for your review'
+    nxt = ('Fix: ' + fails[0] if fails else 'Look at: ' + next((n for n in notes if 'not yet' in n or 'no price' in n), notes[0] if notes else
+           ('add the MLS number and your OK to publish' if not str(L.get('mls') or '').strip() else 'live: keep an eye on the nightly check')))
+    if QUIET:
+        print(json.dumps({'listing': key, 'state': state, 'next': nxt, 'blocking': fails, 'to_look_at': notes, 'verified': oks,
+                          'sources': L.get('sources', {}), 'mls': str(L.get('mls') or ''), 'words': L.get('words', 'final')}, indent=1))
+    else: print(('FAILED: %d' % len(fails)) if fails else ('READY FOR REVIEW' + (' (with %d to look at)' % len(notes) if notes else '')))
     sys.exit(1 if fails else 0)
 
 if __name__ == '__main__':

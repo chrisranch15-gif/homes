@@ -516,5 +516,18 @@ const tlWhat = w => (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).ma
   const r = tab(w, 'Offers')[1]; w.b.getSheetByName('Offers').appendRow([new Date(Date.now() + 3600e3), F.HOME, 'Second buyers', r[3], r[4], 650000, 'Cash', '', '', 'Accepted']); pass15(w);
   setL('Pending')(w); pass15(w);
   const wh = tlWhat(w); t(wh.indexOf('Home inspection') < 0, 'a different buyer\'s contract never shows the earlier buyers\' steps (' + wh.join(' / ') + ')'); }
+// 30. independent review of 8e845a2
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);   // A withdrawn, B tapped, B Active by mistake and undone
+  w.b.getSheetByName('Seller timeline').appendRow(['', F.HOME, 'Appraisal', '', '']);   // A's undated placeholder
+  evidence('Broker confirmed in Office', { offer: key(), st: 'Withdrawn', link: 'Office tap 2026-12-02 12:40 · w1', when: '2026-12-02 12:40' })(w); setOffer('Not accepted')(w); pass15(w);
+  const r = tab(w, 'Offers')[1]; w.b.getSheetByName('Offers').appendRow([new Date(Date.now() + 3600e3), F.HOME, 'Second buyers', r[3], r[4], 650000, 'Cash', '', '', 'Accepted']); pass15(w);
+  tap(w, seenOf(w.b.getSheetByName('Offers').getDataRange().getDisplayValues().filter(x => x[2] === 'Second buyers')[0]), '2026-12-05 09:00'); pass15(w);
+  w.b.getSheetByName('Seller timeline').appendRow(['', F.HOME, 'Appraisal', '', '']);   // the same undated placeholder, now for B
+  setL('Active')(w); pass15(w); setL('Pending')(w); pass15(w);
+  const wh = tlWhat(w); t(/pending/i.test(st(w).listing) && wh.filter(x => /mutual/i.test(x)).length === 1 && wh.filter(x => /appraisal/i.test(x)).length === 1, 'restoring B brings back only B\'s steps, never A\'s (one Mutual acceptance, one Appraisal: ' + wh.join(' / ') + ')'); }
+{ const w = world(); w.E.call('ripple_'); setL('Pending')(w); pass15(w);   // Pending typed with no accepted offer, then Active, then a later Pending
+  w.b.getSheetByName('Seller timeline').appendRow(['2026-12-04', F.HOME, 'Home inspection', 'first buyers', 'Done']);
+  setL('Active')(w); pass15(w); setL('Pending')(w); pass15(w);
+  t(tlWhat(w).indexOf('Home inspection') < 0, 'with no offer on file the engine cannot tell it is the same buyer, so earlier steps stay hidden (' + tlWhat(w).join(' / ') + ')'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

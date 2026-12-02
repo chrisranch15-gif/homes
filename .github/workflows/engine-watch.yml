@@ -1,0 +1,28 @@
+name: Engine watch
+# Ordinary software, no AI: every 30 minutes, 7 AM to 9 PM Pacific, read the engine's public health times and fail only
+# when a new problem starts (or once a day while it lasts). A failed run is GitHub's email to the owner.
+# Replaces the engine-check part of the "Ranch urgent watch" scheduled task once Chris approves the switch.
+on:
+  schedule:
+    - cron: '7,37 15-23,0-4 * * *'   # 7 AM to 9 PM Pacific (8 AM to 10 PM in summer)
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: .engine-watch
+          key: engine-watch-${{ github.run_id }}
+          restore-keys: engine-watch-
+      - run: python3 source/checks/engine_watch.py
+        env:
+          DEAL_MAIL_ON: ${{ vars.DEAL_MAIL_ON }}
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .engine-watch
+          key: engine-watch-${{ github.run_id }}

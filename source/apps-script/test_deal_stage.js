@@ -565,6 +565,6 @@ const tlWhat = w => (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).ma
   t(wh.indexOf('Home inspection') < 0 && wh.filter(x => /mutual/i.test(x)).length === 1, 'after a restore and a lost memory, the next buyers never see the earlier buyers\' steps (' + wh.join(' / ') + ')');
   t(n >= 2 && tags.some(x => /\(c2\)/.test(x)), 'the real return is counted as c2 and the new contract gets its own public page task (' + n + ' / ' + tags.join(', ') + ')'); }
 { const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8');
-  t(/\(want\[j\] \? ':E' : ':F'\) \+ mine\[j\], values: \[want\[j\] \|\| \['', '', '', '', '', ''\]\]/.test(office), 'Office seller-dates blanks a leftover row across A:F, so no restore note is left on an empty row'); }
+  t(/'Seller timeline'!A" \+ mine\[j\] \+ ':E' \+ mine\[j\], values: \[want\[j\] \|\| \['', '', '', '', ''\]\]/.test(office), 'Office seller-dates writes and blanks A:E only, never the engine\'s restore note in F'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

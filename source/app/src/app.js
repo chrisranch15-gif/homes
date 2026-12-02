@@ -116,13 +116,29 @@ function trim(d) {
   }));
   return c;
 }
+// The Sheet copy of the Desk (deskstate.js): every device and both Desk copies meet there. Synced at most every 8 seconds.
+let deskSheet = null;
+function sheetSyncSoon(body, r) { sheetSyncSoon.body = body; sheetSyncSoon.r = r || Date.now(); clearTimeout(sheetSyncSoon.t); sheetSyncSoon.t = setTimeout(sheetSync, 8000); }
+async function sheetSync() {
+  const body = sheetSyncSoon.body; if (!deskSheet || !body || sheetSync.busy) return; sheetSync.busy = true;
+  const r = sheetSyncSoon.r || Date.now();   // the same revision the artifact copy was saved with, so the copies agree on what's newest
+  try {
+    const res = await deskSheet.save(body, r, rev);
+    if (res.conflict) { const d = JSON.parse(res.remote.json); rev = res.remote.rev; try { localStorage.setItem('lc.rev', String(rev)); } catch (e) {} boot(d); render();
+      toast('This Desk was updated on another device, so I loaded the newer version. What you had here is kept as a backup.'); }
+    else { rev = Math.max(rev, r); try { localStorage.setItem('lc.rev', String(r)); } catch (e) {} sheetSync.fails = 0; }
+  } catch (e) { sheetSync.fails = (sheetSync.fails || 0) + 1; setTimeout(() => sheetSyncSoon(sheetSyncSoon.body), Math.min(120000, 5000 * sheetSync.fails));
+    if (sheetSync.fails === 2) toast('Your latest Desk changes haven’t reached your other devices yet. They’re kept here and I’m retrying.'); }
+  sheetSync.busy = false;
+}
 async function save() {
   if (!dirty) return;
   dirty = false;
-  const body = JSON.stringify(trim(DB));
+  const body = JSON.stringify(trim(DB)), r = Date.now();
   try { localStorage.setItem('lc.state', body); } catch (e) {}
+  if (deskSheet) sheetSyncSoon(body, r);
   if (!caps.db || saving) { if (saving) dirty = true; return; }
-  saving = true; rev = Date.now();
+  saving = true; rev = r;
   try { await caps.db.doc('concierge/state').set({ json: body, rev: rev }); save.fails = 0; }
   catch (e) {
     // Never drop a failed save quietly (Dec 2, 2026): keep it dirty, retry with a growing wait, and say so once.
@@ -140,8 +156,16 @@ async function connect() {
   const got = await Promise.all(['user', 'sample', 'downloads', 'db', 'mcp'].map(n => claude.use(n).catch(() => null)));
   caps.user = got[0]; caps.sample = got[1]; caps.downloads = got[2]; caps.db = got[3]; caps.mcp = got[4];
   if (typeof Durable !== 'undefined') Durable.start(rawCallTool, null, () => isStaff(), () => !!caps.mcp);   // only Chris's own saves are kept and retried; a seller or visitor viewing the Desk never sees the not-saved bar
-  // office.ranchpnw.com/desk has no account storage yet: say so once, plainly, instead of letting it look saved everywhere.
-  if (!caps.db && window.RANCH_ENGINE_CHECKS) { try { if (!localStorage.getItem('ranch.deskLocalNote')) { localStorage.setItem('ranch.deskLocalNote', '1'); setTimeout(() => toast('Desk changes made here are saved on this device. Use the Desk in Claude to have them everywhere.'), 2500); } } catch (e) {} }
+  // One Desk on every device: load the Sheet copy if it's newer than what this device has (deskstate.js).
+  if (caps.mcp && isStaff() && typeof DeskState !== 'undefined') {
+    deskSheet = DeskState.create({ call: rawCallTool, sheet: LIVE_SHEET, key: LID });
+    try { const s = await deskSheet.load(); let mine = 0; try { mine = Number(localStorage.getItem('lc.rev')) || 0; } catch (e) {}
+      if (s.json && s.rev > Math.max(mine, rev)) { const d = JSON.parse(s.json); if (d && d.v === 3) { try { const here = localStorage.getItem('lc.state'); if (here && here !== s.json) localStorage.setItem('lc.state.backup.' + Date.now(), here); } catch (e) {} rev = s.rev; try { localStorage.setItem('lc.rev', String(s.rev)); } catch (e) {} boot(d); render(); } }
+      else if (!s.json && !s.torn) { dirty = true; scheduleSave(); }   // first time: put this Desk in the Sheet
+    } catch (e) { }
+  }
+  // office.ranchpnw.com/desk without the Sheet copy (not connected): say once, plainly, that changes stay on this device.
+  if (!caps.db && window.RANCH_ENGINE_CHECKS && !deskSheet) { try { if (!localStorage.getItem('ranch.deskLocalNote')) { localStorage.setItem('ranch.deskLocalNote', '1'); setTimeout(() => toast('Desk changes made here are saved on this device. Use the Desk in Claude to have them everywhere.'), 2500); } } catch (e) {} }
   if (caps.db) {
     const timer = setTimeout(() => {}, 10000);
     remoteUnsub = caps.db.doc('concierge/state').onSnapshot(snap => {
@@ -149,6 +173,7 @@ async function connect() {
       if (!snap.exists) { dirty = true; scheduleSave(); return; }
       const d = snap.data();
       if (snap.metadata.hasPendingWrites || d.rev === rev) return;
+      if (d.rev && d.rev < rev) return;   // older than what this Desk already has (e.g. the Sheet copy was newer): never go backwards
       try { rev = d.rev; const parsed = JSON.parse(d.json); if (parsed && parsed.v === 3) { boot(parsed); render(); } } catch (e) {}
     }, () => { clearTimeout(timer); });
   }

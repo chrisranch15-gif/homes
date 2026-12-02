@@ -112,12 +112,21 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   t(!/pending/i.test(st(w).listing), 'and nothing moves'); }
 { const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office', { seen: '' })(w); pass15(w);
   t(/does not say which offer/.test(String(tab(w, 'Mutual acceptance')[1][6])), 'a confirmation that does not say which offer it was for is held for Chris'); }
-{ const mk = d => { d.Buyers = [['Code', 'Name', 'Email', 'Phone', 'Stage'], ['BY-PRACTICE1', 'Pat Buyer', 'b@example.invalid', '', 'Offer']]; d['Buyer homes'] = [['When', 'Code', 'Address', 'Price', 'Link', 'Note', 'Status', 'Ours'], [new Date(), 'BY-PRACTICE1', '88 Buyside Ct', '', '', '', '', 'Our deal']]; d.Offers = [d.Offers[0]]; d.Deals.push(['2026-11-20 10:00', '88 Buyside Ct', 'Purchase', 'Offer accepted', 500000, '', '', '', '', '']); };
+{ const mk = d => { d.Buyers = [['Code', 'Name', 'Email', 'Phone', 'Stage'], ['BY-PRACTICE1', 'Pat Buyer', 'b@example.invalid', '', 'Offer']]; d['Buyer homes'] = [['When', 'Code', 'Address', 'Price', 'Link', 'Note', 'Status', 'Ours'], [new Date(), 'BY-PRACTICE1', '88 Buyside Ct', '', '', '', '', 'Our deal']]; d.Offers = [d.Offers[0]]; d.Deals.push(['2026-11-20 10:00', '88 Buyside Ct', 'Purchase', 'Offer accepted', 500000, '', '', '2026-11-20', '', '']); };
   const w = world(mk); w.E.call('ripple_'); const sh = w.b.insertSheet('Mutual acceptance'); sh.appendRow(['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note', 'Seen']);
   sh.appendRow([new Date(), '88 Buyside Ct', '', 'Broker outbound email', 'https://mail.google.com/mail/#all/x', 'Chris', 'Confirmed', '', '|500000']); pass15(w);
   t(tab(w, 'Buyers')[1][4] === 'Under contract', 'a buyer deal whose side reads "Purchase" can be confirmed (one buyer-side test everywhere)');
-  w.b.getSheetByName('Deals').getRange(2, 4).setValue('Terminated'); w.b.getSheetByName('Deals').appendRow(['2026-12-01 10:00', '88 Buyside Ct', 'Purchase', 'Offer accepted', 500000, '', '', '', '', '']);
+  w.b.getSheetByName('Deals').getRange(2, 4).setValue('Terminated'); w.b.getSheetByName('Deals').appendRow(['2026-12-01 10:00', '88 Buyside Ct', 'Purchase', 'Offer accepted', 500000, '', '', '2026-12-01', '', '']);
   const m = w.E.call('mutualState_', n => w.b.getSheetByName(n) ? w.b.getSheetByName(n).getDataRange().getValues() : []);
   t(!(m['88 buyside ct'] || {}).confirmed, 'a new buyer deal on the same home needs new evidence (the old confirmation does not carry over)'); }
+// 13. third review: a held offer is marked for the Office; editing a buyer deal's row keeps its confirmation
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
+  w.b.getSheetByName('Offers').getRange(2, 6).setValue(645000); pass15(w);
+  t(/^held:/i.test(String(tab(w, 'Mutual acceptance')[1][7])), 'a held confirmation is marked so the Office offers to confirm again'); }
+{ const w = world(d => { d.Buyers = [['Code', 'Name', 'Email', 'Phone', 'Stage'], ['BY-PRACTICE1', 'Pat Buyer', 'b@example.invalid', '', 'Offer']]; d['Buyer homes'] = [['When', 'Code', 'Address', 'Price', 'Link', 'Note', 'Status', 'Ours'], [new Date(), 'BY-PRACTICE1', '88 Buyside Ct', '', '', '', '', 'Our deal']]; d.Offers = [d.Offers[0]]; d.Deals.push(['2026-11-20 10:00', '88 Buyside Ct', 'Purchase', 'Offer accepted', 500000, '', '', '2026-11-20', '', '']); });
+  w.E.call('ripple_'); const sh = w.b.insertSheet('Mutual acceptance'); sh.appendRow(['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note', 'Seen']); sh.appendRow([new Date(), '88 Buyside Ct', '', 'Broker outbound email', 'https://mail.google.com/mail/#all/x', 'Chris', 'Confirmed', '', '|500000']); pass15(w);
+  const ds = w.b.getSheetByName('Deals'); ds.getRange(2, 1).setValue('2026-12-02 09:00'); ds.getRange(2, 4).setValue('Pending');   // the row's "Updated" time and status are edited
+  const m = w.E.call('mutualState_', n => w.b.getSheetByName(n) ? w.b.getSheetByName(n).getDataRange().getValues() : []);
+  t((m['88 buyside ct'] || {}).confirmed, "editing a buyer deal's Updated time or status keeps its confirmation (keyed on the contract date)"); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

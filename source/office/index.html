@@ -1144,7 +1144,7 @@ function offerAccepted(r) { const st = String(r[9] || ''); return /accept|mutual
 /* Deal stage: the engine alone decides it (Code.gs mutualState_, Chris Dec 2, 2026) and writes Pending on the Listings row; the Office only
    shows it. mutualAsk(a) = Chris's newest confirmation request for this home and what the engine made of it. */
 function mutualAsk(a) { const rs = ((S.sheet && S.sheet.mutual) || []).filter(r => hk(r[1]) === hk(a)), r = rs[rs.length - 1]; if (!r) return null;
-  return { offer: String(r[2] || ''), status: String(r[6] || ''), when: r[0], look: /^needs your look/i.test(String(r[6] || '')) }; }
+  return { offer: String(r[2] || ''), status: String(r[6] || ''), when: r[0], look: /^needs your look/i.test(String(r[6] || '')), held: /^held:/i.test(String(r[7] || '')) }; }
 function exactAccepted(a) { return offersFor(a).filter(r => /^accepted$/i.test(String(r[9] || '').trim())); }
 function offerWho(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
 function offerRowNo(r) { const i = ((S.sheet && S.sheet.offers) || []).indexOf(r); return i >= 0 ? i + 2 : 0; }   // loaded rows skip the header, so row 0 is Sheet row 2
@@ -1155,6 +1155,7 @@ function offersSheet(a, openOthers) { const l = listings().find(x => x.address =
   <div class="group">${offerCards([acc], l.price)}</div>
   ${others.length ? `<details style="margin-top:18px"${openOthers ? ' open' : ''}><summary class="s" style="cursor:pointer;font-weight:600;color:var(--text)">${others.length} other offer${others.length > 1 ? 's' : ''} · ${esc(others.map(r => offerWho(r) + ' ' + money(r[5])).join(' · '))}</summary><div style="margin-top:10px">${compare}<h4 class="mini">${others.length > 1 ? 'The other offers' : 'The other offer'}</h4><div class="group">${offerCards(others, l.price)}</div></div></details>` : ''}
   ${(() => { const stg = stageOf(a), ask = mutualAsk(a), ex = exactAccepted(a);
+    if (stg.key === 'contract' && ask && ask.held) return `<div class="group" style="margin-top:14px;padding:14px"><p style="margin:0 0 6px;font-weight:600">Still shown as under contract</p><p class="s" style="margin:0 0 10px">The offer you confirmed changed afterwards (price or terms). If mutual acceptance still stands on the changed offer, confirm it again; if not, tap “Not accepted after all”.</p>${ex.length === 1 ? `<button class="pill" data-act="mutualconfirm" data-a="${esc(a)}">Confirm mutual acceptance</button>` : '<p class="s" style="margin:0">Mark exactly one offer accepted first.</p>'}</div>`;
     if (stg.key === 'contract') return `<p class="s" style="margin:14px 2px 0">Under contract. Your sellers, the public page and followers see it that way.${ask && ask.look ? ' ' + esc(ask.status) : ''}</p>`;
     if (ask && !ask.look && /confirmed/i.test(ask.status) && !ask.offer) return `<p class="s" style="margin:14px 2px 0">Your confirmation is recorded. Sellers, the public page and followers update within 15 minutes.</p>`;
     if (ask && ask.look) return `<div class="group" style="margin-top:14px;padding:14px"><p style="margin:0 0 6px;font-weight:600">Not under contract yet</p><p class="s" style="margin:0">${esc(ask.status)}. Mark exactly one offer accepted, then confirm again.</p></div>`;

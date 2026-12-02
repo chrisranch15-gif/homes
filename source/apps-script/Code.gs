@@ -1562,7 +1562,7 @@ function mutualLive_(get) {   // homeKey -> [{ key, seen }]: what can be confirm
   const live = {}, add = (k, x) => { (live[k] = live[k] || []).push(x); };
   get('Offers').slice(1).forEach(r => { if (r[1] && /^accepted$/i.test(String(r[9] || '').trim())) add(homeKey_(r[1]), { key: offerKey_(r), seen: seenKey_(r[2], r[5]) }); });
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1]); if (k && isBuyerSide_(r[2]) && !/closed|sold|cancel|terminat|fail/i.test(String(r[3] || '')) && !live[k])   // a new deal on the same home is a new key
-    add(k, { key: 'buyer deal|' + k + '|' + offerWhen_(r[0]) + '|' + (Math.round(Number(String(r[4] || '').replace(/[^\d.]/g, ''))) || 0), seen: seenKey_('', r[4]), buyer: 1 }); });
+    add(k, { key: 'buyer deal|' + k + '|' + offerWhen_(r[7] || r[0]) + '|' + (Math.round(Number(String(r[4] || '').replace(/[^\d.]/g, ''))) || 0), seen: seenKey_('', r[4]), buyer: 1 }); });
   return live;
 }
 function mutualResolve_(ss) {   // fill in the offer key on rows written with it blank, only if the accepted offer is still the one the writer saw
@@ -1633,7 +1633,9 @@ function ripple_() {
       where.push('contract tracking, under-contract posts and postcard queued');
       log(a, 'Under contract', where);
     }
-    if (o.held && !p.held) log(a, 'The confirmed offer changed (price, status or a new revision): still shown as under contract. Confirm mutual acceptance again, or withdraw it.', ['Office: Needs you']);
+    if (o.held && !p.held) { log(a, 'The confirmed offer changed (price, status or a new revision): still shown as under contract. Confirm mutual acceptance again, or withdraw it.', ['Office: Needs you']);
+      const mh = ss.getSheetByName('Mutual acceptance'), mv = mh ? mh.getDataRange().getValues() : [];   // mark the confirmation so the Office offers to confirm again
+      for (let i = mv.length - 1; i > 0; i--) if (homeKey_(mv[i][1]) === k && String(mv[i][2]) === o.offer && /^confirmed$/i.test(String(mv[i][6]).trim())) { mh.getRange(i + 1, 8).setValue('Held: the offer changed after this was confirmed. ' + String(mv[i][7] || '')); break; } }
     if (o.withdrawn && !p.withdrawn && !o.accepted && !o.closed && lr && /^pending$/i.test(String(listingsSh.getRange(lr, 4).getValue()))) {   // acceptance undone, only on a "Withdrawn" row: back on the market everywhere (a missing row never does this)
       const where = ['Office and Desk', 'Listings: Active', 'public page'];
       listingsSh.getRange(lr, 4).setValue('Active'); o.status = 'Active'; o.pending = false;

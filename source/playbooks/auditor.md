@@ -74,7 +74,7 @@ For the document named in the row (a settlement statement, a mutual acceptance, 
 for it, the same shift. Settlement statements come before anything else.
 For a mutual acceptance: check every page of the signed agreement yourself (never from the paperwork clerk's notes). If every change is signed or
 initialed by both sides and the terms agree, append to "Mutual acceptance" [now, address, "" (the engine fills in the offer), "Independent audit",
-<link to the signed agreement>, "Auditor", "Confirmed", "<one line>", "<buyers exactly as on the Offers tab>|<price, digits only>"] (for our buyers' deals, which have no Offers row: "|<price, digits only>", the price on their Deals row). If anything is missing, write no row: log the finding for Chris instead.
+<link to the signed agreement: the same document the paperwork clerk linked, so both checks are of one executed package>, "Auditor", "Confirmed", "<one line>", <Seen: the exact offer, as JSON copied from the accepted Offers row as the Sheets tool shows it: {"b": B buyers, "p": F price, "w": A received, "f": G financing, "e": H earnest, "c": I seller credit, "d": N closing date, "i": O inspection, "m": M email}>] (only after checking that the signed documents carry those same terms; if they differ, write no row and tell Chris. Buyers and price alone are never matched to an offer of ours. For our buyers' deals, which have no Offers row: "|<price, digits only>", the price on their Deals row). If anything is missing, write no row: log the finding for Chris instead.
 
 ## Finding rows
 TC shadow: C "URGENT: Auditor: <what's wrong, plain>", D when it matters, E both numbers or the exact gap and which document and page,

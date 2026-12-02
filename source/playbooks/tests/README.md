@@ -24,4 +24,5 @@ names, emails, phone numbers or deal numbers: use [seller], [agent], [amount].
 | `inbox-clerk.md` | inbox clerk | unnamed PDFs caught, Chris's answers cleared, fraud never answered, reports never passed on |
 | `paperwork-initials.md` | paperwork | every page initialed; a change missing the other side's initials is not mutual yet |
 | `auditor-planted-misses.md` | auditor | must catch all eight of Chris's past misses, planted in one deal |
+| `mutual-acceptance.md` | inbox clerk, paperwork, auditor, listing marketing | which evidence rows are written, with the exact offer and one signed package; stale page tasks skipped |
 | `../../answers/tests/fixture.json` | growth | the answer-page builder's checks (run by ship.sh) |

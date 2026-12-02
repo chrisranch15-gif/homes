@@ -496,15 +496,15 @@ function offerAccepted(r) { const st = String(r[9] || ''); return /accept|mutual
 function offerWho(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
 function offerRowNo(r) { const i = (ui.offerRows || []).indexOf(r); return i >= 0 ? i + 2 : 0; } // offerRows start at Offers!A2
 /* Deal stage, same as the Office: the engine alone decides it (Code.gs mutualState_). mutualAsk() = the newest confirmation row for this home. */
-function mutualAsk() { const k = homeKeyJs(street()), r = (ui.mutualRows || []).filter(x => homeKeyJs(x[1]) === k).pop(); if (!r) return null;
+function mutualAsk(op) { const k = homeKeyJs(street()), r = (ui.mutualRows || []).filter(x => homeKeyJs(x[1]) === k && (!op || String(x[4]) === op)).pop(); if (!r) return null;   // op: one tap's own id
   return { offer: String(r[2] || ''), status: String(r[6] || ''), evidence: String(r[3] || ''), tap: /^(office|desk) tap/i.test(String(r[4] || '')), result: String(r[9] || ''), when: String(r[0] || ''), look: /^needs your look/i.test(String(r[6] || '')), held: /^held:/i.test(String(r[7] || '')), stamp: String(r[4] || '') }; }
 function confirmedKey() { const k = homeKeyJs(street()), rs = (ui.mutualRows || []).filter(x => homeKeyJs(x[1]) === k && String(x[2] || '').trim() && /^confirmed$/i.test(String(x[6] || '').trim())), has = (o, re) => rs.some(x => String(x[2]).trim() === o && re.test(String(x[3] || '')));
   const ok = rs.map(x => String(x[2]).trim()).filter(o => has(o, /^broker/i) || (has(o, /^paperwork checked/i) && has(o, /^independent audit/i))); return ok.pop() || ''; }   // same as the Office   // the offer the engine confirmed
 const offerSeen = r => JSON.stringify({ b: r[2] || '', p: r[5] || '', w: r[0] || '', f: r[6] || '', e: r[7] || '', c: r[8] || '', d: r[13] || '', i: r[14] || '', m: r[12] || '' });   // the exact offer Chris reviewed (same as the Office; Code.gs offerSeenMatch_)
-function mutualWatch(n) { n = n || 0; if (!n && ui.mutualWatch) return; ui.mutualWatch = 1;   // after a tap: re-read until the engine writes the outcome
-  setTimeout(async () => { await liveLoad(true); const ask = mutualAsk();
-    if (ask && ask.result && !/^waiting/i.test(ask.result)) { ui.mutualWatch = 0; toast(/^applied/i.test(ask.result) && pendingDeal() ? 'Verified: under contract everywhere.' : /^applied/i.test(ask.result) ? 'Verified: back on the market.' : ask.result); return render(); }
-    if (n < 20) mutualWatch(n + 1); else ui.mutualWatch = 0; }, 30000); }
+function mutualWatch(n, op) { n = n || 0; if (!n && ui.mutualWatch) return; ui.mutualWatch = 1; if (op) ui.mutualOp = op;   // after a tap: re-read until the engine writes that tap's outcome
+  setTimeout(async () => { await liveLoad(true); const ask = mutualAsk(ui.mutualOp);
+    if (ask && ask.result && !/^waiting/i.test(ask.result)) { ui.mutualWatch = 0; ui.mutualOp = null; toast(/^applied/i.test(ask.result) && /under contract/i.test(ask.result) && pendingDeal() ? 'Applied: Listings and the seller portal now say Under contract; the public page update is queued.' : /^applied/i.test(ask.result) && /market|not under/i.test(ask.result) ? 'Applied: Listings and the seller portal are back to for sale.' : ask.result); return render(); }
+    if (n < 20) mutualWatch(n + 1); else { ui.mutualWatch = 0; ui.mutualOp = null; } }, 30000); }
 function exactAccepted() { const k = homeKeyJs(street()); return (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && /^accepted$/i.test(String(r[9] || '').trim())); }
 function mutualLine() { const ask = mutualAsk(), ex = exactAccepted(), uc = !!pendingDeal(), sure = ui.mutualSure ? 'Tap again: mutual acceptance with ' + esc(offerWho(ex[0] || [])) : 'Confirm mutual acceptance';
   const btn = ex.length === 1 ? `<button class="chip" data-act="mutual-confirm">${sure}</button>` : '<span class="small muted">Mark exactly one offer accepted first.</span>';
@@ -811,16 +811,16 @@ Object.assign(A, {
     ui.offerSure = null; try { await offerSetStatus(n); toast('Marked accepted. The other offers stay saved.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } render(); },
   'offer-reopen': async () => { if (!ui.reopenSure) { ui.reopenSure = 1; return render(); } ui.reopenSure = 0;
     try { const uc = !!pendingDeal(), ck = confirmedKey(); await offerSetStatus(0);
-      if (uc && ck) { const st = liveNow(); await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A1", values: [[st, street(), ck, 'Broker confirmed in Office', 'Desk tap ' + st, 'Agent, on the Desk', 'Withdrawn', 'Not accepted after all', '', '']] }).then(() => mutualWatch()).catch(() => { throw new Error('offers reopened, but the withdrawal did not save. Tap “Not accepted after all” again'); });
+      if (uc && ck) { const st = liveNow(), op = 'Desk tap ' + st + ' \u00b7 ' + Math.random().toString(36).slice(2, 10); await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A1", values: [[st, street(), ck, 'Broker confirmed in Office', op, 'Agent, on the Desk', 'Withdrawn', 'Not accepted after all', '', '']] }).then(() => mutualWatch(0, op)).catch(() => { throw new Error('offers reopened, but the withdrawal did not save. Tap “Not accepted after all” again'); });
         toast('Submitted. Sellers, the public page and followers go back to for sale once the system has applied it (within 15 minutes).'); }
       else if (uc) toast('Offers reopened. The home still shows Under contract because its Listings status says Pending: change it there if it is back on the market.');
       else toast('Back to comparing offers.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } liveLoad(true); render(); },
   'mutual-confirm': async () => { const ex = exactAccepted(); if (ex.length !== 1) return toast('Mark exactly one offer accepted first.');
-    if (!ui.mutualSure) { ui.mutualSure = 1; return render(); } ui.mutualSure = 0; const st = liveNow(), o = ex[0];
-    try { await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A1", values: [[st, street(), '', 'Broker confirmed in Office', 'Desk tap ' + st, 'Agent, on the Desk', 'Confirmed', offerWho(o) + ' $' + Math.round(+String(o[5] || '').replace(/[^\d.]/g, '') || 0).toLocaleString('en-US'), offerSeen(o), '']] });   // the engine fills in which offer, only if it is still this one
+    if (!ui.mutualSure) { ui.mutualSure = 1; return render(); } ui.mutualSure = 0; const st = liveNow(), o = ex[0], op = 'Desk tap ' + st + ' \u00b7 ' + Math.random().toString(36).slice(2, 10);   // op: this tap's own id
+    try { await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A1", values: [[st, street(), '', 'Broker confirmed in Office', op, 'Agent, on the Desk', 'Confirmed', offerWho(o) + ' $' + Math.round(+String(o[5] || '').replace(/[^\d.]/g, '') || 0).toLocaleString('en-US'), offerSeen(o), '']] });   // the engine fills in which offer, only if it is still this one
       const back = liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A2:J5000" })); ui.mutualRows = back;
-      if (!back.some(r => String(r[4]) === 'Desk tap ' + st)) throw new Error('it did not read back; refresh and check');
-      toast('Submitted. It shows as Under contract only after the system has checked and applied it (within 15 minutes).'); mutualWatch(); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } render(); },
+      if (!back.some(r => String(r[4]) === op)) throw new Error('it did not read back; refresh and check');
+      toast('Submitted. It shows as Under contract only after the system has checked and applied it (within 15 minutes).'); mutualWatch(0, op); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } render(); },
   'tc-edit': (el) => { ui.tcEdit = el.dataset.k; ui.tcSure = null; render(); },
   'tc-editx': () => { ui.tcEdit = null; render(); },
   'tc-retry': (el) => { if ((ui.tcDraft || {})[el.dataset.k] === 'loading') return; if (ui.tcDraft) delete ui.tcDraft[el.dataset.k]; tcDraftFetch(el.dataset.k); render(); },   // a tap, so the shell can ask Chris to allow Gmail

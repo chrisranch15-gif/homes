@@ -64,8 +64,9 @@ def main(key, sheet=None):
             code = str(srow[0][0]) if srow else ''
             check(len(re.sub(r'[^A-Za-z0-9]', '', code)) >= 10, 'the seller portal code is long enough (10+ letters and numbers)' if code else 'the home has a seller portal code', soft=True)
     state = 'blocked' if fails else 'needs your look' if notes else 'ready for your review'
-    nxt = ('Fix: ' + fails[0] if fails else 'Look at: ' + next((n for n in notes if 'not yet' in n or 'no price' in n), notes[0] if notes else
-           ('add the MLS number and your OK to publish' if not str(L.get('mls') or '').strip() else 'live: keep an eye on the nightly check')))
+    pick = next((n for n in notes if 'not yet' in n or 'no price' in n), notes[0] if notes else '')
+    nxt = ('Fix: ' + fails[0] if fails else 'Look at: ' + pick if pick else
+           'Add the MLS number and your OK to publish' if not str(L.get('mls') or '').strip() else 'Live: the nightly website check covers it')
     if QUIET:
         print(json.dumps({'listing': key, 'state': state, 'next': nxt, 'blocking': fails, 'to_look_at': notes, 'verified': oks,
                           'sources': L.get('sources', {}), 'mls': str(L.get('mls') or ''), 'words': L.get('words', 'final')}, indent=1))

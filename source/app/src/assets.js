@@ -145,6 +145,14 @@ const ASSETS = {
 },
 {
 "kind": "Onsite",
+"t": "Upgrades sheet",
+"u": "https://homes.ranchpnw.com/marketing/13157/editorial/upgrades.pdf",
+"th": "marketing/thumbs/13157-editorial-upgrades.jpg",
+"look": "editorial",
+"pick": 1
+},
+{
+"kind": "Onsite",
 "t": "Home rules signs",
 "u": "https://homes.ranchpnw.com/marketing/13157/editorial/rules.pdf",
 "th": "marketing/thumbs/13157-editorial-rules.jpg",
@@ -306,6 +314,14 @@ const ASSETS = {
 },
 {
 "kind": "Onsite",
+"t": "Upgrades sheet",
+"u": "https://homes.ranchpnw.com/marketing/13157/arch/upgrades.pdf",
+"th": "marketing/thumbs/13157-arch-upgrades.jpg",
+"look": "arch",
+"pick": 1
+},
+{
+"kind": "Onsite",
 "t": "Home rules signs",
 "u": "https://homes.ranchpnw.com/marketing/13157/arch/rules.pdf",
 "th": "marketing/thumbs/13157-arch-rules.jpg",
@@ -462,6 +478,14 @@ const ASSETS = {
 "t": "Offer instructions",
 "u": "https://homes.ranchpnw.com/marketing/13157/heritage/offer-sheet.pdf",
 "th": "marketing/thumbs/13157-heritage-offer-sheet.jpg",
+"look": "heritage",
+"pick": 1
+},
+{
+"kind": "Onsite",
+"t": "Upgrades sheet",
+"u": "https://homes.ranchpnw.com/marketing/13157/heritage/upgrades.pdf",
+"th": "marketing/thumbs/13157-heritage-upgrades.jpg",
 "look": "heritage",
 "pick": 1
 },

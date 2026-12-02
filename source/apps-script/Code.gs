@@ -379,6 +379,7 @@ function dealMail_(get) {   // one pass: search, match, write one row per new me
     t.getMessages().forEach(m => {
       if (seen[m.getId()] || (m.isDraft && m.isDraft()) || (m.isInTrash && m.isInTrash()) || mine(m.getFrom()) || m.getDate().getTime() < cutoff) return;
       if (m.getHeader && m.getHeader('List-Unsubscribe')) return;   // newsletters, even from a party, aren't deal mail
+      if (/^\s*(new lead|ranch leads)\b/i.test(m.getSubject())) return;   // website lead notices are lead intake, handled on their own
       const mm = { thread: id, from: m.getFrom(), to: m.getTo(), cc: m.getCc(), subject: m.getSubject(), body: m.getPlainBody() };
       const hit = matchDealMail_(mm, idx, memory); if (!hit) return;
       const one = hit.homes.length === 1, h = one ? idx.homes[hit.homes[0]] : null;

@@ -235,6 +235,7 @@ async function loadSheet() {
   const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
+  try { out.dealmail = await sheetRows("'Deal mail'!A1:L800"); } catch (e) { out.dealmail = []; }   // made by the engine's deal-mail pass; not there until it's switched on
   S.sheet = out; S.at = Date.now();
   try { store('sheet', JSON.stringify({ at: S.at, out })); } catch (e) { }
 }
@@ -659,6 +660,7 @@ function upGroups(n) { const out = [], by = {}; n.forEach(x => { const l = listi
     if (!l) return out.push(x); const k = hk(l.address); if (!by[k]) { by[k] = { a: l.address, items: [] }; out.push(by[k]); } by[k].items.push(x); });
   return out.map(g => g.items && g.items.length === 1 ? g.items[0] : g); }
 function upLabel(x) { const t = String(x.t);   // say what kind of task it is, in plain words
+  if (x.lbl) return x.lbl;
   let m = /(\d+) posts? ready|Social posts to approve.*· (\d+) posts?$/.exec(t); if (m) m[1] = m[1] || m[2]; if (m) return ['Social posts', m[1] + ' ready for your OK'];
   if (/Zillow|Redfin/.test(t)) return ['Zillow & Redfin views', 'Weekly numbers the sellers see'];
   if (/photo/i.test(t)) return ['Photos', t.replace(/\s*·.*$/, '')];
@@ -727,6 +729,15 @@ function checks() {
 }
 function needs() {
   const out = [], sh = S.sheet || {};
+  ((sh.dealmail) || []).forEach(r => { const st = String(r[9] || '').trim(); if (!/^(new|which deal\?)$/i.test(st)) return;   // Deal mail: one card per new message, matched in plain code (no AI)
+    const which = /^which/i.test(st), home = String(r[3] || ''), opts = String(r[4] || '').split(' / ').filter(Boolean), who = String(r[5] || '').replace(/<.*>/, '').replace(/"/g, '').trim();
+    const card = { kind: 'deal', ico: r[8] ? (I.alert || I.mail) : I.mail || I.doc, k: 'dm:' + r[1], t: which ? `Which deal? · ${who}` : `Deal email · ${showAddr(home)}`, lbl: [r[8] ? 'Deal email ⚠' : 'Deal email', who],
+      s: [r[8] ? '⚠ ' + r[8] : '', who, r[6], r[7] ? '(' + r[7] + ')' : ''].filter(Boolean).join(' · '),
+      acts: `<button class="pill" data-act="dmread" data-m="${esc(r[1])}">Read</button><button class="pill ghost" data-act="dmreply" data-m="${esc(r[1])}">Reply</button>`
+        + (which ? opts.map(a => `<button class="pill ghost" data-act="dmassign" data-m="${esc(r[1])}" data-a="${esc(a)}">It’s ${esc(showAddr(a))}</button>`).join('')
+          : `<button class="pill ghost" data-act="listing" data-a="${esc(home)}">Open deal</button>` + (/^https:\/\//.test(String(r[11] || '')) ? `<a class="pill ghost" href="${esc(r[11])}" target="_blank" rel="noopener">Listing Desk</a>` : ''))
+        + `<a class="pill ghost" href="${esc(r[10])}" target="_blank" rel="noopener noreferrer">Gmail</a><button class="pill ghost" data-act="dmdone" data-m="${esc(r[1])}">Done</button>` };
+    if (r[8] || which) out.unshift(card); else out.push(card); });
   if (typeof ImproveUI !== 'undefined') ImproveUI.needs().forEach(x => out.unshift(Object.assign({ ico: I.check || I.doc, ask: /^Weekly review/.test(x.t) ? 1 : 0 }, x)));
   (S.bounces || []).filter(x => !doneIds().has('bounce:' + x.id)).forEach(x => out.unshift({ ico: I.alert || I.doc, k: 'bounce:' + x.id, t: `Email didn’t go through · ${x.bad}`, s: (x.meant ? `Did you mean ${x.meant}? ` : 'Nothing close in your email or contacts. ') + (x.subject ? `It was “${x.subject}”.` : ''),
     acts: `<a class="pill" href="https://mail.google.com/mail/u/0/#all/${esc(x.id)}" target="_blank" rel="noopener">Open it</a>${x.meant ? `<button class="pill ghost" data-act="bfix" data-id="${esc(x.id)}" data-b="${esc(x.bad)}" data-m="${esc(x.meant)}">Fix the address everywhere</button>` : ''}` }));
@@ -771,7 +782,8 @@ function needs() {
     const tel = String(r[3] || '').replace(/[^\d+]/g, '');
     out.push({ kind: 'people', ico: I.phone, t: `${r[1]} · ${r[2]}`, s: [r[6], r[5]].filter(Boolean).join(' · '), acts: [tel ? `<a class="pill" href="tel:${esc(tel)}">Call</a>` : '', tel ? `<a class="pill ghost" href="sms:${esc(tel)}">Text</a>` : '', r[4] ? `<a class="pill ghost" href="mailto:${esc(r[4])}">Email</a>` : '', `<button class="pill ghost" data-act="leaddone" data-k="${esc('lead:' + r[0] + '|' + (r[4] || r[3]))}" data-a="${esc(r[1] + ' · ' + r[2])}">Handled</button>`].join('') });
   });
-  inboxView().open.filter(m => m.kind === 'deal' && m.urgency === 'now').slice(0, 4).forEach(m => out.unshift({ ico: I.doc, t: `Deal · ${m.subject}`, s: `${m.from.replace(/<.*>/, '').replace(/"/g, '').trim()}${m.why ? ' · ' + m.why : ''}`, acts: `${m.url ? `<a class="pill" href="${esc(m.url)}" target="_blank" rel="noopener">Open in Gmail</a>` : ''}<button class="pill ghost" data-act="goinbox">Reply from inbox</button>` }));
+  { const dmT = new Set(((S.sheet && S.sheet.dealmail) || []).map(r => String(r[2])));   // a thread already on Deal mail shows there, not twice
+  inboxView().open.filter(m => m.kind === 'deal' && m.urgency === 'now' && !dmT.has(String(m.id))).slice(0, 4).forEach(m => out.unshift({ ico: I.doc, t: `Deal · ${m.subject}`, s: `${m.from.replace(/<.*>/, '').replace(/"/g, '').trim()}${m.why ? ' · ' + m.why : ''}`, acts: `${m.url ? `<a class="pill" href="${esc(m.url)}" target="_blank" rel="noopener">Open in Gmail</a>` : ''}<button class="pill ghost" data-act="goinbox">Reply from inbox</button>` })); }
   { const tl = (S.sheet && S.sheet.sellertl) || [], seen = {};
     shadowRows().filter(r => /mutual acceptance/i.test(r[2] || '') && !/^urgent: soc/i.test(r[2] || '')).forEach(r => { const n = (String(r[1]).match(/^\d{3,6}/) || [r[1]])[0];
       if (seen[n] || tl.some(x => String(x[1]).indexOf(n) === 0)) return; seen[n] = 1;
@@ -1062,7 +1074,21 @@ function sheet(html) { const old = $('#sheet'), oc = old && old.querySelector('.
     const back = (fk && el.querySelector(fk)) || el.querySelector('input[type=password]'); if (back) back.focus({ preventScroll: true }); return; }   // a form re-drawn after a wrong entry keeps its field in focus
   const f = el.querySelector('input,textarea,button'); if (f) f.focus({ preventScroll: true }); }
 function close() { const s = $('#sheet'); if (s) s.remove(); TCDEAL = ''; }
+async function dealMailSave(id, change) {   // found by message id at the moment of saving, never by a row number from when the page loaded
+  if (S.officeMode) return engine(Object.assign({ op: 'dealMail', id }, change));
+  const v = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Deal mail'!A1:L800" })), i = v.findIndex((r, j) => j && String(r[1]) === String(id));
+  if (i < 0) return { ok: false, reason: 'That message isn’t on the Deal mail list.' };
+  if (change.status) { await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `'Deal mail'!J${i + 1}`, values: [[change.status]] }); return { ok: true }; }
+  const pick = String(v[i][4] || v[i][3]).split(' / ').find(x => x === change.listing); if (!pick) return { ok: false, reason: 'Pick one of the homes shown.' };
+  await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `'Deal mail'!D${i + 1}`, values: [[pick]] });
+  await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `'Deal mail'!J${i + 1}`, values: [['Assigned']] }); return { ok: true, listing: pick };
+}
+function dealMailItem(msgId) {   // a Deal mail row, in the shape the inbox's Read and Reply use
+  const r = ((S.sheet && S.sheet.dealmail) || []).find(x => String(x[1]) === String(msgId)); if (!r) return null;
+  return { id: String(r[2]), msgId: String(r[1]), subject: String(r[6] || ''), from: String(r[5] || ''), url: String(r[10] || ''), kind: 'deal', deal: String(r[3] || ''), snippet: '', reply: '' };
+}
 function readSheet(m) {
+  S.mref = Object.assign({}, S.mref, { [m.id]: m });
   const head = `<p class="date">${esc(m.deal || 'Email')}</p><h3>${esc(m.subject)}</h3>`;
   sheet(head + '<div class="s">Opening the email…</div>');
   tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'PLAIN_TEXT' }).then(g => {
@@ -1758,7 +1784,12 @@ document.addEventListener('click', async e => {
   else if (a === 'past') { S.showPast = !S.showPast; render(); }
   else if (a === 'goinbox') { const el = document.getElementById('inbox'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   else if (a === 'logoffer') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) offerSheet(m); }
-  else if (a === 'reply') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) replySheet(m); }
+  else if (a === 'reply') { const m = (S.inbox || []).find(t => t.id === b.dataset.id) || (S.mref || {})[b.dataset.id]; if (m) replySheet(m); }
+  else if (a === 'dmread' || a === 'dmreply') { const m = dealMailItem(b.dataset.m); if (m) (a === 'dmread' ? readSheet : replySheet)(m); }
+  else if (a === 'dmassign' || a === 'dmdone') { b.disabled = true;
+    try { const r = await dealMailSave(b.dataset.m, a === 'dmdone' ? { status: 'Done' } : { listing: b.dataset.a });
+      if (!r.ok) throw new Error(r.reason || 'Not saved'); toast(a === 'dmdone' ? 'Cleared.' : 'Saved. Later emails in this thread go to ' + showAddr(r.listing) + ' too.'); await loadSheet(); render(); }
+    catch (e) { b.disabled = false; toast('Not saved — ' + (e.message || 'try again')); } }
   else if (a === 'readmail') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) readSheet(m); }
   else if (a === 'listing') deskView(x);
   else if (a === 'listingold') listingSheet(x);

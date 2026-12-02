@@ -30,7 +30,7 @@ def main():
     h = open(os.path.join(t, 'office/index.html')).read().replace('__MY_EMAILS__', '[]'); open(os.path.join(t, 'office/index.html'), 'w').write(h)
     d = json.loads(subprocess.run(['node', '-e', "const F=require('%s/fixture.js');const d=F.data();d.Listings[1][3]='Pending';console.log(JSON.stringify(d))" % HERE], capture_output=True, text=True, check=True).stdout)
     json.dump(d, open(state, 'w')); json.dump(MAIL, open(mail, 'w'))
-    json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'ANTHROPIC_API_KEY': 'practice-not-a-real-key'}, open(state + '.props', 'w'))   # AI is available, so a call would be counted
+    json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'ANTHROPIC_API_KEY': 'practice-not-a-real-key', 'DEAL_MAIL': 'on'}, open(state + '.props', 'w'))   # AI is available, so a call would be counted
     srv = subprocess.Popen(['node', os.path.join(HERE, 'server.js'), '--root', t, '--state', state, '--port', str(PORT), '--mail', mail, '--me', ME], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     log = lambda: json.loads(urllib.request.urlopen('http://localhost:%d/__practice/log' % PORT, timeout=10).read())
     for _ in range(50):
@@ -88,6 +88,30 @@ def main():
             check(len(sent) == 1 and sent[0]['thread'] == 'tperson' and 'carmen@example.invalid' in sent[0]['to'], 'the second tap sends it, in the same thread, to Carmen')
             check(len(L['openDrafts']) == 1, 'sending leaves no extra draft behind (only the one saved on purpose in step 3 is still there)')
             check(len(L['ai']) == 0 and not L['ops'].get('ai'), 'the whole visit made 0 model calls')
+            print('\n5. Deal mail: matched in plain code, shown once, linked to the thread (and the Desk when the home has one)')
+            urllib.request.urlopen('http://localhost:%d/__practice/pass' % PORT, timeout=20).read()   # one engine pass, as every 15 minutes
+            urllib.request.urlopen('http://localhost:%d/__practice/pass' % PORT, timeout=20).read()   # and a second: nothing new should appear
+            pg.reload(); pg.wait_for_timeout(3500)
+            nd = pg.inner_text('#needs')
+            check('4242 Practice Ln E' in nd and nd.count('Deal email') == 2, 'Needs you shows the two new messages from Pat under 4242, once each (%d found)' % nd.count('Deal email'))
+            check('Which deal? · Title Co' in nd, 'the escrow email naming two homes asks which deal, on its own card')
+            card = pg.locator('#needs .row', has_text='Which deal? · Title Co').first
+            card.locator('[data-act="dmassign"]', has_text='77 Other').click(); pg.wait_for_timeout(2500)
+            rows = json.load(open(state)).get('Deal mail', [])
+            esc_rows = [r for r in rows[1:] if r[2] == 'tboth']
+            check(len(esc_rows) == 1 and esc_rows[0][3] == '77 Other Home Rd' and esc_rows[0][9] == 'Assigned', 'tapping the home saves it on that message (found by message id)')
+            check('Which deal? · Title Co' not in pg.inner_text('#needs'), 'and the question goes away')
+            print('\n6. The deal screen for that home shows its email; read and reply from there')
+            pg.locator('#needs [data-act="listing"]', has_text='4242').first.click(); pg.wait_for_timeout(1200)
+            sh = pg.inner_text('#sheet')
+            check('DESK' in sh.upper() and sh.count('Deal email · 4242') == 2 and 'Escrow numbers' not in sh, "4242's deal screen lists both messages under Waiting on you, and nothing twice")
+            pg.locator('#sheet [data-act="dmread"]').first.click(); pg.wait_for_timeout(1500)
+            check('Our response deadline is Friday' in pg.inner_text('#sheet'), 'Read opens the original thread inside the Office')
+            pg.locator('#sheet [data-act="reply"]').first.click(); pg.wait_for_timeout(500)
+            check(pg.input_value('#rb') == '', 'Reply opens an empty reply box on that thread')
+            pg.locator('[data-act="close"]').first.click(); pg.wait_for_timeout(300)
+            L = log(); check(len(L['ai']) == 0 and not L['ops'].get('ai'), 'deal mail made 0 model calls')
+            check(len(L['box']['sent']) == 1, 'and sent nothing (the one message sent is the reply from step 4)')
             check(not errs, 'no script errors along the way' + ('' if not errs else ': ' + errs[0][:200]))
             b.close()
     finally:

@@ -59,9 +59,10 @@ class Sheet {
   getLastColumn() { return this.rows.reduce((m, r) => Math.max(m, r.length), 0); }
   getMaxRows() { return Math.max(1000, this.rows.length); }
   getRange(a, b, c, d) {
-    if (typeof a === 'string') { const m = /^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(a); if (!m) throw new Error('A1 range not supported in practice: ' + a);
-      const col = s => s.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
-      return new Range(this, Number(m[2]), col(m[1]), m[3] ? Number(m[4]) - Number(m[2]) + 1 : 1, m[3] ? col(m[3]) - col(m[1]) + 1 : 1); }
+    if (typeof a === 'string') { const m = /^([A-Z]+)(\d+)?(?::([A-Z]+)(\d+)?)?$/.exec(a); if (!m) throw new Error('A1 range not supported in practice: ' + a);
+      const col = s => s.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0), r1 = Number(m[2] || 1);
+      const r2 = m[3] ? (m[4] ? Number(m[4]) : Math.max(this.getLastRow(), r1)) : r1;   // "A1:E" runs to the last row, as in Sheets
+      return new Range(this, r1, col(m[1]), r2 - r1 + 1, m[3] ? col(m[3]) - col(m[1]) + 1 : 1); }
     return new Range(this, a, b, c, d); }
   getDataRange() { const lr = this.getLastRow(), lc = this.getLastColumn(); return new Range(this, 1, 1, Math.max(lr, 1), Math.max(lc, 1)); }
   appendRow(vals) { const r = this.getLastRow() + 1; vals.forEach((v, i) => this._set(r, i + 1, coerce(v))); this.book._touch(this.name, r); return this; }
@@ -77,6 +78,9 @@ class Book {
   _touch(name, row) { this.writes++; if (this.onWrite) this.onWrite(name, row); }
   getId() { return this.id; } getUrl() { return 'practice://sheet/' + this.id; } getName() { return 'Practice Sheet'; }
   getSheetByName(n) { return this.sheets[n] || null; }
+  getRange(ref) {   // "'Tab name'!A1:J400" or "Tab!A1:E", as the Office asks for them
+    const m = /^(?:'((?:[^']|'')+)'|([^!]+))!(.+)$/.exec(String(ref)); if (!m) throw new Error('Practice: range needs a tab name: ' + ref);
+    const sh = this.getSheetByName((m[1] || m[2]).replace(/''/g, "'")); if (!sh) throw new Error('Unable to parse range: ' + ref); return sh.getRange(m[3]); }
   getSheets() { return this.order.map(n => this.sheets[n]).filter(Boolean); }
   insertSheet(n) { const s = new Sheet(this, n, []); this.sheets[n] = s; this.order.push(n); this._touch(n, 0); return s; }
   toJSON() { const o = {}; this.order.forEach(n => { if (this.sheets[n]) o[n] = this.sheets[n].rows; }); return o; }

@@ -316,8 +316,9 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K60' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null)
-    ]).then(r => { ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A2:H1000" }).catch(() => null)
+    ]).then(r => { ui.mutualRows = r[13] ? liveRows(r[13]) : (ui.mutualRows || []); ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -366,7 +367,31 @@ function realStage() {   // one status per home: the same answer the Office show
   const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(), st = r ? String(r[3] || '') : '';
   if (/sold|closed/i.test(st)) return 'Closed'; if (pendingDeal() || /pending|contract/i.test(st)) return 'Under contract'; if (/coming soon/i.test(st)) return 'Coming soon'; if (/active|live/i.test(st)) return 'Live';   // closed wins, like the Office and the engine
   return r ? 'Getting ready' : ''; }
-function pendingDeal() { const k = homeKeyJs(street()); return (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && /accept|mutual|pending|contract/i.test(r[9] || '') && !/not accepted|unaccepted|rejected|withdrawn/i.test(r[9] || '')).pop() || null; }
+/* Deal stage, same rule as the engine's mutualState_ (Code.gs, Chris Dec 2, 2026): "Under contract" only on positive evidence on the
+   "Mutual acceptance" tab for the exact accepted offer (home | received | price): Chris's own outbound email or Office tap, or the
+   paperwork check plus an independent audit. Free text never counts. test_deal_stage.js checks this copy gives the engine's answers. */
+function offerWhenJs(v) { const pad = x => ('0' + x).slice(-2); let m;
+  if (v instanceof Date) { const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(v).forEach(x => { p[x.type] = x.value; }); return p.year + '-' + p.month + '-' + p.day + ' ' + p.hour + ':' + p.minute; }
+  const s = String(v || '').replace(/^'/, '').trim();
+  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/.exec(s))) return m[1] + '-' + pad(m[2]) + '-' + pad(m[3]) + ' ' + pad(m[4]) + ':' + m[5];
+  if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})[ ,]+(\d{1,2}):(\d{2})/.exec(s))) return m[3] + '-' + pad(m[1]) + '-' + pad(m[2]) + ' ' + pad(m[4]) + ':' + m[5];
+  return s; }
+function offerKeyJs(r, key) { return key(r[1]) + '|' + offerWhenJs(r[0]) + '|' + String(r[5] || '').replace(/[^\d]/g, ''); }
+function mutualStateJs(offerRows, mutualRows, key) {   // rows without their header line; key = the home-key function
+  const out = {}, live = {}, rows = {}, BROKER = ['broker outbound email', 'broker confirmed in office'];
+  (offerRows || []).forEach(r => { if (r[1] && /^accepted$/i.test(String(r[9] || '').trim())) (live[key(r[1])] = live[key(r[1])] || []).push(offerKeyJs(r, key)); });
+  (mutualRows || []).forEach(r => { const k = key(r[1]), o = String(r[2] || '').trim(); if (!k || !o) return;
+    (rows[k + '\n' + o] = rows[k + '\n' + o] || []).push({ ev: String(r[3] || '').trim().toLowerCase(), link: String(r[4] || '').trim(), by: String(r[5] || '').trim(), st: String(r[6] || '').trim().toLowerCase() });
+    out[k] = out[k] || { confirmed: false, withdrawn: false, offer: '', evidence: [] }; });
+  Object.keys(rows).forEach(ko => { const [k, o] = ko.split('\n'), rs = rows[ko], last = rs[rs.length - 1];
+    if (last.st === 'withdrawn') { if (!out[k].confirmed) { out[k].withdrawn = true; out[k].offer = o; } return; }
+    const since = rs.map(x => x.st).lastIndexOf('withdrawn'), cur = rs.slice(since + 1), has = ev => cur.some(x => x.ev === ev && x.st === 'confirmed' && x.link && x.by);
+    if ((live[k] || []).indexOf(o) < 0) return;
+    const broker = BROKER.filter(has), paper = has('paperwork checked') && has('independent audit');
+    if (broker.length || paper) out[k] = { confirmed: true, withdrawn: false, offer: o, evidence: broker.length ? broker : ['paperwork checked', 'independent audit'] }; });
+  return out; }
+function pendingDeal() { const k = homeKeyJs(street()), m = mutualStateJs(ui.offerRows || [], ui.mutualRows || [], homeKeyJs)[k];   // under contract only on evidence (same rule as the Office and the engine)
+  return m && m.confirmed ? (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && offerKeyJs(r, homeKeyJs) === m.offer).pop() || null : null; }
 function sellerDates() { const k = homeKeyJs(street()), out = {}; (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && /^seller date:/i.test(r[2] || '')).forEach(r => { out[String(r[2]).replace(/^seller date:\s*/i, '')] = { d: r[3], note: r[4] }; });
   (ui.tlRows || []).filter(r => homeKeyJs(r[1]) === k && r[2]).forEach(r => { const x = out[r[2]] = out[r[2]] || {}; if (r[0]) x.d = r[0]; if (r[3]) x.note = r[3]; x.done = /^done/i.test(String(r[4] || '').trim()); });   // what the sellers see wins (same as the Office)
   return Object.fromEntries(Object.entries(out).sort(([, p], [, q]) => (!!p.done === !!q.done ? 0 : p.done ? -1 : 1) || String(p.d || '9').localeCompare(String(q.d || '9')))); }

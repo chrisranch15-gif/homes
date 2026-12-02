@@ -488,5 +488,14 @@ const setL = v => w => w.b.getSheetByName('Listings').getRange(2, 4).setValue(v)
 { const w = world(d => { d.Listings[1][3] = 'Pending'; }); w.E.call('ripple_');   // a normal close: Office writes Sellers Closed and Listings Sold
   const i = tab(w, 'Sellers').findIndex(r => r[0] === F.CODE); w.b.getSheetByName('Sellers').getRange(i + 1, 6, 1, 3).setValues([['Closed', '', new Date()]]); setL('Sold')(w);
   const v = w.E.get({ api: 'seller', code: F.CODE }); t(/closed/i.test(String(v.status)) && v.closed, 'a close from the Office shows the sellers the closed view (' + v.status + ')'); }
+// 28. independent review of 8b98a6f
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);   // Active set by mistake, then Pending again
+  w.b.getSheetByName('Seller timeline').appendRow(['2026-12-04', F.HOME, 'Home inspection', '', '']);
+  setL('Active')(w); pass15(w); setL('Pending')(w); pass15(w);
+  const wh = (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).map(x => x.what);
+  t(wh.filter(x => /mutual/i.test(x)).length === 1 && wh.indexOf('Home inspection') >= 0, 'an Active set by mistake and undone keeps the contract\'s steps (' + wh.join(' / ') + ')'); }
+{ const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8'), desk = fs.readFileSync(path.join(__dirname, '../app/src/extras.js'), 'utf8');
+  t(/sameHome\(r\[1\], a\) && !\/\^earlier contract\/i\.test\(String\(r\[4\] \|\| ''\)\.trim\(\)\)\)\.forEach/.test(office) && /sameHome\(r\[1\], a\) && !\/\^earlier contract\/i\.test\(String\(r\[4\] \|\| ''\)\.trim\(\)\)\) mine\.push/.test(office) && /r\[2\] && !\/\^earlier contract\/i/.test(desk),
+    'Office and Desk seller-dates never read, show or overwrite an earlier contract\'s steps'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

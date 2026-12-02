@@ -370,7 +370,7 @@ function realStage() {   // one status per home: the same answer the Office show
 function pendingDeal() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop();   // the engine alone decides the stage and writes Pending on Listings (Code.gs mutualState_)
   return r && /pending|contract/i.test(String(r[3] || '')) ? (ui.offerRows || []).filter(o => homeKeyJs(o[1]) === k && /^accepted$/i.test(String(o[9] || '').trim())).pop() || {} : null; }
 function sellerDates() { const k = homeKeyJs(street()), out = {}; (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && /^seller date:/i.test(r[2] || '')).forEach(r => { out[String(r[2]).replace(/^seller date:\s*/i, '')] = { d: r[3], note: r[4] }; });
-  (ui.tlRows || []).filter(r => homeKeyJs(r[1]) === k && r[2]).forEach(r => { const x = out[r[2]] = out[r[2]] || {}; if (r[0]) x.d = r[0]; if (r[3]) x.note = r[3]; x.done = /^done/i.test(String(r[4] || '').trim()); });   // what the sellers see wins (same as the Office)
+  (ui.tlRows || []).filter(r => homeKeyJs(r[1]) === k && r[2] && !/^earlier contract/i.test(String(r[4] || '').trim())).forEach(r => { const x = out[r[2]] = out[r[2]] || {}; if (r[0]) x.d = r[0]; if (r[3]) x.note = r[3]; x.done = /^done/i.test(String(r[4] || '').trim()); });   // what the sellers see wins (same as the Office)
   return Object.fromEntries(Object.entries(out).sort(([, p], [, q]) => (!!p.done === !!q.done ? 0 : p.done ? -1 : 1) || String(p.d || '9').localeCompare(String(q.d || '9')))); }
 function dealBlock() {
   const o = pendingDeal(); if (!o || !isStaff()) return '';

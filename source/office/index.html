@@ -2069,7 +2069,7 @@ function socSheet(key) { S.socKey = key; const set = SOCIAL.find(x => x.key === 
   const c = $('#sheet .card'); if (c) { c.style.maxWidth = '1180px'; c.style.width = 'calc(100vw - 32px)'; c.style.maxHeight = '92vh'; c.style.overflow = 'auto'; } }
 /* ---------- start ---------- */
 S.theme = store('theme') || 'daylight';
-if (typeof Durable !== 'undefined') Durable.start(rawTool, null, () => !!caps.mcp);   // before sign-in too, so the not-saved bar and retries work in every copy
+if (typeof Durable !== 'undefined') Durable.start(rawTool, null, () => true, () => !!caps.mcp);   // before sign-in too, so the not-saved bar and retries work in every copy
 try { const c = JSON.parse(store('sheet') || 'null'); if (c && c.out && Date.now() - c.at < 7 * 864e5) { S.sheet = c.out; S.at = c.at; } } catch (e) { }
 render();
 async function quietRefresh() { if (!caps.mcp || S.busy.all || S.busy.quiet) return; S.busy.quiet = true; try { await loadSheet(); render(); if (!S.busy.inbox && Date.now() - (S.inboxAt || 0) > 5 * 60e3) loadInbox(); } finally { S.busy.quiet = false; } }

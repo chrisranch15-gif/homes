@@ -139,7 +139,7 @@ function loadLocal() { try { const s = localStorage.getItem('lc.state'); return 
 async function connect() {
   const got = await Promise.all(['user', 'sample', 'downloads', 'db', 'mcp'].map(n => claude.use(n).catch(() => null)));
   caps.user = got[0]; caps.sample = got[1]; caps.downloads = got[2]; caps.db = got[3]; caps.mcp = got[4];
-  if (typeof Durable !== 'undefined') Durable.start(rawCallTool, null, () => !!caps.mcp && isStaff());   // only Chris's own saves are kept and retried; a seller or visitor viewing the Desk never sees the not-saved bar
+  if (typeof Durable !== 'undefined') Durable.start(rawCallTool, null, () => isStaff(), () => !!caps.mcp);   // only Chris's own saves are kept and retried; a seller or visitor viewing the Desk never sees the not-saved bar
   // office.ranchpnw.com/desk has no account storage yet: say so once, plainly, instead of letting it look saved everywhere.
   if (!caps.db && window.RANCH_ENGINE_CHECKS) { try { if (!localStorage.getItem('ranch.deskLocalNote')) { localStorage.setItem('ranch.deskLocalNote', '1'); setTimeout(() => toast('Desk changes made here are saved on this device. Use the Desk in Claude to have them everywhere.'), 2500); } } catch (e) {} }
   if (caps.db) {

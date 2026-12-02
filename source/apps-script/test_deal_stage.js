@@ -541,5 +541,11 @@ const tlWhat = w => (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).ma
   const wh = tlWhat(w), n = tab(w, 'To do').slice(1).filter(x => /Public page: mark it under contract/.test(String(x[3]))).length;
   t(wh.indexOf('Home inspection') < 0 && wh.filter(x => /mutual/i.test(x)).length === 1, 'after the engine\'s memory is lost, a restore never brings back the earlier buyers\' steps (' + wh.join(' / ') + ')');
   t(n >= 2, 'and the second contract still gets its own public page task (' + n + ')'); }
+// 32. independent review of 74c3915: a home that drops out of memory never re-marks its current contract
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
+  setL('Active')(w); pass15(w); tap(w, seenOf(w.b.getSheetByName('Offers').getDataRange().getDisplayValues()[1]), '2026-12-06 09:00'); pass15(w);   // second contract
+  w.b.getSheetByName('Seller timeline').appendRow(['2026-12-08', F.HOME, 'Home inspection', '', 'Done']);
+  setL('Removed')(w); pass15(w); setL('Pending')(w); pass15(w);
+  const wh = tlWhat(w); t(wh.indexOf('Home inspection') >= 0 && wh.filter(x => /mutual/i.test(x)).length === 1, 'a listing removed and put back keeps its current contract\'s steps (' + wh.join(' / ') + ')'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

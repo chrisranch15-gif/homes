@@ -356,8 +356,8 @@ function watch_() {
     todo_('tc', a, 'Mutual acceptance', 'mutual:' + homeKey_(a), seen); });   // internal: the clerk and paperwork check start on an accepted offer. Nothing public is queued from evidence here:
   // under-contract posts and the package follow only the committed stage (the Listings status ripple_ applies or Chris sets), so a hold, a reset or
   // Chris's Active can never be bypassed. Each time a home goes back on the market the next contract is a new transition with its own tasks.
-  let mem = {}; try { mem = JSON.parse(bigGet_(PropertiesService.getScriptProperties(), 'ripple') || '{}') || {}; } catch (e) { mem = {}; }   // ripple_ counts each return to the market (Chris's Active or a withdrawal): the contract after it is a new transition
-  listings.forEach(r => { const a = String(r[0]), k = homeKey_(a), st = String(r[3]), cyc = (mem[k] || {}).cyc || 0, pk = 'pending:' + k + (cyc ? ':' + cyc : '');
+  let mem = {}; try { mem = JSON.parse(bigGet_(PropertiesService.getScriptProperties(), 'ripple') || '{}') || {}; } catch (e) { mem = {}; } const tmx = (() => { try { const t = book_().getSheetByName('Seller timeline'); return tagMax_(t ? t.getDataRange().getValues() : []); } catch (e) { return {}; } })();   // ripple_ counts each return to the market (Chris's Active or a withdrawal): the contract after it is a new transition
+  listings.forEach(r => { const a = String(r[0]), k = homeKey_(a), st = String(r[3]), cyc = Math.max((mem[k] || {}).cyc || 0, tmx[k] || 0), pk = 'pending:' + k + (cyc ? ':' + cyc : '');
     if (/pending|contract/i.test(st)) { live[k] = a; todo_('social', a, 'Under contract', pk, seen); todo_('marketing', a, 'Pending package', pk, seen); }
     if (/sold|closed/i.test(st)) todo_('social', a, 'Sold', 'sold:' + k + (cyc ? ':' + cyc : ''), seen); });
   offers.filter(r => /received|countered/i.test(String(r[9] || ''))).forEach(r => { live[homeKey_(r[1])] = String(r[1]); });
@@ -1642,6 +1642,7 @@ function freshen_() {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(3000)) return;
   try { ripple_(); } catch (e) { console.log('freshen: ' + e); } finally { lock.releaseLock(); }
 }
+function tagMax_(rows) { const out = {}; (rows || []).slice(1).forEach(r => { const m = /^earlier contract \(c(\d+)\)/i.exec(String(r[4] || '').trim()); if (m && r[1]) { const k = homeKey_(r[1]); out[k] = Math.max(out[k] || 0, Number(m[1])); } }); return out; }   // homeKey -> highest return to the market marked on its Seller timeline
 function ripple_() {
   const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
   const props = PropertiesService.getScriptProperties(), saved = bigGet_(props, 'ripple');
@@ -1665,7 +1666,7 @@ function ripple_() {
   const after = (x, s) => !s || (s.ids ? s.ids.indexOf(x.id) < 0 : (x.i >= s.i && !(x.when && x.when < s.t - 120000)));   // a row counts only if it was not on file at the reset (older memory without ids: by position and time)
   const before = {}; Object.keys(prev).forEach(k => { if (prev[k] && prev[k].since && prev[k].since.ids) before[k] = prev[k].since.ids; });
   const mutual = mutualState_(get, before);   // a row written after a pass that already had his withdrawal on file is provably later, whatever its clock says
-  const tagMax = {}; get('Seller timeline').slice(1).forEach(r => { const m = /^earlier contract \(c(\d+)\)/i.exec(String(r[4] || '').trim()); if (m && r[1]) { const k = homeKey_(r[1]); tagMax[k] = Math.max(tagMax[k] || 0, Number(m[1])); } });   // returns to the market already marked on the timeline: the count never goes back, even if the engine's memory is lost
+  const tagMax = tagMax_(get('Seller timeline'));   // returns to the market already marked on the timeline: the count never goes back, even if the engine's memory is lost
   const liveKey = {}; Object.entries(mutualLive_(get)).forEach(([k, xs]) => { if (xs.length === 1 && !xs[0].buyer) liveKey[k] = xs[0].key; });   // under contract only on positive evidence for the accepted offer (see mutualState_)
   Object.keys(now).forEach(k => { const m = mutual[k] || {}, p = prev[k] || {}, UC = /pending|contract/i;
     const SC = /sold|closed/i, left = (UC.test(p.status || '') || SC.test(p.status || '')) && !UC.test(now[k].status || '') && !SC.test(now[k].status || ''), wd = !m.confirmed && (p.accepted || p.held || p.was) && p.offer && ([p.offer, p.amend].some(x => x && (m.withdrawn || []).indexOf(x) >= 0) || (p.held && liveKey[k] && (m.withdrawn || []).indexOf(liveKey[k]) >= 0 && ((p.since || {}).ids || []).indexOf((m.wid || {})[liveKey[k]]) < 0));   // while held: a new withdrawal of the offer accepted now (the amended one) counts too, never one already on file   // while held: a withdrawal of the offer accepted now (the amended one) counts too   // Chris set it back to for sale / withdrew the very offer that was confirmed
@@ -1704,7 +1705,7 @@ function ripple_() {
       o.archTag = n ? tag : ''; o.archOffer = p.applied || p.offer || liveKey[k] || ''; };
     const restore = () => { const re = new RegExp('^' + String(p.archTag).replace(/[()]/g, '\\$&') + '(\\s*\u00b7\\s*)?', 'i');
       tlv.forEach((r, i) => { const s0 = String(r[4] || '').trim(); if (i && homeKey_(r[1]) === k && re.test(s0)) { const v = s0.replace(re, ''); tl.getRange(i + 1, 5).setValue(v); r[4] = v; } }); };
-    if ((o.cyc || 0) > (p.cyc || 0)) archive();   // Chris set it back to for sale (from under contract or sold)
+    if ((o.cyc || 0) > Math.max(p.cyc || 0, tagMax[k] || 0)) archive();   // only on a real return now (a home that dropped out of memory, e.g. Removed and back, never re-marks its current contract)   // Chris set it back to for sale (from under contract or sold)
     if (o.pending && !p.pending && !o.closed) {                                   // confirmed on evidence (see above), or Chris set Listings to Pending
       const offNow = liveKey[k] || o.applied || '';   // the offer this contract is on (the one accepted now; blank when Chris set Pending himself with none accepted)
       if (p.archTag && !p.ended && offNow && offNow === p.archOffer) restore();   // the same offer back (one we can name), nothing ended it: the steps come back as they were

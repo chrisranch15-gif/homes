@@ -1815,3 +1815,79 @@ function neighbors_() {
   try { if (out.length) mt.getRange(mt.getLastRow() + 1, 1, out.length, out[0].length).setValues(out); bigPut_(p, 'nbSeen', JSON.stringify(seen)); } finally { lock.releaseLock(); }
   return out.length + ' neighbor notes ready';
 }
+
+/* ---------------- one save path (prototype on a branch; not used by any screen yet) ----------------
+   Every saved record has an ID, a Version, who/when, and the Agent it belongs to, in columns added at the RIGHT of its tab, so
+   every existing reader that counts columns from the left keeps working. Screens, the engine's own jobs and AI jobs all save
+   through store_(): it finds the row by ID (never by row number), refuses a save made from an older version (returns the newer
+   record instead of overwriting it), applies the same operation once however often it's retried (operation ID), and keeps a
+   receipt in the "Saves" tab. A save that dies half way is finished (or undone) from its receipt the next time anything saves.
+   Every call is scoped to one agent: a caller only ever sees and changes its own agent's records. */
+const STORE_COLS = ['ID', 'Version', 'Updated', 'Updated by', 'Agent'];
+const STORE_TABS = { listing: { tab: 'Listings', fields: { address: 1, city: 2, price: 3, status: 4, sellers: 5, page: 6 } },
+  approval: { tab: 'Marketing changes', fields: { when: 1, listing: 2, piece: 3, change: 4, status: 5, link: 6, note: 7 } } };
+const SAVE_HEADERS = ['Op', 'When', 'Agent', 'Entity', 'ID', 'Row', 'Base version', 'New version', 'Changes', 'Before', 'State', 'By'];
+function storeCols_(sh) {   // the ID..Agent columns of a tab, added at the right the first time (never moves existing columns)
+  const head = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0].map(String);
+  let at = head.indexOf('ID') + 1;
+  if (!at) { at = head.filter(Boolean).length + 1; sh.getRange(1, at, 1, STORE_COLS.length).setValues([STORE_COLS]); }
+  const c = {}; STORE_COLS.forEach((n, i) => { c[n] = at + i; }); return c;
+}
+function storeFind_(sh, c, id) { const ids = sh.getRange(1, c.ID, Math.max(sh.getLastRow(), 1), 1).getValues(); const hits = []; for (let i = 1; i < ids.length; i++) if (String(ids[i][0]) === id) hits.push(i + 1); return hits; }
+function storeRecord_(sh, c, row, spec) { const v = sh.getRange(row, 1, 1, c.Agent).getValues()[0], o = { id: String(v[c.ID - 1]), version: Number(v[c.Version - 1]) || 0, agent: String(v[c.Agent - 1]), updated: v[c.Updated - 1], fields: {} };
+  Object.keys(spec.fields).forEach(f => { o.fields[f] = v[spec.fields[f] - 1]; }); return o; }
+function storeRecover_(agent) {   // finish any save that stopped between its receipt and its "done" mark
+  const log = tab_('Saves', SAVE_HEADERS), rows = log.getDataRange().getValues(); let fixed = 0;
+  for (let i = 1; i < rows.length; i++) { const r = rows[i]; if (r[10] !== 'pending' || (agent && String(r[2]) !== agent)) continue;
+    const spec = STORE_TABS[r[3]], sh = book_().getSheetByName(spec.tab), c = storeCols_(sh), hit = storeFind_(sh, c, String(r[4]));
+    if (hit.length !== 1) { log.getRange(i + 1, 11).setValue('failed: record ' + (hit.length ? 'duplicated' : 'missing')); continue; }
+    const rec = storeRecord_(sh, c, hit[0], spec), want = JSON.parse(r[8] || '{}');
+    if (rec.version === Number(r[7])) { log.getRange(i + 1, 11).setValue('done'); fixed++; continue; }                  // the record landed; only the mark was missing
+    if (rec.version === Number(r[6])) { storeApply_(sh, c, hit[0], spec, want, Number(r[7]), String(r[11]), new Date()); log.getRange(i + 1, 11).setValue('done (finished on recovery)'); fixed++; continue; }   // roll forward
+    log.getRange(i + 1, 11).setValue('failed: record moved on to version ' + rec.version); }
+  return fixed;
+}
+function storeApply_(sh, c, row, spec, changes, version, by, when) {   // one setValues on one row: the whole record lands at once
+  const width = c.Agent, cur = sh.getRange(row, 1, 1, width).getValues()[0];
+  Object.keys(changes).forEach(f => { cur[spec.fields[f] - 1] = changes[f]; });
+  cur[c.Version - 1] = version; cur[c.Updated - 1] = when; cur[c['Updated by'] - 1] = by;
+  sh.getRange(row, 1, 1, width).setValues([cur]);
+}
+/** op: { entity, id?, base?, changes, opId, by } -> { ok, record, receipt } | { ok:false, conflict, record } . agent comes from the caller's key, never the request. */
+function store_(agent, op) {
+  const spec = STORE_TABS[op.entity]; if (!spec) return { ok: false, reason: 'unknown record type' };
+  if (!agent) return { ok: false, reason: 'no agent' };
+  const opId = String(op.opId || ''); if (!/^[A-Za-z0-9_-]{8,64}$/.test(opId)) return { ok: false, reason: 'each save needs its own operation id' };
+  const changes = {}; Object.keys(op.changes || {}).forEach(f => { if (spec.fields[f]) changes[f] = clean_(op.changes[f], 2000); });
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return { ok: false, busy: true, reason: 'Busy for a moment. Nothing was saved; try again.' };
+  try {
+    storeRecover_(agent);
+    const log = tab_('Saves', SAVE_HEADERS), prior = log.getDataRange().getValues().filter(r => String(r[0]) === opId)[0];
+    const sh = book_().getSheetByName(spec.tab), c = storeCols_(sh), now = new Date(), by = clean_(op.by || 'agent', 80);
+    if (prior) {   // the same save again (a retry after a timeout): never applied twice
+      if (String(prior[2]) !== agent) return { ok: false, reason: 'not yours' };
+      const hit = storeFind_(sh, c, String(prior[4])); return { ok: /^done/.test(prior[10]), repeat: true, record: hit.length === 1 ? storeRecord_(sh, c, hit[0], spec) : null, receipt: opId };
+    }
+    let row, base = 0, id = String(op.id || '');
+    if (id) { const hit = storeFind_(sh, c, id); if (hit.length !== 1) return { ok: false, reason: hit.length ? 'that record is duplicated; nothing was saved' : 'no such record' };
+      row = hit[0]; const rec = storeRecord_(sh, c, row, spec);
+      if (rec.agent !== agent) return { ok: false, reason: 'no such record' };   // another agent's record is invisible, not "forbidden"
+      base = rec.version; if (Number(op.base) !== base) return { ok: false, conflict: true, record: rec, reason: 'Changed since you opened it. Here is the newer version; nothing was overwritten.' };
+    } else { id = Utilities.getUuid(); row = sh.getLastRow() + 1; const blank = []; blank[c.Agent - 1] = agent; blank[c.ID - 1] = id; blank[c.Version - 1] = 0; for (let k = 0; k < c.Agent; k++) if (blank[k] === undefined) blank[k] = '';
+      sh.getRange(row, 1, 1, c.Agent).setValues([blank]); }
+    const before = storeRecord_(sh, c, row, spec).fields;
+    log.appendRow([opId, now, agent, op.entity, id, row, base, base + 1, JSON.stringify(changes), JSON.stringify(before), 'pending', by]);   // 1. the receipt
+    storeApply_(sh, c, row, spec, changes, base + 1, by, now);                                                                        // 2. the record
+    const lr = log.getLastRow(); if (String(log.getRange(lr, 1).getValue()) === opId) log.getRange(lr, 11).setValue('done');         // 3. done
+    else storeRecover_(agent);
+    return { ok: true, record: storeRecord_(sh, c, row, spec), receipt: opId };
+  } finally { lock.releaseLock(); }
+}
+function storeRead_(agent, entity) {   // an agent's own records only
+  const spec = STORE_TABS[entity]; if (!spec || !agent) return { ok: false };
+  const sh = book_().getSheetByName(spec.tab); if (!sh) return { ok: true, records: [] };
+  const head = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0].map(String); if (head.indexOf('ID') < 0) return { ok: true, records: [] };   // reading never writes
+  const c = storeCols_(sh), out = [];
+  for (let r = 2; r <= sh.getLastRow(); r++) { const rec = storeRecord_(sh, c, r, spec); if (rec.id && rec.agent === agent) out.push(rec); }
+  return { ok: true, records: out };
+}

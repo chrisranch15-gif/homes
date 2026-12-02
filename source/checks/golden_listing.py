@@ -1,7 +1,8 @@
 """The Golden Listing Test (founder's mandate, Dec 2, 2026): a fictional listing goes through the real listing-page builder in a
 scratch copy of the repo, and the result is checked the way a seller would: it builds, the facts are right, nothing reads "None" or
 "undefined", every photo loads, it opens without errors on a phone and a desktop, the copy rules pass, and a home without an MLS number
-stays a private (noindex) preview. Then the same home with an MLS number must be indexable. Run: python3 source/checks/golden_listing.py
+is kept out of search engines (noindex). Then the same home with an MLS number must be indexable. noindex is search behavior only, not
+access control: anyone with the link can open the page, and this test does not claim otherwise. Run: python3 source/checks/golden_listing.py
 Fictional data only (1234 Golden Test Ln, Testville); nothing is written to the real repo."""
 import json, os, re, shutil, subprocess, sys, tempfile, html
 from PIL import Image, ImageDraw
@@ -51,8 +52,15 @@ def browser(path, t):
             pg = b.new_page(viewport={'width': w, 'height': hgt}); errs = []
             pg.on('pageerror', lambda e: errs.append(str(e)))
             pg.goto('file://' + path); pg.wait_for_timeout(1500)
-            pg.evaluate('window.scrollTo(0, document.body.scrollHeight)'); pg.wait_for_timeout(800)
-            broken = pg.evaluate("[...document.images].filter(i => i.getAttribute('src') && i.complete && i.naturalWidth === 0 && !/^https?:/.test(i.getAttribute('src'))).map(i => i.getAttribute('src'))")
+            # Load every image for real: lazy images are made eager, the page is scrolled top to bottom, and each one is decoded.
+            pg.evaluate("document.querySelectorAll('img[loading]').forEach(i => i.loading = 'eager')")
+            for y in range(0, pg.evaluate('document.body.scrollHeight'), 600): pg.evaluate(f'window.scrollTo(0, {y})'); pg.wait_for_timeout(60)
+            pg.evaluate("Promise.all([...document.images].map(i => i.decode().catch(() => null)))"); pg.wait_for_timeout(400)
+            local = pg.evaluate("[...document.images].map(i => ({src: i.currentSrc || i.getAttribute('src') || '', ok: i.complete && i.naturalWidth > 0})).filter(x => x.src && !/^https?:/.test(x.src) || /golden-/.test(x.src))")
+            broken = [x['src'] for x in local if not x['ok']]
+            shown = {re.sub(r'(-800)?\.(webp|jpg)$', '', x['src'].split('/')[-1]) for x in local if x['ok']}
+            want = {s for g in json.load(open(os.path.join(R, 'source', 'checks', 'golden', 'golden.json')))['groups'] for s in g[1]}
+            check(want <= shown, f'every gallery photo is on the page and loads on a {name} ({len(want & shown)} of {len(want)})')
             words = len(pg.inner_text('body').split())
             check(not errs, f'opens without script errors on a {name}' + ('' if not errs else ': ' + errs[0][:200]))
             check(words > 60, f'has real content on a {name} ({words} words)')
@@ -70,7 +78,7 @@ def main():
         check(re.search(r'\b3\s*bed', v, re.I) is not None and '2.5' in v, 'beds and baths show')
         check('2,150' in v, 'square feet show')
         check(not re.search(r'\b(None|undefined|NaN|null)\b', v), 'no None, undefined, NaN or null on the page')
-        check('noindex' in h, 'without an MLS number the page is a private preview (noindex)')
+        check('noindex' in h, 'without an MLS number the page is kept out of search engines (noindex; search behavior only, not access control)')
         check('(253) 335-5630' in v, "Chris's direct line is on the page")
         check('Keller Williams Realty Puget Sound' in v, 'the brokerage is named in full')
         txt = os.path.join(t, 'golden.txt'); open(txt, 'w').write(v)
@@ -80,6 +88,7 @@ def main():
         L2 = dict(L, mls='9999999', status='Active'); h2 = build(t, L2)
         check('noindex' not in h2, 'with an MLS number the page can be indexed')
         check('9999999' in visible(h2), 'the MLS number shows once it exists')
+        browser(os.path.join(t, L2['key'] + '.html'), t)   # the active page gets the same phone and desktop checks
     finally:
         shutil.rmtree(t, ignore_errors=True)
     print(('FAILED: ' + str(len(fails))) if fails else 'PASS: the golden listing builds, reads right and opens on phone and desktop')

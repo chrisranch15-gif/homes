@@ -21,7 +21,7 @@ const WORKFLOWS = {                      // what each kind of caller may do; any
 function createAccess(opts) {
   const hash = opts.hash;                                        // (key) -> hex digest; Apps Script: Utilities.computeDigest(SHA_256)
   const byHash = {};                                             // keyHash -> principal (stored server-side, e.g. a private Script property)
-  (opts.keys || []).forEach(k => { byHash[k.keyHash] = Object.freeze({ agent: k.agent, workflow: k.workflow, deals: k.deals || '*', label: k.label || k.workflow }); });
+  (opts.keys || []).forEach(k => { if (k.agent && k.keyHash) byHash[k.keyHash] = Object.freeze({ agent: k.agent, workflow: k.workflow, deals: k.deals || '*', label: k.label || k.workflow }); });
 
   function principal(key) {                                      // the only way a caller gets an identity
     if (!key || typeof key !== 'string' || key.length < 16) return null;
@@ -29,11 +29,11 @@ function createAccess(opts) {
     return p && WORKFLOWS[p.workflow] ? p : null;
   }
   function sees(p, rec) {
-    if (!p || !rec || rec.agent !== p.agent) return false;
+    if (!p || !rec || !p.agent || !rec.agent || rec.agent !== p.agent) return false;   // a record with no agent belongs to nobody, so nobody sees it
     const wf = WORKFLOWS[p.workflow];
     if (wf.read[0] !== '*' && wf.read.indexOf(rec.kind) < 0) return false;
-    if (rec.kind === 'guidance') return true;                    // approved guidance of this agent is readable by every workflow that reads guidance
-    return p.deals === '*' || (rec.deal && p.deals.indexOf(rec.deal) >= 0);
+    if (rec.kind === 'guidance' && !rec.deal) return true;       // the agent's general guidance; guidance tied to one deal follows that deal's access
+    return p.deals === '*' || (!!rec.deal && p.deals.indexOf(rec.deal) >= 0);
   }
   function filter(p, recs) { return (recs || []).filter(r => sees(p, r)); }
   function get(p, recs, id) { const r = (recs || []).find(x => x.id === id); return r && sees(p, r) ? r : null; }   // another agent's record: null, like a missing one

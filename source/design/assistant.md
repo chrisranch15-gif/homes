@@ -1,6 +1,7 @@
 # One assistant, a second agent, and AI that costs nothing when there's nothing to do
 
-Status (Dec 2, 2026): design plus a tested prototype in `source/assistant/` (49 checks, `node source/assistant/test_assistant.js`).
+Status (Dec 2, 2026): design plus a tested prototype in `source/assistant/` (70 checks, each run again with the server clock in UTC, Pacific
+and Tokyo: `node source/assistant/test_assistant.js`). An independent review found 14 problems in the first version; all are fixed and each has a check.
 Nothing here is wired into the engine, the Office or the Desk, and nothing live has changed. Every live step at the end needs Chris's OK.
 
 ## Order of work
@@ -28,10 +29,15 @@ Other engine property names (non-secret settings): `SHEET_ID`, `AI_PROVIDER`, `A
   ~53 sessions a day, most ending "Quiet." (A measured quiet run cost about $0.34 at list price.)
 - **Design (`scheduler.js`):** the engine's existing 15-minute pass decides with plain code: rows waiting, rows stalled, engine alive.
   - An empty check starts **0** AI sessions, sends **0** notifications, and remembers only the time.
-  - Each waiting To do row is handed to a session **once** (a ledger keyed by its Ref). One session per job takes all its rows.
-  - A stalled row (2 hours after it was handed over, or "Doing") opens **one** incident with **one** notification. It notifies again once
-    if it doubles in age, and closes quietly when done. Overnight, non-urgent incidents wait for 8 AM. The engine going quiet is urgent.
-- **Questions:** approved guidance and authorized records are searched first. Lookups and the hold-ups list are answered with **no model**.
+  - Each waiting To do row is handed to a session **once** (a ledger keyed by agent and Ref, so agents never share a session). One session
+    per agent and job takes all its rows. A start that fails is tried again; a failed or empty read restarts nothing. It runs under the
+    engine's script lock, so two checks never overlap.
+  - A stalled row (2 hours after it was handed over, or "Doing") opens **one** incident. Everything new in a pass goes out as **one**
+    notification (40 stalled jobs: one message). It is mentioned again once, when twice as old and at least an hour later, and closes quietly.
+    A problem that clears and returns within 2 hours (a flapping engine) isn't announced again. 8 PM to 8 AM Pacific nothing goes out
+    except the engine being down; the rest goes once at 8 AM. All Sheet times are read as Pacific, whatever the server's clock.
+- **Questions:** approved guidance and authorized records are searched first. What ordinary code can answer (the hold-ups list, a field
+  lookup) is answered with **no model**; a question that only matches records still goes to the small model, with just those records.
   When the evidence isn't there, the answer says what's missing (and pulls fresh email or documents once, if the task allows) instead of guessing.
 - **Models:** only the matched records go to the model, never the whole Sheet.
   - Routine questions use the small model (Haiku). Drafting and judgment use Sonnet.
@@ -98,11 +104,14 @@ Other engine property names (non-secret settings): `SHEET_ID`, `AI_PROVIDER`, `A
 5. **The quiet check** then hands the queued job to exactly one session.
 
 Tests (`test_assistant.js`), the three asked for among them:
+- Sheet times are read as Pacific (winter and summer, late evening) on a server clock in any time zone.
 - An **empty hourly check**, run 14 times in a day, starts 0 AI sessions and sends 0 notifications.
 - An **actionable event** over 6 passes (plus a retry) starts 1 session, and leaves the ledger quietly when done.
 - A **stalled job** gives 1 alert, 1 "worse" at twice the age, and nothing more. It closes quietly. At night it waits for 8 AM. A stopped engine is reported at once.
 - The tests also cover agent B and agent A's listing, the TC limited to one deal, key privacy, usage by agent/workflow/provider,
-  records-first answers, missing evidence, model choice and escalation, OpenAI for images, "not connected" honesty, and the daily ceiling.
+  records-first answers, missing evidence, model choice and escalation, OpenAI for images, "not connected" honesty, the daily ceiling (also
+  before escalating), provider failures, unapproved or other-deal guidance, fresh pulls from the wrong agent or deal, look-alike addresses,
+  a step a screen makes up, blank dates, agent-less keys and records, failed starts, failed reads, alert storms, a flapping engine.
 - Each of these was checked by breaking the code on purpose and seeing the matching test fail.
 
 ## Live changes this needs (none made; each needs Chris's OK)

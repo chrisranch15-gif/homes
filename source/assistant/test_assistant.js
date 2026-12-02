@@ -2,14 +2,14 @@
 // node source/assistant/test_assistant.js
 'use strict';
 const crypto = require('crypto');
-const { createAccess } = require('./access'), { holdups, apply, deskLink } = require('./holdups'), { check } = require('./scheduler'), { createGateway } = require('./gateway');
+const T = require('./time'), { createAccess } = require('./access'), { holdups, apply, deskLink } = require('./holdups'), { check } = require('./scheduler'), { createGateway } = require('./gateway');
 
 let pass = 0, fail = 0; const t = (ok, what) => { if (ok) pass++; else { fail++; console.log('FAIL: ' + what); } };
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const KEYS = { chris: 'k-chris-office-0000000001', pat: 'k-pat-office-00000000002', tc: 'k-chris-tc-4242-000000003', assist: 'k-chris-assistant-000004' };
 const NOW = Date.parse('2026-12-03T18:00:00Z');   // 10 AM Pacific
 const H = 36e5;
-const iso = ms => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+const iso = ms => T.stamp(ms);   // the Sheet's own form: Pacific wall-clock time
 
 function world() {
   const records = [], rows = {};
@@ -45,31 +45,38 @@ function world() {
   return { store, access, calls, logRows, secrets, gw, add, P: k => access.principal(KEYS[k]) };
 }
 
+// ===== 0. Sheet times are Pacific wall-clock times, whatever the server's clock =====
+t(T.parse('2026-12-03 09:30') === Date.parse('2026-12-03T17:30:00Z') && T.parse('2026-07-04 09:30') === Date.parse('2026-07-04T16:30:00Z'), 'a Sheet time is read as Pacific, winter and summer');
+t(T.day(T.parse('2026-12-03 23:30')) === '2026-12-03' && T.stamp(T.parse('2026-12-03 23:30')) === '2026-12-03 23:30', 'a late-evening time keeps its own date');
+t(T.parse('') === null && T.parse('soon') === null && T.parse('2026-12-03T17:30:00Z') === Date.parse('2026-12-03T17:30:00Z'), 'blank or unreadable times are null; times with a zone keep it');
+{ const w = world(), P = w.P('chris'); w.store.records.find(r => r.kind === 'shoot').fields.Appointment = '2026-11-29 22:45';
+  const late = holdups(w.store, P, w.access, 'L-4242-practice', NOW).find(h => h.code === 'photos-late');
+  t(late && /2026-11-29/.test(late.what), 'a shoot at 10:45 PM is reported on its own date (' + (late && late.what) + ')'); }
 // ===== 1. Office -> Desk: what's holding up a listing, from the source =====
 { const w = world(), P = w.P('chris'), hs = holdups(w.store, P, w.access, 'L-4242-practice', NOW), codes = hs.map(h => h.code);
-  t(codes.indexOf('photos-late') >= 0 && codes.indexOf('approval') >= 0 && codes.indexOf('seller-question') >= 0, 'finds what is holding up the listing (' + codes.join(', ') + ')');
+  t(codes.indexOf('photos-late') >= 0 && codes.some(c => /^approval/.test(c)) && codes.some(c => /^seller-question/.test(c)), 'finds what is holding up the listing (' + codes.join(', ') + ')');
   t(hs[0].code === 'photos-late', 'oldest hold-up first: the late photos');
   const late = hs.find(h => h.code === 'photos-late'), s = late.sources[0];
-  t(s.tab === 'Photo shoots' && late.what.indexOf(String(s.cells.Appointment).slice(0, 10)) >= 0 && late.what.indexOf(s.cells.Status) >= 0, 'the explanation quotes the exact cells it came from (' + late.what + ' <- ' + s.tab + ' row ' + s.row + ')');
+  t(s.tab === 'Photo shoots' && late.what.indexOf(String(s.cells.Appointment).slice(0, 10)) >= 0 && T.day(T.parse(s.cells.Appointment)) === String(s.cells.Appointment).slice(0, 10) && late.what.indexOf(s.cells.Status) >= 0, 'the explanation quotes the exact cells it came from (' + late.what + ' <- ' + s.tab + ' row ' + s.row + ')');
   t(hs.every(h => h.sources.length && h.sources.every(x => x.tab && x.row)), 'every hold-up names its tab and row');
   const listing = w.store.records.find(r => r.deal === 'L-4242-practice' && r.kind === 'listing');
   t(deskLink(listing, 'https://office.example.invalid/desk/#desk') === 'https://office.example.invalid/desk/#desk/L-4242-practice', 'a listing with no Desk of its own opens the shared Desk on exactly that listing');
   t(deskLink(w.store.records.find(r => r.deal === 'L-9-other' && r.kind === 'listing'), 'https://office.example.invalid/desk/#desk') === 'https://example.invalid/desk-9#desk', 'a listing with its own Desk opens that Desk');
   // draft the next step: waits for Chris, never sent; a second tap adds nothing
-  const r1 = apply(w.store, P, w.access, 'L-4242-practice', late, NOW), r2 = apply(w.store, P, w.access, 'L-4242-practice', late, NOW + 6e4);
+  const r1 = apply(w.store, P, w.access, 'L-4242-practice', late.code, NOW), r2 = apply(w.store, P, w.access, 'L-4242-practice', late.code, NOW + 6e4);
   const drafts = w.store.records.filter(r => r.kind === 'draft');
   t(r1.drafted && r1.sent === false && drafts.length === 1 && drafts[0].fields.Status === 'Waiting for Chris' && /Photo shoots row/.test(drafts[0].fields.From), 'the next step is drafted once, waits for Chris, and records where it came from');
   t(r2.already && drafts.length === 1, 'tapping it again adds no second draft');
   t(!/\b(AI|system|automat|Claude|bot)\b/i.test(drafts[0].fields.Text), 'the draft speaks as the agent (no AI or system words)');
   // a seller question needs facts: the plain draft refuses to guess
-  const q = apply(w.store, P, w.access, 'L-4242-practice', hs.find(h => h.code === 'seller-question'), NOW);
+  const q = apply(w.store, P, w.access, 'L-4242-practice', hs.find(h => /^seller-question/.test(h.code)).code, NOW);
   t(!q.ok && /answer/.test(q.needs), 'a seller answer is never drafted without facts (' + q.needs + ')'); }
 
 // photos delivered but not in: queued once, and the quiet check starts exactly one session for it
 { const w = world(), P = w.P('chris'); const shoot = w.store.records.find(r => r.kind === 'shoot'); shoot.fields.Ready = iso(NOW - 5 * H); shoot.fields.Status = 'Ready';
   const h = holdups(w.store, P, w.access, 'L-4242-practice', NOW).find(x => x.code === 'photos-not-in');
   t(h && h.next.kind === 'queue' && h.next.ref === 'launch|photos:L-4242-practice', 'delivered photos that aren’t in the listing become a launch job');
-  const a = apply(w.store, P, w.access, 'L-4242-practice', h, NOW), b = apply(w.store, P, w.access, 'L-4242-practice', h, NOW + 6e4);
+  const a = apply(w.store, P, w.access, 'L-4242-practice', h.code, NOW), b = apply(w.store, P, w.access, 'L-4242-practice', h.code, NOW + 6e4);
   const todos = () => w.store.records.filter(r => r.kind === 'todo').map(r => r.fields);
   t(a.queued && b.already && todos().length === 1, 'queued once, however many times it is tapped');
   const starts = []; let st = {};
@@ -77,45 +84,71 @@ function world() {
   t(starts.length === 1 && starts[0].job === 'launch', 'the quiet check hands it to one AI session, once, over four passes'); }
 
 // ===== 2. The quiet check =====
+const levels = notes => notes.map(n => n.items.map(i => i.level).join('+')).join(',');
 // empty: a whole day of checks starts nothing and says nothing
-{ let st = {}; const starts = [], notes = []; const todos = [{ When: iso(NOW - 30 * H), Job: 'tc', Why: 'Done long ago', Ref: 'tc|x', Status: 'Done' }];
-  const before = JSON.stringify(st);
+{ let st = {}; const starts = [], notes = []; const todos = [{ When: iso(NOW - 30 * H), Job: 'tc', Why: 'Done long ago', Ref: 'tc|x', Status: 'Done', Agent: 'agent-chris' }];
   for (let i = 0; i < 14; i++) { const r = check({ todos, heartbeat: { at: NOW + i * H - 6e5 }, state: st, now: NOW + i * H, start: (j, r) => starts.push(j), notify: n => notes.push(n) }); st = r.state; }
   t(starts.length === 0 && notes.length === 0, 'an empty hourly check, 14 times in a day: 0 AI sessions, 0 notifications');
-  const { lastCheck, ...rest } = st; t(JSON.stringify(rest) === JSON.stringify({ started: {}, incidents: {}, held: [] }) && before === '{}', 'and it remembers nothing but the time of the last check'); }
+  const { lastCheck, badReads, ...rest } = st; t(JSON.stringify(rest) === JSON.stringify({ started: {}, incidents: {}, closed: {}, closedTold: {} }) && badReads === 0, 'and it remembers nothing but the time of the last check');
+  let st2 = {}; const n2 = [], s2 = [];
+  for (let i = 0; i < 14; i++) st2 = check({ todos: [], heartbeat: { at: NOW + i * H - 6e5 }, state: st2, now: NOW + i * H, start: j => s2.push(j), notify: n => n2.push(n) }).state;
+  t(s2.length === 0 && n2.length === 0, 'an empty To do list all day: 0 sessions, 0 notifications'); }
 // an actionable event is handled once
-{ let st = {}; const starts = [], notes = []; const todos = [{ When: iso(NOW), Job: 'inbox', Why: 'New email on 4242', Ref: 'inbox|msg-1', Status: '' }];
-  for (let i = 0; i < 5; i++) st = check({ todos, heartbeat: { at: NOW + i * 9e5 }, state: st, now: NOW + i * 9e5, start: (j, r) => starts.push({ j, r }), notify: n => notes.push(n) }).state;
-  const st2 = check({ todos, heartbeat: { at: NOW }, state: st, now: NOW + 9e5, start: (j, r) => starts.push({ j, r }), notify: n => notes.push(n) });   // a retry of the same pass
-  t(starts.length === 1 && starts[0].r[0] === 'inbox|msg-1' && notes.length === 0, 'an actionable event starts one session, once, with no notification (passes: 6, sessions: ' + starts.length + ')');
+{ let st = {}; const starts = [], notes = []; const todos = [{ When: iso(NOW), Job: 'inbox', Why: 'New email on 4242', Ref: 'inbox|msg-1', Status: '', Agent: 'agent-chris' }];
+  for (let i = 0; i < 5; i++) st = check({ todos, heartbeat: { at: NOW + i * 9e5 }, state: st, now: NOW + i * 9e5, start: (j, r, a) => starts.push({ j, r, a }), notify: n => notes.push(n) }).state;
+  const st2 = check({ todos, heartbeat: { at: NOW }, state: st, now: NOW + 9e5, start: (j, r, a) => starts.push({ j, r, a }), notify: n => notes.push(n) });   // a retry of the same pass
+  t(starts.length === 1 && starts[0].r[0] === 'inbox|msg-1' && starts[0].a === 'agent-chris' && notes.length === 0, 'an actionable event starts one session, once, for its agent, with no notification (passes: 6, sessions: ' + starts.length + ')');
+  const gone = check({ todos: null, heartbeat: { at: NOW + 18e5 }, state: st2.state, now: NOW + 18e5, start: (j, r) => starts.push({ j, r }), notify: n => notes.push(n) });
+  const back = check({ todos, heartbeat: { at: NOW + 27e5 }, state: check({ todos: [], heartbeat: { at: NOW + 2e6 }, state: gone.state, now: NOW + 2e6, start: () => starts.push(1), notify: () => {} }).state, now: NOW + 27e5, start: (j, r) => starts.push({ j, r }), notify: n => notes.push(n) });
+  t(starts.length === 1, 'a failed read, then an empty one, restart nothing');
   todos[0].Status = 'Done';
-  const after = check({ todos, heartbeat: { at: NOW + 2 * H }, state: st2.state, now: NOW + 2 * H, start: (j, r) => starts.push({ j, r }), notify: n => notes.push(n) });
+  const after = check({ todos, heartbeat: { at: NOW + 2 * H }, state: back.state, now: NOW + 2 * H, start: (j, r) => starts.push({ j, r }), notify: n => notes.push(n) });
   t(starts.length === 1 && notes.length === 0 && !Object.keys(after.state.started).length, 'when it is done it leaves the ledger quietly');
-  const two = check({ todos: [{ When: iso(NOW), Job: 'tc', Ref: 'tc|a', Status: '' }, { When: iso(NOW), Job: 'tc', Ref: 'tc|b', Status: '' }, { When: iso(NOW), Job: 'social', Ref: 'social|c', Status: '' }], heartbeat: { at: NOW }, state: {}, now: NOW, start: () => {}, notify: () => {} });
-  t(two.started.length === 2 && two.started.find(s => s.job === 'tc').refs.length === 2, 'two rows for the same job share one session'); }
-// a stalled job raises one alert, escalates once, and closes quietly
-{ let st = {}; const starts = [], notes = []; const todos = [{ When: iso(NOW), Job: 'paperwork', Why: 'Signed: Form 21', Ref: 'paperwork|signed:m2', Status: '' }];
+  const two = check({ todos: [{ When: iso(NOW), Job: 'tc', Ref: 'tc|a', Status: '', Agent: 'agent-chris' }, { When: iso(NOW), Job: 'tc', Ref: 'tc|b', Status: '', Agent: 'agent-chris' }, { When: iso(NOW), Job: 'social', Ref: 'social|c', Status: '', Agent: 'agent-chris' }], heartbeat: { at: NOW }, state: {}, now: NOW, start: () => {}, notify: () => {} });
+  t(two.started.length === 2 && two.started.find(s => s.job === 'tc').refs.length === 2, 'two rows for the same job share one session');
+  const ab = []; check({ todos: [{ When: iso(NOW), Job: 'tc', Ref: 'tc|same', Status: '', Agent: 'agent-chris' }, { When: iso(NOW), Job: 'tc', Ref: 'tc|same', Status: '', Agent: 'agent-pat' }], heartbeat: { at: NOW }, state: {}, now: NOW, start: (j, r, a) => ab.push(a + ':' + r.join()), notify: () => {} });
+  t(ab.sort().join() === 'agent-chris:tc|same,agent-pat:tc|same', 'two agents with the same ref get separate sessions (' + ab.join(' / ') + ')');
+  let st3 = {}; const s3 = []; const rows3 = [{ When: iso(NOW), Job: 'a', Ref: 'a|1', Status: '' }, { When: iso(NOW), Job: 'b', Ref: 'b|1', Status: '' }];
+  st3 = check({ todos: rows3, heartbeat: { at: NOW }, state: st3, now: NOW, start: j => { if (j === 'b') throw new Error('start failed'); s3.push(j); }, notify: () => {} }).state;
+  st3 = check({ todos: rows3, heartbeat: { at: NOW + 9e5 }, state: st3, now: NOW + 9e5, start: j => s3.push(j), notify: () => {} }).state;
+  t(s3.join() === 'a,b', 'a start that fails is tried again next pass; the one that worked is not started twice (' + s3.join() + ')'); }
+// a stalled job raises one alert, mentions it once more, and closes quietly
+{ let st = {}; const starts = [], notes = []; const todos = [{ When: iso(NOW), Job: 'paperwork', Why: 'Signed: Form 21', Ref: 'paperwork|signed:m2', Status: '', Agent: 'agent-chris' }];
   const pass = at => { const r = check({ todos, heartbeat: { at: at - 6e5 }, state: st, now: at, start: (j, r) => starts.push(j), notify: n => notes.push(n) }); st = r.state; return r; };
   pass(NOW); todos[0].Status = 'Doing';
   for (let m = 15; m <= 120; m += 15) pass(NOW + m * 6e4);
   t(notes.length === 0, 'no alert while the job is within its 2 hours');
   for (let m = 135; m <= 225; m += 15) pass(NOW + m * 6e4);
-  t(notes.length === 1 && notes[0].level === 'new' && /paperwork/.test(notes[0].what), 'a stalled job raises one alert (' + notes.length + ')');
+  t(notes.length === 1 && levels(notes) === 'new' && /paperwork/.test(notes[0].text), 'a stalled job raises one alert (' + notes.length + ': ' + (notes[0] || {}).text + ')');
   for (let m = 240; m <= 300; m += 15) pass(NOW + m * 6e4);
-  t(notes.length === 2 && notes[1].level === 'worse', 'it says so once more only when it is twice as old');
+  t(levels(notes) === 'new,worse', 'it says so once more only when it is twice as old');
   for (let m = 315; m <= 600; m += 15) pass(NOW + m * 6e4);
   t(notes.length === 2, 'and never again while it stays stalled');
   todos[0].Status = 'Done'; const end = pass(NOW + 615 * 6e4);
   t(notes.length === 2 && end.incidents.length === 0 && starts.length === 1, 'it closes quietly when the job finishes'); }
-// the engine going quiet is caught; overnight a non-urgent alert waits for 8 AM
+// many stalled jobs at once: one notification, not one each
+{ const notes = []; const todos = []; for (let i = 0; i < 40; i++) todos.push({ When: iso(NOW - 3 * H), Job: 'tc', Why: 'Reply ' + i, Ref: 'tc|' + i, Status: 'Doing', Agent: 'agent-chris' });
+  check({ todos, heartbeat: { at: NOW }, state: {}, now: NOW, start: () => {}, notify: n => notes.push(n) });
+  t(notes.length === 1 && notes[0].count === 40, '40 stalled jobs in one pass: one notification listing them (' + notes.length + ')'); }
+// the engine going quiet is caught at once, even at night; a flapping engine is announced once
 { const notes = []; let st = {}; const night = Date.parse('2026-12-03T10:00:00Z');   // 2 AM Pacific
   const r = check({ todos: [], heartbeat: { at: night - 50 * 6e4 }, state: st, now: night, start: () => {}, notify: n => notes.push(n) });
   t(notes.length === 1 && r.incidents[0] === 'engine', 'an engine that missed its passes is reported at once, even at night');
-  const todos = [{ When: iso(night - 3 * H), Job: 'tc', Why: 'Reply needed', Ref: 'tc|r', Status: 'Doing' }], n2 = [];
+  const fl = []; let sf = {};
+  for (let i = 0; i < 8; i++) { const at = NOW + i * 9e5; sf = check({ todos: [], heartbeat: { at: i % 2 ? at : at - 50 * 6e4 }, state: sf, now: at, start: () => {}, notify: n => fl.push(n) }).state; }
+  t(fl.length === 1, 'an engine that fails every other pass is announced once, not every time (' + fl.length + ')');
+  // overnight, a stalled job waits for 8 AM and is not followed by a second notice minutes later
+  const todos = [{ When: iso(night - 3 * H), Job: 'tc', Why: 'Reply needed', Ref: 'tc|r', Status: 'Doing', Agent: 'agent-chris' }], n2 = [];
   st = check({ todos, heartbeat: { at: night }, state: {}, now: night, start: () => {}, notify: n => n2.push(n) }).state;
   t(n2.length === 0, 'a stalled job at 2 AM makes no notification');
-  for (let h = 1; h <= 6; h++) st = check({ todos, heartbeat: { at: night + h * H }, state: st, now: night + h * H, start: () => {}, notify: n => n2.push(n) }).state;
-  t(n2.length === 1 && n2[0].level === 'morning', 'it is told once at 8 AM (' + n2.map(n => n.level).join(',') + ')'); }
+  for (let m = 15; m <= 7 * 60; m += 15) st = check({ todos, heartbeat: { at: night + m * 6e4 }, state: st, now: night + m * 6e4, start: () => {}, notify: n => n2.push(n) }).state;
+  t(n2.length === 1 && T.hour(night + 6 * H) === 8, 'it is told once at 8 AM, and not again at 8:15 (' + levels(n2) + ')');
+  const eve = Date.parse('2026-12-04T03:00:00Z'), n3 = []; let s4 = {};   // 7 PM Pacific: told; the doubling falls after 8 PM: held
+  const rows4 = [{ When: iso(eve - 2.5 * H), Job: 'tc', Why: 'Reply', Ref: 'tc|e', Status: 'Doing', Agent: 'agent-chris' }];
+  for (let m = 0; m <= 4 * 60; m += 15) s4 = check({ todos: rows4, heartbeat: { at: eve + m * 6e4 }, state: s4, now: eve + m * 6e4, start: () => {}, notify: n => n3.push(n) }).state;
+  t(levels(n3) === 'new', 'a second notice never goes out after 8 PM (' + levels(n3) + ')');
+  // 8 PM in summer time too (the switch to standard time doesn't move quiet hours)
+  t(T.hour(Date.parse('2026-07-04T03:00:00Z')) === 20 && T.hour(Date.parse('2026-12-04T04:00:00Z')) === 20, 'quiet hours follow Pacific time in summer and winter'); }
 
 // ===== 3. One door to AI: access, records first, smallest model, usage by agent/workflow/provider =====
 (async () => {
@@ -157,7 +190,7 @@ function world() {
     const y = await g.ask(KEYS.pat, { q: 'When do photos go up?', deal: 'L-77-sample' });
     t(y.ok && w.calls.anthropic[0].req.context.every(c => !/4242|day after/.test(c)) && w.logRows.slice(-1)[0].agent === 'agent-pat', 'agent B’s answer uses only B’s guidance, and B’s usage is B’s');
     const qd = w.store.records.filter(r => r.kind === 'todo').length, hc = holdups(w.store, w.P('chris'), w.access, 'L-4242-practice', NOW).find(h => h.code === 'photos-late');
-    t(!apply(w.store, pat, w.access, 'L-4242-practice', hc, NOW).ok && w.store.records.filter(r => r.kind === 'todo' || r.kind === 'draft').length === qd, 'agent B cannot queue or draft on agent A’s listing'); }
+    t(!apply(w.store, pat, w.access, 'L-4242-practice', hc.code, NOW).ok && w.store.records.filter(r => r.kind === 'todo' || r.kind === 'draft').length === qd, 'agent B cannot queue or draft on agent A’s listing'); }
   // the TC: its own approved rules, one deal only
   { const w = world(), g = w.gw(), tc = w.P('tc');
     t(tc.workflow === 'tc' && w.access.filter(tc, w.store.records).every(r => r.deal === 'L-4242-practice' || r.kind === 'guidance'), 'the TC sees only its deal (and approved guidance)');
@@ -172,6 +205,40 @@ function world() {
     const c = await g.ask(KEYS.assist, { q: 'When do the photos go up for 4242?', deal: 'L-4242-practice' });
     const r = await g.ask(KEYS.chris, { q: 'hold-ups?', deal: 'L-4242-practice', answerFromRecords: () => ({ text: 'x', sources: [] }) });
     t(c.route === 'capped' && w.calls.anthropic.length === n && c.sources.length && r.route === 'records', 'past the ceiling: no model calls, sources still shown, record answers still work'); }
+  // the review's findings, each held by a check
+  { const w = world(), g = w.gw();
+    await g.ask(KEYS.assist, { q: 'photos timing draft rule' });   // no deal named
+    t(w.calls.anthropic.length === 1 && w.calls.anthropic[0].req.context.every(c => !/unapproved draft/.test(c)), 'with no deal named, unapproved guidance still never reaches the model');
+    w.add('guidance', 'Guidance', 'agent-chris', 'L-9-other', { Topic: 'Photos', Text: 'Other deal photo note', Status: 'Approved' });
+    t(!w.access.filter(w.P('tc'), w.store.records).some(r => /Other deal/.test(r.fields.Text || '')), 'the TC never sees guidance tied to another deal');
+    const before = w.store.records.length;
+    const f = await g.ask(KEYS.assist, { q: 'What is the septic inspection date?', deal: 'L-4242-practice', fresh: async () => [
+      { id: 'x1', kind: 'document', tab: 'Documents', row: 3, agent: 'agent-pat', deal: 'L-4242-practice', fields: { Text: 'septic inspection date 1/5' } },
+      { id: 'x2', kind: 'document', tab: 'Documents', row: 4, agent: 'agent-chris', deal: 'L-9-other', fields: { Text: 'septic inspection date 2/9' } }] });
+    t(f.route === 'missing' && w.store.records.length === before, 'a fresh pull from another agent or another deal is ignored, and nothing pulled is saved into the store');
+    const g2 = w.gw({ providers: { anthropic: { call: async () => { throw new Error('HTTP 529 overloaded'); } } } });
+    const er = await g2.ask(KEYS.assist, { q: 'When do photos go up for 4242?', deal: 'L-4242-practice' });
+    t(!er.ok && /couldn’t answer/.test(er.reason) && w.logRows.slice(-1)[0].route === 'error' && !/529/.test(er.reason), 'a provider failure is logged and answered plainly, never thrown at the screen');
+    const w3 = world(), g3 = w3.gw({ dailyCapCents: 0.0035 });   // a fresh day: room for one small call (0.004¢), not the escalation
+    const c = await g3.ask(KEYS.assist, { q: 'A hard photos question', deal: 'L-4242-practice' });
+    t(w3.calls.anthropic.length === 1 && c.route === 'capped', 'the ceiling is checked again before escalating (' + w3.calls.anthropic.length + ' call)'); }
+  { const w = world(), P = w.P('chris');
+    w.add('listing', 'Listings', 'agent-chris', 'L-123-main-st', { Address: '123 Main St', Status: 'Active', Page: '', Desk: '', Photo: 'x' });
+    w.add('listing', 'Listings', 'agent-chris', 'L-123-main-ave', { Address: '123 Main Ave', Status: 'Active', Page: '', Desk: '', Photo: 'x' });
+    const a = apply(w.store, P, w.access, 'L-123-main-st', 'no-page', NOW), b = apply(w.store, P, w.access, 'L-123-main-ave', 'no-page', NOW);
+    t(a.queued && b.queued && a.ref !== b.ref, 'two homes with similar addresses get their own jobs (' + a.ref + ' / ' + b.ref + ')');
+    t(!apply(w.store, P, w.access, 'L-4242-practice', 'made-up-step', NOW).ok, 'a step the records don’t support is refused (the server works it out again; a screen can’t hand it one)');
+    w.store.records.find(r => r.kind === 'question').fields['When asked'] = '';
+    const sq = holdups(w.store, P, w.access, 'L-4242-practice', NOW).find(h => /^seller-question/.test(h.code));
+    t(sq && !/1970|undefined|NaN/.test(sq.what), 'a blank date is left out, never made up (' + sq.what + ')');
+    w.add('listing', 'Listings', undefined, 'L-orphan', { Address: '1 Orphan Rd', Status: 'Active' });
+    const nobody = createAccess({ hash: sha, keys: [{ keyHash: sha('k-no-agent-00000000000001'), workflow: 'agent' }] });
+    t(!nobody.principal('k-no-agent-00000000000001') && !w.access.filter(P, w.store.records).some(r => r.deal === 'L-orphan'), 'a key with no agent is no key, and a record with no agent is seen by nobody'); }
   console.log((fail ? 'FAIL' : 'PASS') + ': assistant foundation (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
+  if (!process.env.ASSIST_TZ_CHILD) for (const tz of ['UTC', 'America/Los_Angeles', 'Asia/Tokyo']) {
+    const r = require('child_process').spawnSync(process.execPath, [__filename], { env: Object.assign({}, process.env, { TZ: tz, ASSIST_TZ_CHILD: '1' }), encoding: 'utf8' });
+    t(r.status === 0, 'the same checks pass with the server clock in ' + tz + (r.status ? ': ' + r.stdout.split('\n').filter(l => /^FAIL/.test(l)).slice(0, 2).join(' | ') : ''));
+    if (!process.env.ASSIST_TZ_CHILD && tz === 'Asia/Tokyo') console.log((fail ? 'FAIL' : 'PASS') + ': assistant foundation in 3 server time zones (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
+  }
   process.exit(fail ? 1 : 0);
 })();

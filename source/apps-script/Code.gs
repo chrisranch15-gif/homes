@@ -1642,7 +1642,7 @@ function freshen_() {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(3000)) return;
   try { ripple_(); } catch (e) { console.log('freshen: ' + e); } finally { lock.releaseLock(); }
 }
-function tagMax_(rows) { const out = {}; (rows || []).slice(1).forEach(r => { const m = /^earlier contract \(c(\d+)\)/i.exec(String(r[4] || '').trim()); if (m && r[1]) { const k = homeKey_(r[1]); out[k] = Math.max(out[k] || 0, Number(m[1])); } }); return out; }   // homeKey -> highest return to the market marked on its Seller timeline
+function tagMax_(rows) { const out = {}; (rows || []).slice(1).forEach(r => { const m = /^earlier contract \(c(\d+)\)/i.exec(String(r[4] || '').trim()) || /^restored from c(\d+)/i.exec(String(r[5] || '').trim()); if (m && r[1]) { const k = homeKey_(r[1]); out[k] = Math.max(out[k] || 0, Number(m[1])); } }); return out; }   // homeKey -> highest return to the market marked on its Seller timeline
 function ripple_() {
   const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
   const props = PropertiesService.getScriptProperties(), saved = bigGet_(props, 'ripple');
@@ -1704,7 +1704,7 @@ function ripple_() {
         const v = tag + (String(r[4] || '').trim() ? ' \u00b7 ' + String(r[4]).trim() : ''); tl.getRange(i + 1, 5).setValue(v); r[4] = v; n++; } });
       o.archTag = n ? tag : ''; o.archOffer = p.applied || p.offer || liveKey[k] || ''; };
     const restore = () => { const re = new RegExp('^' + String(p.archTag).replace(/[()]/g, '\\$&') + '(\\s*\u00b7\\s*)?', 'i');
-      tlv.forEach((r, i) => { const s0 = String(r[4] || '').trim(); if (i && homeKey_(r[1]) === k && re.test(s0)) { const v = s0.replace(re, ''); tl.getRange(i + 1, 5).setValue(v); r[4] = v; } }); };
+      tlv.forEach((r, i) => { const s0 = String(r[4] || '').trim(); if (i && homeKey_(r[1]) === k && re.test(s0)) { const v = s0.replace(re, ''), c = 'Restored from ' + String(p.archTag).replace(/^earlier contract \(|\)$/gi, ''); tl.getRange(i + 1, 5).setValue(v); r[4] = v; tl.getRange(i + 1, 6).setValue(c); r[5] = c; } }); };   // column F (shown nowhere, written by nothing else) keeps the return counted after the tag is gone, so a lost memory never reuses it
     if ((o.cyc || 0) > Math.max(p.cyc || 0, tagMax[k] || 0)) archive();   // only on a real return now (a home that dropped out of memory, e.g. Removed and back, never re-marks its current contract)   // Chris set it back to for sale (from under contract or sold)
     if (o.pending && !p.pending && !o.closed) {                                   // confirmed on evidence (see above), or Chris set Listings to Pending
       const offNow = liveKey[k] || o.applied || '';   // the offer this contract is on (the one accepted now; blank when Chris set Pending himself with none accepted)

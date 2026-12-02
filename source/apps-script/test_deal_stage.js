@@ -549,5 +549,20 @@ const tlWhat = w => (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).ma
   w.b.getSheetByName('Seller timeline').appendRow(['2026-12-08', F.HOME, 'Home inspection', 'second buyers', 'Done']); pass15(w);
   setL('Removed')(w); pass15(w); setL('Pending')(w); pass15(w);
   const wh = tlWhat(w); t(wh.indexOf('Home inspection') >= 0 && wh.filter(x => /mutual/i.test(x)).length === 1, 'a listing removed and put back keeps its current contract\'s steps (' + wh.join(' / ') + ')'); }
+// 33. independent review of dec3e4e: a restore keeps the return counted, so a lost memory never reuses it
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w); w.E.call('watch_');
+  w.b.getSheetByName('Seller timeline').appendRow(['2026-12-04', F.HOME, 'Home inspection', 'first buyers', 'Done']);
+  setL('Active')(w); pass15(w); setL('Pending')(w); pass15(w); w.E.call('watch_');   // Active by mistake, undone: c1 marked, then restored
+  const mark = tab(w, 'Seller timeline').filter(x => x[1] === F.HOME && /^restored from c1/i.test(String(x[5] || ''))).length;
+  w.E.ctx.PropertiesService.getScriptProperties().deleteAllProperties ? w.E.ctx.PropertiesService.getScriptProperties().deleteAllProperties() : w.E.call('bigPut_', w.E.ctx.PropertiesService.getScriptProperties(), 'ripple', '');
+  pass15(w);   // first pass after the loss only records
+  setL('Active')(w); setOffer('Terminated')(w); pass15(w);   // a real return
+  const r = tab(w, 'Offers')[1]; w.b.getSheetByName('Offers').appendRow([new Date(Date.now() + 3600e3), F.HOME, 'Second buyers', r[3], r[4], 650000, 'Cash', '', '', 'Accepted']); pass15(w);
+  tap(w, seenOf(w.b.getSheetByName('Offers').getDataRange().getDisplayValues().filter(x => x[2] === 'Second buyers')[0]), '2026-12-06 09:00'); pass15(w); w.E.call('watch_');
+  const wh = tlWhat(w), n = tab(w, 'To do').slice(1).filter(x => /Public page: mark it under contract/.test(String(x[3]))).length,
+    tags = tab(w, 'Seller timeline').filter(x => x[1] === F.HOME).map(x => String(x[4]).replace(/ \u00b7.*/, '')).filter(x => /^earlier/i.test(x));
+  t(mark > 0, 'a restored step keeps a note of the return it came back from (' + mark + ')');
+  t(wh.indexOf('Home inspection') < 0 && wh.filter(x => /mutual/i.test(x)).length === 1, 'after a restore and a lost memory, the next buyers never see the earlier buyers\' steps (' + wh.join(' / ') + ')');
+  t(n >= 2 && tags.some(x => /\(c2\)/.test(x)), 'the real return is counted as c2 and the new contract gets its own public page task (' + n + ' / ' + tags.join(', ') + ')'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

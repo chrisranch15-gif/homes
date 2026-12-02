@@ -38,6 +38,11 @@ def build(t, L):
     check(r.returncode == 0 and os.path.exists(out), 'the page builds' + ('' if r.returncode == 0 else ': ' + (r.stderr or r.stdout)[-300:]))
     return open(out).read() if os.path.exists(out) else ''
 
+def robots(h):   # the actual <meta name=robots> directive, not a substring anywhere on the page
+    m = re.search(r'<meta\s+[^>]*name=["\']robots["\'][^>]*>', h, re.I)
+    c = re.search(r'content=["\']([^"\']*)', m.group(0), re.I) if m else None
+    return {x.strip().lower() for x in (c.group(1) if c else '').split(',') if x.strip()}
+
 def visible(h): return html.unescape(re.sub(r'<[^>]+>', ' ', re.sub(r'<(script|style)[\s\S]*?</\1>', ' ', h)))
 
 def browser(path, t):
@@ -50,6 +55,7 @@ def browser(path, t):
         b = p.chromium.launch(**({'executable_path': chrome} if chrome else {}))
         for w, hgt, name in [(390, 844, 'phone'), (1440, 900, 'desktop')]:
             pg = b.new_page(viewport={'width': w, 'height': hgt}); errs = []
+            pg.set_default_timeout(20000); pg.set_default_navigation_timeout(20000)   # a hung page fails the check instead of hanging CI
             pg.on('pageerror', lambda e: errs.append(str(e)))
             pg.goto('file://' + path); pg.wait_for_timeout(1500)
             # Load every image for real: lazy images are made eager, the page is scrolled top to bottom, and each one is decoded.
@@ -78,7 +84,7 @@ def main():
         check(re.search(r'\b3\s*bed', v, re.I) is not None and '2.5' in v, 'beds and baths show')
         check('2,150' in v, 'square feet show')
         check(not re.search(r'\b(None|undefined|NaN|null)\b', v), 'no None, undefined, NaN or null on the page')
-        check('noindex' in h, 'without an MLS number the page is kept out of search engines (noindex; search behavior only, not access control)')
+        check('noindex' in robots(h), 'without an MLS number the page is kept out of search engines (noindex; search behavior only, not access control)')
         check('(253) 335-5630' in v, "Chris's direct line is on the page")
         check('Keller Williams Realty Puget Sound' in v, 'the brokerage is named in full')
         txt = os.path.join(t, 'golden.txt'); open(txt, 'w').write(v)
@@ -86,7 +92,7 @@ def main():
         check(r.returncode == 0, 'the copy rules pass on the page words' + ('' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-400:]))
         browser(os.path.join(t, L['key'] + '.html'), t)
         L2 = dict(L, mls='9999999', status='Active'); h2 = build(t, L2)
-        check('noindex' not in h2, 'with an MLS number the page can be indexed')
+        check('noindex' not in robots(h2), 'with an MLS number the page can be indexed')
         check('9999999' in visible(h2), 'the MLS number shows once it exists')
         browser(os.path.join(t, L2['key'] + '.html'), t)   # the active page gets the same phone and desktop checks
     finally:

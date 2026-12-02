@@ -316,8 +316,9 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K60' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null)
-    ]).then(r => { ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A2:I5000" }).catch(() => null)
+    ]).then(r => { ui.mutualRows = r[13] ? liveRows(r[13]) : ui.mutualRows; ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -494,10 +495,22 @@ function offerCompare(rs, money, esc, soc) {
 function offerAccepted(r) { const st = String(r[9] || ''); return /accept|mutual|pending|under contract/i.test(st) && !/not accepted|unaccepted/i.test(st); }
 function offerWho(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
 function offerRowNo(r) { const i = (ui.offerRows || []).indexOf(r); return i >= 0 ? i + 2 : 0; } // offerRows start at Offers!A2
+/* Deal stage, same as the Office: the engine alone decides it (Code.gs mutualState_). mutualAsk() = the newest confirmation row for this home. */
+function mutualAsk() { const k = homeKeyJs(street()), r = (ui.mutualRows || []).filter(x => homeKeyJs(x[1]) === k).pop(); if (!r) return null;
+  return { offer: String(r[2] || ''), status: String(r[6] || ''), evidence: String(r[3] || ''), look: /^needs your look/i.test(String(r[6] || '')), held: /^held:/i.test(String(r[7] || '')), stamp: String(r[4] || '') }; }
+function exactAccepted() { const k = homeKeyJs(street()); return (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && /^accepted$/i.test(String(r[9] || '').trim())); }
+function mutualLine() { const ask = mutualAsk(), ex = exactAccepted(), uc = !!pendingDeal(), sure = ui.mutualSure ? 'Tap again: mutual acceptance with ' + esc(offerWho(ex[0] || [])) : 'Confirm mutual acceptance';
+  const btn = ex.length === 1 ? `<button class="chip" data-act="mutual-confirm">${sure}</button>` : '<span class="small muted">Mark exactly one offer accepted first.</span>';
+  if (uc && ask && ask.held) return `<p class="small" style="margin:12px 0 6px"><b>Still shown as under contract.</b> The offer you confirmed changed afterwards. If mutual acceptance still stands on the changed offer, confirm it again; if not, tap “Not accepted after all”.</p><div class="chips">${btn}</div>`;
+  if (uc) return `<p class="small muted" style="margin:12px 0 0">Under contract. Your sellers, the public page and followers see it that way.${ask && ask.look ? ' ' + esc(ask.status) : ''}</p>`;
+  if (ask && !ask.look && /confirmed/i.test(ask.status) && !ask.offer && /^broker/i.test(ask.evidence)) return '<p class="small muted" style="margin:12px 0 0">Your confirmation is recorded. Sellers, the public page and followers update within 15 minutes.</p>';
+  return `<p class="small" style="margin:12px 0 6px"><b>Not under contract yet.</b> ${ask && ask.look ? esc(ask.status) + '. ' : ''}Your sellers, the public page and followers still see it as for sale. When you have mutual acceptance (signed by both sides, every change initialed), confirm it here.</p><div class="chips">${btn}</div>`; }
 async function offerSetStatus(acceptRow) { const k = homeKeyJs(street()), ups = [];
   (ui.offerRows || []).forEach(r => { if (homeKeyJs(r[1]) !== k || /withdrawn|rejected|expired/i.test(r[9] || '')) return; const n = offerRowNo(r), st = String(r[9] || '');
     const to = acceptRow ? (n === acceptRow ? 'Accepted' : /^received|^countered/i.test(st) ? 'Not accepted' : st) : (offerAccepted(r) || /not accepted/i.test(st) ? 'Received' : st);
     if (to !== st) ups.push({ n, r, to }); });
+  for (const u of ups) { const fresh = liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!A' + u.n + ':J' + u.n }))[0] || [];   // the row may have moved since this page loaded (same check as the Office)
+    if (homeKeyJs(fresh[1]) !== homeKeyJs(u.r[1]) || String(fresh[2] || '') !== String(u.r[2] || '') || String(fresh[9] || '') !== String(u.r[9] || '')) throw new Error('the Sheet changed since this page opened. Refresh and try again; nothing was changed'); }
   await Promise.all(ups.map(u => callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!J' + u.n, values: [[u.to]] })));
   ups.forEach(u => { u.r[9] = u.to; });
   callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Hub done'!A1", values: [[liveNow(), 'offer-status:' + k, acceptRow ? 'offer accepted' : 'offers reopened', ups.map(u => offerWho(u.r) + ' → ' + u.to).join('; ')]] }).catch(() => {});
@@ -518,7 +531,7 @@ function offerBlock() {
     ${!acc && rs.length > 1 ? `<div style="margin:12px 0 4px">${offerCompare(rs.slice(), money, esc, socCheck)}</div><details style="margin-top:12px"><summary class="small" style="cursor:pointer;font-weight:600">Each offer in full, with its email</summary>` : ''}
     ${(acc ? [acc] : rs).slice().reverse().map(card).join('')}${!acc && rs.length > 1 ? '</details>' : ''}
     ${acc && others.length ? `<details style="margin-top:12px"${ui.offerOthers ? ' open' : ''}><summary class="small" style="cursor:pointer;font-weight:600">${others.length} other offer${others.length > 1 ? 's' : ''} · ${esc(others.map(r => offerWho(r) + ' ' + money(num(r[5]))).join(' · '))} · side by side</summary><div style="margin:12px 0 4px">${offerCompare(rs.slice(), money, esc, socCheck)}</div>${others.slice().reverse().map(card).join('<hr style="border:0;border-top:1px solid var(--line);margin:0">')}</details>` : ''}
-    ${!acc ? `<div class="chips" style="margin:14px 0 0">${rs.map(r => `<button class="chip" data-act="offer-accept" data-r="${offerRowNo(r)}">${ui.offerSure === offerRowNo(r) ? 'Tap again: ' + esc(offerWho(r)) + ' accepted' : esc(offerWho(r)) + ' accepted'}</button>`).join('')}</div><p class="small muted" style="margin:6px 0 0">Once your sellers sign, tap the accepted one. This folds into a summary and the other offers stay saved.</p>` : `<div class="chips" style="margin:12px 0 0"><button class="chip" data-act="offer-reopen">Not accepted after all</button></div>`}
+    ${!acc ? `<div class="chips" style="margin:14px 0 0">${rs.map(r => `<button class="chip" data-act="offer-accept" data-r="${offerRowNo(r)}">${ui.offerSure === offerRowNo(r) ? 'Tap again: ' + esc(offerWho(r)) + ' accepted' : esc(offerWho(r)) + ' accepted'}</button>`).join('')}</div><p class="small muted" style="margin:6px 0 0">Once your sellers sign, tap the accepted one. This folds into a summary and the other offers stay saved.</p>` : `${mutualLine()}<div class="chips" style="margin:12px 0 0"><button class="chip" data-act="offer-reopen">${ui.reopenSure ? 'Tap again: not accepted after all' : 'Not accepted after all'}</button></div>`}
     <p class="small muted" style="margin-top:10px">Private to you. The sellers’ portal never shows offers or agent details.</p></div>`;
 }
 /* ---------- TC drafts on the Desk: Gmail drafts the TC made for this listing ("Gmail draft created:" rows in TC shadow, column F = the
@@ -788,7 +801,18 @@ Object.assign(A, {
     catch (e) { ui.offerMail[t] = { error: (e && e.message) || 'not available' }; } render(); },
   'offer-accept': async (el) => { const n = +el.dataset.r; if (ui.offerSure !== n) { ui.offerSure = n; return render(); }
     ui.offerSure = null; try { await offerSetStatus(n); toast('Marked accepted. The other offers stay saved.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } render(); },
-  'offer-reopen': async () => { try { await offerSetStatus(0); toast('Back to comparing offers.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } render(); },
+  'offer-reopen': async () => { if (!ui.reopenSure) { ui.reopenSure = 1; return render(); } ui.reopenSure = 0;
+    try { const uc = !!pendingDeal(), ask = mutualAsk(); await offerSetStatus(0);
+      if (uc && ask && ask.offer && /confirmed/i.test(ask.status)) { const st = liveNow(); await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A1", values: [[st, street(), ask.offer, 'Broker confirmed in Office', 'Desk tap ' + st, 'Agent, on the Desk', 'Withdrawn', 'Not accepted after all', '']] });
+        toast('Back to comparing offers. Sellers, the public page and followers go back to for sale within 15 minutes.'); }
+      else if (uc) toast('Offers reopened. The home still shows Under contract because its Listings status says Pending: change it there if it is back on the market.');
+      else toast('Back to comparing offers.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } liveLoad(true); render(); },
+  'mutual-confirm': async () => { const ex = exactAccepted(); if (ex.length !== 1) return toast('Mark exactly one offer accepted first.');
+    if (!ui.mutualSure) { ui.mutualSure = 1; return render(); } ui.mutualSure = 0; const st = liveNow(), o = ex[0];
+    try { await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A1", values: [[st, street(), '', 'Broker confirmed in Office', 'Desk tap ' + st, 'Agent, on the Desk', 'Confirmed', offerWho(o) + ' $' + Math.round(+String(o[5] || '').replace(/[^\d.]/g, '') || 0).toLocaleString('en-US'), String(o[2] || '') + '|' + (Math.round(+String(o[5] || '').replace(/[^\d.]/g, '')) || 0)]] });   // the engine fills in which offer, only if it is still this one
+      const back = liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Mutual acceptance'!A2:I5000" })); ui.mutualRows = back;
+      if (!back.some(r => String(r[4]) === 'Desk tap ' + st)) throw new Error('it did not read back; refresh and check');
+      toast('Recorded. Sellers, the public page and followers update within 15 minutes.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } render(); },
   'tc-edit': (el) => { ui.tcEdit = el.dataset.k; ui.tcSure = null; render(); },
   'tc-editx': () => { ui.tcEdit = null; render(); },
   'tc-retry': (el) => { if ((ui.tcDraft || {})[el.dataset.k] === 'loading') return; if (ui.tcDraft) delete ui.tcDraft[el.dataset.k]; tcDraftFetch(el.dataset.k); render(); },   // a tap, so the shell can ask Chris to allow Gmail

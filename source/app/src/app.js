@@ -1074,7 +1074,7 @@ async function checkIn(q) {
   const ctx = rows.map(r => [r[0], r[2], r[3] ? 'due ' + r[3] : '', r[4], r[6] ? 'people: ' + r[6] : ''].filter(Boolean).join(' | ')).join('\n');
   let out = null;
   try {
-    out = await caps.sample.json(`You help listing agent ${T().agent.name} (${T().name}) on ${street()}, under contract${o ? ' with ' + o[2] + ', ' + o[6] + ', closing ' + o[13] : ''}. Today is ${new Date().toDateString()}.
+    out = await caps.sample.json(`You help listing agent ${T().agent.name} (${T().name}) on ${street()}, under contract${o && o[2] ? ' with ' + o[2] + ', ' + o[6] + ', closing ' + o[13] : ''}. Today is ${new Date().toDateString()}.
 Request: "${q}". Use ONLY the deal log below (from his transaction coordinator, read from real emails). Never invent people, emails or facts.
 If the request is about "my TC": no email. Return {"summary": "3-5 short plain lines: what the TC has done, what's next, anything waiting on Chris"}.
 Otherwise draft ONE short email in Chris's style for professionals: one warm opener, the one ask (where things stand and anything needed from them), a warm close. No recap of contract terms. Signed "Chris". Return {"to": ["email from the log, only if it appears there"], "subject": "...", "body": "...", "who": "name and role from the log"}. If no address for that party is in the log, leave "to" empty and say so in "who".

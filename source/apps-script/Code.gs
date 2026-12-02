@@ -203,10 +203,9 @@ function pageStatus_(page) {
   const row = vals('Listings').filter(r => !/removed/i.test(String(r[3] || '')) && String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, '').toLowerCase() === page).pop();
   let stage = 'live', label = '';
   if (row) { const k = homeKey_(row[0]), st = String(row[3] || '');
-    const acc = !!(mutualState_(n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; })[k] || {}).confirmed;   // positive evidence only (see mutualState_)
     const d = vals('Deals').filter(r => homeKey_(r[1]) === k).pop(), ds = d ? String(d[3] || '') : '';
     if (/sold|closed/i.test(st) || /closed|sold/i.test(ds)) { stage = 'closed'; label = 'Sold'; }
-    else if (acc || /pending|contract/i.test(st)) { stage = 'contract'; label = 'Under contract'; }   // Deals notes no longer decide it; Chris's own Listings status still does
+    else if (/pending|contract/i.test(st)) { stage = 'contract'; label = 'Under contract'; }   // the Listings status: set Pending by ripple_ only on evidence (mutualState_), or by Chris; his Active wins
     else if (/coming soon/i.test(st)) { stage = 'soon'; label = 'Coming soon'; }
     else if (/active|live|for sale/i.test(st)) { stage = 'live'; label = 'For sale'; }
     else { stage = 'ready'; label = ''; } }
@@ -1562,18 +1561,19 @@ function mutualLive_(get) {   // homeKey -> [{ key, seen }]: what can be confirm
   const live = {}, add = (k, x) => { (live[k] = live[k] || []).push(x); };
   get('Offers').slice(1).forEach(r => { if (r[1] && /^accepted$/i.test(String(r[9] || '').trim())) add(homeKey_(r[1]), { key: offerKey_(r), seen: seenKey_(r[2], r[5]) }); });
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1]); if (k && isBuyerSide_(r[2]) && !/closed|sold|cancel|terminat|fail/i.test(String(r[3] || '')) && !live[k])   // a new deal on the same home is a new key
-    add(k, { key: 'buyer deal|' + k + '|' + offerWhen_(r[7] || r[0]) + '|' + (Math.round(Number(String(r[4] || '').replace(/[^\d.]/g, ''))) || 0), seen: seenKey_('', r[4]), buyer: 1 }); });
+    add(k, { key: 'buyer deal|' + k + '|' + (r[7] ? offerWhen_(r[7]) : 'open') + '|' + (Math.round(Number(String(r[4] || '').replace(/[^\d.]/g, ''))) || 0), seen: seenKey_('', r[4]), buyer: 1 }); });
   return live;
 }
 function mutualResolve_(ss) {   // fill in the offer key on rows written with it blank, only if the accepted offer is still the one the writer saw
   const sh = ss.getSheetByName('Mutual acceptance'); if (!sh || sh.getLastRow() < 2) return;
   const get = n => { const t = ss.getSheetByName(n); return t ? t.getDataRange().getValues() : []; }, live = mutualLive_(get), rows = sh.getDataRange().getValues();
-  for (let i = 1; i < rows.length; i++) { if (String(rows[i][2] || '').trim() || !rows[i][1] || /^needs your look/i.test(String(rows[i][6]))) continue;
+  for (let i = 1; i < rows.length; i++) { if (String(rows[i][2] || '').trim() || !rows[i][1]) continue;
+    const parked = /^needs your look: no offer is marked accepted \(was (.*)\)$/i.exec(String(rows[i][6])); if (/^needs your look/i.test(String(rows[i][6])) && !parked) continue;   // only "nothing accepted yet" is retried; the Seen match still guards it
     const all = live[homeKey_(rows[i][1])] || [], saw = String(rows[i][8] || '').trim(), sawK = saw ? seenKey_(saw.split('|')[0], saw.split('|').slice(1).join('|')) : '';
     const hit = all.filter(x => x.buyer ? sawK.split('|')[1] === x.seen.split('|')[1] : sawK === x.seen);
     const why = !all.length ? 'no offer is marked Accepted' : all.length > 1 ? all.length + ' offers are marked Accepted' : !saw ? 'it does not say which offer it was for' : 'the accepted offer changed after this was written (now ' + all[0].seen + ')';
-    if (all.length === 1 && hit.length === 1) sh.getRange(i + 1, 3).setValue(hit[0].key);
-    else sh.getRange(i + 1, 7).setValue('Needs your look: ' + why + ' (was ' + rows[i][6] + ')'); }
+    if (all.length === 1 && hit.length === 1) { sh.getRange(i + 1, 3).setValue(hit[0].key); if (parked) sh.getRange(i + 1, 7).setValue(parked[1]); }
+    else if (!parked || !/no offer is marked Accepted/.test(why)) sh.getRange(i + 1, 7).setValue('Needs your look: ' + why + ' (was ' + (parked ? parked[1] : rows[i][6]) + ')'); }
 }
 function mutualState_(get) {   // { homeKey: { confirmed, offer, evidence[], withdrawn: [offer keys whose newest word is a broker withdrawal] } }
   const out = {}, live = {}, rows = {}, valid = x => x.link && x.by;
@@ -1613,10 +1613,10 @@ function ripple_() {
   Object.keys(now).forEach(k => { const m = mutual[k] || {}, p = prev[k] || {};
     if (m.confirmed) { now[k].accepted = 1; now[k].offer = m.offer; }
     else if ((p.accepted || p.held) && p.offer && (m.withdrawn || []).indexOf(p.offer) >= 0) now[k].withdrawn = 1;   // Chris withdrew the very offer that was confirmed
-    else if ((p.accepted || p.held) && p.offer) { now[k].offer = p.offer; now[k].held = 1; } });   // confirmed before, not now: held as is (and still undoable), never undone silently   // confirmed before, not now (price changed, reopened): stays as it is; never undone silently
+    else if ((p.accepted || p.held) && p.offer) { now[k].offer = p.offer; now[k].held = 1; } });   // confirmed before, not now: held as is (and still undoable), never undone silently
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''); if (/closed|sold/i.test(st)) now[k].closed = 1; });   // a Deals note no longer makes a home "under contract"
   get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) now[k].appt = String(r[11]); if (/ready|deliver/i.test(r[2])) now[k].photos = 1; });
-  Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
+  Object.values(now).forEach(o => { const p0 = prev[homeKey_(o.a)] || {}; o.pending = !!((o.accepted && !p0.accepted) || /pending|contract/i.test(o.status)); o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });   // new evidence moves it once; after that the Listings status is the truth (Chris setting Active wins)
   if (first) { bigPut_(props, 'ripple', JSON.stringify(now)); return; }
   const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm"), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);
   const sellers = tab_('Sellers', SELLER_HEADERS), sv = sellers.getDataRange().getValues(), sRow = k => { for (let i = 1; i < sv.length; i++) if (sv[i][2] && homeKey_(sv[i][2]) === k) return i + 1; return 0; };

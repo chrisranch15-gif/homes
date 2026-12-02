@@ -128,5 +128,23 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   const ds = w.b.getSheetByName('Deals'); ds.getRange(2, 1).setValue('2026-12-02 09:00'); ds.getRange(2, 4).setValue('Pending');   // the row's "Updated" time and status are edited
   const m = w.E.call('mutualState_', n => w.b.getSheetByName(n) ? w.b.getSheetByName(n).getDataRange().getValues() : []);
   t((m['88 buyside ct'] || {}).confirmed, "editing a buyer deal's Updated time or status keeps its confirmation (keyed on the contract date)"); }
+// 14. fresh review (Dec 2): Chris's Active after a confirmation wins; a parked confirmation is retried; Office and Desk gate client-facing steps on the stage
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
+  t(/pending/i.test(st(w).listing), 'setup: confirmed home is Pending');
+  w.b.getSheetByName('Listings').getRange(2, 4).setValue('Active'); pass15(w); pass15(w);
+  const s = st(w); t(/active/i.test(s.listing) && s.pub !== 'Under contract' && !/pending/i.test(s.seller), "Chris setting Active after a confirmation puts the page and the sellers' portal back to for sale (" + s.listing + ' / ' + s.pub + ' / ' + s.seller + ')'); }
+{ const w = world(); w.E.call('ripple_'); evidence('Broker confirmed in Office')(w); pass15(w);   // confirmed before any offer is marked Accepted
+  t(/^needs your look/i.test(String(tab(w, 'Mutual acceptance')[1][6])) && !/pending/i.test(st(w).listing), 'setup: a confirmation with no Accepted offer is parked for Chris');
+  setOffer('Accepted')(w); pass15(w);
+  const m = tab(w, 'Mutual acceptance')[1]; t(m[2] === key() && /pending/i.test(st(w).listing), 'once the offer is marked Accepted the parked confirmation is retried and binds (' + m[2] + ' / ' + m[6] + ')'); }
+{ const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8'), desk = fs.readFileSync(path.join(__dirname, '../app/src/extras.js'), 'utf8');
+  const card = office.slice(office.indexOf("Mutual acceptance · ${r[1]}") - 700, office.indexOf("Mutual acceptance · ${r[1]}"));
+  t(/stageOf\(r\[1\]\)\.key !== 'contract'\) return/.test(card), 'Office: the "Congratulations" card shows only once the engine has the home under contract');
+  const sd = office.slice(office.indexOf('async function sellerDatesSheet('), office.indexOf('// "This feels off"'));
+  t(/uc = stageOf\(a\)\.key === 'contract'/.test(sd) && /\$\{uc \? '<label[^`]*name="pend" checked/.test(sd), 'Office: the pending-view switch is offered (and ticked) only when under contract');
+  t(/await loadSheet\(\); const ucNow = stageOf\(a\)\.key === 'contract'/.test(sd) && /pend = ucNow && f\.get\('pend'\)/.test(sd) && /if \(pend \|\| closed\) runSocialNow/.test(sd) && /closed = ucNow &&/.test(sd), 'Office: on Publish the stage is re-checked before Sellers Pending or the under-contract posts');
+  t(/ask\.offer && \/\^broker\/i\.test\(ask\.evidence\)/.test(office), 'Office: "Your confirmation is recorded" only for a broker confirmation');
+  t(/'mutual-confirm': async/.test(desk) && /Desk tap/.test(desk) && /'Withdrawn', 'Not accepted after all'/.test(desk) && /did not read back/.test(desk), 'Desk: confirm and withdraw mutual acceptance like the Office, with a read-back');
+  t(/the Sheet changed since this page opened/.test(desk.slice(desk.indexOf('async function offerSetStatus('), desk.indexOf('function offerBlock('))), 'Desk: offer status writes check the row is still the one shown'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

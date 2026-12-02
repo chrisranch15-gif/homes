@@ -81,7 +81,8 @@ From the inbox clerk's "Mutual acceptance" row and the paperwork clerk's dates:
 - Deadline rows: one per deadline with its date, counted per Form 21 (5 days or fewer: business days, skipping weekends and legal holidays
   including Thanksgiving and the Friday after; 6 or more: calendar days; a last day on a weekend or holiday moves to the next business day, except
   Possession). No inspection deadline or closing on a weekend. Cash: no appraisal. VA has its own appraisal and repair items. Wires cut off 1:30 PM.
-- Drafts: congratulations and TC intro to the clients, including a short wire-safety line in Chris's words (we'll never email wiring
+- Drafts (the clients' congratulations only once the home's stage is Under contract on the Listings tab, set by the engine from Chris's confirmation;
+  before that, internal deadline rows only): congratulations and TC intro to the clients, including a short wire-safety line in Chris's words (we'll never email wiring
   instructions; before sending or receiving money, call escrow at a number you look up yourself); earnest money tracking; request an early
   settlement statement. When the paperwork clerk drafted the title packet, it already asks escrow to send wire instructions directly to the buyers:
   don't ask again, and never fold another message into a packet draft. When paperwork hands you "open escrow" (another title company or our

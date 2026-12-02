@@ -67,7 +67,7 @@ def main():
             srv2 = subprocess.Popen(['node', os.path.join(HERE, 'server.js'), '--root', t, '--state', state, '--port', str(PORT)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True); time.sleep(1)
             pc.evaluate("a => offersSheet(a)", HOME); pc.wait_for_timeout(400)
             ro = pc.locator('[data-act="offerreopen"]')
-            if ro.count(): ro.click(); pc.wait_for_timeout(2500)
+            if ro.count(): ro.click(); pc.wait_for_timeout(200); ro.click(); pc.wait_for_timeout(2500)   # tap, then "Tap again" to confirm
             body = pc.inner_text('body'); s = sheet(); other = [r for r in s['Offers'][1:] if r[1] == '77 Other Home Rd'][0]; ours = [r for r in s['Offers'][1:] if r[1] == HOME][0]
             check(other[9] == 'Countered', "a tap from a page loaded before a row was inserted leaves another home's offer alone (other home: %s)" % other[9])
             check(ours[9] == 'Accepted' and len(s['Mutual acceptance']) == 2, 'and changes nothing at all: no wrong-row write, no withdrawal')

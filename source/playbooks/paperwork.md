@@ -84,7 +84,7 @@ certificate for <address>, due to the buyers <date>"). The first publish of a de
 - To the auditor (To do job "audit", D "Check: <document> <address>", E "audit:<home>:<document>") once for each newly signed contract
   document, including every mutual acceptance, so dates and money get a second, independent count. Never re-hand a document already checked.
 - To the TC (job "tc") for any fix request or email, and on every confirmed mutual acceptance: D "From paperwork: mutual confirmed <date>, first
-  30 minutes" (deadline rows, the clients' congratulations, earnest money tracking, the early settlement statement).
+  30 minutes" (deadline rows; the clients' congratulations only once the Listings stage is Under contract; earnest money tracking, the early settlement statement).
 
 ## Finish
 One line per document checked and per draft. Nothing to check: "Quiet."

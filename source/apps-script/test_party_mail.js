@@ -16,20 +16,21 @@ const threads=[
  mk('t8','Already seen',[{from:'elise@jls.example',to:'chris@kw.example'}]),
 ];
 const store={};global.CacheService={getScriptCache:()=>({get:k=>store[k]||null,put:(k,v)=>{store[k]=v;}})};
+global.PropertiesService={getScriptProperties:()=>({getProperty:()=>''})};
 global.GmailApp={getAliases:()=>['chris@alias.example'],search:(q,start)=>{queries.push(q);return start?[]:threads;}};
-eval(grab('homeKey_')+';'+grab('partyMail_')+';global.partyMail_=partyMail_;global.homeKey_=homeKey_;');
+eval(grab('homeKey_')+';'+grab('ownAddrs_')+';'+grab('othersCount_')+';'+grab('partyMail_')+';global.partyMail_=partyMail_;global.homeKey_=homeKey_;global.ownAddrs_=ownAddrs_;global.othersCount_=othersCount_;');
 const tabs={'Deal contacts':[['Home','Role','Name','Email'],['19917 145th St E',"Buyer's agent",'E','elise@jls.example'],['19917 145th St E','Escrow','T','service@title.example'],['13157 175th Ave E #P2','Escrow','T','service@title.example'],['19917 145th St E','','','office@jls.example'],['19917 145th St E','Remove','','office@jls.example'],['19917 145th St E','','','chris+stats@kw.example'],['99999 Gone St','Lender','','gone@x.example']],
  'Sellers':[['Code','Sellers','Home','Page','Listed','Status','Photo day','Closed on','Emails'],['A','x','19917 145th St E','','','Pending','','','seller1@mail.example, seller2@mail.example']]};
 const get=n=>tabs[n]||[];
 const live={'19917 145th st':'19917 145th St E','13157 175th ave':'13157 175th Ave E #P2'};
-const out=partyMail_(get,live,[],{'tc|mail:t8:1':1});
+const out=partyMail_(get,live,[],{'tc|mailx:t8:1':1});
 
-const want = { 'mail:t1:1': '19917 145th St E', 'mail:t2:1': '19917 145th St E', 'mail:t3:1': '13157 175th Ave E #P2', 'mail:t4:1': '19917 145th St E / 13157 175th Ave E #P2', 'mail:t7:1': '19917 145th St E' };
+const want = { 'mailx:t1:1': '19917 145th St E', 'mailx:t2:1': '19917 145th St E', 'mailx:t3:1': '13157 175th Ave E #P2', 'mailx:t4:1': '19917 145th St E / 13157 175th Ave E #P2', 'mailx:t7:1': '19917 145th St E' };
 const got = {}; out.forEach(x => { got[x.ref] = x.a; });
 const bad = Object.keys(want).filter(k => got[k] !== want[k]).concat(Object.keys(got).filter(k => !(k in want)));
 if (bad.length) { console.error('FAIL', bad, got); process.exit(1); } console.log('PASS: party mail is caught without the address; removed, own, newsletter and seen mail are not');
 
-const again = partyMail_(get, live, [], {}); const skipped = ['mail:t5:1', 'mail:t6:1'].filter(r => store['pm|' + r]);
+const again = partyMail_(get, live, [], {}); const skipped = ['mailx:t5:1', 'mailx:t6:1'].filter(r => store['pm|' + r]);
 if (skipped.length !== 2) { console.error('FAIL: skipped threads not cached', store); process.exit(1); }
-if (again.length !== 6) { console.error('FAIL: second run should find the 5 deal threads plus the unseen t8', again.length); process.exit(1); }
-console.log('PASS: non-deal threads are cached and not re-read');
+if (again.length !== 0) { console.error('FAIL: a second run with no new messages should read nothing (quick cache)', again.length); process.exit(1); }
+console.log('PASS: non-deal threads are cached and unchanged threads are not re-read');

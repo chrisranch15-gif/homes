@@ -1,0 +1,63 @@
+{
+ "slug": "test-answer",
+ "status": "draft",
+ "checked": "2026-12-01",
+ "place": "Testville",
+ "question": "Is Testville a good place to live?",
+ "answer": "Testville is a small town with quiet residential streets, a large grocery store about ten minutes away by car and a trail network close to most neighborhoods. The drive to the nearest big city is longer than from the towns around it, about 45 minutes at rush hour by the state's travel-time data.",
+ "answer_sources": [
+  "city"
+ ],
+ "sources": {
+  "city": [
+   "City of Testville · About",
+   "https://example.com/about"
+  ]
+ },
+ "sections": [
+  {
+   "title": "What you'll love",
+   "items": [
+    [
+     "Trails",
+     "Miles of trails close to home.",
+     "city"
+    ]
+   ]
+  },
+  {
+   "title": "Good to know",
+   "items": [
+    [
+     "Commute",
+     "Longer than nearby towns.",
+     "city"
+    ]
+   ]
+  },
+  {
+   "title": "How to choose",
+   "items": [
+    [
+     "Commute",
+     "Compare rush-hour drive times to where you work before choosing between Testville and its neighbors.",
+     ""
+    ]
+   ]
+  }
+ ],
+ "faq": [
+  [
+   "How far is the grocery store?",
+   "About ten minutes by car.",
+   "city"
+  ]
+ ],
+ "related": [
+  [
+   "Testville guide",
+   "https://homes.ranchpnw.com/guides/testville"
+  ]
+ ],
+ "published": "2026-12-01"
+}

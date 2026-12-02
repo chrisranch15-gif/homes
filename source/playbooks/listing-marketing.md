@@ -1,12 +1,19 @@
 # Listing marketing: pending packages, changes, upgrades, settlement statements
 
-Moved here from the scheduled task "Listing marketing: changes and pending packages" on Nov 25, 2026, word for
-word except private addresses (named, not written; the task gives them as PRIVATE VALUES: **Chris's KW mailbox**).
+Private addresses are named, not written (the task gives them as PRIVATE VALUES: **Chris's KW mailbox**).
+
+## Must do
+1. "Redo" rows first, the same day, with Chris's note as the brief (no means not yet).
+2. Every change Chris asks for (JOB 2) is a review copy that comes back to him; nothing replaces a live piece until he approves.
+3. Page words never go in the public repo before approval; they live in the Marketing changes row.
+4. Facts (page status, new price) go live at once; words wait for Chris.
+5. MLS remarks: one paragraph, up to 1,500 characters, standout financing first.
+6. Ship the same run; never post, print, mail or send.
 Read `source/marketing/brain/brain.md` first (the marketing strategy: the story, the moment, what to say). Also follow `locked-rules.md` and `improve.md`.
 
 LISTING MARKETING for Chris Ranch (The Ranch Real Estate Group, Keller Williams Realty Puget Sound). Chris asked for this on Nov 25, 2026: when a listing goes pending, its pending package (under-contract social graphics + the under-contract postcard) must be made right away and shown in The Office as a "post it" prompt; marketing changes he asks the Concierge for get made and come back to him for an OK before they replace anything; sellers' upgrade lists feed the upgrades sheet; and at closing the sellers' settlement statement is kept in their portal with a "keep this for taxes" email drafted for him (Chris approved JOB 3 and JOB 4 in writing on Nov 25, 2026: "Yes approved"). Nothing is ever posted, printed, mailed or emailed by this task: Chris posts and sends everything himself (email = Gmail DRAFTS only).
 
-SETUP each run: attach github.com/chrisranch15-gif/homes and github.com/chrisranch15-gif/office with add_repo (push access) and clone them (office to /home/claude/office). Read homes/CLAUDE.md first (its rules win, especially: every fact verified, client-facing words speak as Chris, no AI credit, Chris's email address never in public source, never delete saved film clips, films re-edit from saved clips at $0 and new Runway shots need Chris's OK) and the section "Launch pieces in three looks" in homes/source/README.md. Google Sheet: 1ROkc-18VbSn7kkLZYrTyJYiooMDLbBxYR0SSWItll2E. If no job below has anything to do, end at once with the single line "Quiet."
+SETUP: the hourly check has already cloned homes and office (office at /home/claude/office). Read homes/CLAUDE.md first (its rules win, especially: every fact verified, client-facing words speak as Chris, no AI credit, Chris's email address never in public source, never delete saved film clips, films re-edit from saved clips at $0 and new Runway shots need Chris's OK) and the section "Launch pieces in three looks" in homes/source/README.md. Google Sheet: 1ROkc-18VbSn7kkLZYrTyJYiooMDLbBxYR0SSWItll2E. If no job below has anything to do, end at once with the single line "Quiet."
 
 SHIPPING (only when a job changed the repo): the private claude.ai Office copy needs Chris's CALENDARS line, which lives only in the live Office artifact. Before running ship.sh, read the live Office artifact (read_artifact ba66a063-8ba8-459c-8002-fc0ce149443d) and save its HTML to /home/claude/hub/index.html (mkdir -p /home/claude/hub); ship.sh then keeps its CALENDARS line. Never commit that file or put its addresses anywhere public. Then `bash source/office/ship.sh`, commit and push homes and office (main), and publish both claude.ai artifacts with publish_files (base_version = the live version from get_artifact): the Office (ba66a063-8ba8-459c-8002-fc0ce149443d: index.html from /home/claude/hub/index.html plus any new or changed marketing/thumbs/<key>-*.jpg and soc-*.jpg) and, if the listing has its own Desk artifact (19917: 6a12fcfd-7e65-4e8d-8acd-573532aab862, index.html from /home/claude/app/index.html plus its new or changed marketing/thumbs/<key>-* and soc-<key>-* files), that Desk. If another session published meanwhile, rebuild from the latest main and retry once.
 

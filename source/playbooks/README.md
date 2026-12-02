@@ -7,16 +7,26 @@ this repo). That way every instruction has a history, a review, and one place to
 
 | Job | Playbook | Runs |
 |---|---|---|
-| Transaction coordinator (shadow mode) | `tc-shadow.md` | 8 AM–6 PM, every 2 hours |
-| Listing marketing: pending packages, changes, upgrades, settlement statements | `listing-marketing.md` | hourly 8–6 |
-| Social posts for listing moments | `social-posts.md` | hourly 7–9, and on demand from the Office/Desk |
-| Seller questions ("Ask Chris" in the portal) | `seller-answers.md` | hourly, 8 AM–7 PM (overnight questions wait for 8 AM) |
-| Weekly improvement review | `weekly-review.md` | Mondays, morning |
-| Monthly researcher | `researcher.md` | the 2nd of each month |
+| Inbox clerk: reads every deal email and document, logs it, hands off | `inbox-clerk.md` | hourly check + urgent watch (deal mail read within ~30 min) |
+| Paperwork clerk: every page signed and initialed, mutual packet, seller dates | `paperwork.md` | on hand-off from the inbox clerk |
+| Transaction coordinator: deadlines, drafts, seller updates (shadow mode) | `tc.md` | on hand-off, deadline checks 8 AM / noon / 4 PM |
+| Auditor: independent second check of every deal, draft and settlement statement | `auditor.md` | nightly 3:13 AM, and right away on money documents |
+| Listing launch | `listing-launch.md` | when photos arrive |
+| Listing marketing: pending packages, changes, upgrades, settlement statements | `listing-marketing.md` | on demand |
+| Social posts for listing moments | `social-posts.md` | on demand |
+| Seller questions ("Ask Chris" in the portal) | `seller-answers.md` | on demand, 8 AM–8 PM |
+| Growth: answer pages | `growth-answers.md` | weekdays, one page a day |
+| Chief of staff: morning brief | `morning-brief.md` | daily 5:47 AM |
+| Chief of staff: nightly upkeep (documents, social results, tonight's lessons) | `nightly-upkeep.md` | nightly 2:13 AM |
+| Engineer: the only job that changes code | `engineer.md` | Wednesdays, and every build session |
+| Weekly improvement review | `weekly-review.md` | Mondays |
+| Researcher | `researcher.md` | weekly, Thursdays |
 | Weekly design round | `design-round.md` | Mondays |
-| Pages and answer engines (AEO) | `pages-aeo.md` | monthly, inside the weekly review |
+| Pages and answer engines (AEO) | `pages-aeo.md` | inside the weekly scan |
 | Tax-season notes | `tax-season.md` | Feb 2 every year |
 | Nightly town-guide drafts | `town-guides.md` | nightly |
+
+Every rulebook starts with a short **Must do** list. The auditor checks each run against it.
 
 Every marketing job first reads the marketing brain: `source/marketing/brain/brain.md` (strategy) and its README (how Chris teaches it).
 
@@ -37,7 +47,7 @@ Every job also follows:
 Nothing in this loop ever loosens a locked rule, sends anything on its own, or stores client contact details.
 
 ## How jobs start (Nov 26, 2026)
-One scheduled task, "Ranch hourly check", runs `dispatch.md`. The Google engine watches for free every 15 minutes and
+One scheduled task, "Ranch hourly check", runs `dispatch.md`, one job per shift (Dec 1, 2026). The Google engine watches for free every 15 minutes and
 writes a row to the Sheet's **To do** tab when something happens (photos in, mutual acceptance, a new deal email, a seller
 question, a marketing change, a listing going pending or sold). The hourly check reads that tab first and stops at once if
 it's empty. Office and Desk taps add a row and start it right away. The old per-job hourly tasks are paused.

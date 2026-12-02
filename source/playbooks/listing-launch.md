@@ -1,5 +1,13 @@
 # Listing launch
 
+## Must do
+1. Photos in: the sellers' photo preview and email draft first, before anything else.
+2. Every fact verified; square feet is the larger number; any other disagreement stays hidden and goes to Chris.
+3. Vacant, occupied or staged recorded on the Listings row.
+4. Page words stay "draft" (photos and facts only) until the sellers' story is in and Chris approves.
+5. Build page, pieces, portal and the listed social set; look at every piece like a senior designer; ship.
+6. Nothing public or indexed until it has an MLS number and Chris's OK. Never send or post.
+
 Read `source/marketing/brain/brain.md` first. Also follow `locked-rules.md` and `improve.md`, and CLAUDE.md
 (every fact verified, photos only of the home, credit Anthony Jones / Rainier Real Estate Photography, KW disclosure,
 the agent is the hero, Chris's direct line only).

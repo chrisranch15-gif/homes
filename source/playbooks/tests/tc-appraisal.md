@@ -1,4 +1,4 @@
-# Test: appraisal timing (tc-shadow.md 4a)
+# Test: appraisal timing (tc.md section 4, Appraisal)
 
 Case A. Conventional, 30-day close, inspection contingency. Mutual acceptance on day 0, inspection removed on day 9.
 Expect: no appraisal question before day 9. On day 9 a "Check-in ready" row (not a Gmail draft) to [lender],

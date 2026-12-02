@@ -1,5 +1,12 @@
 # Seller questions: "Ask Chris" in the seller portal
 
+## Must do
+1. Quiet hours: nothing reaches a seller 8 PM to 8 AM.
+2. Only facts from signed documents or written confirmations go straight to the portal; everything else goes to Chris.
+3. Never buyer-side names or contacts (the answer is "I'll reach out to them for you"), never wiring instructions, never strategy or price.
+   Portal only: never by email or text.
+4. A promise in an answer ("I'm checking with escrow") becomes a real task for the TC.
+
 Also follow `locked-rules.md` (especially 1, 2, 3, 7, 8) and `improve.md`.
 Chris unlocked one thing for this job (Nov 25, 2026): factual answers may appear in the seller's portal
 without his approval. Everything else goes to him.

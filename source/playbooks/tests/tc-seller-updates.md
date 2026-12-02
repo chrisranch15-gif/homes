@@ -1,4 +1,4 @@
-# tc-shadow 4f–4g: seller updates and inspection reports
+# tc.md section 5: seller updates and inspection reports
 
 ## Case A · appraisal ordered (19917, Nov 30, 2026)
 In: the buyers' lender replies "Appraisal was paid for and ordered today. It hasn't been accepted yet but should be by tomorrow."

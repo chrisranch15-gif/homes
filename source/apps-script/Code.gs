@@ -371,7 +371,7 @@ function watch_() {
   // question came in with the address only inside the PDF, so the street-number search above never saw them.
   try { partyMail_(get, live, offers.filter(accepted), seen).forEach(x => todo_('tc', x.a, (x.many ? 'Which deal? ' : '') + 'New email: ' + x.subj, x.ref, seen)); }
   catch (e) { console.error('partyMail_: ' + e); }   // a Gmail hiccup must never stop the deadline checks below; the next run tries again
-  // 3b. appraisal timing is judgment, not a timer: the TC run handles it (tc-shadow.md 4a), never the engine (Chris, Nov 30, 2026)
+  // 3b. appraisal timing is judgment, not a timer: the TC run handles it (tc.md section 4, Appraisal), never the engine (Chris, Nov 30, 2026)
   // 4. deadlines: a TC deadline check three times a weekday while a deal is live (8 AM, noon, 4 PM); once at noon on weekends
   const wk = /Sat|Sun/.test(Utilities.formatDate(new Date(), tz, 'EEE'));
   if (Object.keys(live).length && (wk ? [12] : [8, 12, 16]).indexOf(hour) >= 0) todo_('tc', 'All live deals', 'Deadline check', 'deadlines:' + day + ':' + hour, seen);

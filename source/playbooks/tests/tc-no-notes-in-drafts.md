@@ -1,4 +1,4 @@
-# Test: drafts are always safe to send as written (tc-shadow.md DRAFTING; locked-rules.md 6)
+# Test: drafts are always safe to send as written (tc.md section 2; locked-rules.md 6)
 
 Chris, Dec 1, 2026: "I also do not want Chris pick one, anything like that in parentheses where you're talking to me
 cannot go in drafts because I could miss that. And then it could go to the other parties."

@@ -51,7 +51,7 @@ const evidence = (ev, o) => w => { const sh = w.b.getSheetByName('Mutual accepta
   evidence('Broker confirmed in Office', { st: 'Withdrawn' })(w); w.E.cache.clear(); w.E.call('ripple_');
   t(/active/i.test(tab(w, 'Listings').filter(r => r[0] === F.HOME)[0][3]) && tab(w, 'Seller timeline').some(r => r[2] === 'Back on the market'), 'a Withdrawn row puts the home back on the market everywhere'); }
 // 7. cutover: a live home already under contract under the old rules must not flip back when the new engine starts
-{ const old = path.join(os.tmpdir(), 'Code-main.gs'); fs.writeFileSync(old, cp.execSync('git show a8a71ca:source/apps-script/Code.gs', { cwd: path.join(__dirname, '../..') }));
+{ const old = path.join(__dirname, '../practice/fixtures/Code-a8a71ca.gs');   // production engine before this change (pinned copy, so a shallow CI checkout can run it)
   const d = F.data(); d.Offers[1][0] = OFFER_AT; const books = { P: new Book('P', d) };
   const O = loadEngine({ books, props: { SHEET_ID: 'P' }, codePath: old }); O.call('ripple_'); O.cache.clear();
   books.P.getSheetByName('Offers').getRange(2, 10).setValue('Accepted'); O.call('ripple_');   // the old engine marks it Pending on "Accepted"

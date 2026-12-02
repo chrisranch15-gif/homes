@@ -90,14 +90,15 @@ def slide(L, d, s, fmt):
 <div>{head(L, t, 50 if not story else 56, ink, lh=1.06)}{f'<div style="margin-top:12px">{body(x, 25 if not story else 29, L["sub"], 1.4)}</div>' if x else ''}</div></div>""" for i, (t, x) in enumerate(s['items']))
         return f"""<div class="pg" style="background:{paper};padding:{top_safe if story else M + 10}px {M}px {bot_safe if story else M}px;display:flex;flex-direction:column">
 {eyebrow(L, s.get('eyebrow', ''), L['accent'])}
-<div style="margin-top:34px">{head(L, s['head'], s.get('size', 84 if not story else 92), ink, lh=1.02)}</div>
-<div style="margin-top:auto;border-bottom:1px solid {L['rule']}">{items}</div>
-</div>"""
+<div style="{'margin-top:34px' if s.get('photo') else 'margin:auto 0'}">{head(L, s['head'], s.get('size', 84 if not story else 92), ink, lh=1.02)}
+<div style="margin-top:{'44px' if s.get('photo') else '64px'};border-bottom:1px solid {L['rule']}">{items}</div></div>
+{f'<img src="{ph}" style="flex:1;min-height:0;width:100%;object-fit:cover;margin-top:40px;object-position:{s.get("pos", "center")}">' if s.get('photo') else ''}
+</div>"""   # no photo: the headline and the reasons sit together in the middle, so no half-empty slide (Chris, Dec 1, 2026)
 
-    if lay == 'close':   # the agent, the invitation, the fine print
+    if lay == 'close':   # the agent, the invitation, the fine print; always a photo of the home (the hero unless set), so the top is never empty (Chris, Dec 1, 2026); "photo": false turns it off
         return f"""<div class="pg" style="background:{dark};padding:{top_safe if story else M + 10}px {M}px {bot_safe if story else 70}px;display:flex;flex-direction:column">{frame(L)}
 {team_mark(L, L['onDark'])}
-{f'<img src="{ph}" style="width:100%;height:{int(h * .36)}px;object-fit:cover;margin-top:56px;object-position:{s.get("pos", "center")}">' if s.get('photo') else ''}
+{f'<img src="{ph}" style="width:100%;height:{int(h * .36)}px;object-fit:cover;margin-top:56px;object-position:{s.get("pos", "center")}">' if s.get('photo') is not False else ''}
 <div style="margin:auto 0;display:flex;flex-direction:column;gap:34px">
 {eyebrow(L, s.get('eyebrow', ''), L['onDark'])}
 {head(L, s['head'], s.get('size', 92 if not story else 104), paper, italic=s.get('italic', True), lh=1.02)}

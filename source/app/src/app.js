@@ -1502,5 +1502,5 @@ if (SITE && SITE.api) fetch(SITE.api + '?api=status&page=' + encodeURIComponent(
 if (SITE && SITE.api) fetch(SITE.api + '?api=openhouses&page=' + encodeURIComponent(SITE.page)).then(r => r.json()).then(d => { if (d && d.rows) { applyOpenHouses(d.rows); render(); } }).catch(() => {});
 if (window.claude && claude.use) connect();
 if (typeof ImproveUI !== 'undefined') ImproveUI.init({ call: callTool, render: () => render(), toast, sheet, close: closeSheet, where: 'Desk', home: street() });
-if (typeof SocialUI !== 'undefined') SocialUI.init({ call: callTool, render: () => render(), toast, base: '', where: 'Desk', claudeUrl: 'https://claude.ai/artifact/Q228GwN6dXQQxY6SZNdfFA' });
+if (typeof SocialUI !== 'undefined') SocialUI.init({ call: callTool, render: () => render(), toast, redo: deskSocRedo, base: '', where: 'Desk', claudeUrl: 'https://claude.ai/artifact/Q228GwN6dXQQxY6SZNdfFA' });
 }

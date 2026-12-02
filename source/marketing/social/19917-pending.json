@@ -1,116 +1,145 @@
 {
- "_note": "Copy for the under-contract posts. Every fact is from source/marketing/pieces/19917.json (listed 2026-11-19, mutual 2026-11-24, reasons). No buyer or seller names, no price talk, no claims about offers. Chris, Nov 25 and 28, 2026: don't repeat the address in the caption and don't list the dates (the day count is fine).",
+ "_note": "Copy for the under-contract posts, redone Dec 1, 2026 at Chris's request (his note: these weren't following our marketing rules). Pending = the launch plan is the story (brain.md 6b), not the house. Facts: listed 2026-11-19 (Thu), open houses Sat 11/21 and Sun 11/22 (Open houses tab), mutual 2026-11-24 (Tue), walkthrough film (social/video/19917-walkthrough.mp4), listing page homes.ranchpnw.com/19917, over $100K in upgrades (sellers' list), 'the sellers nailed the upgrades' is Chris's own words (Edits tab, Nov 26). No buyer or seller names, no price talk. The Google update was approved Nov 26 and is left as it was.",
  "title": "Under contract · 19917 145th St E",
  "link": "https://homes.ranchpnw.com/sell.html",
  "posts": [
   {
    "id": "ig",
+   "trail": "brain 6b pending: the plan is the story, we, timeline, send line · Chris's Dec 1 redo note · Chris's own words from his Nov 26 Google edit (the sellers nailed the upgrades)",
    "network": "instagram",
    "kind": "Carousel",
    "format": "feed",
-   "when": "2026-12-02T12:30",
+   "when": "2026-12-02T18:30",
    "slides": [
     {
      "layout": "cover",
      "photo": "photos/front-dusk.jpg",
      "eyebrow": "Under contract",
-     "head": "Five days on the market.",
+     "head": "Five days. Here’s what we did first.",
      "line": "19917 145th St E",
      "line2": "Tehaleh · Bonney Lake"
     },
     {
+     "layout": "statement",
+     "photo": "photos/kitchen-island.jpg",
+     "eyebrow": "The plan",
+     "lines": [
+      "The sellers nailed the upgrades.",
+      "We built the launch around them."
+     ],
+     "line": "Over $100K of work, shown room by room in the photos, a walkthrough film and the home’s own page.",
+     "size": 80
+    },
+    {
      "layout": "list",
-     "eyebrow": "What set it apart",
-     "head": "What made it different.",
+     "eyebrow": "The first five days",
+     "head": "Here’s how it went.",
      "items": [
       [
-       "Mount Rainier",
-       "From the primary suite and two more bedrooms."
+       "Thursday",
+       "Live on the market."
       ],
       [
-       "A new 24×22 covered deck",
-       "With a plumbed fire pit, over the greenbelt."
+       "Saturday and Sunday",
+       "Two open houses, doors open both days."
       ],
       [
-       "Over $100K in upgrades",
-       "From the brass-and-shaker kitchen to the custom closets."
+       "Tuesday",
+       "Under contract, five days after going live."
       ]
-     ]
+     ],
+     "photo": "photos/great-room.jpg"
     },
     {
      "layout": "close",
-     "eyebrow": "Thinking about your next move?",
-     "head": "Your home has a story. Let’s tell it well.",
-     "line": "I’ll show you exactly how we’d launch yours: the photos, the film, the plan for the first week."
+     "photo": "photos/deck-fire.jpg",
+     "eyebrow": "Thinking about selling?",
+     "head": "I’ll show you the plan for yours.",
+     "line": "The photos, the film, the first week. Send me a message."
     }
    ],
-   "caption": "Under contract in five days in Tehaleh.\n\nMount Rainier from the upstairs windows. A new covered deck with a plumbed fire pit, right over the greenbelt. Over $100K in upgrades, from the kitchen to the closets. A home like this deserves a launch to match, and it got one.\n\nThinking about selling in Tehaleh or Bonney Lake? Send me a message. I’ll walk you through exactly how we’d launch yours.\n\nChris Ranch · The Ranch Real Estate Group · (253) 335-5630\nKeller Williams Realty Puget Sound\n\n#Tehaleh #BonneyLake #BonneyLakeHomes #PierceCountyRealEstate #PugetSoundHomes"
+   "caption": "Five days. Here’s what we did first.\n\nThe sellers nailed the upgrades, over $100K of them, so we built the whole launch around that work. The photos, a walkthrough film and the home’s own page showed it room by room.\n\nThursday, it went live. Saturday and Sunday, we opened the doors for two open houses. By Tuesday, it was under contract.\n\nThe win is theirs. The plan is one I’d gladly use on yours.\n\nWho do you know in Tehaleh who’s been thinking about selling? Send this their way, or send me a message and I’ll walk you through how we’d launch your home.\n\nChris Ranch · The Ranch Real Estate Group · (253) 335-5630\nKeller Williams Realty Puget Sound\n\n#Tehaleh #BonneyLake #BonneyLakeHomes #PierceCountyRealEstate #PugetSoundHomes"
   },
   {
    "id": "fb",
+   "trail": "brain 6b pending: the plan is the story, we, timeline, send line · Chris's Dec 1 redo note · Chris's own words from his Nov 26 Google edit (the sellers nailed the upgrades)",
    "network": "facebook",
    "kind": "Album",
    "format": "feed",
-   "when": "2026-12-02T12:30",
+   "when": "2026-12-02T18:30",
    "same_as": "ig",
    "slides": [
     {
      "layout": "cover",
      "photo": "photos/front-dusk.jpg",
      "eyebrow": "Under contract",
-     "head": "Five days on the market.",
+     "head": "Five days. Here’s what we did first.",
      "line": "19917 145th St E",
      "line2": "Tehaleh · Bonney Lake"
     },
     {
+     "layout": "statement",
+     "photo": "photos/kitchen-island.jpg",
+     "eyebrow": "The plan",
+     "lines": [
+      "The sellers nailed the upgrades.",
+      "We built the launch around them."
+     ],
+     "line": "Over $100K of work, shown room by room in the photos, a walkthrough film and the home’s own page.",
+     "size": 80
+    },
+    {
      "layout": "list",
-     "eyebrow": "What set it apart",
-     "head": "What made it different.",
+     "eyebrow": "The first five days",
+     "head": "Here’s how it went.",
      "items": [
       [
-       "Mount Rainier",
-       "From the primary suite and two more bedrooms."
+       "Thursday",
+       "Live on the market."
       ],
       [
-       "A new 24×22 covered deck",
-       "With a plumbed fire pit, over the greenbelt."
+       "Saturday and Sunday",
+       "Two open houses, doors open both days."
       ],
       [
-       "Over $100K in upgrades",
-       "From the brass-and-shaker kitchen to the custom closets."
+       "Tuesday",
+       "Under contract, five days after going live."
       ]
-     ]
+     ],
+     "photo": "photos/great-room.jpg"
     },
     {
      "layout": "close",
-     "eyebrow": "Thinking about your next move?",
-     "head": "Your home has a story. Let’s tell it well.",
-     "line": "I’ll show you exactly how we’d launch yours: the photos, the film, the plan for the first week."
+     "photo": "photos/deck-fire.jpg",
+     "eyebrow": "Thinking about selling?",
+     "head": "I’ll show you the plan for yours.",
+     "line": "The photos, the film, the first week. Send me a message."
     }
    ],
-   "caption": "Under contract in five days in Tehaleh.\n\nMount Rainier from the upstairs windows, a new covered deck over the greenbelt, and over $100K in upgrades. A home like this deserves a launch to match.\n\nKnow a neighbor in Tehaleh who’s been thinking about selling? Send this their way.\n\nIf you’re thinking about selling in Tehaleh or Bonney Lake this winter or spring, I’d love to show you how we’d launch yours. Call or text me at (253) 335-5630, or start here: https://homes.ranchpnw.com/sell.html\n\nChris Ranch · The Ranch Real Estate Group · Keller Williams Realty Puget Sound"
+   "caption": "Five days. Here’s what we did first.\n\nThe sellers nailed the upgrades, so we built the launch around them. The photos, a walkthrough film and the home’s own page all showed that work room by room. It went live on a Thursday, we held open houses Saturday and Sunday, and by Tuesday it was under contract.\n\nKnow a neighbor in Tehaleh who’s been thinking about selling? Send this their way.\n\nIf it’s you, I’d love to show you the plan for your home. Call or text me at (253) 335-5630, or start here: https://homes.ranchpnw.com/sell.html\n\nChris Ranch · The Ranch Real Estate Group · Keller Williams Realty Puget Sound"
   },
   {
    "id": "story",
+   "trail": "brain 6b pending: the plan is the story, we, timeline, send line · Chris's Dec 1 redo note · Chris's own words from his Nov 26 Google edit (the sellers nailed the upgrades)",
    "network": "instagram,facebook",
    "kind": "Story",
    "format": "story",
-   "when": "2026-12-02T12:35",
+   "when": "2026-12-02T18:35",
    "slides": [
     {
      "layout": "cover",
      "photo": "photos/front-dusk.jpg",
-     "eyebrow": "Under contract",
-     "head": "Five days on the market.",
-     "line": "19917 145th St E · Tehaleh",
-     "size": 128
+     "eyebrow": "Under contract in five days",
+     "head": "Here’s what we did first.",
+     "line": "Tehaleh · Bonney Lake",
+     "size": 120
     },
     {
      "layout": "close",
      "photo": "photos/deck-fire.jpg",
      "eyebrow": "Thinking about selling?",
      "head": "Let’s talk about yours.",
-     "line": "Send me a message. I’ll show you how we’d launch it."
+     "line": "Send me a message. I’ll show you the plan."
     }
    ],
    "caption": ""

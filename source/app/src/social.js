@@ -2,7 +2,7 @@
    Posts are made by source/marketing/social.py (designer) from source/marketing/social/<key>-<event>.json (copy).
    Chris sees each post as it will look on Instagram, Facebook, Stories and Google, can edit the caption and the time,
    and taps Approve. Only that tap schedules it in Metricool. Nothing posts on its own.
-   Host hooks: SocialUI.init({ call(server, tool, input), render(), toast(msg), base, where }) */
+   Host hooks: SocialUI.init({ call(server, tool, input), render(), toast(msg), base, where, redo(set, note) }); redo queues a rewrite of the set */
 const SocialUI = (() => {
   const MC = 'Metricool Social Media Management', BRAND = '6646044', TZ = 'America/Los_Angeles';
   const SHEET = '1ROkc-18VbSn7kkLZYrTyJYiooMDLbBxYR0SSWItll2E', TAB = 'Social posts';
@@ -91,7 +91,15 @@ const SocialUI = (() => {
     const all = sets().filter(s => !key || s.key === key).slice().sort((a, b) => String(b.made || '').localeCompare(String(a.made || '')));   // newest status first
     if (!all.length) return '';
     return all.map(set => `<div class="socp-set"><div class="socp-title">${e(set.title)}${set.made ? ` <span style="font-weight:400;opacity:.65">· made ${e(new Date(set.made).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}</span>` : ''}</div><div class="socp-grid">${set.posts.map(p => card(set, p)).join('')}</div>
-      ${set.posts.some(p => !scheduled(set, p)) && !isLocal() && set.posts.filter(p => !scheduled(set, p)).length > 1 ? `<div class="socp-acts" style="margin-top:6px"><button class="socp-btn" data-soc="approve-all" data-k="${e(set.key + '|' + set.event)}">Approve all ${set.posts.filter(p => !scheduled(set, p)).length}</button></div>` : ''}</div>`).join('');
+      ${set.posts.some(p => !scheduled(set, p)) && !isLocal() && set.posts.filter(p => !scheduled(set, p)).length > 1 ? `<div class="socp-acts" style="margin-top:6px"><button class="socp-btn" data-soc="approve-all" data-k="${e(set.key + '|' + set.event)}">Approve all ${set.posts.filter(p => !scheduled(set, p)).length}</button></div>` : ''}
+      ${set.posts.some(p => !scheduled(set, p)) && H && H.redo ? redoBox(set) : ''}</div>`).join('');
+  }
+  function redoBox(set) {   // Chris says what's wrong; the set is redone right away and comes back here for his OK (Dec 1, 2026)
+    const rk = 'redo|' + set.key + '|' + set.event, r = S(rk);
+    if (r.sent) return `<p class="socp-note" style="margin-top:8px">Redoing these with your note. The new posts come back here for your OK.</p>`;
+    return r.open ? `<div style="margin-top:8px"><label class="socp-lab">What should change?<textarea class="socp-ta" data-soc-redo="${e(rk)}" rows="3" placeholder="Tell the story of the launch, not the house">${e(r.text || '')}</textarea></label>
+      <div class="socp-acts"><button class="socp-btn" data-soc="redo-send" data-k="${e(rk)}">Redo these posts</button><button class="socp-btn ghost" data-soc="redo-open" data-k="${e(rk)}">Cancel</button></div></div>`
+      : `<div class="socp-acts" style="margin-top:6px"><button class="socp-btn ghost" data-soc="redo-open" data-k="${e(rk)}">Not right? Ask for a redo</button></div>`;
   }
 
   /* ---- Approve: one tap by Chris schedules exactly what he saw ---- */
@@ -138,6 +146,10 @@ const SocialUI = (() => {
     const b = ev.target.closest && ev.target.closest('[data-soc]'); if (!b || !H) return;
     ev.preventDefault(); const k = b.dataset.k, a = b.dataset.soc;
     if (a === 'inclaude') { const [st, pp] = find(k); if (pp && S(k).edit) keep(k); if (st) st.posts.forEach(q => { const kk = pk(st, q); if (S(kk).text != null || S(kk).when) saveDraft(kk); }); window.open(b.href, '_blank', 'noopener'); return; }   // your edits go with you
+    if (a === 'redo-open') { const r = S(k); r.open = !r.open; H.render(); return; }
+    if (a === 'redo-send') { const r = S(k), note = String(r.text || '').trim(), [, key, event] = k.split('|'), set = sets().find(x => x.key === key && x.event === event);
+      if (!note) { H.toast('Say what should change, and I’ll redo them.'); return; } if (!set || r.busy) return; r.busy = 1;
+      try { await H.redo(set, note); r.sent = true; r.open = false; H.toast('I’m redoing them with your note. They’ll be back here for your OK.'); } catch (x) { H.toast('Couldn’t start the redo. Try again in a moment.'); } finally { r.busy = 0; H.render(); } return; }
     if (a === 'approve-all') { if (allBusy[k]) return; allBusy[k] = 1; try { for (const set of sets()) if (set.key + '|' + set.event === k) for (const p of set.posts) if (!scheduled(set, p)) await approve(set, p); } finally { delete allBusy[k]; } return; }
     const [set, p] = find(k); if (!p) return; const s = S(k);
     if (a === 'next') s.idx = Math.min((s.idx || 0) + 1, p.th.length - 1);
@@ -148,6 +160,7 @@ const SocialUI = (() => {
     H.render();
   });
   document.addEventListener('input', ev => { const t = ev.target; if (!t.dataset) return;
+    if (t.dataset.socRedo) S(t.dataset.socRedo).text = t.value;
     if (t.dataset.socText) { S(t.dataset.socText).text = t.value; keep(t.dataset.socText); }
     if (t.dataset.socWhen) { S(t.dataset.socWhen).when = t.value; keep(t.dataset.socWhen); } });
   const CSS = `.socp-set{margin-top:12px}.socp-title{font-weight:600;margin:4px 0 10px}.socp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:16px;align-items:start}

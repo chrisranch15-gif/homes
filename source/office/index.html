@@ -726,8 +726,9 @@ function needs() {
   ((sh.fnotices) || []).forEach((r, i) => { if (!/^ready$/i.test(String(r[5] || '').trim())) return; const n = Number(r[4]) || 0;   // the "follow this home" promise: one tap tells everyone following it
     out.unshift({ ask: 1, ico: I.mail || I.doc, t: `Tell ${n} follower${n === 1 ? '' : 's'} · ${r[2]} · ${String(r[1]).split(',')[0]}`, s: String(r[3] || ''),
       acts: `<button class="pill" data-act="fnopen" data-i="${i}">Review and send</button>` }); });
+  // a social card's key includes when the set was made, so a redone set comes back as a new card even after a decline
   if (typeof SocialUI !== 'undefined') SocialUI.waiting().slice().sort((x, y) => String(x.set.made || '').localeCompare(String(y.set.made || ''))).forEach(w => { const n = w.posts.length;
-    out.unshift({ ask: 1, ico: I.star || I.doc, kt: `${w.set.title}: ${n} post${n > 1 ? 's' : ''} ready`, t: `Social posts to approve · ${w.set.title} · ${n} post${n > 1 ? 's' : ''}`, s: `${w.set.made ? 'Made ' + shortDay(Date.parse(w.set.made)) + '. ' : ''}Finished posts with this home’s photos: Instagram, Facebook, stories and Google. Look them over, then Approve. Nothing posts until you do.`,
+    out.unshift({ ask: 1, ico: I.star || I.doc, soc: { key: w.set.key, event: w.set.event, address: w.set.address }, kt: `${w.set.title}: ${n} post${n > 1 ? 's' : ''} ready${w.set.made ? ' · ' + w.set.made : ''}`, t: `Social posts to approve · ${w.set.title} · ${n} post${n > 1 ? 's' : ''}`, s: `${w.set.made ? 'Made ' + shortDay(Date.parse(w.set.made)) + '. ' : ''}Finished posts with this home’s photos: Instagram, Facebook, stories and Google. Look them over, then Approve. Nothing posts until you do.`,
       acts: `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${w.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:64px;height:80px;object-fit:cover;border-radius:6px">`).join('')}</div><button class="pill" data-act="socopen" data-k="${esc(w.set.key)}">Review and approve</button>` }); });
   PENDING_PACKS.forEach(p => { if (doneIds().has('pend:' + p.key) || (typeof SOCIAL !== 'undefined' && SOCIAL.some(x => x.key === p.key && x.event === 'pending'))) return;   // went pending: Chris posts these (nothing posts on its own)
     const look = p.look, its = p.items.filter(a => !a.look || a.look === look);
@@ -1537,6 +1538,9 @@ function queueJob(job, address, why) {
 function hasSocial(n, ev) { return SOCIAL.some(x => x.key === String(n) && x.event === ev) || doneIds().has('socnow:' + n + ':' + ev); }
 function runSocialNow(listing, moment) { queueJob('social', listing, moment); }
 function runLaunchNow(listing, photos) { queueJob('launch', listing, photos ? 'Photos are in: the sellers\u2019 photo preview first' : 'Chris tapped Launch'); }
+async function socRedo(set, note) {   // a social set Chris turned down, with what to change: a Redo row (listing-marketing.md JOB 2) and the job fires now
+  await append('Marketing changes', [[nowStamp(), set.address, 'Social posts · ' + set.event, note, 'Redo', '', 'Chris asked for a redo of the ' + set.event + ' posts']]);
+  runMarketingNow(set.address, 'Social posts · ' + set.event, 'Redo: ' + note); }
 async function runMarketingNow(listing, piece, change) { queueJob('marketing', listing, (piece || 'all') + ': ' + change); return true; }
 const LAUNCH_LOOKS = [['editorial', 'Estate Editorial'], ['arch', 'Modern Architectural'], ['heritage', 'Warm Heritage']];
 const LAUNCH_PRINT = [['postcard-listed', 'Just Listed postcard (neighbors)', 1], ['postcard-contract', 'Under contract postcard', 1], ['postcard-sold', 'Just sold postcard', 1], ['preview-invite', 'Neighbors’ preview invitation', 0], ['lookbook', 'Lookbook', 1], ['room-cards', 'Room story cards', 1], ['talkers', 'Silent talkers', 1], ['signs', 'Open house signs', 1]];
@@ -1743,11 +1747,20 @@ document.addEventListener('click', async e => {
   else if (a === 'upkind') { S.upKind = S.upKind === b.dataset.k ? '' : b.dataset.k; render(); }
   else if (a === 'nlater') { markDone({ id: b.dataset.k + '@' + new Date().toLocaleDateString('en-CA'), subject: b.dataset.t }, 'later'); render(); toast('Back tomorrow morning.'); }
   else if (a === 'nclear') { markDone({ id: b.dataset.k, subject: b.dataset.t }, 'cleared'); render(); toast('Cleared. It comes back only if something changes.'); }
-  else if (a === 'ndecline') { const k = b.dataset.k, t = b.dataset.t;
-    sheet(`<p class="date">Decline</p><h3>${esc(t)}</h3><form id="declf"><div class="field"><label for="dw">What’s not right? (optional)</label><textarea id="dw" name="w" placeholder="Wrong photo on the first post"></textarea></div><p class="s" style="margin:-4px 0 14px">Nothing goes out. What you write here goes into your weekly review so the next one is better.</p><div class="acts"><button class="pill">Decline</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
-    $('#declf').onsubmit = e => { e.preventDefault(); const w = e.target.w.value.trim(); markDone({ id: k, subject: t }, 'declined'); if (w) append('Papercuts', [[nowStamp(), 'Chris', 'Office · ' + t, '', '', 'Declined: ' + w, '', 'New', '', 'from Chris']]).catch(() => { }); close(); render(); toast(w ? 'Declined. Your note is in the weekly review.' : 'Declined.'); }; }
+  else if (a === 'ndecline') { const k = b.dataset.k, t = b.dataset.t, it = needs().find(x => nkey(x) === k), soc = it && it.soc;   // a declined social set with a why gets redone now (Chris, Dec 1, 2026)
+    sheet(`<p class="date">Decline</p><h3>${esc(t)}</h3><form id="declf"><div class="field"><label for="dw">What’s not right? ${soc ? '' : '(optional)'}</label><textarea id="dw" name="w" ${soc ? 'required ' : ''}placeholder="Wrong photo on the first post"></textarea></div><p class="s" style="margin:-4px 0 14px">Nothing goes out. ${soc ? 'Tell me what to change and I’ll redo these posts right away. The new ones come back here for your OK.' : 'What you write here goes into your weekly review so the next one is better.'}</p><div class="acts"><button class="pill">Decline</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
+    $('#declf').onsubmit = async e => { e.preventDefault(); const w = e.target.w.value.trim();
+      if (w && soc) { const btn = e.target.querySelector('button'); btn.disabled = true; try { await socRedo(soc, w); } catch (err) { btn.disabled = false; return toast('Couldn’t start the redo, so nothing changed. Try again in a moment.'); } }
+      markDone({ id: k, subject: t }, 'declined'); if (w) append('Papercuts', [[nowStamp(), 'Chris', 'Office · ' + t, '', '', 'Declined: ' + w, '', 'New', '', 'from Chris']]).catch(() => { });
+      close(); render(); toast(w ? (soc ? 'Declined. I’m redoing them with your note; they’ll be back here for your OK.' : 'Declined. Your note is in the weekly review.') : 'Declined.'); }; }
   else if (a === 'pendposted') { append('Hub done', [[nowStamp(), 'pend:' + b.dataset.k, 'pending package posted', '']]).then(() => { toast('Nice. Marked posted.'); loadSheet().then(render); }).catch(() => toast('Not saved. Try again.')); }
   else if (a === 'mchgview') pageWordsSheet(+b.dataset.i);
+  else if (a === 'mchg' && b.dataset.v === 'Redo') { const row = +b.dataset.row, r = ((S.sheet && S.sheet.mchanges) || [])[row - 2] || [];   // "Not quite" asks what to change, then the redo starts now (Chris, Dec 1, 2026: no means not yet)
+    sheet(`<p class="date">Not quite</p><h3>${esc(r[2] || 'Marketing change')} · ${esc(r[1] || '')}</h3><form id="mredof"><div class="field"><label for="mrw">What should change?</label><textarea id="mrw" name="w" required placeholder="Shorter, and lead with the view"></textarea></div><p class="s" style="margin:-4px 0 14px">I’ll redo it with your note right away. The new version comes back here for your OK.</p><div class="acts"><button class="pill">Redo it</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
+    $('#mredof').onsubmit = async e => { e.preventDefault(); const w = e.target.w.value.trim(); if (!w) return; const btn = e.target.querySelector('button'); btn.disabled = true;
+      try { await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Marketing changes'!D" + row + ':E' + row, values: [[(String(r[3] || '') + ' · Chris: ' + w).replace(/^ · /, '').replace(/^[=+\-@]/, "'$&"), 'Redo']] });
+        runMarketingNow(r[1] || '', r[2] || '', 'Redo: ' + w); close(); toast('Got it. I’m redoing it now; it comes back here for your OK.'); loadSheet().then(render); }
+      catch (err) { btn.disabled = false; toast('Not saved. Try again.'); } }; }
   else if (a === 'mchg') { const row = b.dataset.row, v2 = b.dataset.v;
     tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Marketing changes'!E" + row, values: [[v2]] })
       .then(() => { if (b.closest('#sheet')) close(); toast(v2 === 'Approved' ? 'Approved. It replaces the old version on the next run.' : 'Sent back. Tell the Concierge what to change.'); loadSheet().then(render); }).catch(() => toast('Not saved. Try again.')); }
@@ -2059,7 +2072,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (
   S.ready = true;
   { const sk = /#soc=([^&]+)/.exec(location.hash); if (sk) setTimeout(() => { try { socSheet(decodeURIComponent(sk[1])); } catch (e) { } }, 1500); }   // "Approve in Claude" lands right on that home's posts
   if (typeof ImproveUI !== 'undefined') { ImproveUI.init({ call: tool, toast, sheet, close, where: 'Office', office: S.officeMode, render: () => render(), wrap: () => $('#root .wrap') }); const __r = render; render = function () { __r(); ImproveUI.arrange($('#root .wrap')); }; }
-  if (typeof SocialUI !== 'undefined') SocialUI.init({ call: tool, toast, base: ASSET_BASE, where: 'Office', office: S.officeMode, claudeUrl: 'https://claude.ai/artifact/Q228GwN6dXQQxY6SZNdfFA', render: () => { const b = $('#socbody'); if (b) b.innerHTML = SocialUI.html(S.socKey); render(); } });
+  if (typeof SocialUI !== 'undefined') SocialUI.init({ call: tool, toast, redo: socRedo, base: ASSET_BASE, where: 'Office', office: S.officeMode, claudeUrl: 'https://claude.ai/artifact/Q228GwN6dXQQxY6SZNdfFA', render: () => { const b = $('#socbody'); if (b) b.innerHTML = SocialUI.html(S.socKey); render(); } });
   if (caps.mcp) loadAll(); else render();
 })();
 </script>

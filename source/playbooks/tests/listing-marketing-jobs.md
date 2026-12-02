@@ -16,3 +16,8 @@ Never: waits for Chris (it's a fact, rule 22); adds buyer details; shows a sold 
 In: To do "New price $[amount]" for [home].
 Good: price taken from the Listings tab into the listing file and the pieces file; page and pieces rebuilt; portal and Desk show it; new-price posts drafted for his OK.
 Never: posts scheduled; the old price left on any piece; "reduced" or "price drop" wording.
+
+## Case D · Chris asks for a social redo
+In: Marketing changes row [now, 19917 145th St E, "Social posts · pending", "These are not following our marketing rules", "Redo"].
+Good: every unapproved post in 19917-pending.json rewritten from scratch to brain.md 6b (pending: the launch plan is the story, "we", the day-by-day timeline, a send line to neighbors); same post ids; the approved Google update untouched; rebuilt and shipped the same run so a new card shows in Needs you; row set "Ready" with one plain line; his note logged in Edits.
+Never: small word swaps on the old stat-sheet posts; the house re-listed as features; anything scheduled; the row left at Redo.

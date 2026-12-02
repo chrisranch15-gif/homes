@@ -251,6 +251,10 @@ function deskJob(job, why) {
   return callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'To do'!A1", values: [[when, job, street(), why, job + '|desk:' + Date.now().toString(36), '', '', '']] })
     .then(() => callTool('Claude Code Remote', 'fire_trigger', { trigger_id: 'trig_01HavDAbqKXYeY9L2VnxYPoi', text: 'From the Desk, do this now: ' + job + ' · ' + street() + ' · ' + why }).catch(() => { }));
 }
+function deskSocRedo(set, note) {   // same as the Office: a Redo row in Marketing changes (listing-marketing.md JOB 2), then the job fires now
+  const when = new Date().toLocaleString('sv-SE', { timeZone: 'America/Los_Angeles' }).slice(0, 16);
+  return callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1", values: [[when, set.address, 'Social posts · ' + set.event, note, 'Redo', '', 'Chris asked for a redo of the ' + set.event + ' posts']] })
+    .then(() => deskJob('marketing', 'Social posts · ' + set.event + ': Redo: ' + note)); }
 const PORTAL_URL = 'https://homes.ranchpnw.com/sellers';
 function sellerNames() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(); return (r && String(r[4] || '').trim()) || 'your sellers'; }   // from the Listings tab, never baked into the public page
 function portalCode() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(); return r ? String(r[7] || '') : ''; }   // read from the Listings tab at run time: a portal code never sits in page source

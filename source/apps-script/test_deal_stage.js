@@ -529,5 +529,17 @@ const tlWhat = w => (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).ma
   w.b.getSheetByName('Seller timeline').appendRow(['2026-12-04', F.HOME, 'Home inspection', 'first buyers', 'Done']);
   setL('Active')(w); pass15(w); setL('Pending')(w); pass15(w);
   t(tlWhat(w).indexOf('Home inspection') < 0, 'with no offer on file the engine cannot tell it is the same buyer, so earlier steps stay hidden (' + tlWhat(w).join(' / ') + ')'); }
+// 31. independent review of dbc605e: memory lost between two contracts
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w); w.E.call('watch_');
+  w.b.getSheetByName('Seller timeline').appendRow(['2026-12-04', F.HOME, 'Home inspection', 'first buyers', 'Done']);
+  setL('Active')(w); setOffer('Terminated')(w); pass15(w);
+  w.E.ctx.PropertiesService.getScriptProperties().deleteAllProperties ? w.E.ctx.PropertiesService.getScriptProperties().deleteAllProperties() : w.E.call('bigPut_', w.E.ctx.PropertiesService.getScriptProperties(), 'ripple', '');
+  pass15(w);   // first pass after the loss only records
+  const r = tab(w, 'Offers')[1]; w.b.getSheetByName('Offers').appendRow([new Date(Date.now() + 3600e3), F.HOME, 'Second buyers', r[3], r[4], 650000, 'Cash', '', '', 'Accepted']); pass15(w);
+  tap(w, seenOf(w.b.getSheetByName('Offers').getDataRange().getDisplayValues().filter(x => x[2] === 'Second buyers')[0]), '2026-12-06 09:00'); pass15(w); w.E.call('watch_');
+  setL('Active')(w); pass15(w); setL('Pending')(w); pass15(w);
+  const wh = tlWhat(w), n = tab(w, 'To do').slice(1).filter(x => /Public page: mark it under contract/.test(String(x[3]))).length;
+  t(wh.indexOf('Home inspection') < 0 && wh.filter(x => /mutual/i.test(x)).length === 1, 'after the engine\'s memory is lost, a restore never brings back the earlier buyers\' steps (' + wh.join(' / ') + ')');
+  t(n >= 2, 'and the second contract still gets its own public page task (' + n + ')'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

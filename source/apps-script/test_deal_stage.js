@@ -348,5 +348,24 @@ const setL = v => w => w.b.getSheetByName('Listings').getRange(2, 4).setValue(v)
 { const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8'), desk = fs.readFileSync(path.join(__dirname, '../app/src/extras.js'), 'utf8');
   t(/data-seen="\$\{esc\(offerSeen\(ex\[0\]\)\)\}"/.test(office) && /offerSeen\(ex\[0\]\) !== seen/.test(office) && /, seen, ''\]\]/.test(office), 'Office: the tap writes the offer as it was drawn on screen, and refuses if it changed');
   t(/data-seen="\$\{esc\(ui\.mutualSure \|\| offerSeen\(ex\[0\]\)\)\}"/.test(desk) && /offerSeen\(ex\[0\]\) !== seen/.test(desk) && /, seen, ''\]\]/.test(desk), 'Desk: the same, on both taps'); }
+// 21. fresh review of the combined fixes (b33675e)
+{ const w = world(d => { d.Deals.push([new Date(), F.HOME, 'Both', 'Offer accepted', '', '', '', '', '', '']); }); w.E.call('ripple_');   // dual agency, blank price
+  setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); setOffer('Received')(w); pass15(w); pass15(w);
+  t(!/pending/i.test(st(w).listing) && st(w).pub !== 'Under contract', 'a listing home with a "Both" Deals row and no Accepted offer never binds a tap to it (' + st(w).listing + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); setOffer('Received')(w);   // tap, then "Not accepted after all" before the pass
+  evidence('Broker confirmed in Office', { st: 'Cancelled', link: 'Office tap 2026-12-02 10:05 · zz', seen: '' })(w); pass15(w);
+  setOffer('Accepted')(w); pass15(w); pass15(w);
+  t(!/pending/i.test(st(w).listing) && /^Not applied: cancelled/.test(String(tab(w, 'Mutual acceptance')[1][9] || '')), 'a Confirm taken back with "Not accepted after all" before it was applied never moves the home later (' + st(w).listing + ' / ' + tab(w, 'Mutual acceptance')[1][9] + ')');
+  tap(w, seenOf(tab(w, 'Offers')[1]), '2026-12-03 09:00'); pass15(w); t(/pending/i.test(st(w).listing), 'his new tap does'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
+  evidence('Broker confirmed in Office', { offer: key(), st: 'Withdrawn', link: 'Office tap 2026-12-02 12:40 · w1' })(w); tap(w, seenOf(tab(w, 'Offers')[1]), '2026-12-02 12:41'); pass15(w);
+  const rs = tab(w, 'Mutual acceptance').slice(1).map(r => String(r[9] || ''));
+  t(/pending/i.test(st(w).listing) && /^Not applied: you confirmed this offer again afterwards/.test(rs[1]), 'a withdrawal followed by a new tap: the later tap stands and the withdrawal says why it was not applied (' + rs.join(' | ') + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w); w.E.call('watch_');
+  setL('Active')(w); pass15(w); w.E.call('watch_'); tap(w, seenOf(tab(w, 'Offers')[1]), '2026-12-04 09:00'); pass15(w); w.E.call('watch_');
+  const td = tab(w, 'To do').slice(1).map(r => r[1] + ':' + r[3] + '@' + r[4]), fnk = tab(w, 'Follower notices').slice(1).map(r => String(r[7]));
+  t(/pending/i.test(st(w).listing) && td.filter(x => /Public page: mark it under contract/.test(x)).length === 2 && td.filter(x => /^social:Under contract/.test(x)).length === 2 && td.filter(x => /Pending package/.test(x)).length === 2, 'after Chris sets Active himself, the next contract queues its own page update, posts and package once (' + td.filter(x => /contract|package/i.test(x)).join(', ') + ')');
+  t(fnk.filter(x => /^pending:/.test(x)).length === fnk.filter(x => /^pending:/.test(x)).filter((x, i, a) => a.indexOf(x) === i).length, 'no follower notice key is made twice');
+  pass15(w); w.E.call('watch_'); t(tab(w, 'To do').length - 1 === td.length, 'and nothing is queued again on later passes'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

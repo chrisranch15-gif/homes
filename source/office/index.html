@@ -234,7 +234,7 @@ const I = {
 async function loadSheet() {
   const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', mutual: "'Mutual acceptance'!A1:H1000", shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
-  await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
+  await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; if (k !== 'mutual') S.err.sheet = e.message || String(e); } }));   // a tab the engine hasn't made yet isn't a failure
   S.sheet = out; S.at = Date.now();
   try { store('sheet', JSON.stringify({ at: S.at, out })); } catch (e) { }
 }
@@ -1141,30 +1141,11 @@ function offerCompare(rs, money, esc, soc) {
 }
 /* Accepted offer: the side-by-side folds into a summary; the other offers stay saved and open on tap. */
 function offerAccepted(r) { const st = String(r[9] || ''); return /accept|mutual|pending|under contract/i.test(st) && !/not accepted|unaccepted/i.test(st); }
-/* Deal stage, same rule as the engine's mutualState_ (Code.gs, Chris Dec 2, 2026): "Under contract" only on positive evidence on the
-   "Mutual acceptance" tab for the exact accepted offer (home | received | price): Chris's own outbound email or Office tap, or the
-   paperwork check plus an independent audit. Free text never counts. test_deal_stage.js checks this copy gives the engine's answers. */
-function offerWhenJs(v) { const pad = x => ('0' + x).slice(-2); let m;
-  if (v instanceof Date) { const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(v).forEach(x => { p[x.type] = x.value; }); return p.year + '-' + p.month + '-' + p.day + ' ' + p.hour + ':' + p.minute; }
-  const s = String(v || '').replace(/^'/, '').trim();
-  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/.exec(s))) return m[1] + '-' + pad(m[2]) + '-' + pad(m[3]) + ' ' + pad(m[4]) + ':' + m[5];
-  if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})[ ,]+(\d{1,2}):(\d{2})/.exec(s))) return m[3] + '-' + pad(m[1]) + '-' + pad(m[2]) + ' ' + pad(m[4]) + ':' + m[5];
-  return s; }
-function offerKeyJs(r, key) { return key(r[1]) + '|' + offerWhenJs(r[0]) + '|' + String(r[5] || '').replace(/[^\d]/g, ''); }
-function mutualStateJs(offerRows, mutualRows, key) {   // rows without their header line; key = the home-key function
-  const out = {}, live = {}, rows = {}, BROKER = ['broker outbound email', 'broker confirmed in office'];
-  (offerRows || []).forEach(r => { if (r[1] && /^accepted$/i.test(String(r[9] || '').trim())) (live[key(r[1])] = live[key(r[1])] || []).push(offerKeyJs(r, key)); });
-  (mutualRows || []).forEach(r => { const k = key(r[1]), o = String(r[2] || '').trim(); if (!k || !o) return;
-    (rows[k + '\n' + o] = rows[k + '\n' + o] || []).push({ ev: String(r[3] || '').trim().toLowerCase(), link: String(r[4] || '').trim(), by: String(r[5] || '').trim(), st: String(r[6] || '').trim().toLowerCase() });
-    out[k] = out[k] || { confirmed: false, withdrawn: false, offer: '', evidence: [] }; });
-  Object.keys(rows).forEach(ko => { const [k, o] = ko.split('\n'), rs = rows[ko], last = rs[rs.length - 1];
-    if (last.st === 'withdrawn') { if (!out[k].confirmed) { out[k].withdrawn = true; out[k].offer = o; } return; }
-    const since = rs.map(x => x.st).lastIndexOf('withdrawn'), cur = rs.slice(since + 1), has = ev => cur.some(x => x.ev === ev && x.st === 'confirmed' && x.link && x.by);
-    if ((live[k] || []).indexOf(o) < 0) return;
-    const broker = BROKER.filter(has), paper = has('paperwork checked') && has('independent audit');
-    if (broker.length || paper) out[k] = { confirmed: true, withdrawn: false, offer: o, evidence: broker.length ? broker : ['paperwork checked', 'independent audit'] }; });
-  return out; }
-function mutualFor(a) { return mutualStateJs((S.sheet && S.sheet.offers) || [], (S.sheet && S.sheet.mutual) || [], hk)[hk(a)] || {}; }
+/* Deal stage: the engine alone decides it (Code.gs mutualState_, Chris Dec 2, 2026) and writes Pending on the Listings row; the Office only
+   shows it. mutualAsk(a) = Chris's newest confirmation request for this home and what the engine made of it. */
+function mutualAsk(a) { const rs = ((S.sheet && S.sheet.mutual) || []).filter(r => hk(r[1]) === hk(a)), r = rs[rs.length - 1]; if (!r) return null;
+  return { offer: String(r[2] || ''), status: String(r[6] || ''), when: r[0], look: /^needs your look/i.test(String(r[6] || '')) }; }
+function exactAccepted(a) { return offersFor(a).filter(r => /^accepted$/i.test(String(r[9] || '').trim())); }
 function offerWho(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
 function offerRowNo(r) { const i = ((S.sheet && S.sheet.offers) || []).indexOf(r); return i >= 0 ? i + 2 : 0; }   // loaded rows skip the header, so row 0 is Sheet row 2
 function offersSheet(a, openOthers) { const l = listings().find(x => x.address === a) || {}, rs = offersFor(a), acc = rs.find(offerAccepted), others = acc ? rs.filter(r => r !== acc) : rs;
@@ -1173,7 +1154,11 @@ function offersSheet(a, openOthers) { const l = listings().find(x => x.address =
   if (acc) return sheet(`<p class="date">${esc(a)}</p><h3>Accepted offer</h3><p class="s" style="margin:-4px 0 16px">${esc(offerWho(acc))} · ${money(acc[5])}${acc[13] ? ' · closing ' + esc(/^\d{4}-\d\d-\d\d$/.test(acc[13]) ? new Date(acc[13] + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : acc[13]) : ''}. Private to you.</p>
   <div class="group">${offerCards([acc], l.price)}</div>
   ${others.length ? `<details style="margin-top:18px"${openOthers ? ' open' : ''}><summary class="s" style="cursor:pointer;font-weight:600;color:var(--text)">${others.length} other offer${others.length > 1 ? 's' : ''} · ${esc(others.map(r => offerWho(r) + ' ' + money(r[5])).join(' · '))}</summary><div style="margin-top:10px">${compare}<h4 class="mini">${others.length > 1 ? 'The other offers' : 'The other offer'}</h4><div class="group">${offerCards(others, l.price)}</div></div></details>` : ''}
-  ${mutualFor(a).confirmed ? `<p class="s" style="margin:14px 2px 0">Mutual acceptance confirmed. Your sellers, the public page and followers see it as under contract.</p>` : `<div class="group" style="margin-top:14px;padding:14px"><p style="margin:0 0 6px;font-weight:600">Not under contract yet</p><p class="s" style="margin:0 0 10px">Your sellers, the public page and followers still see it as for sale. When you have mutual acceptance on this offer (signed by both sides, every change initialed), confirm it here. The paperwork check keeps running either way.</p><button class="pill" data-act="mutualconfirm" data-a="${esc(a)}">Confirm mutual acceptance</button></div>`}
+  ${(() => { const stg = stageOf(a), ask = mutualAsk(a), ex = exactAccepted(a);
+    if (stg.key === 'contract') return `<p class="s" style="margin:14px 2px 0">Under contract. Your sellers, the public page and followers see it that way.${ask && ask.look ? ' ' + esc(ask.status) : ''}</p>`;
+    if (ask && !ask.look && /confirmed/i.test(ask.status) && !ask.offer) return `<p class="s" style="margin:14px 2px 0">Your confirmation is recorded. Sellers, the public page and followers update within 15 minutes.</p>`;
+    if (ask && ask.look) return `<div class="group" style="margin-top:14px;padding:14px"><p style="margin:0 0 6px;font-weight:600">Not under contract yet</p><p class="s" style="margin:0">${esc(ask.status)}. Mark exactly one offer accepted, then confirm again.</p></div>`;
+    return `<div class="group" style="margin-top:14px;padding:14px"><p style="margin:0 0 6px;font-weight:600">Not under contract yet</p><p class="s" style="margin:0 0 10px">Your sellers, the public page and followers still see it as for sale. When you have mutual acceptance${ex.length === 1 ? ' on ' + esc(offerWho(ex[0])) + '’s offer' : ''} (signed by both sides, every change initialed), confirm it here. The paperwork check keeps running either way.</p>${ex.length === 1 ? `<button class="pill" data-act="mutualconfirm" data-a="${esc(a)}">Confirm mutual acceptance</button>` : `<p class="s" style="margin:0">Mark exactly one offer accepted first.</p>`}</div>`; })()}
   <div class="acts" style="margin-top:18px"><button class="pill ghost" data-act="listing" data-a="${esc(a)}">Back</button><button class="pill ghost" data-act="offerreopen" data-a="${esc(a)}">Not accepted after all</button><button class="pill ghost" data-act="close">Done</button></div>`);
   sheet(`<p class="date">${esc(a)}</p><h3>${rs.length > 1 ? 'Compare offers' : 'Offers'}</h3><p class="s" style="margin:-4px 0 16px">Private to you. Sellers and other agents never see this. The listing stays ${esc(l.status || 'Active')} until you mark it pending.</p>
   ${compare}${rs.length > 1 ? '<h4 class="mini">Each offer</h4>' : ''}
@@ -1183,6 +1168,8 @@ async function offerSetStatus(a, acceptRow) { const rs = offersFor(a), ups = [];
   rs.forEach(r => { const n = offerRowNo(r), st = String(r[9] || ''); if (!n) return;
     const to = acceptRow ? (n === acceptRow ? 'Accepted' : /^received|^countered/i.test(st) ? 'Not accepted' : st) : (offerAccepted(r) || /not accepted/i.test(st) ? 'Received' : st);
     if (to !== st) ups.push({ n, r, to }); });
+  for (const u of ups) { const fresh = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Offers!A' + u.n + ':J' + u.n }))[0] || [];   // the row may have moved since this page loaded
+    if (hk(fresh[1]) !== hk(u.r[1]) || String(fresh[2] || '') !== String(u.r[2] || '') || String(fresh[9] || '') !== String(u.r[9] || '')) throw new Error('the Sheet changed since this page opened. Refresh and try again; nothing was changed'); }
   await Promise.all(ups.map(u => tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Offers!J' + u.n, values: [[u.to]] })));
   ups.forEach(u => { u.r[9] = u.to; });
   append('Hub done', [[nowStamp(), 'offer-status:' + hk(a), acceptRow ? 'offer accepted' : 'offers reopened', ups.map(u => offerWho(u.r) + ' → ' + u.to).join('; ')]]).catch(() => { });
@@ -1196,7 +1183,7 @@ const STAGES = [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Unde
 function stageOf(a) {
   const l = listings().find(x => hk(x.address) === hk(a)) || { address: a }, st = String(l.status || ''), d = deals().filter(x => hk(x.address) === hk(a)).slice(-1)[0], acc = offersFor(a).find(offerAccepted);
   if (/sold|closed/i.test(st) || (d && /closed|sold/i.test(d.status || ''))) return { key: 'closed', label: 'Closed', since: d && d.closing };
-  if (mutualFor(a).confirmed || /pending|contract/i.test(st)) return { key: 'contract', label: 'Under contract', since: (d && d.contract) || (acc && toDate(acc[0])), closing: d && d.closing };   // evidence or Chris's own Listings status; never a Deals note or an offer's free text
+  if (/pending|contract/i.test(st)) return { key: 'contract', label: 'Under contract', since: (d && d.contract) || (acc && toDate(acc[0])), closing: d && d.closing };   // evidence or Chris's own Listings status; never a Deals note or an offer's free text
   if (l.page && /active|live|coming soon|for sale/i.test(st)) return { key: 'live', label: /coming soon/i.test(st) ? 'Coming soon' : 'Live', since: l.listed };
   return { key: 'ready', label: 'Getting ready' };
 }
@@ -1328,7 +1315,7 @@ function deskSocial(a, num, stg) { const sets = setsFor(num), lp = lastPosted(a)
 function listingSheet(a) {   // one listing, sorted by where it is: before launch, live, under contract. Only what that stage needs is on top.
   const l = listings().find(x => x.address === a) || { address: a }, num = (String(a).match(/^\d+/) || [''])[0];
   const desk = l.desk || (/19917/.test(a) ? DESK_19917 : ''), offs = offersFor(a), acc = offs.find(offerAccepted);
-  const pending = !!mutualFor(a).confirmed || /pending|contract/i.test(l.status || ''), launched = !!l.page && !/ready for review|preparing|getting ready|draft/i.test(l.status || ''), sh = shootFor(a), photos = !!l.photo || (sh && /ready|deliver|done|in\b/i.test(sh.status || ''));
+  const pending = /pending|contract/i.test(l.status || ''), launched = !!l.page && !/ready for review|preparing|getting ready|draft/i.test(l.status || ''), sh = shootFor(a), photos = !!l.photo || (sh && /ready|deliver|done|in\b/i.test(sh.status || ''));
   const row = (act, t, sub, extra) => `<button class="lrow" data-act="${act}" data-a="${esc(a)}"${extra || ''}><span class="body"><span class="t" style="display:block">${t}</span>${sub ? `<span class="s" style="display:block">${sub}</span>` : ''}</span>${I.chev}</button>`;
   const link = (u, t, sub) => `<a class="lrow" href="${esc(u)}" target="_blank" rel="noopener"><span class="body"><span class="t" style="display:block">${t}</span>${sub ? `<span class="s" style="display:block">${sub}</span>` : ''}</span>${I.chev}</a>`;
   // 1. Status
@@ -1901,14 +1888,17 @@ document.addEventListener('click', async e => {
   else if (a === 'offeraccept') { const n = +b.dataset.r, r = ((S.sheet && S.sheet.offers) || [])[n - 2];
     if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again: ' + offerWho(r || []) + ' accepted'; b.classList.remove('ghost'); return; }
     b.disabled = true; b.textContent = 'Saving…'; try { await offerSetStatus(x, n); toast('Marked accepted. The other offers stay saved.'); offersSheet(x); render(); } catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
-  else if (a === 'mutualconfirm') { const acc = offersFor(x).find(r => /^accepted$/i.test(String(r[9] || '').trim()));
-    if (!acc) { toast('Mark the accepted offer first.'); return; }
-    if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again: mutual acceptance with ' + offerWho(acc); return; }
-    b.disabled = true; b.textContent = 'Saving…';
-    try { await append('Mutual acceptance', [[nowStamp(), x, offerKeyJs(acc, hk), 'Broker confirmed in Office', String(acc[12] || '') || 'Office tap ' + nowStamp(), 'Agent, in the Office', 'Confirmed', offerWho(acc) + ' ' + money(acc[5])]]);
-      await loadSheet(); if (!mutualFor(x).confirmed) throw new Error('saved, but it did not read back as confirmed: refresh and check the Offers row says Accepted');
-      toast('Confirmed. Sellers, the public page and followers update on the next pass.'); offersSheet(x); render(); } catch (err) { b.disabled = false; b.textContent = 'Confirm mutual acceptance'; toast('Not saved — ' + (err.message || 'try again')); } }
-  else if (a === 'offerreopen') { b.disabled = true; try { const m = mutualFor(x); if (m.confirmed) await append('Mutual acceptance', [[nowStamp(), x, m.offer, 'Broker confirmed in Office', 'Office tap ' + nowStamp(), 'Agent, in the Office', 'Withdrawn', 'Not accepted after all']]); await offerSetStatus(x, 0); toast('Back to comparing offers.'); offersSheet(x); render(); } catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
+  else if (a === 'mutualconfirm') { const ex = exactAccepted(x);
+    if (ex.length !== 1) { toast('Mark exactly one offer accepted first.'); return; }
+    if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again: mutual acceptance with ' + offerWho(ex[0]); return; }
+    b.disabled = true; b.textContent = 'Saving…'; const stamp = nowStamp();
+    try { await append('Mutual acceptance', [[stamp, x, '', 'Broker confirmed in Office', 'Office tap ' + stamp, 'Agent, in the Office', 'Confirmed', offerWho(ex[0]) + ' ' + money(ex[0][5])]]);   // the engine fills in which offer
+      await loadSheet(); const ask = mutualAsk(x); if (!ask || String(ask.when) === '' ) throw new Error('it did not read back; refresh and check');
+      toast('Recorded. Sellers, the public page and followers update within 15 minutes.'); offersSheet(x); render(); } catch (err) { b.disabled = false; b.textContent = 'Confirm mutual acceptance'; toast('Not saved — ' + (err.message || 'try again')); } }
+  else if (a === 'offerreopen') { b.disabled = true; try { const stg = stageOf(x), ask = mutualAsk(x); await offerSetStatus(x, 0);
+      if (stg.key === 'contract' && ask && ask.offer && /confirmed/i.test(ask.status)) { const stamp = nowStamp(); await append('Mutual acceptance', [[stamp, x, ask.offer, 'Broker confirmed in Office', 'Office tap ' + stamp, 'Agent, in the Office', 'Withdrawn', 'Not accepted after all']]); toast('Back to comparing offers. Sellers, the public page and followers go back to for sale within 15 minutes.'); }
+      else if (stg.key === 'contract') toast('Offers reopened. The home still shows Under contract because its Listings status says Pending: change it there if it is back on the market.');
+      else toast('Back to comparing offers.'); offersSheet(x); render(); } catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
   else if (a === 'copylink') { try { await navigator.clipboard.writeText(b.dataset.u); toast('Link copied.'); } catch (err) { toast(b.dataset.u); } }
   else if (a === 'offermail') { const t = b.dataset.t, ad = ($('#sheet h3') && $('#sheet .date').textContent) || ''; S.offerMail = Object.assign({}, S.offerMail, { [t]: 'loading' }); const re = () => { const a2 = listings().find(l => l.address.toUpperCase() === ad.toUpperCase()); offersSheet(a2 ? a2.address : ad); }; re();
     try { const g = await tool('Gmail', 'get_thread', { threadId: t, messageFormat: 'PLAIN_TEXT' }); S.offerMail[t] = ((g && g.messages) || []).filter(m => !/no-?reply|do-?not-?reply|mailer-daemon|notifications?@/i.test(m.sender || '')); }

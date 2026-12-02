@@ -1535,42 +1535,55 @@ function bigGet_(props, name) { const n = Number(props.getProperty(name + '#n') 
 function bigPut_(props, name, text) { const size = 8000, n = Math.ceil(text.length / size) || 1, o = {}; for (let i = 0; i < n; i++) o[name + '#' + i] = text.slice(i * size, (i + 1) * size); o[name + '#n'] = String(n);
   props.setProperties(o); props.deleteProperty(name); }
 /* ---------------- deal stage: "under contract" only on positive evidence (Chris, Dec 2, 2026) ----------------
-   An offer marked "Accepted" is not mutual acceptance. Nothing a client, the public or a follower sees moves to
-   "Under contract" until the "Mutual acceptance" tab holds positive evidence for that home AND that offer revision:
+   An offer marked "Accepted" is not mutual acceptance. Nothing a client, the public or a follower sees moves to "Under contract"
+   until the "Mutual acceptance" tab holds positive evidence for that home AND that exact offer revision:
      - "Broker outbound email": Chris's own sent email explicitly confirming mutual acceptance on this deal (with its link), or
-       "Broker confirmed in Office": Chris's own tap in the Office on that offer (his explicit OK); or
-     - "Paperwork checked" (the paperwork clerk: every page initialed and signed, terms agree) AND a separate
-       "Independent audit" row from the auditor, both for the same offer and each with the document link.
-   One offer revision = home | when it was received | price. A counter or a new offer is a new revision and needs new evidence.
-   The offer must still be exactly "Accepted" on the Offers tab. Undoing is positive too: a "Withdrawn" row for that offer.
-   A missing row never moves a home back on the market by itself. Free-text statuses ("Pending", "Mutual acceptance not
-   confirmed", "Accepted - waiting on initials") never count. Listings tab status typed by Chris is his own explicit call. */
+       "Broker confirmed in Office": Chris's own tap in the Office (his explicit OK); or
+     - "Paperwork checked" (the paperwork clerk: every page initialed and signed, terms agree) AND a separate "Independent audit"
+       row from the auditor, each with the document's link.
+   The engine owns the offer key (home | received | price, from the Offers row's real values). Screens and jobs write a row with the
+   Offer column left blank; the engine fills in the key of the one offer marked exactly "Accepted" (buyer-side deals: the one open
+   buyer Deals row), or marks the row "Needs your look" when there isn't exactly one. A counter or a price change is a new revision.
+   Undo is positive and narrow: a broker "Withdrawn" row on the very offer the engine confirmed. A missing row, a withdrawal of some
+   other offer, or Chris's own Listings status are never undone by this. Free text never counts anywhere. */
 const MUTUAL_HEADERS = ['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note'];
 const MUTUAL_BROKER = ['broker outbound email', 'broker confirmed in office'], MUTUAL_PAPER = 'paperwork checked', MUTUAL_AUDIT = 'independent audit';
-function offerWhen_(v) {   // when an offer came in, to the minute, Pacific, whatever form the Sheet hands back (a Date or its text)
+function offerWhen_(v) {   // when an offer came in, to the minute, Pacific
   const pad = x => ('0' + x).slice(-2); let m;
   if (v instanceof Date) return Utilities.formatDate(v, 'America/Los_Angeles', 'yyyy-MM-dd HH:mm');
   const s = String(v || '').replace(/^'/, '').trim();
   if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/.exec(s))) return m[1] + '-' + pad(m[2]) + '-' + pad(m[3]) + ' ' + pad(m[4]) + ':' + m[5];
-  if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})[ ,]+(\d{1,2}):(\d{2})/.exec(s))) return m[3] + '-' + pad(m[1]) + '-' + pad(m[2]) + ' ' + pad(m[4]) + ':' + m[5];
   return s;
 }
-function offerKey_(r) { return homeKey_(r[1]) + '|' + offerWhen_(r[0]) + '|' + String(r[5] || '').replace(/[^\d]/g, ''); }   // one offer revision: home | received | price
-function mutualState_(get) {   // get(tab name) -> rows incl. headers. Returns { homeKey: { confirmed, withdrawn, offer, evidence[] } }
-  const out = {}, live = {}, rows = {};
+function offerKey_(r) { return homeKey_(r[1]) + '|' + offerWhen_(r[0]) + '|' + Math.round(Number(String(r[5] || '').replace(/[^\d.]/g, '')) || 0); }   // one offer revision
+function mutualLive_(get) {   // homeKey -> the offer keys that can be confirmed right now
+  const live = {};
   get('Offers').slice(1).forEach(r => { if (r[1] && /^accepted$/i.test(String(r[9] || '').trim())) (live[homeKey_(r[1])] = live[homeKey_(r[1])] || []).push(offerKey_(r)); });
+  get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1]); if (k && /buy/i.test(String(r[2] || '')) && !/closed|sold|cancel|terminat|fail/i.test(String(r[3] || '')) && !live[k]) live[k] = ['buyer deal|' + k]; });
+  return live;
+}
+function mutualResolve_(ss) {   // fill in the offer key on rows written with it blank (the engine owns the key)
+  const sh = ss.getSheetByName('Mutual acceptance'); if (!sh || sh.getLastRow() < 2) return;
+  const get = n => { const t = ss.getSheetByName(n); return t ? t.getDataRange().getValues() : []; }, live = mutualLive_(get), rows = sh.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) { if (String(rows[i][2] || '').trim() || !rows[i][1] || /^needs your look/i.test(String(rows[i][6]))) continue;
+    const ks = live[homeKey_(rows[i][1])] || [];
+    if (ks.length === 1) sh.getRange(i + 1, 3).setValue(ks[0]);
+    else sh.getRange(i + 1, 7).setValue('Needs your look: ' + (ks.length ? ks.length + ' offers are marked Accepted' : 'no offer is marked Accepted') + ' (was ' + rows[i][6] + ')'); }
+}
+function mutualState_(get) {   // { homeKey: { confirmed, offer, evidence[], withdrawn: [offer keys whose newest word is a broker withdrawal] } }
+  const out = {}, live = mutualLive_(get), rows = {}, valid = x => x.link && x.by;
   get('Mutual acceptance').slice(1).forEach(r => { const k = homeKey_(r[1]), o = String(r[2] || '').trim(); if (!k || !o) return;
     (rows[k + '\n' + o] = rows[k + '\n' + o] || []).push({ ev: String(r[3] || '').trim().toLowerCase(), link: String(r[4] || '').trim(), by: String(r[5] || '').trim(), st: String(r[6] || '').trim().toLowerCase() });
-    out[k] = out[k] || { confirmed: false, withdrawn: false, offer: '', evidence: [] }; });
-  Object.keys(rows).forEach(ko => { const [k, o] = ko.split('\n'), rs = rows[ko], last = rs[rs.length - 1];
-    if (last.st === 'withdrawn') { if (!out[k].confirmed) { out[k].withdrawn = true; out[k].offer = o; } return; }   // the newest word on this offer is "withdrawn"
-    const since = rs.map(x => x.st).lastIndexOf('withdrawn'), cur = rs.slice(since + 1), has = ev => cur.some(x => x.ev === ev && x.st === 'confirmed' && x.link && x.by);
-    if ((live[k] || []).indexOf(o) < 0) return;                                                   // that exact offer revision isn't the accepted one (countered, replaced, reopened)
+    out[k] = out[k] || { confirmed: false, offer: '', evidence: [], withdrawn: [] }; });
+  Object.keys(rows).forEach(ko => { const [k, o] = ko.split('\n'), rs = rows[ko].filter(x => x.st === 'confirmed' || (x.st === 'withdrawn' && valid(x) && MUTUAL_BROKER.indexOf(x.ev) >= 0)), last = rs[rs.length - 1];
+    if (!last) return;
+    if (last.st === 'withdrawn') { out[k].withdrawn.push(o); return; }   // only Chris withdraws, with a link and his name
+    const cur = rs.slice(rs.map(x => x.st).lastIndexOf('withdrawn') + 1), has = ev => cur.some(x => x.ev === ev && valid(x));
+    if ((live[k] || []).indexOf(o) < 0) return;                         // not the offer that is accepted now (countered, replaced, reopened)
     const broker = MUTUAL_BROKER.filter(has), paper = has(MUTUAL_PAPER) && has(MUTUAL_AUDIT);
-    if (broker.length || paper) out[k] = { confirmed: true, withdrawn: false, offer: o, evidence: broker.length ? broker : [MUTUAL_PAPER, MUTUAL_AUDIT] }; });
+    if (broker.length || paper) { out[k].confirmed = true; out[k].offer = o; out[k].evidence = broker.length ? broker : [MUTUAL_PAPER, MUTUAL_AUDIT]; } });
   return out;
 }
-function mutualConfirmed_(ss) { const get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; }; return mutualState_(get); }
 
 function freshen_() {
   const c = CacheService.getScriptCache(); if (c.get('freshened')) return; c.put('freshened', '1', 60);
@@ -1589,9 +1602,12 @@ function ripple_() {
   const ohBy = {}, ohLast = {}; get('Open houses').slice(1).forEach(r => { if (r[0]) ohLast[r[0]] = r; });   // latest row per open house: a later "Canceled" row cancels it
   Object.keys(ohLast).forEach(id => { const r = ohLast[id]; if (!/cancel/i.test(String(r[5] || ''))) (ohBy[String(r[1])] = ohBy[String(r[1])] || []).push(String(r[0]) + '|' + r[2] + ' ' + r[3]); });
   Object.values(now).forEach(o => { o.oh = (ohBy[o.page] || []).sort(); });
-  tab_('Mutual acceptance', MUTUAL_HEADERS);
+  tab_('Mutual acceptance', MUTUAL_HEADERS); mutualResolve_(ss);
   const mutual = mutualState_(get);   // under contract only on positive evidence for the accepted offer (see mutualState_)
-  Object.keys(now).forEach(k => { const m = mutual[k] || {}; if (m.confirmed) now[k].accepted = 1; if (m.withdrawn) now[k].withdrawn = 1; });
+  Object.keys(now).forEach(k => { const m = mutual[k] || {}, p = prev[k] || {};
+    if (m.confirmed) { now[k].accepted = 1; now[k].offer = m.offer; }
+    else if (p.accepted && p.offer && (m.withdrawn || []).indexOf(p.offer) >= 0) now[k].withdrawn = 1;   // Chris withdrew the very offer that was confirmed
+    else if (p.accepted && p.offer) { now[k].offer = p.offer; now[k].held = 1; } });   // confirmed before, not now (price changed, reopened): stays as it is; never undone silently
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''); if (/closed|sold/i.test(st)) now[k].closed = 1; });   // a Deals note no longer makes a home "under contract"
   get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) now[k].appt = String(r[11]); if (/ready|deliver/i.test(r[2])) now[k].photos = 1; });
   Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
@@ -1611,6 +1627,7 @@ function ripple_() {
       where.push('contract tracking, under-contract posts and postcard queued');
       log(a, 'Under contract', where);
     }
+    if (o.held && !p.held) log(a, 'The confirmed offer changed (price, status or a new revision): still shown as under contract. Confirm mutual acceptance again, or withdraw it.', ['Office: Needs you']);
     if (o.withdrawn && !p.withdrawn && !o.accepted && !o.closed && lr && /^pending$/i.test(String(listingsSh.getRange(lr, 4).getValue()))) {   // acceptance undone, only on a "Withdrawn" row: back on the market everywhere (a missing row never does this)
       const where = ['Office and Desk', 'Listings: Active', 'public page'];
       listingsSh.getRange(lr, 4).setValue('Active'); o.status = 'Active'; o.pending = false;

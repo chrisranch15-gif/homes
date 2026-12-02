@@ -52,13 +52,14 @@ def main():
             check(pa.locator('[data-act="mutualconfirm"]').count() == 1, 'the Office offers "Confirm mutual acceptance" and says clients still see it for sale')
             c = pa.locator('[data-act="mutualconfirm"]'); c.click(); c.click(); pa.wait_for_timeout(3500)
             rows = sheet().get('Mutual acceptance', [])
-            check(len(rows) == 2 and rows[1][3] == 'Broker confirmed in Office' and rows[1][6] == 'Confirmed', 'one confirmation row is saved, tied to the offer (%s)' % (rows[1][2] if len(rows) > 1 else 'none'))
+            check(len(rows) == 2 and rows[1][3] == 'Broker confirmed in Office' and rows[1][6] == 'Confirmed', 'one confirmation row is saved (the engine picks the offer, not the screen)')
             ripple(); st = get('api=status&page=4242').get('label', ''); s = sheet()
+            check(s['Mutual acceptance'][1][2] == '4242 practice ln|2026-11-30 10:15|640000', 'the engine tied it to the one accepted offer (%s)' % s['Mutual acceptance'][1][2])
             check(st == 'Under contract', 'after the engine pass the public page says Under contract')
             check([r for r in s['Sellers'][1:] if r[2] == HOME][0][5] == 'Pending', 'the seller portal moves to Pending')
             print('\n3. A second session (another device) sees the same thing')
             B, pb, errsB = office(); pb.evaluate("a => offersSheet(a)", HOME); pb.wait_for_timeout(500)
-            check('Mutual acceptance confirmed' in pb.inner_text('body'), 'the second session shows "Mutual acceptance confirmed"')
+            check('Under contract. Your sellers' in pb.inner_text('body'), 'the second session shows it under contract, from what the engine wrote')
             print('\n4. The cached row-number risk (why a refresh or one device is not enough)')
             C, pc, _ = office()   # loads the Sheet now
             s = sheet(); s['Offers'].insert(1, ['2026-11-29 09:00', '77 Other Home Rd', 'Other buyers', 'Other agent', 'Other Realty', 400000, '', '', '', 'Countered', '', '', '', '', '']); json.dump(s, open(state, 'w'))
@@ -67,9 +68,11 @@ def main():
             pc.evaluate("a => offersSheet(a)", HOME); pc.wait_for_timeout(400)
             ro = pc.locator('[data-act="offerreopen"]')
             if ro.count(): ro.click(); pc.wait_for_timeout(2500)
-            s = sheet(); other = [r for r in s['Offers'][1:] if r[1] == '77 Other Home Rd'][0]; ours = [r for r in s['Offers'][1:] if r[1] == HOME][0]
-            check(other[9] == 'Countered', "a tap from a page loaded before a row was inserted leaves another home's offer alone (other home now: %s)" % other[9], finding=True)
-            check(ours[9] != 'Accepted', 'that tap reopened the offer it was meant for (ours now: %s)' % ours[9], finding=True)
+            body = pc.inner_text('body'); s = sheet(); other = [r for r in s['Offers'][1:] if r[1] == '77 Other Home Rd'][0]; ours = [r for r in s['Offers'][1:] if r[1] == HOME][0]
+            check(other[9] == 'Countered', "a tap from a page loaded before a row was inserted leaves another home's offer alone (other home: %s)" % other[9])
+            check(ours[9] == 'Accepted' and len(s['Mutual acceptance']) == 2, 'and changes nothing at all: no wrong-row write, no withdrawal')
+            check('changed since this page opened' in body, 'the Office says the Sheet changed and to refresh (it refuses instead of guessing)')
+            print('note  the same row-number guard is needed on every other Office write (approvals, marketing changes); the save path (source/design/save-path.md) replaces them all')
             srv2.terminate(); srv2.wait(5)
             b.close()
     finally:

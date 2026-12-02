@@ -72,6 +72,9 @@ match"), so Chris knows it was checked.
 ## Right away (To do job "audit")
 For the document named in the row (a settlement statement, a mutual acceptance, an amendment that changes money or dates): run only the checks
 for it, the same shift. Settlement statements come before anything else.
+For a mutual acceptance: check every page of the signed agreement yourself (never from the paperwork clerk's notes). If every change is signed or
+initialed by both sides and the terms agree, append to "Mutual acceptance" [now, address, "" (the engine fills in the offer), "Independent audit",
+<link to the signed agreement>, "Auditor", "Confirmed", "<one line>"]. If anything is missing, write no row: log the finding for Chris instead.
 
 ## Finding rows
 TC shadow: C "URGENT: Auditor: <what's wrong, plain>", D when it matters, E both numbers or the exact gap and which document and page,

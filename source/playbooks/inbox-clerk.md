@@ -54,6 +54,11 @@ Copy numbers exactly as printed, digits and decimals, with the page.
 - **Mutual acceptance:** read the fully signed agreement and every addendum, including counteroffer changes. Log "Mutual acceptance: <date>"
   (the date the last change was signed or initialed, which can differ from the Form 21 date) and hand off to the paperwork clerk, which confirms it
   page by page before any clock starts.
+- **Chris's own confirmation (Chris, Dec 2, 2026):** when Chris himself sends an email that explicitly says mutual acceptance is done on this deal
+  (it comes from his own address; it is not a forward; the words are his, above any quoted reply; it names the home; it goes to the deal's other
+  agent, title or his clients), that is broker verification. Append to "Mutual acceptance" [now, address, "", "Broker outbound email", <link to his
+  sent message>, "Chris (his sent email)", "Confirmed", "<his words, one line>"]. Not on: an offer accepted, negotiation, "looks like we're
+  mutual", a forward, quoted text, or anyone else saying so. When unsure, write no row; ask Chris in the Office. The paperwork check still runs.
 - **Notices start clocks.** When a Form 35R, an inspection response or reply, a 22A notice (low appraisal, financing), a 22D notice, a notice to
   perform or any extension or addendum arrives, log the deadline it starts as its own row, counted per Form 21 (5 days or fewer: business days;
   6 or more: calendar days; a weekend or holiday last day moves to the next business day; periods end at 9:00 PM on the last day):

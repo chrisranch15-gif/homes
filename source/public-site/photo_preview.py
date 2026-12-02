@@ -104,7 +104,7 @@ footer{{background:var(--night);color:#8f887d;font-size:12px;padding:0 0 110px}}
 </style></head><body>
 <header class="hero"><img src="{B}{hero}.webp" alt="{e(L["address"])}" fetchpriority="high">
 <div class="top"><span>The Ranch Real Estate Group</span><span>Private preview</span></div>
-<div class="cap"><p class="eyebrow" id="hi">Your sneak peek</p><h1>{e(L["address"].split(" #")[0])},<br><em>photographed.</em></h1><p>{e(L.get("community") or L["city"])} · {e(L["city"])}, {e(L["state"])}</p></div>
+<div class="cap"><p class="eyebrow" id="hi">Your sneak peek</p><h1>{e(L["address"].split(" #")[0])},<br><em>photographed.</em></h1><p>{(e(L["community"]) + " · ") if L.get("community") else ""}{e(L["city"])}, {e(L["state"])}</p></div>
 <a class="cue" href="#letter">Scroll ↓</a></header>
 <main>
 <div class="wrap">

@@ -742,7 +742,8 @@ function ask_(d) {
     return { ok: true, route: 'capped', spentCents: Math.round(spent * 100) / 100, capCents: cap,
       text: 'You have used today\'s Concierge budget ($' + (spent / 100).toFixed(2) + ' of $' + (cap / 100).toFixed(2) + '). Written answers and drafts pause until midnight. Quick lookups (codes, photo days, leads, sign-ins) still work.' };
   }
-  const tier = /\b(draft|write|email|text|message|reply|post|caption|publish|plan|compare|summari[sz]e|explain why|rewrite|soften|letter|script|remarks|description)\b/i.test(q) || q.length > 280 ? 'standard' : 'quick';
+  const tier = d.tier === 'quick' || d.tier === 'standard' ? d.tier   // the Office asks for the quick model unless he picks the stronger one (Dec 2, 2026)
+    : /\b(draft|write|email|text|message|reply|post|caption|publish|plan|compare|summari[sz]e|explain why|rewrite|soften|letter|script|remarks|description)\b/i.test(q) || q.length > 280 ? 'standard' : 'quick';
   const provider = props.getProperty('AI_PROVIDER') || 'anthropic';
   const adapter = { anthropic: anthropicChat_ }[provider];
   if (!adapter) return { ok: false, reason: 'The Concierge provider "' + provider + '" is not set up.' };
@@ -1437,7 +1438,13 @@ function aiCall_(feature, prompt, o) {   // -> { result (parsed JSON), model, us
   askLog_(agent, '[' + feature + '] ' + String(o.listing || ''), feature, model, j.usage || {}, cents, ok ? 'ok' : 'error: ' + ((j.error && j.error.message) || r.getResponseCode()));
   if (!ok) throw new Error((j.error && j.error.message) || 'AI error');
   const t = (j.content || []).map(c => c.text || '').join('').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
-  return { result: JSON.parse(t), model: model, usage: j.usage || {}, cents: Math.round(cents * 1000) / 1000 };
+  return { result: lenientJson_(t), model: model, usage: j.usage || {}, cents: Math.round(cents * 1000) / 1000 };
+}
+function lenientJson_(t) {   // a model sometimes puts a raw line break inside a JSON string: escape control characters inside strings only
+  try { return JSON.parse(t); } catch (e) { }
+  let out = '', inStr = false, esc = false;
+  for (const c of String(t)) { if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; else if (c < ' ') { out += c === '\n' ? '\\n' : c === '\t' ? '\\t' : ''; continue; } } else if (c === '"') inStr = true; out += c; }
+  const m = out.match(/[\[{][\s\S]*[\]}]/); return JSON.parse(m ? m[0] : out);   // and any words around the JSON are ignored
 }
 
 // ---- Draft TC reply (a tap in the Office or the Desk; never automatic) ----

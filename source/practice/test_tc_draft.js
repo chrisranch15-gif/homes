@@ -81,6 +81,18 @@ console.log('\n4. Remember this');
   S3.post({ op: 'tcDraft', threadId: 'tPat' }); ok(!/Only for 4242/.test(S3.sent[0].messages[0].content), 'a deal’s preference stays with its deal');
   const u = S.post({ op: 'aiUse' }); ok(u.by['Draft TC reply'].calls === 2 && u.by['Remember this: compare'].calls === 1, 'usage by feature: drafts and comparisons counted separately');
 }
-console.log('\n5. Locked without the office key');
+console.log('\n5. The Office chat (the existing Concierge)');
+{ const S = setup(null, () => 'Here is a draft for Carmen.'); const q = 'Draft an email to Carmen about Monday\u2019s meeting';
+  const r1 = S.post({ op: 'ask', q, tier: 'quick' }); ok(r1.ok && S.sent[0].model === 'claude-haiku-5-5', 'from the Office: the quick model by default');
+  S.post({ op: 'ask', q, tier: 'standard' }); ok(S.sent[1].model === 'claude-sonnet-5-5', 'the stronger model when he ticks it');
+  S.post({ op: 'ask', q }); ok(S.sent[2].model === 'claude-sonnet-5-5', 'callers that pick nothing keep today\u2019s routing');
+  ok(S.sent[0].tools && S.sent[0].tools.some(t => t.name === 'search_email') && S.sent[0].tools.some(t => t.name === 'propose'), 'it can search his email and propose a draft (it never sends)');
+  ok(S.tab('Concierge log').length === 4 && S.box.log.sent.length === 0, 'three requests, three log rows, nothing sent');
+  console.log('     measured prompt size for that request: ' + JSON.stringify(S.sent[0]).length + ' characters (rules, tools and question, before any email it reads)'); }
+console.log('\n7. A model reply with raw line breaks inside the JSON');
+{ const box = makeMailbox({ me: ME, threads }), E = loadEngine({ books: { P: new Book('P', sheet()) }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY, ANTHROPIC_API_KEY: 'p' }, gmail: box.GmailApp, me: ME,
+    fetch: () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ content: [{ type: 'text', text: 'Here it is:\n{"body": "Hi Pat,\n\nYes, on track.\n\nChris", "missing": [], "decision": ""}' }], usage: { input_tokens: 10, output_tokens: 5 } }) }) });
+  const r = E.post({ type: 'office', key: KEY, op: 'tcDraft', threadId: 'tPat' }); ok(r.ok && r.body === 'Hi Pat,\n\nYes, on track.\n\nChris', 'still read correctly, line breaks kept'); }
+console.log('\n6. Locked without the office key');
 { const S = setup(); const r = S.E.post({ type: 'office', op: 'tcDraft', threadId: 'tPat', key: 'wrong' }); ok(r.ok === false && S.sent.length === 0, 'a wrong key: nothing read, nothing sent'); }
 console.log('\nRESULT: %d checks, %s', n, bad ? bad + ' failed' : 'all passed'); process.exit(bad ? 1 : 0);

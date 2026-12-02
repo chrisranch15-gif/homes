@@ -1998,7 +1998,8 @@ function concierge(q) {
   if (!$('#cg')) {
     sheet(`<p class="date">Your Concierge</p><h3>How can I help?</h3><div id="cg" class="cg" aria-live="polite"></div>
     <form id="cgf" class="cgf" autocomplete="off"><input id="cgq" placeholder="Ask, or tell me what to do" aria-label="Message your Concierge"><button type="button" id="cgm" class="pill ghost" aria-label="Talk instead of typing">Talk</button><button class="pill">Send</button></form>
-    <p class="s" style="margin:10px 0 0;font-size:12px">Drafts wait for your OK. Nothing goes to a client until you send it.</p>`);
+    <p class="s" style="margin:10px 0 0;font-size:12px">Drafts wait for your OK. Nothing goes to a client until you send it.${S.officeMode ? ` <label style="white-space:nowrap"><input type="checkbox" id="cgstrong"${CHAT.strong ? ' checked' : ''}> Stronger model (about 20× the cost)</label>` : ''}</p>`);
+    const cs = $('#cgstrong'); if (cs) cs.onchange = () => { CHAT.strong = cs.checked; };
     const card = $('#sheet .card'); card.style.maxWidth = '640px';
     $('#cgf').onsubmit = e => { e.preventDefault(); const v = $('#cgq').value.trim(); if (v) { $('#cgq').value = ''; concierge(v); } };
     const SRc = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2010,7 +2011,7 @@ function concierge(q) {
   const shown = q, A0 = TCDEAL, gen = (CHAT.gen = (CHAT.gen || 0)); if (A0 && !/^\[TC/.test(q)) q = '[TC question about the deal at ' + A0 + '] ' + q;   // the deal this question is about, fixed now
   CHAT.push({ role: 'user', content: q, shown }); CHAT.push({ role: 'assistant', content: '', busy: true }); drawChat();
   const history = CHAT.slice(0, -2).filter(m => !m.busy && m.content).map(m => ({ role: m.role, content: m.content }));
-  (S.officeMode && !A0 ? engine({ op: 'ask', q, history, agent: AGENT_NAME_OFFICE }) : claudeAsk(q, history, A0)).then(r => {
+  (S.officeMode && !A0 ? engine({ op: 'ask', q, history, agent: AGENT_NAME_OFFICE, tier: CHAT.strong ? 'standard' : 'quick' }) : claudeAsk(q, history, A0)).then(r => {
     const m = CHAT[CHAT.length - 1]; m.busy = false; m.content = r.text || ''; m.proposals = r.proposals || []; m.route = r.route; drawChat();
     if (A0) { const A = A0, rows = [[nowStamp(), A, 'Chris', shown, ''], [nowStamp(), A, 'TC', String(r.text || '').slice(0, 2000), '']];   // the TC remembers every talk about the deal
       if (r.note) rows.push([nowStamp(), A, 'Chris (note)', String(r.note).slice(0, 1000), 'Told the TC']);

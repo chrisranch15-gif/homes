@@ -621,14 +621,14 @@ async function sellerDatesSheet(a) {
       const now2 = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Seller timeline'!A1:E1000" })).values || [];   // read fresh: rows the engine or TC added since the form opened stay
       const mine = []; now2.forEach((r, i) => { if (i > 0 && sameHome(r[1], a) && !/^earlier contract/i.test(String(r[4] || '').trim())) mine.push(i + 1); });   // an earlier contract's steps (marked by the engine) are kept as they are and never shown or reused
       const want = rows.filter(r => r[0] || r[3]);
-      for (let j = 0; j < mine.length; j++) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Seller timeline'!A" + mine[j] + ':E' + mine[j], values: [want[j] || ['', '', '', '', '']] });   // this home's rows only, in place
+      for (let j = 0; j < mine.length; j++) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Seller timeline'!A" + mine[j] + (want[j] ? ':E' : ':F') + mine[j], values: [want[j] || ['', '', '', '', '', '']] });   // a row left over is blanked whole, the engine's note in F included   // this home's rows only, in place
       if (want.length > mine.length) await append('Seller timeline', want.slice(mine.length));
       await loadSheet(); const ucNow = /^(contract|closed)$/.test(stageOf(a).key);   // re-check the stage now, not when the form opened
       const ci = pre.findIndex(x => x.m === 'Closing day'), closed = ucNow && ci >= 0 && f.get('done' + ci) && f.get('d' + ci), pend = stageOf(a).key === 'contract' && f.get('pend');   // never the pending view on a closed home
       if (pend || closed) { const sel = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Sellers!A1:H300' })).values || [], i = sel.findIndex((r, j) => j > 0 && sameHome(r[2], a));
         if (i > 0) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: closed ? 'Sellers!F' + (i + 1) + ':H' + (i + 1) : 'Sellers!F' + (i + 1), values: closed ? [['Closed', sel[i][6] || '', f.get('d' + ci)]] : [['Pending']] }); }
       if (closed) await setListingStatus(a, 'Sold').catch(() => { throw new Error('the dates were published, but Listings could not be set to Sold. Set it to Sold in Listings'); });   // his close is the Listings status too, so the portal, the public page and the engine all show it (the portal shows closed only when Listings says so)
-      if (pend || closed) runSocialNow(a, closed ? 'sold' : 'pending');
+      { const ev = socialAfterDates(n, pend, closed); if (ev) { runSocialNow(a, ev); if (n) append('Hub done', [[nowStamp(), 'socnow:' + n + ':' + ev, 'asked for ' + ev + ' posts', '']]).then(() => loadSheet().then(render)).catch(() => {}); } }   // only when the home really is under contract (pend) or closed, and that set isn't made or asked for yet
       close(); toast(closed ? 'Closed. Their portal now shows the thank-you view.' : !ucNow && (f.get('pend') || uc) ? 'Dates saved. Their portal stays on the for-sale view: the home is not under contract in your records.' : 'Published. Their portal shows it the next time they open it.'); } catch (err) { b.disabled = false; b.textContent = 'Publish to the sellers’ portal'; toast('Didn’t publish: ' + (err.message || 'try again')); } };
 }
 // "This feels off" on a check-in: the same as Change it, but quiet (no toast, no reopening the sheet) and it throws if nothing was saved
@@ -1573,6 +1573,8 @@ function queueJob(job, address, why) {
 }
 function hasSocial(n, ev) { return SOCIAL.some(x => x.key === String(n) && x.event === ev) || doneIds().has('socnow:' + n + ':' + ev); }
 function runSocialNow(listing, moment) { queueJob('social', listing, moment); }
+// publishing the sellers' dates asks for the under-contract (or sold) posts only when that set isn't made or asked for yet (Dec 2, 2026)
+function socialAfterDates(n, pend, closed) { const ev = closed ? 'sold' : pend ? 'pending' : ''; return ev && !hasSocial(n, ev) ? ev : ''; }
 function runLaunchNow(listing, photos) { queueJob('launch', listing, photos ? 'Photos are in: the sellers\u2019 photo preview first' : 'Chris tapped Launch'); }
 const noFx = v => String(v || '').replace(/^[=+\-@]/, "'$&");   // a note that starts with - or = stays text in the Sheet
 // Wake the hourly check right now for something the engine also queues (it writes the To do row within 15 minutes, so nothing is lost

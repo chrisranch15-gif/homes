@@ -1,0 +1,86 @@
+{
+ "key": "239",
+ "address": "239 S 301st St",
+ "city": "Federal Way",
+ "state": "WA",
+ "zip": "98003",
+ "status": "Preparing",
+ "photo_day": "2026-12-01",
+ "mls": "",
+ "credit": "Anthony Jones / Rainier Real Estate Photography",
+ "words": "draft",
+ "hero": "29-239-s-301st-st-029",
+ "source": "Listings tab and Rainier photo shoot (order 3258441), 2026-12-02; public record not pulled yet",
+ "preview": {
+  "hero": "29-239-s-301st-st-029",
+  "trio": [
+   "22-239-s-301st-st-022",
+   "17-239-s-301st-st-017",
+   "13-239-s-301st-st-013"
+  ],
+  "skip": [
+   "04-239-s-301st-st-004"
+  ],
+  "groups": [
+   [
+    "Outside",
+    [
+     "29-239-s-301st-st-029",
+     "28-239-s-301st-st-028",
+     "27-239-s-301st-st-027",
+     "22-239-s-301st-st-022",
+     "23-239-s-301st-st-023",
+     "24-239-s-301st-st-024",
+     "25-239-s-301st-st-025",
+     "26-239-s-301st-st-026"
+    ]
+   ],
+   [
+    "Living and dining",
+    [
+     "17-239-s-301st-st-017",
+     "18-239-s-301st-st-018",
+     "16-239-s-301st-st-016",
+     "15-239-s-301st-st-015"
+    ]
+   ],
+   [
+    "Kitchen",
+    [
+     "13-239-s-301st-st-013",
+     "14-239-s-301st-st-014"
+    ]
+   ],
+   [
+    "Down the hall",
+    [
+     "09-239-s-301st-st-009",
+     "10-239-s-301st-st-010",
+     "11-239-s-301st-st-011",
+     "12-239-s-301st-st-012"
+    ]
+   ],
+   [
+    "Back of the house",
+    [
+     "19-239-s-301st-st-019",
+     "21-239-s-301st-st-021",
+     "20-239-s-301st-st-020"
+    ]
+   ],
+   [
+    "From above",
+    [
+     "01-239-s-301st-st-001",
+     "02-239-s-301st-st-002",
+     "07-239-s-301st-st-007",
+     "03-239-s-301st-st-003",
+     "05-239-s-301st-st-005",
+     "06-239-s-301st-st-006",
+     "08-239-s-301st-st-008"
+    ]
+   ]
+  ]
+ },
+ "preview_token": "24df63c16d"
+}

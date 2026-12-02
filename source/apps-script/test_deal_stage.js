@@ -148,7 +148,7 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   t(/stageOf\(r\[1\]\)\.key !== 'contract'\) return/.test(card), 'Office: the "Congratulations" card shows only once the engine has the home under contract');
   const sd = office.slice(office.indexOf('async function sellerDatesSheet('), office.indexOf('// "This feels off"'));
   t(/uc = \/\^\(contract\|closed\)\$\/\.test\(stageOf\(a\)\.key\)/.test(sd) && /\$\{stageOf\(a\)\.key === 'contract' \? '<label[^`]*name="pend" checked/.test(sd), 'Office: the pending-view switch is offered (and ticked) only when under contract');
-  t(/await loadSheet\(\); const ucNow = \/\^\(contract\|closed\)\$\/\.test\(stageOf\(a\)\.key\)/.test(sd) && /pend = stageOf\(a\)\.key === 'contract' && f\.get\('pend'\)/.test(sd) && /if \(pend \|\| closed\) runSocialNow/.test(sd) && /closed = ucNow &&/.test(sd), 'Office: on Publish the stage is re-checked before Sellers Pending or the under-contract posts');
+  t(/await loadSheet\(\); const ucNow = \/\^\(contract\|closed\)\$\/\.test\(stageOf\(a\)\.key\)/.test(sd) && /pend = stageOf\(a\)\.key === 'contract' && f\.get\('pend'\)/.test(sd) && /socialAfterDates\(n, pend, closed\)/.test(sd) && /closed = ucNow &&/.test(sd), 'Office: on Publish the stage is re-checked before Sellers Pending or the under-contract posts');
   t(/if \(ask && ask\.tap && !ask\.withdraw && \/confirmed\|needs your look: no offer\/i\.test\(ask\.tapStatus\)/.test(office), 'Office: the "Submitted" line shows only for an Office or Desk tap');
   t(/'mutual-confirm': async/.test(desk) && /Desk tap/.test(desk) && /'Withdrawn', 'Not accepted after all'/.test(desk) && /did not read back/.test(desk), 'Desk: confirm and withdraw mutual acceptance like the Office, with a read-back');
   t(/the Sheet changed since this page opened/.test(desk.slice(desk.indexOf('async function offerSetStatus('), desk.indexOf('function offerBlock('))), 'Desk: offer status writes check the row is still the one shown'); }
@@ -564,5 +564,7 @@ const tlWhat = w => (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).ma
   t(mark > 0, 'a restored step keeps a note of the return it came back from (' + mark + ')');
   t(wh.indexOf('Home inspection') < 0 && wh.filter(x => /mutual/i.test(x)).length === 1, 'after a restore and a lost memory, the next buyers never see the earlier buyers\' steps (' + wh.join(' / ') + ')');
   t(n >= 2 && tags.some(x => /\(c2\)/.test(x)), 'the real return is counted as c2 and the new contract gets its own public page task (' + n + ' / ' + tags.join(', ') + ')'); }
+{ const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8');
+  t(/\(want\[j\] \? ':E' : ':F'\) \+ mine\[j\], values: \[want\[j\] \|\| \['', '', '', '', '', ''\]\]/.test(office), 'Office seller-dates blanks a leftover row across A:F, so no restore note is left on an empty row'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

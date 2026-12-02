@@ -123,16 +123,25 @@ async function save() {
   try { localStorage.setItem('lc.state', body); } catch (e) {}
   if (!caps.db || saving) { if (saving) dirty = true; return; }
   saving = true; rev = Date.now();
-  try { await caps.db.doc('concierge/state').set({ json: body, rev: rev }); }
-  catch (e) { if (e && e.code === 'invalid_argument') caps.db = null; }
+  try { await caps.db.doc('concierge/state').set({ json: body, rev: rev }); save.fails = 0; }
+  catch (e) {
+    // Never drop a failed save quietly (Dec 2, 2026): keep it dirty, retry with a growing wait, and say so once.
+    // The local copy (lc.state) already holds it, so nothing is lost on this device in the meantime.
+    save.fails = (save.fails || 0) + 1;
+    if (e && e.code === 'invalid_argument') { caps.db = null; toast('Your Desk is too large to save to your account. Changes stay on this device; I’ve flagged it to fix.'); }
+    else { dirty = true; setTimeout(scheduleSave, Math.min(60000, 2000 * save.fails)); if (save.fails === 2) toast('Your latest Desk changes haven’t reached your account yet. They’re kept on this device and I’m retrying.'); }
+  }
   saving = false;
-  if (dirty) scheduleSave();
+  if (dirty && !save.fails) scheduleSave();   // after a failure the backoff timer above retries
   syncDrafts();
 }
 function loadLocal() { try { const s = localStorage.getItem('lc.state'); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
 async function connect() {
   const got = await Promise.all(['user', 'sample', 'downloads', 'db', 'mcp'].map(n => claude.use(n).catch(() => null)));
   caps.user = got[0]; caps.sample = got[1]; caps.downloads = got[2]; caps.db = got[3]; caps.mcp = got[4];
+  if (typeof Durable !== 'undefined') Durable.start(rawCallTool, null, () => !!caps.mcp);
+  // office.ranchpnw.com/desk has no account storage yet: say so once, plainly, instead of letting it look saved everywhere.
+  if (!caps.db && window.RANCH_ENGINE_CHECKS) { try { if (!localStorage.getItem('ranch.deskLocalNote')) { localStorage.setItem('ranch.deskLocalNote', '1'); setTimeout(() => toast('Desk changes made here are saved on this device. Use the Desk in Claude to have them everywhere.'), 2500); } } catch (e) {} }
   if (caps.db) {
     const timer = setTimeout(() => {}, 10000);
     remoteUnsub = caps.db.doc('concierge/state').onSnapshot(snap => {
@@ -153,7 +162,9 @@ const DRIVE_FOLDER = '1qBHJvrWKuWVllv-gFdT-FKr5JJuLTmA1';
 const settings = () => (DB.settings = DB.settings || { gmail: 'off' });
 const conn = () => (DB.connections = DB.connections || {});
 function payloadOf(r) { let p = r && (r.payload !== undefined ? r.payload : r); if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) {} } if (p && p.content && Array.isArray(p.content)) { const t = p.content.find(c => c.type === 'text'); if (t) { try { p = JSON.parse(t.text); } catch (e) { p = t.text; } } } return p; }
-async function callTool(server, tool, input) { if (!caps.mcp) throw { code: 'unavailable', message: 'Connections aren’t available in this view.' };
+// Every Sheet write is confirmed or kept and retried (Durable, src/durable.js); everything else goes straight through.
+function callTool(server, tool, input) { return typeof Durable !== 'undefined' ? Durable.call(server, tool, input) : rawCallTool(server, tool, input); }
+async function rawCallTool(server, tool, input) { if (!caps.mcp) throw { code: 'unavailable', message: 'Connections aren’t available in this view.' };
   if (server === 'Gmail' && !window.RANCH_ENGINE_CHECKS && (tool === 'create_draft' || tool === 'send_message')) {   // office.ranchpnw.com/desk: the engine checks instead
     const raw = (s, n, x) => caps.mcp.callTool(s, n, x).then(payloadOf);
     let list = [].concat(input.to || [], input.cc || [], input.bcc || []);

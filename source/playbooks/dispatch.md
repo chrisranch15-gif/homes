@@ -53,7 +53,10 @@ Column B, except:
    - **social** → social-posts.md, for that listing and moment (Under contract, Sold, Just listed, Open house invite, or Fresh posts)
    - **growth** → growth-answers.md
    - **research** → researcher.md, "Research cadence" (proposes, never applies client-facing changes)
-4. Finished rows: "Done", G the time, H one plain line. Can't finish yet: "Waiting: <why>" (the engine adds a fresh row when something changes).
+4. Finished rows: "Done", G the time, H one plain line. Write them onto the row you took, never a new row (three times a "Done" landed
+   on the next empty row and the real row stayed waiting, Nov 27 to Dec 1): find the row number by its Ref (column E) in a fresh read, write
+   F:H with update_values on exactly 'To do'!F<row>:H<row>, then read that row back and check Status says Done. If it doesn't, fix it before
+   ending; never report a row done that the Sheet doesn't show as done. Can't finish yet: "Waiting: <why>" (the engine adds a fresh row when something changes).
    Never leave a row on "Doing". Rows a job added for another job (hand-offs) stay blank for their shift.
 5. Ship once at the end if the job changed the Office or the Desk (CLAUDE.md rule 19).
 6. **Next shift:** if step 1 would pick a job now (by the rules above), fire this same task (fire_trigger trig_01HavDAbqKXYeY9L2VnxYPoi) with

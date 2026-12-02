@@ -627,6 +627,7 @@ async function sellerDatesSheet(a) {
       const ci = pre.findIndex(x => x.m === 'Closing day'), closed = ucNow && ci >= 0 && f.get('done' + ci) && f.get('d' + ci), pend = stageOf(a).key === 'contract' && f.get('pend');   // never the pending view on a closed home
       if (pend || closed) { const sel = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Sellers!A1:H300' })).values || [], i = sel.findIndex((r, j) => j > 0 && sameHome(r[2], a));
         if (i > 0) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: closed ? 'Sellers!F' + (i + 1) + ':H' + (i + 1) : 'Sellers!F' + (i + 1), values: closed ? [['Closed', sel[i][6] || '', f.get('d' + ci)]] : [['Pending']] }); }
+      if (closed) await setListingStatus(a, 'Sold');   // his close is the Listings status too, so the portal, the public page and the engine all show it (the portal shows closed only when Listings says so)
       if (pend || closed) runSocialNow(a, closed ? 'sold' : 'pending');
       close(); toast(closed ? 'Closed. Their portal now shows the thank-you view.' : !ucNow && (f.get('pend') || uc) ? 'Dates saved. Their portal stays on the for-sale view: the home is not under contract in your records.' : 'Published. Their portal shows it the next time they open it.'); } catch (err) { b.disabled = false; b.textContent = 'Publish to the sellers’ portal'; toast('Didn’t publish: ' + (err.message || 'try again')); } };
 }
@@ -1196,7 +1197,7 @@ const SIGN_SETS = { '19917': [['gallery', 'Gallery'], ['noir', 'Noir'], ['daylig
 const STAGES = [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Under contract'], ['closed', 'Closed']];
 function stageOf(a) {
   const l = listings().find(x => hk(x.address) === hk(a)) || { address: a }, st = String(l.status || ''), d = deals().filter(x => hk(x.address) === hk(a)).slice(-1)[0], acc = offersFor(a).find(offerAccepted);
-  if (/sold|closed/i.test(st) || (d && /closed|sold/i.test(d.status || '') && !/active|live|for sale|coming soon|pending|contract/i.test(st))) return { key: 'closed', label: 'Closed', since: d && d.closing };
+  if (/sold|closed/i.test(st) || (d && /closed|sold/i.test(d.status || '') && !st.trim())) return { key: 'closed', label: 'Closed', since: d && d.closing };
   if (/pending|contract/i.test(st)) return { key: 'contract', label: 'Under contract', since: (d && d.contract) || (acc && toDate(acc[0])), closing: d && d.closing };   // evidence or Chris's own Listings status; never a Deals note or an offer's free text
   if (l.page && /active|live|coming soon|for sale/i.test(st)) return { key: 'live', label: /coming soon/i.test(st) ? 'Coming soon' : 'Live', since: l.listed };
   return { key: 'ready', label: 'Getting ready' };
@@ -1367,15 +1368,16 @@ function removeAsk(a) {
   $('#rmgo').onclick = async () => { const b = $('#rmgo'); b.disabled = true; b.textContent = 'Removing…';
     try { await removeListing(a); close(); toast('Removed.'); render(); } catch (err) { b.disabled = false; b.textContent = 'Remove'; toast('Not removed — ' + (err.message || 'try again')); } };
 }
-async function removeListing(a) {
-  if (S.officeMode) await engine({ op: 'listingStatus', address: a, status: 'Removed' });
+async function removeListing(a) { return setListingStatus(a, 'Removed'); }
+async function setListingStatus(a, status) {   // the Listings status: the one home of a listing's stage (pages, portal, Office, Desk all read it)
+  if (S.officeMode) await engine({ op: 'listingStatus', address: a, status: status });
   else {
     const col = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Listings!A1:A80' }));
     let row = -1; col.forEach((r, i) => { if (String(r[0] || '').trim() === a.trim()) row = i + 1; });
     if (row < 2) throw new Error('Couldn’t find it in the Sheet');
-    await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Listings!D' + row, values: [['Removed']] });
+    await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Listings!D' + row, values: [[status]] });
   }
-  (S.sheet.listings || []).forEach(r => { if (r[0] === a) r[3] = 'Removed'; });
+  (S.sheet.listings || []).forEach(r => { if (r[0] === a) r[3] = status; });
   loadSheet().then(render);
 }
 function titleSheet(a) {

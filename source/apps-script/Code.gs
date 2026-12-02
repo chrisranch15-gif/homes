@@ -1554,6 +1554,8 @@ function ripple_() {
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''); if (/closed|sold/i.test(st)) now[k].closed = 1; else if (/pending|contract|mutual/i.test(st)) now[k].accepted = 1; });   // one status per home: a deal marked pending counts too
   get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) now[k].appt = String(r[11]); if (/ready|deliver/i.test(r[2])) now[k].photos = 1; });
   Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
+  { const held = mutualHeldHomes_(get('TC shadow'));   // paperwork found a change not signed by both sides: no "under contract" anywhere until it is
+    Object.keys(now).forEach(k => { if (held[k] && now[k].pending && !(prev[k] || {}).pending && !now[k].closed) { now[k].pending = false; now[k].held = 1; } }); }
   if (first) { bigPut_(props, 'ripple', JSON.stringify(now)); return; }
   const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm"), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);
   const sellers = tab_('Sellers', SELLER_HEADERS), sv = sellers.getDataRange().getValues(), sRow = k => { for (let i = 1; i < sv.length; i++) if (sv[i][2] && homeKey_(sv[i][2]) === k) return i + 1; return 0; };
@@ -1748,4 +1750,14 @@ function neighbors_() {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return 'Busy; will try again';   // a short hold, only for the writes
   try { if (out.length) mt.getRange(mt.getLastRow() + 1, 1, out.length, out[0].length).setValues(out); bigPut_(p, 'nbSeen', JSON.stringify(seen)); } finally { lock.releaseLock(); }
   return out.length + ' neighbor notes ready';
+}
+
+// Mutual acceptance is only real when every change is signed or initialed by both sides (paperwork.md, Dec 1, 2026). While the paperwork
+// clerk has an open "URGENT: Mutual acceptance not confirmed" row for a home (column I, What actually happened, still blank), ripple_ holds
+// the under-contract changes (listing status, seller portal, seller timeline, public page) for that home. When the row is answered, the
+// next ripple carries them everywhere as usual. Tested: source/apps-script/test_mutual_hold.js.
+function mutualHeldHomes_(shadowRows) {
+  const out = {};
+  (shadowRows || []).slice(1).forEach(r => { if (/^\s*URGENT:\s*Mutual acceptance not confirmed/i.test(String(r[2] || '')) && !String(r[8] || '').trim()) { const k = homeKey_(r[1]); if (k) out[k] = 1; } });
+  return out;
 }

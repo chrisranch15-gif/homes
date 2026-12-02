@@ -51,6 +51,7 @@ def main():
             pa.evaluate("a => offersSheet(a)", HOME); pa.wait_for_timeout(500)
             check(pa.locator('[data-act="mutualconfirm"]').count() == 1, 'the Office offers "Confirm mutual acceptance" and says clients still see it for sale')
             c = pa.locator('[data-act="mutualconfirm"]'); c.click(); c.click(); pa.wait_for_timeout(3500)
+            body = pa.inner_text('body'); check('Submitted' in body and 'Under contract (verified' not in body, 'right after the tap the Office says Submitted, not Under contract')
             rows = sheet().get('Mutual acceptance', [])
             check(len(rows) == 2 and rows[1][3] == 'Broker confirmed in Office' and rows[1][6] == 'Confirmed', 'one confirmation row is saved (the engine picks the offer, not the screen)')
             ripple(); st = get('api=status&page=4242').get('label', ''); s = sheet()
@@ -59,7 +60,7 @@ def main():
             check([r for r in s['Sellers'][1:] if r[2] == HOME][0][5] == 'Pending', 'the seller portal moves to Pending')
             print('\n3. A second session (another device) sees the same thing')
             B, pb, errsB = office(); pb.evaluate("a => offersSheet(a)", HOME); pb.wait_for_timeout(500)
-            check('Under contract. Your sellers' in pb.inner_text('body'), 'the second session shows it under contract, from what the engine wrote')
+            check('Under contract (verified' in pb.inner_text('body'), 'the second session shows it under contract, verified from what the engine wrote')
             print('\n4. The cached row-number risk (why a refresh or one device is not enough)')
             C, pc, _ = office()   # loads the Sheet now
             s = sheet(); s['Offers'].insert(1, ['2026-11-29 09:00', '77 Other Home Rd', 'Other buyers', 'Other agent', 'Other Realty', 400000, '', '', '', 'Countered', '', '', '', '', '']); json.dump(s, open(state, 'w'))

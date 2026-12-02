@@ -79,7 +79,7 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
   evidence('Broker confirmed in Office', { offer: key(), st: 'Withdrawn' })(w); setOffer('Not accepted')(w); pass15(w);
   t(/active/i.test(st(w).listing), 'setup: withdrawing A puts the home back on the market');
-  addOffer(w, '2026-12-01 09:00', 655000, 'Accepted'); evidence('Broker confirmed in Office', { seen: 'Second buyers|655000' })(w); pass15(w);
+  addOffer(w, '2026-12-01 09:00', 655000, 'Accepted'); evidence('Broker confirmed in Office', { seen: 'Second buyers|655000', link: 'Office tap 2026-12-01 10:00' })(w); pass15(w);
   t(/pending/i.test(st(w).listing), 'setup: confirming B makes it Pending');
   w.b.getSheetByName('Offers').getRange(3, 6).setValue(660000); pass15(w);   // an amendment changes B's price
   const s = st(w); t(/pending/i.test(s.listing) && /pending/i.test(s.seller) && s.pub === 'Under contract', 'a price change on the confirmed offer, with an old withdrawal of another offer on file, does not put the home back on the market (' + s.listing + ')');
@@ -143,7 +143,7 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   const sd = office.slice(office.indexOf('async function sellerDatesSheet('), office.indexOf('// "This feels off"'));
   t(/uc = \/\^\(contract\|closed\)\$\/\.test\(stageOf\(a\)\.key\)/.test(sd) && /\$\{stageOf\(a\)\.key === 'contract' \? '<label[^`]*name="pend" checked/.test(sd), 'Office: the pending-view switch is offered (and ticked) only when under contract');
   t(/await loadSheet\(\); const ucNow = \/\^\(contract\|closed\)\$\/\.test\(stageOf\(a\)\.key\)/.test(sd) && /pend = stageOf\(a\)\.key === 'contract' && f\.get\('pend'\)/.test(sd) && /if \(pend \|\| closed\) runSocialNow/.test(sd) && /closed = ucNow &&/.test(sd), 'Office: on Publish the stage is re-checked before Sellers Pending or the under-contract posts');
-  t(/ask\.offer && \/\^broker\/i\.test\(ask\.evidence\)/.test(office), 'Office: "Your confirmation is recorded" only for a broker confirmation');
+  t(/if \(ask && ask\.tap && \/confirmed\/i\.test\(ask\.status\)/.test(office), 'Office: the "Submitted" line shows only for an Office or Desk tap');
   t(/'mutual-confirm': async/.test(desk) && /Desk tap/.test(desk) && /'Withdrawn', 'Not accepted after all'/.test(desk) && /did not read back/.test(desk), 'Desk: confirm and withdraw mutual acceptance like the Office, with a read-back');
   t(/the Sheet changed since this page opened/.test(desk.slice(desk.indexOf('async function offerSetStatus('), desk.indexOf('function offerBlock('))), 'Desk: offer status writes check the row is still the one shown'); }
 // 15. second fresh review (Dec 2): Chris's Active survives offer edits; withdraw the confirmed key; closed homes keep their steps
@@ -179,8 +179,64 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   const s = st(w); t(/active/i.test(s.listing) && s.pub !== 'Under contract' && !/pending/i.test(s.seller), 'probe E/F: a late "' + ev + '" row after Chris set Active does not move the home (' + s.listing + ' / ' + s.pub + ')'); });
 { const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
   evidence('Broker confirmed in Office', { offer: key(), st: 'Withdrawn' })(w); pass15(w); t(/active/i.test(st(w).listing), 'setup: withdrawn');
-  evidence('Broker confirmed in Office')(w); pass15(w); t(/pending/i.test(st(w).listing) && st(w).pub === 'Under contract', 'withdrawn, then confirmed anew: it moves again (' + st(w).listing + ')'); }
+  evidence('Broker confirmed in Office', { link: 'Office tap 2026-12-03 09:00' })(w); pass15(w); t(/pending/i.test(st(w).listing) && st(w).pub === 'Under contract', 'withdrawn, then confirmed anew with a tap: it moves again (' + st(w).listing + ')'); }
 { const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8'), sd = office.slice(office.indexOf('async function sellerDatesSheet('), office.indexOf('// "This feels off"'));
   t(/\$\{stageOf\(a\)\.key === 'contract' \? '<label[^`]*name="pend"/.test(sd) && /pend = stageOf\(a\)\.key === 'contract' && f\.get\('pend'\)/.test(sd), 'Office: the pending-view switch is never offered or applied on a closed home'); }
+// 17. Chris's rule (Dec 2, 2026): after a withdrawal or his Active, new paperwork, audit or email evidence flags the home for him; only his new tap moves it
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
+  evidence('Broker confirmed in Office', { offer: key(), st: 'Withdrawn' })(w); setOffer('Not accepted')(w); pass15(w); t(/active/i.test(st(w).listing), 'setup: withdrawn');
+  setOffer('Accepted')(w); evidence('Paperwork checked')(w); evidence('Independent audit')(w); pass15(w); pass15(w);
+  t(/active/i.test(st(w).listing) && st(w).pub !== 'Under contract' && !/pending/i.test(st(w).seller), 'after a withdrawal, fresh paperwork plus audit does not move the home (' + st(w).listing + ')');
+  t(tab(w, 'What happened').filter(r => /new paperwork or email evidence/i.test(String(r[2]))).length === 1, 'and Chris is told once that it needs his confirmation');
+  evidence('Broker outbound email')(w); pass15(w); t(/active/i.test(st(w).listing), 'a logged email after the withdrawal does not move it either');
+  evidence('Broker confirmed in Office', { link: 'Office tap 2026-12-04 09:00' })(w); pass15(w); t(/pending/i.test(st(w).listing) && st(w).pub === 'Under contract', 'his new tap moves it (' + st(w).listing + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker confirmed in Office')(w); pass15(w);
+  w.b.getSheetByName('Listings').getRange(2, 4).setValue('Active'); setOffer('Not accepted')(w); pass15(w);
+  addOffer(w, '2026-12-01 09:00', 655000, 'Accepted'); evidence('Paperwork checked', { seen: 'Second buyers|655000' })(w); evidence('Independent audit', { seen: 'Second buyers|655000' })(w); pass15(w); pass15(w);
+  t(/active/i.test(st(w).listing) && st(w).pub !== 'Under contract', "after Chris's Active, paperwork plus audit on a new offer is flagged, not acted on (" + st(w).listing + ')');
+  evidence('Broker confirmed in Office', { seen: 'Second buyers|655000', link: 'Office tap 2026-12-04 10:00' })(w); pass15(w); t(/pending/i.test(st(w).listing), 'his tap on the new offer moves it'); }
+{ const w = world(d => { d.Listings[1][3] = 'Pending'; }); w.E.call('ripple_'); w.b.getSheetByName('Listings').getRange(2, 4).setValue('Active'); pass15(w);
+  setOffer('Accepted')(w); evidence('Paperwork checked')(w); evidence('Independent audit')(w); pass15(w); pass15(w);
+  t(/active/i.test(st(w).listing), 'Chris typed Pending, then Active: paperwork plus audit afterwards is flagged, not acted on (' + st(w).listing + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Paperwork checked')(w); evidence('Independent audit')(w); pass15(w);
+  t(/pending/i.test(st(w).listing), 'first time, with no withdrawal or Active before it: paperwork plus audit still moves the home'); }
+{ const w = world(d => { d.Buyers = [['Code', 'Name', 'Email', 'Phone', 'Stage'], ['BY-PRACTICE1', 'Pat Buyer', 'b@example.invalid', '', 'Offer']]; d['Buyer homes'] = [['When', 'Code', 'Address', 'Price', 'Link', 'Note', 'Status', 'Ours'], [new Date(), 'BY-PRACTICE1', '88 Buyside Ct', '', '', '', '', 'Our deal']]; d.Offers = [d.Offers[0]]; d.Deals.push(['2026-11-20 10:00', '88 Buyside Ct', 'Purchase', 'Offer accepted', 500000, '', '', '', '', '']); });
+  w.E.call('ripple_'); const sh = w.b.insertSheet('Mutual acceptance'); sh.appendRow(['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note', 'Seen']); sh.appendRow([new Date(), '88 Buyside Ct', '', 'Broker outbound email', 'https://mail.google.com/mail/#all/x', 'Chris', 'Confirmed', '', '|500000']); pass15(w);
+  const ds = w.b.getSheetByName('Deals'), r = ds.getDataRange().getValues().findIndex(x => x[1] === '88 Buyside Ct'); ds.getRange(r + 1, 8).setValue('2026-11-21');   // the TC fills in the contract date afterwards
+  const m = w.E.call('mutualState_', n => w.b.getSheetByName(n) ? w.b.getSheetByName(n).getDataRange().getValues() : []);
+  t((m['88 buyside ct'] || {}).confirmed, 'a buyer deal keeps its confirmation when the TC fills in the contract date afterwards'); }
+// 18. Chris's Dec 2 asks: the tap binds to the exact offer he reviewed; each tap gets its real outcome so the screens never claim more than happened
+const seenOf = (r, fmt) => JSON.stringify({ b: r[2], p: r[5], w: fmt ? fmt(r[0]) : r[0], f: r[6], e: r[7], c: r[8], d: r[13], i: r[14], m: r[12] });
+const tap = (w, seen, when) => evidence('Broker confirmed in Office', { seen, link: 'Office tap ' + (when || '2026-12-02 10:00') })(w);
+const result = w => String(tab(w, 'Mutual acceptance').slice(-1)[0][9] || '');
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
+  t(/pending/i.test(st(w).listing) && /^Applied .*under contract/.test(result(w)), 'a tap with the exact offer binds and its row says Applied (' + result(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); const reviewed = seenOf(tab(w, 'Offers')[1]);
+  setOffer('Replaced')(w); w.b.getSheetByName('Offers').appendRow(['2026-12-01 08:00', F.HOME, tab(w, 'Offers')[1][2], tab(w, 'Offers')[1][3], tab(w, 'Offers')[1][4], tab(w, 'Offers')[1][5], 'Cash', '', '', 'Accepted']);   // same buyers, same price, new terms
+  tap(w, reviewed); pass15(w);
+  t(!/pending/i.test(st(w).listing) && st(w).pub !== 'Under contract', 'a replacement offer from the same buyers at the same price is not confirmed by a tap on the old one (' + st(w).listing + ')');
+  t(/^Not applied: .*changed after this was written/.test(result(w)), 'and the tap row says why (' + result(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); const reviewed = seenOf(tab(w, 'Offers')[1]);
+  w.b.getSheetByName('Offers').getRange(2, 14).setValue('2027-01-05'); tap(w, reviewed); pass15(w);   // same row, same buyers and price, new closing date
+  t(!/pending/i.test(st(w).listing) && /^Not applied/.test(result(w)), 'new terms on the same row (closing date) are not confirmed by a tap made before them (' + result(w) + ')'); }
+{ const w = world(d => { d.Offers[1][0] = new Date('2026-11-30T18:15:00Z'); }); w.E.call('ripple_'); setOffer('Accepted')(w);   // a real date cell: the Office sees it formatted
+  tap(w, seenOf(tab(w, 'Offers')[1], () => '11/30/2026 10:15:00')); pass15(w);
+  t(/pending/i.test(st(w).listing), 'a received time stored as a date cell matches the Office\'s formatted copy (' + result(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
+  t(/^Waiting/.test(result(w)) && !/pending/i.test(st(w).listing), 'a tap before any offer is marked Accepted says Waiting (' + result(w) + ')');
+  setOffer('Accepted')(w); pass15(w); t(/^Applied/.test(result(w)) && /pending/i.test(st(w).listing), 'and becomes Applied once the offer is accepted (' + result(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
+  tap(w, seenOf(tab(w, 'Offers')[1]), '2026-12-02 11:00'); pass15(w);
+  t(/^Already under contract/.test(result(w)), 'a second tap while already under contract says nothing changed (' + result(w) + ')'); }
+{ const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8'), desk = fs.readFileSync(path.join(__dirname, '../app/src/extras.js'), 'utf8');
+  [['Office', office], ['Desk', desk]].forEach(([n, src]) => {
+    t(/offerSeen\((ex\[0\]|o)\), ''\]/.test(src), n + ': the tap writes the exact offer reviewed (all its terms) in Seen');
+    t(!/Recorded\. Sellers/.test(src) && /Submitted\. It shows as Under contract only after the system has checked and applied it/.test(src), n + ': the tap says Submitted, never Recorded/under contract');
+    t(/Verified: under contract everywhere/.test(src) && /\/\^applied\/i\.test\(ask\.result\) && (stageOf\(a\)\.key === 'contract'|pendingDeal\(\))/.test(src), n + ': "Under contract" is shown only after the engine wrote Applied and the status changed');
+    t(/Mutual acceptance'!A\d?:J5000/.test(src), n + ': reads the Result column'); }); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
+  w.b.getSheetByName('Listings').getRange(2, 4).setValue('Active'); pass15(w);
+  tap(w, seenOf(tab(w, 'Offers')[1]), 'not a time'); w.b.getSheetByName('Mutual acceptance').getRange(w.b.getSheetByName('Mutual acceptance').getLastRow(), 1).setValue('sometime Tuesday'); pass15(w);
+  t(/pending/i.test(st(w).listing) && /^Applied/.test(result(w)), 'a new tap counts even when its date cell cannot be read (' + st(w).listing + ' / ' + result(w) + ')'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

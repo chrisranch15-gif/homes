@@ -51,7 +51,12 @@ reach the Sheet, the Office or the portal today.
 
 **Once it is live:**
 - Tapping "accepted" is private: it starts the paperwork check only. Clients see "Under contract" after you tap "Confirm mutual acceptance"
-  (Office or Desk, tap twice) or after the paperwork check and the independent audit both pass.
+  (Office or Desk, tap twice) or, the first time only, after the paperwork check and the independent audit both pass.
+- Your Confirm applies to the exact offer you were looking at (buyers, price, received time and terms). If a replacement offer comes in,
+  even from the same buyers at the same price, the tap is not applied and the Office tells you why.
+- After the tap the Office says "Submitted". It says "Under contract (verified …)" only once the system has applied it and the status changed.
+- After you withdraw an offer or set the home back to Active, new paperwork or email evidence only flags it for you ("Needs you"); it takes
+  a new Confirm tap from you to show Under contract again.
 - "Not accepted after all" (tap twice) withdraws the confirmed offer and puts the home back on the market everywhere.
 - Your own Listings status always wins: Active puts it back on the market; Pending shows it under contract.
 

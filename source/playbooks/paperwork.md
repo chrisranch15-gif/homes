@@ -30,6 +30,9 @@ E "fix:<home>:<form>:<page>"). A gap already logged and still open gets "Seen ag
 Two numbers that should match and don't: log both with their pages; never pick one.
 **A changed term missing the other side's signature or initials means there is no mutual acceptance yet.** Log "URGENT: Mutual acceptance not
 confirmed: <what's missing>", push Chris, and stop: no packet, no deadline rows, no seller dates until the change is signed or Chris says otherwise.
+While that row's column I is blank, the engine holds "under contract" everywhere it would show (listing status, seller portal and timeline,
+public page). When the change is signed, or Chris says to go ahead, fill column I ("Signed by both sides <date>" or "Chris: go ahead") and the
+next engine pass carries it everywhere.
 Missing initials on a page with no change (boilerplate) are a fix request; the deal is still mutual.
 A clean check gets one row: "Paperwork checked: <documents>, all signed".
 

@@ -20,7 +20,7 @@ const tick = () => new Promise(r => realTimeout(r, 30));
 // ---- the real engine on a practice Sheet ----
 const KEY = 'practice-office-key-0001';
 function engineWorld() {
-  const b = new Book('P', F.data()), E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY, OWNER_AGENT: 'chris' } });
+  const b = new Book('P', F.data()), E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY, OWNER_AGENT: 'chris', SAVE_PATH: 'on' } });
   const net = { down: false, loseAnswer: false, sent: 0 };
   const send = async body => { if (net.down) throw new Error('offline'); net.sent++; const r = E.post(Object.assign({ type: 'save', key: KEY }, body)); if (net.loseAnswer) { net.loseAnswer = false; throw new Error('timeout after the server answered'); } return r; };
   const tool = async (server, name, input) => { if (net.down) throw new Error('offline'); const r = E.post({ type: 'office', key: KEY, op: 'tool', server, name, input }); if (!r.ok) throw new Error(r.reason); return r.result; };
@@ -223,6 +223,48 @@ const states = D => D.waiting().map(x => x.state).join(',');
     ok(r.err && r.err.refused && states(D) === 'refused', 'a refused change (nothing written) waits for a look');
     W.b.insertSheet('No such tab'); await D.call('Google Sheets', 'append_values', { spreadsheetId: 'P', range: 'No such tab!A1', values: [['y']] });
     ok(W.b.getSheetByName('No such tab').rows.length === 1, 'but it doesn’t hold up later changes to the same tab (only unknown outcomes do)'); }
+
+  // ================= code review (Dec 3) =================
+  { store = {}; withLocks(true); const W = engineWorld(), D = tab(); D.start(W.tool, () => {}, () => true, () => true, 'office');
+    let release; const gate = new Promise(r => { release = r; }); let slowOnce = true; const send = async body => { if (slowOnce) { slowOnce = false; await gate; } return W.send(body); };
+    await D.signIn({ principal: 'chris:office', secret: KEY, engine: send });
+    const p1 = settled(D.save({ steps: [{ entity: 'listing', changes: { address: '1 Slow Network Rd' } }] })); await tick();
+    let kept2 = false; const p2 = D.save({ steps: [{ entity: 'listing', changes: { address: '2 Made Meanwhile Rd' } }] }).then(r => r, e => ({ err: e })); await tick();
+    kept2 = D.waiting().length === 2 && D.waiting().some(x => x.state === 'pending');
+    ok(kept2, 'a change made while another is on the network is kept on the device at once (the lock isn’t held across the send)');
+    release(); const [a, b] = [await p1, await p2];
+    ok(a.ok && b && !b.err && !D.waiting().length && W.E.post({ type: 'save', key: KEY, action: 'read', entity: 'listing' }).records.filter(r => /Slow Network|Made Meanwhile/.test(r.fields.address)).length === 2, 'and both are saved, once each'); }
+
+  { store = {}; withLocks(true); const W = engineWorld(), D = tab(); D.start(W.tool, () => {}, () => true, () => true, 'office'); await D.signIn({ principal: 'chris:office', secret: KEY, engine: W.send });
+    W.net.down = true; await settled(D.save({ steps: [{ entity: 'listing', id: W.listing, base: 1, changes: { address: '4242 Practice Ln E' } }] })); W.net.down = false;
+    const it = D.waiting()[0]; it.state = 'claimed'; it.owner = 'a-tab-that-closed'; it.until = Date.now() - 1; store['ranch.outbox.v4.' + it.id] = JSON.stringify(it);
+    await D.flush(); ok(!D.waiting().length && W.rec().revision === 2, 'a claim left by a tab that closed is taken back on the next pass once its lease runs out (not only at sign-in)'); }
+
+  { store = {}; withLocks(true); const W = engineWorld(), D = tab(); D.start(W.tool, () => {}, () => true, () => true, 'office'); await D.signIn({ principal: 'chris:office', secret: KEY, engine: W.send });
+    W.net.down = true;
+    for (const ch of [{ status: 'Coming soon' }, { city: 'Tehaleh' }, { price: 640000 }]) await settled(D.save({ steps: [{ entity: 'listing', id: W.listing, base: 1, changes: ch }] }));
+    W.net.down = false; await D.flush();
+    const r = W.rec(); ok(!D.waiting().length && r.revision === 4 && r.fields.status === 'Coming soon' && r.fields.city === 'Tehaleh' && r.fields.price === 640000, 'three changes to one record made offline land in order (each moved onto the one before by its receipt, a chain of rebases)'); }
+
+  { store = {}; withLocks(true); const W = engineWorld(), A = tab(); A.start(W.tool, () => {}, () => true, () => true, 'office'); await A.signIn({ principal: 'chris:office', secret: 'first-password-1', engine: W.send });
+    W.net.down = true; await settled(A.save({ steps: [{ entity: 'listing', id: W.listing, base: 1, changes: { status: 'Pending' } }] })); W.net.down = false; A.signOut();
+    const B = tab(); B.start(W.tool, () => {}, () => true, () => true, 'office'); await B.signIn({ principal: 'chris:office', secret: 'another-password-2', engine: W.send }); await B.flush();
+    ok(states(B) === 'unreadable' && W.net.sent === 0 && W.rec().revision === 1, 'a change sealed under another password isn’t retried forever: it waits under "needs a look" (with Discard)');
+    const C = tab(); C.start(W.tool, () => {}, () => true, () => true, 'office'); await C.signIn({ principal: 'chris:office', secret: 'first-password-1', engine: W.send }); await C.flush();
+    ok(!C.waiting().length && W.rec().fields.status === 'Pending' && W.rec().revision === 2, 'signed in again with the password it was kept under, it is sent, once');
+    W.net.down = true; await settled(C.save({ steps: [{ entity: 'listing', id: W.listing, base: 2, changes: { status: 'Sold' } }] })); W.net.down = false; C.signOut();
+    const E2 = tab(); E2.start(W.tool, () => {}, () => true, () => true, 'office'); await E2.signIn({ principal: 'chris:office', secret: 'another-password-2', engine: W.send }); await E2.flush();
+    await E2.forget(E2.waiting()[0].id); ok(!E2.waiting().length && W.rec().fields.status === 'Pending', 'Discard removes it; nothing was sent'); }
+
+  { store = {}; withLocks(true); const W = engineWorld(), D = tab(); D.start(W.tool, () => {}, () => true, () => true, 'office');
+    let answer; const ping = new Promise(r => { answer = r; }); D.signIn(ping.then(p => ({ principal: p.principal, secret: KEY, engine: W.send })));
+    const early = settled(D.save({ steps: [{ entity: 'listing', changes: { address: '3 Before The Ping Rd' } }] })); await tick();
+    answer({ principal: 'chris:office' }); const r = await early;
+    ok(r.ok && r.ok.receipt && r.ok.receipt.actor === 'office' && D.principal() === 'chris:office', 'a change made while the ping is on its way waits for the sign-in, then saves (the Desk at office.ranchpnw.com/desk)');
+    const D2 = tab(); D2.start(W.tool, () => {}, () => true, () => true, 'office');
+    D2.signIn(Promise.reject(new Error('ping failed')).then(null, () => ({ principal: 'owner:office', secret: KEY, engine: null })));
+    const r2 = await settled(D2.call('Google Sheets', 'append_values', { spreadsheetId: 'P', range: "'To do'!A1", values: [['12/3/2026', 'Ping failed check', 'x', '', 'r5', 'Open', '', '']] }));
+    ok(r2.ok && D2.principal() === 'owner:office', 'if the ping fails, the Desk still signs in (the office key’s connector route) instead of refusing every change'); }
 
   console.log((failN ? 'FAIL' : 'PASS') + ': durable saves v4 (' + pass + ' checks' + (failN ? ', ' + failN + ' failed' : '') + ': one server gate, baselines fixed when Chris makes the change, verified principal, sealed and locked storage)');
   process.exit(failN ? 1 : 0);

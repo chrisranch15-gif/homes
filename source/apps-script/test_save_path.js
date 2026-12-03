@@ -11,7 +11,7 @@ const OFFICE = 'practice-office-key-0001', WORKER = 'practice-worker-key-0002', 
 const dig = k => crypto.createHash('sha256').update(k).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 function world(data) {
   const b = new Book('P', data || F.data());
-  const E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: OFFICE, OWNER_AGENT: 'chris',
+  const E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: OFFICE, OWNER_AGENT: 'chris', SAVE_PATH: 'on',
     WRITER_KEYS: JSON.stringify({ [dig(WORKER)]: { actor: 'preview-worker', agent: 'chris', entities: ['job', 'listing'] }, [dig(OTHER)]: { actor: 'office', agent: 'pat', entities: ['listing', 'seller', 'offer', 'buyerDeal', 'document', 'job', 'deskState'] } }) } });
   const api = (key, body) => E.call('saveEndpoint_', Object.assign({ type: 'save', key }, body));
   return { E, b, api, save: (body, key) => api(key || OFFICE, Object.assign({ action: 'save' }, body)), read: (entity, id, key) => api(key || OFFICE, { action: 'read', entity, id }),
@@ -263,6 +263,48 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
 { const w = world(); crashAfter(w, 3); try { w.E.call('saveMigrate_'); } catch (e) { } w.b.onWrite = null;   // journal + Listings landed, the other tabs didn't
   const r = w.E.call('saveMigrate_'); t(r.ok && w.read('seller').records.length === 2 && w.read('offer').records.length === 1 && w.read('listing').records.length === 2, 'a migration stopped half way is finished by running it again');
   t(new Set(w.read('listing').records.map(x => x.id)).size === 2, 'and no row got a second ID'); }
+
+// ---------- 15. code review (Dec 3): full tabs, formulas, a bad journal row, plan cells, the off switch ----------
+{ const w = world(), sh = w.b.getSheetByName('To do'); sh.maxRows = sh.rows.length;   // a tab with no empty rows left (getRange can't reach past it)
+  const r = w.save({ op: op(), steps: [{ append: 'To do', values: [['12/3/2026', 'Order sign', F.HOME, '', 'r9', 'Open', '', '']] }] });
+  t(r.ok && sh.rows[sh.getLastRow() - 1][1] === 'Order sign', 'an append to a tab with no empty rows left adds the row first, then saves');
+  const L = w.b.getSheetByName('Listings'); w.E.call('saveMigrate_'); L.maxRows = L.rows.length;
+  const c = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'Full Tab Rd' } }] });
+  t(c.ok && one(w, 'listing', c.receipt.records[0].id).fields.address === 'Full Tab Rd', 'a new record on a full tab is saved too');
+  const o = op(), y = world(), ty = y.b.getSheetByName('To do'); ty.maxRows = ty.rows.length; y.E.call("saveLog_"); crashAfter(y, 1);   // stopped right after the intent, before the rows were added
+  try { y.E.call('saveRun_', { id: 'chris:office', actor: 'office', agent: 'chris', by: 'office key', owner: true }, { op: o, steps: [{ append: 'To do', values: [['12/3/2026', 'Stake sign', F.HOME, '', 'r8', 'Open', '', '']] }] }); } catch (e) { }
+  y.b.onWrite = null; y.E.call('saveRecover_');
+  t(y.journal().find(j => j[0] === o)[6] === 'committed' && ty.rows.filter(x => x[1] === 'Stake sign').length === 1, 'recovery of an append whose rows were never added finishes it once'); }
+{ const w = world(); w.E.call('saveMigrate_'); const sh = w.b.getSheetByName('Listings'), ad = sh.rows.findIndex((r, i) => i > 0 && r[0]) + 1;
+  sh._formula(ad, 6, '=HYPERLINK("https://example.test/p")', sh.rows[ad - 1][5]); sh._formula(ad, 11, '=C' + ad + '*2', '');   // a formula in a field the save doesn't change, and one in a column past the fields
+  const id = w.read('listing').records.find(r => r.row === ad || r.fields.address === sh.rows[ad - 1][0]).id, rec = one(w, 'listing', id);
+  const r = w.save({ op: op(), steps: [{ entity: 'listing', id, base: rec.revision, changes: { status: 'Pending' } }] });
+  t(r.ok && sh.rows[ad - 1][5] === '=HYPERLINK("https://example.test/p")' && sh.rows[ad - 1][10] === '=C' + ad + '*2' && sh.rows[ad - 1][3] === 'Pending', 'a save writes only the cells it changes: formulas elsewhere in the row stay formulas'); }
+{ const w = world(); w.E.call('saveRecover_'); const log = w.b.getSheetByName('Saves') || (w.E.call('saveLog_'), w.b.getSheetByName('Saves'));
+  log.appendRow(['op-bad-row', new Date(), 'chris', 'office', 'office key', 'save', 'intent', '{}', '', '', '~' + JSON.stringify([{ t: 'rec', e: 'nosuch', id: 'X-1' }])]);   // a journal row recovery can't handle
+  const tries = []; for (let k = 0; k < 3; k++) { const r = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'After bad row ' + k } }] }); tries.push(r.ok); }
+  const row = w.journal().find(j => j[0] === 'op-bad-row');
+  t(tries.every(Boolean), 'a journal row recovery can’t finish never blocks later saves');
+  t(row[6] === 'needs a look' && /after 3 tries/.test(row[9]), 'it is tried 3 times, then waits for Chris ("needs a look"), nothing more changed'); }
+{ const w = world(), body = '=' + 'x'.repeat(50000) + "'tail";
+  const L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'Plan Cells Rd' } }] }).receipt.records[0].id;
+  const r = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L, body } }] }), j = w.journal().slice(-1)[0];
+  t(r.ok && j.slice(10).filter(v => v !== '' && v != null).every(v => String(v)[0] === '~'), 'every journal plan cell starts with "~" (a slice starting with = or \' is never a formula)');
+  t(w.E.call('saveLogRead_', w.b.getSheetByName('Saves'), w.journal().length + 1).plan[0].after.length > 0, 'and the plan reads back whole'); }
+{ const b = new Book('P', F.data()), E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: OFFICE, OWNER_AGENT: 'chris' } }), w0 = b.writes;
+  const r = E.post({ type: 'save', key: OFFICE, action: 'save', op: op(), steps: [{ entity: 'listing', changes: { address: 'Off Rd' } }] });
+  t(!r.ok && r.off && b.writes === w0 && !b.getSheetByName('Saves'), 'until SAVE_PATH is "on", the endpoint refuses and writes nothing');
+  t(E.post({ type: 'office', key: OFFICE, op: 'ping' }).principal === undefined, 'and the Office’s ping returns no principal, so the screens keep their old writes'); }
+{ const w = world(); w.E.call('saveMigrate_'); const sh = w.b.getSheetByName('To do'); sh.appendRow(['12/1/2026', 'Call lender', F.HOME, '', 'r1', 'Open', '', '']);
+  const n = sh.getLastRow(); sh._formula(n, 8, '=F' + n, 'Open'); const L = w.read('listing').records[0];
+  const o = op(); crashAfter(w, 1);   // intent, then the range landed, then stopped before the listing part
+  try { w.E.call('saveRun_', { id: 'chris:office', actor: 'office', agent: 'chris', by: 'office key', owner: true }, { op: o, steps: [{ range: "'To do'!F" + n + ':H' + n, values: [['Done', '12/3/2026', 'x']], expect: [['Open', '', 'Open']] }, { entity: 'listing', id: L.id, base: L.revision, changes: { status: 'Pending' } }] }); } catch (e) { }
+  w.b.onWrite = null; const lr = w.b.getSheetByName('Listings').rows.find(r => r.includes(L.id)); lr[1] = 'Edited by hand';   // the listing changed meanwhile: recovery undoes the range part
+  const before = sh.rows[n - 1][5]; w.E.call('saveRecover_');
+  t(before === 'Done' && sh.rows[n - 1][5] === 'Open' && sh.rows[n - 1][7] === '=F' + n && lr[1] === 'Edited by hand', 'a cell-range part undone by recovery puts a formula back as a formula'); }
+{ const w = world(), r = w.save({ op: op(), steps: [{ append: 'To do', values: [['12/3/2026', '-5', '+1 253 555 0100', '=1+1', 'r7', 'Open', '', '']] }] }), sh = w.b.getSheetByName('To do'), row = sh.rows[sh.getLastRow() - 1];
+  const wrote = w.E.call('saveLogRead_', w.b.getSheetByName('Saves'), w.journal().length + 1).plan[0].after[0];
+  t(r.ok && row[1] === -5 && wrote[2] === "'+1 253 555 0100" && wrote[3] === "'=1+1", 'old-style cell writes: a number stays a number; a phone number or "=" is kept as text, never run'); }
 
 // ---------- 14. through the web app itself ----------
 { const w = world(), r = w.E.post({ type: 'save', key: OFFICE, action: 'save', op: op(), steps: [{ entity: 'listing', changes: { address: 'Via doPost Rd' } }] });

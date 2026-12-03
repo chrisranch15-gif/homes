@@ -39,6 +39,7 @@ class Range {
   constructor(sheet, row, col, nr, nc) { Object.assign(this, { sheet, row, col, nr: nr || 1, nc: nc || 1 }); }
   getValues() { const out = []; for (let r = 0; r < this.nr; r++) { const row = []; for (let c = 0; c < this.nc; c++) row.push(this.sheet._get(this.row + r, this.col + c)); out.push(row); } return out; }
   getDisplayValues() { return this.getValues().map(r => r.map(display)); }
+  getFormulas() { const out = []; for (let r = 0; r < this.nr; r++) { const row = []; for (let c = 0; c < this.nc; c++) { const v = this.sheet._raw(this.row + r, this.col + c); row.push(typeof v === 'string' && v.startsWith('=') ? v : ''); } out.push(row); } return out; }
   getValue() { return this.sheet._get(this.row, this.col); }
   getDisplayValue() { return display(this.getValue()); }
   setValue(v) { this.sheet._set(this.row, this.col, coerce(v)); this.sheet.book._touch(this.sheet.name, this.row); return this; }
@@ -52,22 +53,26 @@ class Range {
 }
 class Sheet {
   constructor(book, name, rows) { this.book = book; this.name = name; this.rows = rows || []; }
-  _get(r, c) { const row = this.rows[r - 1]; const v = row ? row[c - 1] : ''; return v === undefined || v === null ? '' : v; }
-  _set(r, c, v) { while (this.rows.length < r) this.rows.push([]); const row = this.rows[r - 1]; while (row.length < c) row.push(''); row[c - 1] = v; }   // callers record the write (one per setValue / setValues / appendRow call)
+  _raw(r, c) { const row = this.rows[r - 1]; const v = row ? row[c - 1] : ''; return v === undefined || v === null ? '' : v; }
+  _get(r, c) { const v = this._raw(r, c), k = r + ',' + c; return this.fx && typeof v === 'string' && v.startsWith('=') && k in this.fx ? this.fx[k] : v; }   // a formula reads as its value (tests set it with _formula)
+  _formula(r, c, f, value) { this._set(r, c, f); (this.fx = this.fx || {})[r + ',' + c] = value; }
+  _set(r, c, v) { if (this.maxRows != null && r > this.maxRows) throw new Error('Those rows are out of bounds.'); if (this.fx && this._raw(r, c) !== v) delete this.fx[r + ',' + c]; while (this.rows.length < r) this.rows.push([]); const row = this.rows[r - 1]; while (row.length < c) row.push(''); row[c - 1] = v; }   // callers record the write (one per setValue / setValues / appendRow call)
   getName() { return this.name; } setName(n) { delete this.book.sheets[this.name]; this.name = n; this.book.sheets[n] = this; return this; }
   getLastRow() { for (let i = this.rows.length; i > 0; i--) if ((this.rows[i - 1] || []).some(v => v !== '' && v !== null && v !== undefined)) return i; return 0; }
   getLastColumn() { return this.rows.reduce((m, r) => Math.max(m, r.length), 0); }
-  getMaxRows() { return Math.max(1000, this.rows.length); }
+  getMaxRows() { return this.maxRows != null ? this.maxRows : Math.max(1000, this.rows.length); }   // a test sets maxRows to model a tab with no empty rows left
+  insertRowsAfter(r, n) { this.rows.splice(r, 0, ...Array.from({ length: n }, () => [])); if (this.maxRows != null) this.maxRows += n; this.book._touch(this.name, r); return this; }
   getRange(a, b, c, d) {
     if (typeof a === 'string') { const m = /^([A-Z]+)(\d+)?(?::([A-Z]+)(\d+)?)?$/.exec(a); if (!m) throw new Error('A1 range not supported in practice: ' + a);
       const col = s => s.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0), r1 = Number(m[2] || 1);
       const r2 = m[3] ? (m[4] ? Number(m[4]) : Math.max(this.getLastRow(), r1)) : r1;   // "A1:E" runs to the last row, as in Sheets
       return new Range(this, r1, col(m[1]), r2 - r1 + 1, m[3] ? col(m[3]) - col(m[1]) + 1 : 1); }
+    if (this.maxRows != null && a + (c || 1) - 1 > this.maxRows) throw new Error('Those rows are out of bounds.');   // as Sheets: getRange never reaches past the last row
     return new Range(this, a, b, c, d); }
   getDataRange() { const lr = this.getLastRow(), lc = this.getLastColumn(); return new Range(this, 1, 1, Math.max(lr, 1), Math.max(lc, 1)); }
-  appendRow(vals) { const r = this.getLastRow() + 1; vals.forEach((v, i) => this._set(r, i + 1, coerce(v))); this.book._touch(this.name, r); return this; }
+  appendRow(vals) { const r = this.getLastRow() + 1; if (this.maxRows != null && r > this.maxRows) this.maxRows = r; vals.forEach((v, i) => this._set(r, i + 1, coerce(v))); this.book._touch(this.name, r); return this; }
   deleteRow(r) { this.rows.splice(r - 1, 1); this.book._touch(this.name, r); return this; }
-  insertRowAfter(r) { this.rows.splice(r, 0, []); return this; }
+  insertRowAfter(r) { this.rows.splice(r, 0, []); if (this.maxRows != null) this.maxRows++; return this; }
   setFrozenRows() { return this; } hideSheet() { return this; } activate() { return this; }
   sort() { return this; }
   getSheetId() { return this.name; }

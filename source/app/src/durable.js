@@ -15,9 +15,11 @@
       reading rows back (another writer's identical row could fool it), it goes to Chris. Automatic retries of these only with Web Locks.
 
    Storage: each kept change is its own localStorage key (ranch.outbox.v4.<id>), so two tabs never overwrite each other's list. Every
-   change to it happens inside the lock (one in this page; Web Locks across tabs where the browser has them). A change being worked is
-   "claimed" by this tab with a lease, so another tab, or a page starting up, leaves it alone until the lease runs out. If the device
-   can't store a change, nothing is sent and the caller is told plainly; nothing is kept only in memory.
+   change to it happens inside the lock (one in this page; Web Locks across tabs where the browser has them). The lock is never held
+   while a change is on the network: a change is "claimed" by this tab with a lease under the lock, sent with the lock released (so a new
+   change Chris makes is kept at once, never stuck behind a slow send), then settled under the lock again. Another tab, or a page
+   starting up, leaves a claimed change alone until its lease runs out. If the device can't store a change, nothing is sent and the
+   caller is told plainly; nothing is kept only in memory.
 
    Who: nothing is sent, retried or shown until signIn() names a principal the server verified (the Office's ping) or claude.ai verified
    (its own sign-in). Each change is bound to that principal and only ever sent or shown for it. With a sign-in secret (the office
@@ -46,6 +48,11 @@ const Durable = (function () {
   const mine = x => who && x.principal === who.principal && (x.scope || '') === scope;
   const safeList = () => { try { return list(); } catch (e) { cannotKeep = true; return []; } };
   const waitingStates = { pending: 1, claimed: 1, sending: 1 };
+  function expire() {   // a tab that stopped while working a change: once its lease runs out, a claimed change was never sent (pending again);
+    // a "sending" one goes again through the engine (safe: same operation), or to Chris if it went through the connector. Inside the lock.
+    safeList().filter(mine).forEach(x => { if ((x.state === 'claimed' || x.state === 'sending') && !(x.until > now())) {
+      x.state = x.state === 'claimed' || x.kind === 'engine' ? 'pending' : 'uncertain'; delete x.owner; delete x.until; put(x); } });
+  }
   function show() {
     const l = who ? safeList().filter(mine) : [];
     try { (onChange || bar)(l.filter(x => waitingStates[x.state]).length, l.filter(x => !waitingStates[x.state]).length); } catch (e) {}
@@ -150,7 +157,7 @@ const Durable = (function () {
   async function stepSheet(it, body) {
     const inp = body.input, want = inp.values;
     if (body.name === 'append_values') {
-      if (!markSending(it)) return { how: 'kept' };
+      if (!(await markSending(it))) return { how: 'kept' };
       try { if (receipt(await raw(body.server, body.name, inp), want.length, body.name)) return { how: 'saved' }; } catch (e) {}
       return { how: 'uncertain' };   // never "proved" by reading rows back
     }
@@ -162,17 +169,20 @@ const Durable = (function () {
     const cur = pad(r.values, want.length, sp.cols);
     if (!hasFormula(want) && blockEq(cur, want)) return { how: 'saved' };
     if (!blockEq(cur, body.before)) return { how: 'conflict', current: [{ range: sp.range, values: cur }] };   // changed since Chris made his change: never overwritten
-    if (!markSending(it)) return { how: 'kept' };
+    if (!(await markSending(it))) return { how: 'kept' };
     try { if (receipt(await raw(body.server, body.name, inp), want.length, body.name)) return { how: 'saved' }; } catch (e) {}
     const back = await read(it.sheet, sp.range); if (!back.ok || hasFormula(want)) return { how: 'uncertain' };
     const now2 = pad(back.values, want.length, sp.cols);
     return blockEq(now2, want) ? { how: 'saved' } : blockEq(now2, body.before) ? { how: 'uncertain' } : { how: 'conflict', current: [{ range: sp.range, values: now2 }] };
   }
-  function markSending(it) { it.state = 'sending'; it.until = now() + LEASE; return put(it); }   // recorded on the device before the network call
+  function markSending(it) {   // recorded on the device (under the lock) before the network call; only while this tab still holds the claim
+    return withLock(async () => { const cur = get(it.id); if (!cur || cur.owner !== me) return false; it.state = 'sending'; it.until = now() + LEASE; return put(it); });
+  }
   const done = {};   // what this tab saved, so a caller whose change was saved by an earlier flush still gets its answer
   async function settle(it, out, body) {
     if (out.how === 'saved') { drop(it.id); done[it.id] = out; if (out.receipt) rebaseAfter(it, out.receipt); return 'saved'; }
     if (out.how === 'kept') { it.state = 'pending'; delete it.owner; delete it.until; put(it); return 'kept'; }
+    if (out.how === 'unreadable') { it.state = 'unreadable'; delete it.owner; delete it.until; put(it); return 'unreadable'; }   // sealed with another sign-in: waits for a look (Discard), opens again for that sign-in
     it.state = out.how; delete it.owner; delete it.until; it.reason = out.reason || ''; it.stale = !!out.stale;
     if (out.current) { body.current = out.current; await seal(it, body); }
     put(it); return out.how;
@@ -188,11 +198,15 @@ const Durable = (function () {
     if (kind === 'sheet') return ['tab:' + body.sheet + ':' + tabOf(body.input.range)];
     return (body.req.steps || []).map(s => s.entity ? 'rec:' + (s.id || 'new') : 'tab:' + tabOf(s.range || s.append + '!A1'));
   }
+  function rebase(steps, list) {   // follow the chain: our 1st change took n to n+1, our 2nd n+1 to n+2, so a 3rd made on n goes on n+2
+    steps.forEach(s => { for (let k = 0; k <= list.length; k++) { const r = list.find(x => x.id === s.id && Number(s.base) === x.from); if (!r) break; s.base = r.to; } });
+  }
   async function step(it) {
-    const body = await open(it); if (!body) return { how: 'kept' };
+    const body = await open(it); if (!body) return { how: 'unreadable' };
     if (it.kind === 'engine') {
       if (!engine) return { how: 'kept' };
-      if (it.rebase && it.rebase.length) { (body.req.steps || []).forEach(s => { const r = it.rebase.filter(x => x.id === s.id && Number(s.base) === x.from).pop(); if (r) s.base = r.to; }); it.rebase = []; await seal(it, body); put(it); }
+      if (it.rebase && it.rebase.length) { rebase(body.req.steps || [], it.rebase); it.rebase = []; await seal(it, body);
+        if (!(await withLock(async () => { const cur = get(it.id); return cur && cur.owner === me && put(it); }))) return { how: 'kept' }; }
       return stepEngine(it, body);
     }
     return stepSheet(it, body);
@@ -201,25 +215,46 @@ const Durable = (function () {
   // isn't known yet (not sent, being sent, uncertain, or held without a baseline). A conflict or refusal is a definite "nothing was
   // written", so it waits for Chris without holding up later changes.
   const definite = { conflict: 1, refused: 1 };
-  async function work(onlyId, byHand) {
-    const out = {};
-    await withLock(async () => {
-      if (!who) return;
-      const blocked = new Set();
-      for (const x of safeList().filter(mine)) {
-        const keys = x.keys || [];
-        const isBlocked = keys.some(k => blocked.has(k));
-        const take = x.state === 'pending' && !isBlocked && (x.kind === 'engine' || hasLocks() || byHand || x.id === onlyId);   // connector changes are retried on their own only with Web Locks
-        if (!take) { if (!definite[x.state]) keys.forEach(k => blocked.add(k)); if (x.id === onlyId) break; continue; }
-        if (!connected()) { keys.forEach(k => blocked.add(k)); out[x.id] = 'kept'; if (x.id === onlyId) break; continue; }
-        const it = await claim(x.id); if (!it) { keys.forEach(k => blocked.add(k)); continue; }
-        let res; try { res = await step(it); } catch (e) { res = { how: it.state === 'sending' ? (it.kind === 'engine' ? 'kept' : 'uncertain') : 'kept' }; }
+  const running = new Set();   // this page's passes in progress
+  function work(onlyId, byHand) { const p = work_(onlyId, byHand); running.add(p); const end = () => running.delete(p); p.then(end, end); return p; }
+  async function workFor(id) {   // one change's pass; if it waited behind a change this page is sending right now, wait for that, then look again
+    let out = await work(id);
+    for (let k = 0; k < 5; k++) { const cur = get(id); if (!cur || cur.state !== 'pending' || out[id] || !running.size || !connected()) break;
+      await Promise.all(Array.from(running, p => p.catch(() => {}))); out = await work(id); }
+    return out;
+  }
+  async function work_(onlyId, byHand) {
+    const out = {}, blocked = new Set(), seen = new Set();
+    for (;;) {
+      // 1. under the lock: find the next change to send and claim it (or stop)
+      const it = await withLock(async () => {
+        if (!who) return null;
+        expire();
+        for (const x of safeList().filter(mine)) {
+          if (seen.has(x.id)) continue;
+          const keys = x.keys || [], isBlocked = keys.some(k => blocked.has(k));
+          const take = x.state === 'pending' && !isBlocked && (x.kind === 'engine' || hasLocks() || byHand || x.id === onlyId);   // connector changes are retried on their own only with Web Locks
+          if (!take || !connected()) { seen.add(x.id); if (take) out[x.id] = 'kept'; if (!take && definite[x.state]) { if (x.id === onlyId) return null; continue; }
+            keys.forEach(k => blocked.add(k)); if (x.id === onlyId) return null; continue; }
+          seen.add(x.id);
+          const c = await claim(x.id); if (!c) { keys.forEach(k => blocked.add(k)); if (x.id === onlyId) return null; continue; }
+          return c;
+        }
+        return null;
+      });
+      if (!it) break;
+      // 2. lock released: the network call
+      let res; try { res = await step(it); } catch (e) { res = { how: it.state === 'sending' ? (it.kind === 'engine' ? 'kept' : 'uncertain') : 'kept' }; }
+      // 3. under the lock again: settle (only while this tab still holds the claim; a saved change is dropped either way)
+      await withLock(async () => {
+        const cur = get(it.id);
+        if (res.how !== 'saved' && (!cur || cur.owner !== me)) { out[it.id] = cur ? 'kept' : 'refused'; out[it.id + ':res'] = cur ? res : { reason: 'it was discarded on this device' }; return; }
         const body = res.current ? await open(it) : null;
-        out[x.id] = await settle(it, res, body); out[x.id + ':res'] = res;
-        if (out[x.id] !== 'saved' && !definite[out[x.id]]) keys.forEach(k => blocked.add(k));
-        if (x.id === onlyId) break;
-      }
-    });
+        out[it.id] = await settle(it, res, body); out[it.id + ':res'] = res;
+      });
+      if (out[it.id] !== 'saved' && !definite[out[it.id]]) (it.keys || []).forEach(k => blocked.add(k));
+      if (it.id === onlyId) break;
+    }
     show(); return out;
   }
   async function keep(kind, body, label) {   // stored (sealed) before any network call, inside the lock
@@ -237,6 +272,7 @@ const Durable = (function () {
       conflict: 'Not saved: this was changed somewhere else since you opened it. Your version is kept for you to look at; nothing was overwritten.',
       uncertain: 'I couldn’t confirm this saved. It’s kept for you to check before anything is sent again.',
       refused: 'Not saved: ' + ((res && res.reason) || 'the save was refused.') + ' Your version is kept for you to look at.',
+      unreadable: 'Not sent: this change was kept under another sign-in and can’t be opened with this password. It’s kept for you to look at.',
       unbased: 'Not sent: I couldn’t check this against the Sheet when you made it, so it’s kept for you to look at before it goes.'
     }[how] || (!kept ? 'Not saved, and this device couldn’t keep a copy. Please try again.' : kind === 'sheet' && !hasLocks() ? 'Not saved yet. It’s kept on this device; tap Retry to send it.' : 'Not saved yet. It’s kept on this device and will keep trying.');
     const e = new Error(msg); e.queued = kept; e[how] = true; if (res && res.current) e.current = res.current; return e;
@@ -252,9 +288,10 @@ const Durable = (function () {
   // ---- the two entry points ----
   /** Record-addressed save through the engine. req: { steps:[{entity,id?,base?,changes,links}], requires, fence, label } */
   async function save(req) {
+    if (!who && signingIn) await signingIn.catch(() => {});
     if (!engine) throw new Error('Saving through the engine isn’t available in this copy yet.');
     const it = await keep('engine', { req }, req.label || (req.steps || []).map(s => s.entity || tabOf(s.range || s.append + '!A1')).join(', '));
-    const o = await outcome(it, await work(it.id));
+    const o = await outcome(it, await workFor(it.id));
     if (o.how === 'saved') return { ok: true, saved: true, receipt: o.res.receipt, records: o.res.records };
     throw fail(o.how, o.res, !!get(it.id), 'engine');
   }
@@ -279,7 +316,7 @@ const Durable = (function () {
       it = await keep('engine', { req: { steps: [st], label: tab }, before: name === 'update_values' ? before : undefined, sheet: input.spreadsheetId }, tab);
     } else it = await keep('sheet', { server, name, input, before: before === undefined ? undefined : before, sheet: input.spreadsheetId, guard: guard || undefined }, tab);
     if (it.state === 'unbased') { show(); throw fail('unbased', null, true); }
-    const o = await outcome(it, await work(it.id));
+    const o = await outcome(it, await workFor(it.id));
     if (o.how === 'saved') return { ok: true, saved: true, receipt: o.res.receipt };
     throw fail(o.how, o.res, !!get(it.id), it.kind);
   }
@@ -324,16 +361,16 @@ const Durable = (function () {
     }
     try { if (left.length) localStorage.setItem('ranch.outbox.v3', JSON.stringify(left)); else localStorage.removeItem('ranch.outbox.v3'); } catch (e) {}
   }
-  function signIn(o) { signingIn = signIn_(o); return signingIn; }
+  function signIn(o) { signingIn = Promise.resolve(o).then(signIn_); return signingIn; }   // o may be a promise (the engine's ping on its way): changes made meanwhile wait for it
   async function signIn_(o) {
     o = o || {}; if (!o.principal) throw new Error('signIn needs the principal the server (or claude.ai) verified');
     aes = null; if (o.secret && typeof crypto !== 'undefined' && crypto.subtle && te) aes = await deriveKey(String(o.secret), String(o.principal));
     engine = o.engine || null; who = { principal: String(o.principal) };
     // a page that stopped while working a change: once its lease runs out, a claimed change was never sent (pending again);
     // a "sending" one goes again through the engine (safe), or to Chris if it went through the connector.
-    await withLock(async () => { await importV3(); safeList().filter(mine).forEach(x => { if ((x.state === 'claimed' || x.state === 'sending') && !(x.until > now())) {
-      x.state = x.state === 'claimed' || x.kind === 'engine' ? 'pending' : 'uncertain'; delete x.owner; delete x.until; put(x); } }); });
-    sealedAway = 0; for (const x of safeList().filter(mine)) if (!(await open(x))) sealedAway++;
+    await withLock(async () => { await importV3(); expire();
+      for (const x of safeList().filter(mine)) if (x.state === 'unreadable' && (await open(x))) { x.state = 'pending'; put(x); } });   // the same person back: their sealed changes go again
+    sealedAway = 0; for (const x of safeList().filter(mine)) if (x.state !== 'unreadable' && !(await open(x))) sealedAway++;   // (an "unreadable" one is listed under "needs a look")
     show();
     if (!timer && typeof setInterval !== 'undefined') timer = setInterval(() => { if (who && safeList().some(x => mine(x) && x.state === 'pending')) flush(); }, 60000);
     if (safeList().some(x => mine(x) && x.state === 'pending')) setTimeout(() => flush(), 1500);
@@ -356,7 +393,7 @@ const Durable = (function () {
         if (a === 'look' && c) { const body = await open(c) || {}, vals = body.input ? body.input.values : ((body.req && body.req.steps) || []).map(s => s.values ? s.values.map(r => r.join(' | ')).join(' / ') : JSON.stringify(s.changes || {}));
           const text = c.label + ': ' + (Array.isArray(vals) ? vals.map(r => Array.isArray(r) ? r.join(' | ') : r).join(' / ') : '');
           try { navigator.clipboard.writeText(text); } catch (x) {}
-          const why = { conflict: 'Not saved, because ' + esc(c.label) + ' changed since you opened it.', refused: 'Not saved: ' + esc(c.reason || 'refused') + '.', unbased: 'Not sent: I couldn’t check ' + esc(c.label) + ' against the Sheet when you made this.', uncertain: 'I couldn’t confirm this reached ' + esc(c.label) + '. Please check before sending it again.' }[c.state] || '';
+          const why = { conflict: 'Not saved, because ' + esc(c.label) + ' changed since you opened it.', refused: 'Not saved: ' + esc(c.reason || 'refused') + '.', unbased: 'Not sent: I couldn’t check ' + esc(c.label) + ' against the Sheet when you made this.', uncertain: 'I couldn’t confirm this reached ' + esc(c.label) + '. Please check before sending it again.', unreadable: 'This change to ' + esc(c.label) + ' was kept under another sign-in and can’t be opened with this password. Sign in with that password to send it, or discard it.' }[c.state] || '';
           const acts = c.state === 'conflict' ? (c.kind === 'engine' && !(body.req && body.req.steps.some(s => s.range || s.append)) ? btn('mine', 'Use mine on the newer version') + btn('clear', 'Discard mine') : btn('clear', 'I’ve handled it'))
             : c.state === 'uncertain' ? btn('clear', 'It’s in the Sheet') + btn('again', 'Send it again') : c.state === 'unbased' ? btn('again', 'Check and send') + btn('clear', 'Discard') : btn('clear', 'Discard');
           el.innerHTML = '<span style="white-space:normal;max-width:520px">' + why + ' Your version (copied): ' + esc(text.slice(0, 300)) + '</span>' + acts + btn('keep', 'Later'); el.dataset.item = c.id; }

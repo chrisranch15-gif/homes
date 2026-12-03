@@ -1,7 +1,9 @@
 # One save path
 
 Status: built and tested in practice on branch `claude/durable-saves` (PR #2). It is not deployed, no live Sheet has its columns, and no
-schedule calls it. Turning it on is the cutover at the end of this page, and each live step there needs Chris's OK.
+schedule calls it. It is also **off** until the Script property `SAVE_PATH` is `on`: while it is off the endpoint refuses every call and
+the Office's ping names no principal, so deploying this engine for any other reason changes nothing for the screens. Turning it on is the
+cutover at the end of this page, and each live step there needs Chris's OK.
 
 Chris, Dec 3, 2026: "Resume server-controlled saves on the existing PR #2 branch, in practice only. Coordinate with #7 and #9 so they use
 the same save path and stable record IDs."
@@ -17,14 +19,15 @@ the same save path and stable record IDs."
 | Edits outside the path are caught | Each record stores a **Saved hash**. If someone edits the row by hand, or an old writer changes it, the hash no longer matches. The edit is then recorded as its own revision (actor "outside the save path") before anything else runs, so a stale save conflicts with it instead of overwriting it. |
 | A retry is never applied twice | Every save has an **operation ID**, made on the device when Chris makes the change. If the same operation is sent again, the server returns the first receipt and writes nothing. Reusing an operation ID for a different change is refused. |
 | A receipt for every write | The **Saves** tab is the journal, with one row per operation: op, when, agent, actor, verified by, kind, state, receipt, request hash, note and plan. The receipt lists the operation, each record ID and its new revision, the actor and the time. |
-| A save that stops half way is finished or undone | The journal row is written first, as the **intent**. It holds every part's before and after image. Then each record is written, then the operation is marked **committed**. `saveRecover_` runs before every save and lease. It finishes an operation when every part has either landed or is exactly as it was. Otherwise it undoes the parts that landed, each as a new revision holding the old content, keeps the other change, and marks the operation `rolled back · needs a look`. Running recovery again changes nothing. |
+| A save that stops half way is finished or undone | The journal row is written first, as the **intent**. It holds every part's before and after image. Then each record is written, then the operation is marked **committed**. `saveRecover_` runs before every save and lease. It finishes an operation when every part has either landed or is exactly as it was. Otherwise it undoes the parts that landed, each as a new revision holding the old content, keeps the other change, and marks the operation `rolled back · needs a look`. Running recovery again changes nothing. A journal row recovery can't handle never blocks other saves: it is tried again on the next pass, and after 3 failed tries it is marked `needs a look`. Each journal plan cell starts with `~`, so a slice of it is never read as a formula. |
 | Multi-tab changes move together | One operation can hold up to 12 parts, for example offer + listing + seller + buyer deal. The receipt covers all of them. |
 | Agents are kept apart | Each record carries its Agent. Another agent's record reads as "no such record". Operations, links and status lookups are scoped to the agent the same way. |
+| Only what changed is written | A record save writes the cells it changes and the record columns. Every other cell in the row, a formula included, is written back as it was (a formula stays a formula). An undone cell range puts its formulas back too. Old-style cell writes keep numbers as numbers and never run a formula or a leading "+" (stored as text). A tab with no empty rows left gets its rows added first. |
 | Today's readers keep working | `Record ID, Revision, Agent, Saved hash, Links` go in columns added to the **right** of each tab, after any data already there. Every reader that counts columns from the left reads the same cells as before. |
 
-Tests: `source/apps-script/test_save_path.js` (97 checks) runs the real `Code.gs` on a practice Sheet. It stops a four-tab transition
+Tests: `source/apps-script/test_save_path.js` (109 checks) runs the real `Code.gs` on a practice Sheet. It stops a four-tab transition
 after **each** of its 13 writes, and checks that the transition ends applied exactly once. It also stops recovery itself part way.
-`source/app/test_durable.js` (49 checks) drives the client against the same engine. `source/practice/rehearse_saves.py` runs it in the
+`source/app/test_durable.js` (58 checks) drives the client against the same engine. `source/practice/rehearse_saves.py` runs it in the
 real Office in a browser.
 
 ## The API
@@ -81,11 +84,18 @@ deskState). Offers, deals, documents and sellers need a verified key. `saveDrain
   engine (office.ranchpnw.com, and the Desk there) they go through the gate as `range`/`append` steps. On the claude.ai connector they
   are sent at most once on their own.
 - Each change is kept on the device before any network call, as its own key (`ranch.outbox.v4.<id>`), and changed only inside the lock.
+  The lock is never held while a change is on the network: it is claimed (with a 2-minute lease) under the lock, sent with the lock
+  released, then settled under the lock. A change Chris makes during a slow send is kept at once. Claims left by a closed tab are taken
+  back on the next pass once their lease runs out.
+- Several changes to one record made offline land in order: each moves onto the revision the one before it got (by its receipt).
+- A change sealed under another password is not retried forever: it waits under "needs a look" with Discard, and goes when that password
+  signs in again.
 - An update's baseline is read **when Chris makes the change** and never re-read later. "Send it again" keeps it.
 - On the save path a change is retried automatically with the **same operation ID** until the server gives a definite answer. Conflicts
   and refusals wait for Chris without holding up later changes. Unknown outcomes hold later changes to the same record or tab.
 - Nothing is sent or shown until `signIn({principal, secret, engine})`. The principal is the one the engine's ping returned or, in
-  claude.ai, claude.ai's own sign-in. Kept content is sealed with AES-GCM under a key derived from the office password (PBKDF2), so after
+  claude.ai, claude.ai's own sign-in. `signIn` takes a pending answer too, so a change made while the ping is on its way waits for it.
+  If the ping names no principal (save path off) or fails, the office copies use the office key's connector route as before. Kept content is sealed with AES-GCM under a key derived from the office password (PBKDF2), so after
   sign-out, or for someone else on a shared device, it is unreadable. It opens again when the same person signs back in.
 
 ## How #7, #9 and #10 call it (their owners adopt it on their branches)
@@ -130,18 +140,20 @@ writes nothing. A run that stops part way is finished by running it again.
 ## Cutover, in order (each step reversible; the live ones need Chris's OK)
 
 1. Practice: done on this branch.
-2. Deploy the engine with the save path, with no screen using it yet. `type:'save'` is new, and nothing else changes. *Needs Chris.*
+2. Deploy the engine with the save path, still off (`SAVE_PATH` unset). `type:'save'` refuses every call, the ping names no principal,
+   and nothing else changes. *Needs Chris.*
 3. Dry run of the migration on the live Sheet, read the report, then run it. Only new columns are added. *Live Sheet: needs Chris.*
-4. Ship the Office and its Desk (`ship.sh`, both repos and both artifacts, rule 19). Their writes go through the gate as soon as the
-   engine's ping returns a principal. An older engine keeps the old path, so the order of steps 2 and 4 can't break saving.
+4. Ship the Office and its Desk (`ship.sh`, both repos and both artifacts, rule 19). They keep the old path while the ping names no
+   principal. Then Chris sets the Script property `SAVE_PATH` to `on`: from their next sign-in their writes go through the gate.
+   *Turning it on needs Chris.* An older engine, or the switch off, keeps the old path, so the order of steps 2 and 4 can't break saving.
 5. Writer keys for each AI job (stored by Chris as secrets, never in chat or code). The playbooks then save through the endpoint.
 6. #7, #9 and #10 adopt the calls above on their branches, each with its own review.
 7. Schedule `saveDrain_` (and a nightly `saveRecover_`), which is a trigger change. *Needs Chris.* Then the claude.ai copies use the mailbox for
    desk state and listings until they can call the engine.
 8. When every writer has moved, protect the record columns in the Sheet so hand edits can't change IDs.
 
-**Rollback** at any step: the screens fall back on their own when the engine's ping has no principal (redeploy the previous engine
-version). The added columns and the Saves tab are harmless to every existing reader.
+**Rollback** at any step: set `SAVE_PATH` to anything but `on` (or redeploy the previous engine version). The screens fall back on their
+own when the engine's ping has no principal. The added columns and the Saves tab are harmless to every existing reader.
 
 ## Not proven yet
 

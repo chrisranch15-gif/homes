@@ -1347,7 +1347,7 @@ function officePost_(d) {
   if (!officeOk_(d.key)) return { ok: false, reason: 'locked' };
   if (d && d.op && d.op !== 'ping') freshen_();
   try {
-    if (d.op === 'ping') { const me = Session.getEffectiveUser().getEmail(); let al = []; try { al = GmailApp.getAliases(); } catch (e) { } return { ok: true, me: me, emails: [me].concat(al).map(x => String(x).toLowerCase()), ai: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY'), principal: (PropertiesService.getScriptProperties().getProperty('OWNER_AGENT') || 'owner') + ':office' }; }
+    if (d.op === 'ping') { const me = Session.getEffectiveUser().getEmail(); let al = []; try { al = GmailApp.getAliases(); } catch (e) { } return { ok: true, me: me, emails: [me].concat(al).map(x => String(x).toLowerCase()), ai: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY'), principal: saveOn_() ? (PropertiesService.getScriptProperties().getProperty('OWNER_AGENT') || 'owner') + ':office' : undefined }; }   // a principal only when the save path is on: that is what switches the screens over
     if (d.op === 'tool') return { ok: true, result: officeCall_(d.server, d.name, d.input) };
     if (d.op === 'listingStatus') {                       // remove (or restore) a listing: the row stays, only Status changes
       const sh = tab_('Listings', ['Address']), v = sh.getRange(1, 1, sh.getLastRow(), 1).getDisplayValues(), want = String(d.address || '').trim();
@@ -1751,7 +1751,10 @@ function neighbors_() {
   return out.length + ' neighbor notes ready';
 }
 
-/* ======================= ONE SAVE PATH (branch claude/durable-saves; practice only, not deployed, no screen uses it yet) =======================
+/* ======================= ONE SAVE PATH (branch claude/durable-saves; practice only, not deployed) =======================
+   OFF until the Script property SAVE_PATH is "on" (cutover step 4 in source/design/save-path.md, Chris's call): while it is off the endpoint
+   refuses every call and the Office's ping returns no principal, so a deploy of this file for any other reason changes nothing for the
+   Office or the Desk. When it is on, they send every Sheet write through here.
    Every writer (the Office, the Desk, the engine's own jobs, AI worker jobs) saves through saveEndpoint_. Design, the ID scheme and the
    exact calls #7, #9 and #10 make: source/design/save-path.md. Tests: source/apps-script/test_save_path.js (practice Sheet, failure injection).
    - Who: the caller's key is checked here, on the server. The office key = the owner; WRITER_KEYS (Script property, SHA-256 of each key ->
@@ -1794,6 +1797,11 @@ function saveText_(v, n) {   // like clean_, but keeps line breaks; never a form
   const t = String(v).replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').replace(/\s+$/, '').slice(0, n || 5000);
   return /^([=+@]|-\S)/.test(t) ? "'" + t : t;
 }
+function saveCell_(v) {   // an old-style cell write: numbers typed as text stay numbers (as the connector stored them); a formula or "+1 253..." never runs
+  if (typeof v !== 'string') return saveText_(v, 49000);
+  if (/^[+-]?\$?[\d,]*\.?\d+%?$/.test(v.trim())) return v;
+  return saveText_(v, 49000);
+}
 function saveNewId_(spec, taken) {   // never reused: random, and checked against the tab and every ID the journal has ever recorded
   for (let i = 0; i < 20; i++) { const id = spec.prefix + '-' + Utilities.getUuid().replace(/-/g, '').slice(0, 20).toLowerCase(); if (!taken(id)) return id; }
   throw new Error('could not make a new record ID');
@@ -1827,6 +1835,7 @@ function saveCols_(sh, spec, create) {
 function saveOrphanIds_(sh, spec) { const rx = new RegExp('^' + spec.prefix + '-[a-z0-9]{20}$'); return sh.getDataRange().getValues().some(r => r.some(v => rx.test(String(v)))); }
 function saveTab_(spec, create) { const ss = book_(); return ss.getSheetByName(spec.tab) || (create ? tab_(spec.tab, spec.head) : null); }
 function saveFind_(sh, c, id) { const n = sh.getLastRow(); if (n < 2) return []; const v = sh.getRange(2, c['Record ID'], n - 1, 1).getValues(), hits = []; v.forEach((r, i) => { if (String(r[0]) === id) hits.push(i + 2); }); return hits; }
+function saveKeepFx_(rg) { const v = rg.getValues(), f = rg.getFormulas(); return v.map((r, i) => r.map((x, j) => (f[i] && f[i][j]) ? f[i][j] : x)); }   // a cell holding a formula is written back as that formula
 function saveRow_(sh, c, row, spec) {   // { id, revision, agent, hash, fields:[...], links:'', ok }
   const v = sh.getRange(row, 1, 1, c.width).getValues()[0], n = spec.fields.length;
   return { row, id: String(v[c['Record ID'] - 1]), revision: Number(v[c.Revision - 1]) || 0, agent: String(v[c.Agent - 1]), hash: String(v[c['Saved hash'] - 1]),
@@ -1861,7 +1870,7 @@ function saveLog_() { return tab_('Saves', SAVES_HEADERS); }
 function saveLogFind_(log, op) { const n = log.getLastRow(); if (n < 2) return 0; const v = log.getRange(2, 1, n - 1, 1).getValues(); for (let i = 0; i < v.length; i++) if (String(v[i][0]) === op) return i + 2; return 0; }
 function saveLogRead_(log, row) {
   const v = log.getRange(row, 1, 1, Math.max(log.getLastColumn(), SAVES_HEADERS.length)).getValues()[0];
-  let plan = null; try { plan = JSON.parse(v.slice(10).map(x => String(x == null ? '' : x)).join('')); } catch (e) { plan = null; }
+  let plan = null; try { plan = JSON.parse(v.slice(10).map(x => String(x == null ? '' : x).replace(/^~/, '')).join('')); } catch (e) { plan = null; }
   let receipt = null; try { receipt = JSON.parse(String(v[7] || 'null')); } catch (e) { receipt = null; }
   return { row, op: String(v[0]), agent: String(v[2]), actor: String(v[3]), by: String(v[4]), kind: String(v[5]), state: String(v[6]), receipt, reqHash: String(v[8]), note: String(v[9]), plan };
 }
@@ -1873,7 +1882,9 @@ function saveIdsEverUsed_(log) { const seen = {}; const n = log.getLastRow(); if
 
 /* ---- the endpoint ---- */
 /** { type:'save', key, action:'save'|'read'|'status'|'lease', ... } -> see source/design/save-path.md */
+function saveOn_() { return PropertiesService.getScriptProperties().getProperty('SAVE_PATH') === 'on'; }
 function saveEndpoint_(d) {
+  if (!saveOn_()) return { ok: false, off: true, reason: 'the save path is off' };
   const P = savePrincipal_(d.key); if (!P) return { ok: false, reason: 'locked' };
   const action = String(d.action || 'save');
   try {
@@ -1962,7 +1973,7 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
       if (spec.big) {
         if ('listing' in ch) after[0] = saveText_(ch.listing, 200);
         if ('body' in ch) { const parts = saveBigSplit_(ch.body); after[1] = parts.length; after[2] = saveDigest_(String(ch.body)).slice(0, 22); for (let i = 0; i < SAVE_DESK_PARTS; i++) after[3 + i] = i < parts.length ? '~' + parts[i] : ''; }
-      } else Object.keys(ch).forEach(k => { after[spec.fields.indexOf(k)] = saveText_(ch[k], 5000); });
+      } else Object.keys(ch).forEach(k => { after[spec.fields.indexOf(k)] = saveText_(ch[k], 49000); });
       if (s._lease) after[2] = (Number(before[2]) || 0) + 1;   // the generation only ever goes up, decided here under the lock
       if (s.links) {
         let L = {}; try { L = rec && rec.links ? JSON.parse(rec.links) : {}; } catch (e) { return { ok: false, reason: 'that record\u2019s links are unreadable; nothing was saved' }; }
@@ -2005,7 +2016,7 @@ function saveViews_(P, receipt) {
   return receipt.records.map(x => { const r = saveRead_(P, { entity: x.entity, id: x.id }); return r.ok && r.records[0] ? r.records[0] : null; }).filter(Boolean);
 }
 function saveJournal_(log, op, P, kind, state, receipt, reqHash, plan) {
-  const s = JSON.stringify(plan), cells = []; for (let i = 0; i < s.length; i += SAVE_PART) cells.push(s.slice(i, i + SAVE_PART));
+  const s = JSON.stringify(plan), cells = []; for (let i = 0; i < s.length; i += SAVE_PART - 1) cells.push('~' + s.slice(i, i + SAVE_PART - 1));   // "~" first: a slice that starts with = or ' is never read as a formula
   if (cells.length > SAVE_PLAN_CELLS) throw new Error('this change is too big for one save');
   const row = [op, new Date(), P.agent, P.actor, P.by, kind, state, JSON.stringify(receipt), reqHash, ''].concat(cells.length ? cells : ['']);
   const at = log.getLastRow() + 1; log.getRange(at, 1, 1, row.length).setValues([row]); return at;
@@ -2028,7 +2039,7 @@ function savePlanRange_(s, ctx) {   // the Office's old cell-range writes, throu
     const vals = s.values; if (!Array.isArray(vals) || !vals.length || !vals.every(Array.isArray)) return { error: 'nothing to append' };
     const at = (ctx.appends[sh.getName()] || sh.getLastRow()) + 1; ctx.appends[sh.getName()] = at + vals.length - 1;
     const w = Math.max.apply(null, vals.map(r => r.length)), c = saveColsAny_(sh); if (c && w >= c) return { error: 'that would write over the record columns' };
-    return { t: 'append', tab: sh.getName(), at, after: vals.map(r => r.map(v => saveImg_(saveText_(v, 5000)))) };
+    return { t: 'append', tab: sh.getName(), at, after: vals.map(r => r.map(v => saveImg_(saveCell_(v)))) };
   }
   const m = /^(?:'((?:[^']|'')+)'|([^!]+))!([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(String(s.range)); if (!m) return { error: 'range not understood' };
   const tab = (m[1] || m[2]).replace(/''/g, "'"), sh = ss.getSheetByName(tab); if (!sh) return { error: 'no tab ' + tab };
@@ -2037,7 +2048,8 @@ function savePlanRange_(s, ctx) {   // the Office's old cell-range writes, throu
   const col = x => x.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0), r1 = Number(m[4]), c1 = col(m[3]), w = Math.max.apply(null, vals.map(r => r.length));
   if (r1 < 2) return { error: 'the header row is not saved this way' };
   const ic = saveColsAny_(sh); if (ic && c1 + w - 1 >= ic) return { error: 'that would write over the record columns' };
-  const a1 = "'" + tab.replace(/'/g, "''") + "'!" + m[3] + r1, now = sh.getRange(r1, c1, vals.length, w).getDisplayValues();
+  const letter = n => n > 26 ? letter(Math.floor((n - 1) / 26)) + letter((n - 1) % 26 + 1) : String.fromCharCode(64 + n), r2 = r1 + vals.length - 1, c2 = c1 + w - 1;
+  const a1 = "'" + tab.replace(/'/g, "''") + "'!" + m[3] + r1 + (r2 > r1 || c2 > c1 ? ':' + letter(c2) + r2 : ''), now = sh.getRange(r1, c1, vals.length, w).getDisplayValues();
   const exp = Array.isArray(s.expect) ? s.expect : null; if (!exp) return { error: 'a cell-range save needs what the cells held when you edited them' };
   const pad = rows => Array.from({ length: vals.length }, (_, i) => Array.from({ length: w }, (_, j) => String(((rows[i] || [])[j]) == null ? '' : rows[i][j])));
   if (JSON.stringify(pad(now)) !== JSON.stringify(pad(exp))) return { conflict: true, current: { range: a1, values: now } };
@@ -2048,7 +2060,8 @@ function savePlanRange_(s, ctx) {   // the Office's old cell-range writes, throu
     const gp = rows => Array.from({ length: gh }, (_, i) => Array.from({ length: gw }, (_, j) => String(((rows[i] || [])[j]) == null ? '' : rows[i][j])));
     if (JSON.stringify(gp(gnow)) !== JSON.stringify(gp(s.guard.values))) return { conflict: true, current: { range: String(s.guard.range), values: gnow } };
   }
-  return { t: 'range', tab, a1, r1, c1, before: now, after: vals.map(r => { const x = r.slice(); while (x.length < w) x.push(''); return x.map(v => saveImg_(saveText_(v, 5000))); }) };
+  const raw = saveKeepFx_(sh.getRange(r1, c1, vals.length, w));   // for an undo: values, and formulas as formulas
+  return { t: 'range', tab, a1, r1, c1, before: now, beforeRaw: raw.map(r => r.map(saveImg_)), after: vals.map(r => { const x = r.slice(); while (x.length < w) x.push(''); return x.map(v => saveImg_(saveCell_(v))); }) };
 }
 function saveColsAny_(sh) { const w = Math.max(sh.getLastColumn(), 1), h = sh.getRange(1, 1, 1, w).getValues()[0].map(String), i = h.indexOf('Record ID'); return i >= 0 ? i + 1 : 0; }
 function saveFence_(P, f) {   // a worker's write counts only while it holds the job's current generation
@@ -2078,14 +2091,16 @@ function saveLease_(P, d) {
 }
 
 /* ---- apply one planned part; and recovery ---- */
+function saveRoom_(sh, lastRow) { const m = sh.getMaxRows(); if (lastRow > m) sh.insertRowsAfter(m, lastRow - m); }   // getRange never grows a tab (appendRow did)
 function saveApply_(P, p) {
   const ss = book_();
-  if (p.t === 'append') { const sh = ss.getSheetByName(p.tab), w = Math.max.apply(null, p.after.map(r => r.length)); sh.getRange(p.at, 1, p.after.length, w).setValues(p.after.map(r => { const x = r.map(saveUnimg_); while (x.length < w) x.push(''); return x; })); return; }
+  if (p.t === 'append') { const sh = ss.getSheetByName(p.tab), w = Math.max.apply(null, p.after.map(r => r.length)); saveRoom_(sh, p.at + p.after.length - 1); sh.getRange(p.at, 1, p.after.length, w).setValues(p.after.map(r => { const x = r.map(saveUnimg_); while (x.length < w) x.push(''); return x; })); return; }
   if (p.t === 'range') { ss.getSheetByName(p.tab).getRange(p.r1, p.c1, p.after.length, p.after[0].length).setValues(p.after.map(r => r.map(saveUnimg_))); return; }
   const spec = SAVE_TYPES[p.e], sh = saveTab_(spec, true), c = saveCols_(sh, spec, true), hit = saveFind_(sh, c, p.id);
-  const row = hit.length ? hit[0] : Math.max(sh.getLastRow() + 1, 2), cur = hit.length ? sh.getRange(row, 1, 1, c.width).getValues()[0] : Array(c.width).fill('');
-  const img = p.after.map(saveUnimg_), n = spec.fields.length;
-  for (let i = 0; i < n; i++) cur[i] = img[i];
+  const row = hit.length ? hit[0] : Math.max(sh.getLastRow() + 1, 2); saveRoom_(sh, row);
+  const cur = hit.length ? saveKeepFx_(sh.getRange(row, 1, 1, c.width))[0] : Array(c.width).fill('');   // a formula anywhere in the row is written back as the formula
+  const img = p.after.map(saveUnimg_), was = (p.before || []).map(saveUnimg_), n = spec.fields.length, same = (a, b) => saveHash_([a]) === saveHash_([b]);
+  for (let i = 0; i < n; i++) if (!hit.length || !same(img[i], was[i])) cur[i] = img[i];   // only the cells this save changes
   cur[c['Record ID'] - 1] = p.id; cur[c.Revision - 1] = p.rev; cur[c.Agent - 1] = P.agent; cur[c['Saved hash'] - 1] = ''; cur[c.Links - 1] = img[n];
   sh.getRange(row, 1, 1, c.width).setValues([cur]);                                                            // the whole record in one write
   sh.getRange(row, c['Saved hash']).setValue(saveHash_(saveImage_(saveRow_(sh, c, row, spec))));                // then its hash, as the Sheet stored it
@@ -2101,7 +2116,9 @@ function saveSame_(shown, wrote) {
 function saveStepState_(P, p) {   // 'todo' | 'done' | 'nohash' | 'diverged'
   const ss = book_();
   if (p.t === 'append' || p.t === 'range') {
-    const sh = ss.getSheetByName(p.tab), r1 = p.t === 'append' ? p.at : p.r1, c1 = p.t === 'append' ? 1 : p.c1, w = Math.max.apply(null, p.after.map(r => r.length));
+    const sh = ss.getSheetByName(p.tab); if (!sh) return 'diverged';
+    const r1 = p.t === 'append' ? p.at : p.r1, c1 = p.t === 'append' ? 1 : p.c1, w = Math.max.apply(null, p.after.map(r => r.length));
+    if (r1 + p.after.length - 1 > sh.getMaxRows()) return p.t === 'append' ? 'todo' : 'diverged';   // the rows it needs were never added: it never landed
     const now = sh.getRange(r1, c1, p.after.length, w).getDisplayValues(), want = p.after.map(r => r.map(saveUnimg_));
     const before = p.t === 'append' ? want.map(r => r.map(() => '')) : p.before;
     if (now.every((r, i) => r.every((v, j) => String(v) === String((before[i] || [])[j] == null ? '' : before[i][j])))) return 'todo';
@@ -2109,6 +2126,7 @@ function saveStepState_(P, p) {   // 'todo' | 'done' | 'nohash' | 'diverged'
     return 'diverged';
   }
   const spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = sh && saveCols_(sh, spec, false), hit = c ? saveFind_(sh, c, p.id) : [];
+  if (!c && !p.created) return 'diverged';
   if (hit.length > 1) return 'diverged';
   if (!hit.length) return p.created ? 'todo' : 'diverged';
   const r = saveRow_(sh, c, hit[0], spec), h = saveHash_(saveImage_(r));
@@ -2119,8 +2137,8 @@ function saveStepState_(P, p) {   // 'todo' | 'done' | 'nohash' | 'diverged'
 function saveUndo_(P, p) {   // put a landed part back the way it was (a record gets a NEW revision holding its old content)
   const ss = book_();
   if (p.t === 'append') { ss.getSheetByName(p.tab).getRange(p.at, 1, p.after.length, Math.max.apply(null, p.after.map(r => r.length))).clearContent(); return; }
-  if (p.t === 'range') { ss.getSheetByName(p.tab).getRange(p.r1, p.c1, p.before.length, p.before[0].length).setValues(p.before); return; }
-  saveApply_(P, Object.assign({}, p, { after: p.before, rev: p.rev + 1 }));
+  if (p.t === 'range') { const b = (p.beforeRaw || p.before).map(r => r.map(saveUnimg_)); ss.getSheetByName(p.tab).getRange(p.r1, p.c1, b.length, b[0].length).setValues(b); return; }
+  saveApply_(P, Object.assign({}, p, { after: p.before, before: p.after, rev: p.rev + 1 }));
 }
 /** Finish or undo every operation that stopped part way (a timeout, a Google error). Idempotent: running it again changes nothing more. */
 function saveRecover_() {
@@ -2128,23 +2146,33 @@ function saveRecover_() {
   const states = log.getRange(2, 7, n - 1, 1).getValues(); let fixed = 0;
   for (let i = 0; i < states.length; i++) {
     const st = String(states[i][0]); if (st !== 'intent' && st !== 'undoing') continue;
-    const j = saveLogRead_(log, i + 2), P = { agent: j.agent, actor: j.actor };
-    if (!j.plan) { saveLogState_(log, j.row, 'needs a look', null, 'journal row unreadable; nothing was changed by recovery'); continue; }
-    if (j.kind === 'adopt') { const p = j.plan[0], spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = saveCols_(sh, spec, false), hit = saveFind_(sh, c, p.id);
+    try { fixed += saveRecoverOne_(log, i + 2, st); }
+    catch (e) { try {   // one bad row never stops every later save: it is tried again next time, and after 3 failed tries it waits for Chris
+      const k = (Number((/^recovery try (\d+)/.exec(String(log.getRange(i + 2, 10).getValue())) || [])[1]) || 0) + 1, why = String(e && e.message || e).slice(0, 160);
+      if (k >= 3) saveLogState_(log, i + 2, 'needs a look', null, 'recovery could not finish or undo this after 3 tries (' + why + '); nothing more was changed');
+      else log.getRange(i + 2, 10).setValue('recovery try ' + k + ' failed: ' + why);
+    } catch (e2) { } }
+  }
+  return fixed;
+}
+function saveRecoverOne_(log, row, st) {
+  {
+    const j = saveLogRead_(log, row), P = { agent: j.agent, actor: j.actor };
+    if (!j.plan) { saveLogState_(log, j.row, 'needs a look', null, 'journal row unreadable; nothing was changed by recovery'); return 0; }
+    if (j.kind === 'adopt') { const p = j.plan[0], spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = sh && saveCols_(sh, spec, false), hit = c ? saveFind_(sh, c, p.id) : [];
       if (hit.length === 1) { const r = saveRow_(sh, c, hit[0], spec); if (r.revision === p.base) sh.getRange(r.row, c.Revision, 1, 3).setValues([[p.rev, r.agent, saveHash_(saveImage_(r))]]); }
-      saveLogState_(log, j.row, 'committed', null, 'finished on recovery'); fixed++; continue; }
+      saveLogState_(log, j.row, 'committed', null, 'finished on recovery'); return 1; }
     const st2 = j.plan.map(p => saveStepState_(P, p));
     if (st === 'intent' && st2.indexOf('diverged') < 0) {   // roll forward: every part is either landed or exactly as it was
       j.plan.forEach((p, k) => { if (st2[k] === 'todo') saveApply_(P, p); else if (st2[k] === 'nohash') { const spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = saveCols_(sh, spec, false), row = saveFind_(sh, c, p.id)[0]; sh.getRange(row, c['Saved hash']).setValue(saveHash_(saveImage_(saveRow_(sh, c, row, spec)))); } });
-      saveLogState_(log, j.row, 'committed', null, 'finished on recovery'); fixed++; continue;
+      saveLogState_(log, j.row, 'committed', null, 'finished on recovery'); return 1;
     }
     // something else changed one of its records since: undo the parts that landed, keep the other change, and show Chris
     if (st === 'intent') saveLogState_(log, j.row, 'undoing', null, 'undoing: ' + j.plan.filter((p, k) => st2[k] === 'diverged').map(p => p.id || p.a1 || p.tab).join(', ') + ' changed meanwhile');
     j.plan.forEach((p, k) => { if (st2[k] === 'done' || st2[k] === 'nohash') saveUndo_(P, p); });
     const rec = Object.assign({}, j.receipt || {}, { state: 'rolled back' });
-    saveLogState_(log, j.row, 'rolled back · needs a look', rec, null); fixed++;
+    saveLogState_(log, j.row, 'rolled back · needs a look', rec, null); return 1;
   }
-  return fixed;
 }
 
 /* ---- the mailbox: writers that can only reach the Sheet (the claude.ai copies, AI jobs through the Sheets connector) ---- */

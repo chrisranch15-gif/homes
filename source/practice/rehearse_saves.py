@@ -3,6 +3,7 @@ saving through the one save path (source/design/save-path.md). Nothing here touc
   1. a tap saves through the engine's gate and leaves one journal receipt
   2. a page loaded before a row was added above it: its tap is refused, no other home's offer is touched, and Chris is told
   3. the engine unreachable: the change is kept (sealed on the device), then sent once when it's back
+  4. the switch off (Script property SAVE_PATH not "on"): the Office signs in for its old route and the save path writes nothing
 Run: python3 source/practice/rehearse_saves.py"""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(os.path.dirname(HERE))
@@ -17,7 +18,7 @@ def main():
     subprocess.run([sys.executable, os.path.join(R, 'source/office/inject_sites.py'), os.path.join(R, 'source/office/index.html'), os.path.join(R, 'source/office/sites.json'), os.path.join(t, 'office/index.html')], check=True, capture_output=True)
     h = open(os.path.join(t, 'office/index.html')).read().replace('__MY_EMAILS__', '[]'); open(os.path.join(t, 'office/index.html'), 'w').write(h)
     d = json.loads(subprocess.run(['node', '-e', "const F=require('%s/fixture.js');const d=F.data();d.Listings[1][3]='Active';d.Offers[1][0]='2026-11-30 10:15';d['Hub done']=[['When','Id','How','What']];console.log(JSON.stringify(d))" % HERE], capture_output=True, text=True, check=True).stdout)
-    json.dump(d, open(state, 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'OWNER_AGENT': 'chris'}, open(state + '.props', 'w'))
+    json.dump(d, open(state, 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'OWNER_AGENT': 'chris', 'SAVE_PATH': 'on'}, open(state + '.props', 'w'))
     serve = lambda: subprocess.Popen(['node', os.path.join(HERE, 'server.js'), '--root', t, '--state', state, '--port', str(PORT)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     def up():
         for _ in range(60):
@@ -72,6 +73,13 @@ def main():
             check(len(rows) == 1 and (not pd.locator('#savebar').count() or 'not saved' not in pd.inner_text('#savebar')), 'when the engine is back it lands once (%d row), and the bar no longer says "not saved"' % len(rows))
             pd.locator('#savebar [data-a="retry"]').count() and pd.locator('#savebar [data-a="retry"]').click(); pd.wait_for_timeout(1500)
             check(len([r for r in sheet().get('Hub done', [])[1:] if r[1] == 'practice:kept-1']) == 1, 'tapping Retry again doesn\'t add a second row')
+            print('\n4. The switch off (SAVE_PATH unset): the Office keeps its old writes')
+            srv.terminate(); srv.wait(5); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'OWNER_AGENT': 'chris'}, open(state + '.props', 'w')); srv = serve(); up()
+            pe = office(); n0 = len(sheet().get('Saves', []))
+            pe.evaluate("() => append('Hub done', [[nowStamp(), 'practice:off-1', 'Handled', 'Saved the old way']])"); pe.wait_for_timeout(1500)
+            s = sheet()
+            check(pe.evaluate('Durable.principal()') == 'owner:office' and len([r for r in s.get('Hub done', [])[1:] if r[1] == 'practice:off-1']) == 1 and len(s.get('Saves', [])) == n0,
+                  'the ping names no principal, so the Office signs in for its old route: the row lands once and the save path writes nothing')
             check(not errs, 'no script errors on any page' + ('' if not errs else ': ' + errs[0][:200]))
             b.close()
     finally:

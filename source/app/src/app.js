@@ -128,7 +128,7 @@ async function save() {
     // Never drop a failed save quietly (Dec 2, 2026): keep it dirty, retry with a growing wait, and say so once.
     // The local copy (lc.state) already holds it, so nothing is lost on this device in the meantime.
     save.fails = (save.fails || 0) + 1;
-    if (e && e.code === 'invalid_argument') { caps.db = null; toast('Your Desk is too large to save to your account. Changes stay on this device; I’ve flagged it to fix.'); }
+    if (e && e.code === 'invalid_argument') { caps.db = null; toast('Your Desk is too large to save to your account. Changes stay on this device.'); }
     else { dirty = true; setTimeout(scheduleSave, Math.min(60000, 2000 * save.fails)); if (save.fails === 2) toast('Your latest Desk changes haven’t reached your account yet. They’re kept on this device and I’m retrying.'); }
   }
   saving = false;
@@ -142,8 +142,10 @@ async function connect() {
   if (typeof Durable !== 'undefined') {   // only Chris's own saves are kept and retried; a seller or visitor viewing the Desk never sees the not-saved bar
     Durable.start(rawCallTool, null, () => isStaff(), () => !!caps.mcp, 'desk');
     // signed in only as the person the engine (office.ranchpnw.com/desk) or claude.ai (its own sign-in) verified; see src/durable.js
-    if (isStaff() && caps.mcp) (window.RANCH_SAVE ? window.RANCH_SAVE.principal().then(p => Durable.signIn({ principal: p.principal || 'owner:office', secret: window.RANCH_SAVE.key, engine: p.principal ? window.RANCH_SAVE.post : null }))
-      : Durable.signIn({ principal: 'claude.ai' })).catch(() => {});
+    // Signed in at once with a pending answer, so a change made while the engine's ping is on its way waits for it instead of being refused.
+    // The ping names a principal only when the save path is on; without one (off, or the ping failed) the office key's connector route is used.
+    const R = window.RANCH_SAVE, off = () => ({ principal: 'owner:office', secret: R.key, engine: null });
+    if (isStaff() && caps.mcp) Durable.signIn(R ? R.principal().then(p => (p && p.principal ? { principal: p.principal, secret: R.key, engine: R.post } : off()), off) : { principal: 'claude.ai' }).catch(() => {});
   }
   // office.ranchpnw.com/desk has no account storage yet: say so once, plainly, instead of letting it look saved everywhere.
   if (!caps.db && window.RANCH_ENGINE_CHECKS) { try { if (!localStorage.getItem('ranch.deskLocalNote')) { localStorage.setItem('ranch.deskLocalNote', '1'); setTimeout(() => toast('Desk changes made here are saved on this device. Use the Desk in Claude to have them everywhere.'), 2500); } } catch (e) {} }

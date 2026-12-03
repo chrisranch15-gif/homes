@@ -1766,7 +1766,11 @@ function neighbors_() {
      undone, from its journal row the next time anything saves (saveRecover_), idempotently.
    - Records carry Record ID, Revision, Agent, Saved hash and Links in columns added at the RIGHT of their tab, so every existing reader
      keeps reading the same columns. A record edited outside this path (by hand, or an old writer) is noticed by its hash and recorded as
-     its own revision ("outside the save path") before anything else, so a stale save can never overwrite it. */
+     its own revision ("outside the save path") before anything else, so a stale save can never overwrite it.
+   - One part per record in an operation (and a tab changed as records or by cells, never both), so each record gets exactly one new
+     revision. Reads run under the same lock, after recovery: anything a stopped save still has open reads and saves as "held".
+   - Leases: the holder is the verified caller; a fence holds only for that caller's current, unexpired claim, and only on its job and
+     the job's listing. A replay answers with what was committed (or granted) then. */
 const SAVE_COLS = ['Record ID', 'Revision', 'Agent', 'Saved hash', 'Links'];
 const SAVES_HEADERS = ['Op', 'When', 'Agent', 'Actor', 'Verified by', 'Kind', 'State', 'Receipt', 'Request hash', 'Note', 'Plan'];   // a long plan continues in the columns after Plan
 const SAVE_REQUEST_HEADERS = ['When', 'Op', 'From', 'Request', 'Result'];
@@ -1893,6 +1897,7 @@ function saveEndpoint_(d) {
     if (action === 'status') return saveStatus_(P, d.op);
     if (action === 'lease') return saveLease_(P, d);
     if (action === 'save') return saveRun_(P, d);
+    if (action === 'resolve') return saveResolve_(P, d);
     return { ok: false, reason: 'unknown action' };
   } catch (err) {
     const msg = String(err && err.message || err).slice(0, 200);
@@ -1900,18 +1905,29 @@ function saveEndpoint_(d) {
     return { ok: false, unknown: true, reason: 'Not sure this saved yet (' + msg + '). Send the same operation again: it is finished or undone, never applied twice.' };
   }
 }
+// An operation is answered only to the principal that made it. The mailbox's "From" is unverified (anyone with edit access types it),
+// so it is not an identity: any mailbox row of the same agent gets the same answer for the same op (and request).
+const saveMine_ = (P, j) => j.agent === P.agent && (P.mailbox ? /^sheet-/.test(j.actor) && /unverified/.test(j.by) : j.actor === P.actor);
 function saveStatus_(P, op) {
   const log = saveLog_(), row = saveLogFind_(log, String(op || '')); if (!row) return { ok: true, known: false };
-  const j = saveLogRead_(log, row); if (j.agent !== P.agent) return { ok: true, known: false };
+  const j = saveLogRead_(log, row); if (!saveMine_(P, j)) return { ok: true, known: false };
   return { ok: /^committed/.test(j.state), known: true, state: j.state, receipt: j.receipt, note: j.note };
 }
+// A read runs under the same lock as every save, after recovery, so it only ever sees committed records. A record that a stopped save
+// still has open (recovery couldn't finish or undo it) is reported as held, with no fields: never a half-applied state.
 function saveRead_(P, d) {
   const spec = SAVE_TYPES[d.entity]; if (!spec) return { ok: false, reason: 'unknown record type' };
   if (!saveMayWrite_(P, d.entity)) return { ok: false, reason: 'not allowed to read ' + d.entity + ' records' };   // a worker key reads only what it may save (no seller codes or emails)
-  const sh = saveTab_(spec, false); if (!sh) return { ok: true, records: [] };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, busy: true, reason: 'Busy for a moment. Try again.' };
+  try { saveRecover_(); return saveReadIn_(P, d, saveHeld_(book_().getSheetByName('Saves'), P.agent)); }
+  finally { lock.releaseLock(); }
+}
+function saveReadIn_(P, d, held) {   // the caller holds the lock
+  const spec = SAVE_TYPES[d.entity], sh = saveTab_(spec, false); if (!sh) return { ok: true, records: [] };
   const c = saveCols_(sh, spec, false); if (!c) return { ok: true, records: [] };   // reading never writes
   const out = [], n = sh.getLastRow();
-  for (let r = 2; r <= n; r++) { const rec = saveRow_(sh, c, r, spec); if (!rec.id || rec.agent !== P.agent) continue; if (d.id && rec.id !== d.id) continue; out.push(saveView_(d.entity, rec)); }
+  for (let r = 2; r <= n; r++) { const rec = saveRow_(sh, c, r, spec); if (!rec.id || rec.agent !== P.agent) continue; if (d.id && rec.id !== d.id) continue;
+    const h = saveHeldWhy_(held, d.entity, rec.id); out.push(h ? { entity: d.entity, id: rec.id, held: true, reason: h } : saveView_(d.entity, rec)); }
   if (d.id && out.length > 1) return { ok: false, reason: 'that record is duplicated; fix it before saving' };
   return { ok: true, records: out };
 }
@@ -1922,14 +1938,24 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
   const op = String(d.op || ''); if (!/^[A-Za-z0-9_-]{8,80}$/.test(op)) return { ok: false, reason: 'each save needs its own operation id' };
   let steps = Array.isArray(d.steps) ? d.steps : []; if (!steps.length || steps.length > 12) return { ok: false, reason: 'a save has 1 to 12 parts' };
   if (!internal) steps = steps.map(s => { const o = {}; Object.keys(s || {}).forEach(k => { if (k.charAt(0) !== '_') o[k] = s[k]; }); return o; });   // the server-only switches can't come from outside
+  // One part per target: a record is named by at most one part of an operation, and a tab is changed either as records or by cells,
+  // never both, so every part is planned against the committed state and each record gets exactly one new revision.
+  const ids = {}, recTabs = {}, cellTabs = {};
   for (const s of steps) {
-    if (s.range || s.append) { if (!P.owner) return { ok: false, reason: 'only the owner may save by cell range' }; continue; }
+    if (s.range || s.append) { if (!P.owner) return { ok: false, reason: 'only the owner may save by cell range' };
+      const tab = s.append ? String(s.append) : saveRangeTab_(s.range); if (!tab) return { ok: false, reason: 'range not understood' };
+      (cellTabs[tab] = cellTabs[tab] || { range: 0, append: 0 })[s.append ? 'append' : 'range']++; continue; }
     const spec = SAVE_TYPES[s.entity]; if (!spec) return { ok: false, reason: 'unknown record type' };
     if (!saveMayWrite_(P, s.entity)) return { ok: false, reason: 'not allowed to save ' + s.entity + ' records' };
     if (s.id && spec.immutable) return { ok: false, reason: spec.tab + ' records never change once saved; save a new one that links to it' };
     const bad = Object.keys(s.changes || {}).filter(k => (spec.big ? ['listing', 'body'] : spec.fields).indexOf(k) < 0 || (spec.serverOnly || []).indexOf(k) >= 0);
     if (bad.length && !s._server) return { ok: false, reason: 'unknown or server-only field: ' + bad.join(', ') };
     const badL = Object.keys(s.links || {}).filter(k => !(spec.links || {})[k]); if (badL.length) return { ok: false, reason: 'unknown link: ' + badL.join(', ') };
+    if (s.id) { if (ids[s.id]) return { ok: false, reason: 'one save names ' + s.id + ' twice; put all of its changes in one part. Nothing was saved.' }; ids[s.id] = 1; }
+    recTabs[spec.tab] = 1;
+  }
+  for (const tab of Object.keys(cellTabs)) {
+    if (recTabs[tab]) return { ok: false, reason: 'one save can\u2019t change ' + tab + ' both as records and by cell range. Nothing was saved.' };
   }
   const reqHash = saveDigest_(internal && d.reqKey ? d.reqKey : JSON.stringify({ steps, requires: d.requires || [], fence: d.fence || null })).slice(0, 22);
   const lock = LockService.getScriptLock(); if (!internal && !lock.tryLock(20000)) return { ok: false, busy: true, reason: 'Busy for a moment. Nothing was saved; send it again.' };
@@ -1939,12 +1965,20 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
     const log = saveLog_(), prior = saveLogFind_(log, op);
     if (prior) {   // the same operation again: never applied twice
       const j = saveLogRead_(log, prior);
-      if (j.agent !== P.agent) return { ok: false, reason: 'no such operation' };
+      if (!saveMine_(P, j)) return { ok: false, reason: 'no such operation' };
       if (j.reqHash !== reqHash) return { ok: false, reason: 'that operation id was already used for a different change; nothing was saved' };
-      return { ok: /^committed/.test(j.state), repeat: true, state: j.state, receipt: j.receipt, records: saveViews_(P, j.receipt) };
+      const ok = /^committed/.test(j.state);   // the answer is what was committed then (from the journal), never today's view
+      return { ok, repeat: true, state: j.state, receipt: j.receipt, records: ok ? saveJournalViews_(j) : [] };
     }
-    if (d.fence) { const f = saveFence_(P, d.fence); if (f) return f; }
-    const plan = [], current = [], ctx = { tabs: {}, used: null, appends: {} };
+    const held = saveHeld_(log, P.agent);
+    if (held.all) return { ok: false, held: true, reason: held.all + '. Nothing was saved.' };
+    for (const s of steps) { const h = s.range || s.append ? saveHeldWhy_(held, null, null, s.append ? String(s.append) : saveRangeTab_(s.range)) : s.id ? saveHeldWhy_(held, s.entity, String(s.id)) : saveHeldWhy_(held, s.entity, null);
+      if (h) return { ok: false, held: true, reason: h + '. Nothing was saved.' }; }
+    for (const s of (d.requires || [])) { const h = SAVE_TYPES[s.entity] && saveHeldWhy_(held, s.entity, String(s.id)); if (h) return { ok: false, held: true, reason: h + '. Nothing was saved.' }; }
+    let scope = null;
+    if (d.fence) { const f = saveFence_(P, d.fence, held); if (f.ok === false) return f; scope = f.scope;
+      if (steps.some(s => s.range || s.append)) return { ok: false, reason: 'a job\u2019s run saves records only. Nothing was saved.' }; }
+    const plan = [], current = [], ctx = { tabs: {}, used: null, appends: {}, held };
     for (const s of (d.requires || [])) {   // exact committed revisions this change depends on (read, not written)
       const spec = SAVE_TYPES[s.entity]; if (!spec) return { ok: false, reason: 'unknown record type' };
       if (!saveMayWrite_(P, s.entity)) return { ok: false, reason: 'not allowed to read ' + s.entity + ' records' };
@@ -1981,18 +2015,32 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
           const chk = saveLinkOk_(P, ctx, spec.links[k], v); if (chk) return { ok: false, reason: chk }; L[k] = v; }
         after[after.length - 1] = Object.keys(L).length ? JSON.stringify(L) : '';
       }
+      if (s.entity === 'job' && !s._server && !scope && !P.owner) return { ok: false, reason: 'a job record changes only inside its run (with its fence) or by the owner. Nothing was saved.' };
+      if (scope && s.entity === 'job' && (s.links || Object.keys(ch).some(k => k !== 'state' && k !== 'output'))) return { ok: false, reason: 'a run changes only its job\u2019s state and output; nothing was saved' };
+      if (scope) {   // a fenced save writes only its own job, the job's listing, and records that stay linked to that listing
+        let fl = {}; try { fl = JSON.parse(String(after[after.length - 1] || '{}')); } catch (e) { fl = {}; }
+        const inScope = s.entity === 'job' ? id === scope.job : !!scope.listing && (s.entity === 'listing' ? id === scope.listing : fl.listing === scope.listing);
+        if (!inScope) return { ok: false, reason: 'that is outside this job\u2019s listing; nothing was saved' };
+      }
       const base = rec ? rec.revision : 0;
       (ctx.planned = ctx.planned || {})[id] = base + 1;
-      plan.push({ t: 'rec', e: s.entity, id, created, row: rec ? rec.row : 0, base, rev: base + 1, beforeHash: rec ? saveHash_(before) : '', before: before.map(saveImg_), after: after.map(saveImg_) });
+      plan.push({ t: 'rec', e: s.entity, id, created, row: rec ? rec.row : 0, base, rev: base + 1, beforeHash: rec ? saveHash_(before) : '', before: before.map(saveImg_), after: after.map(saveImg_), lease: !!s._lease });
     }
     if (current.length) return { ok: false, conflict: true, current, reason: 'Changed since you opened it. Here is the newer version; nothing was overwritten.' };
+    const box = p => ({ tab: p.tab, r1: p.t === 'append' ? p.at : p.r1, c1: p.t === 'append' ? 1 : p.c1, h: p.after.length, w: Math.max.apply(null, p.after.map(r => r.length)), name: p.a1 || p.tab + ' (new rows)' });
+    const cells = plan.filter(p => p.t !== 'rec').map(box);   // no two parts of one save change the same cells (a range never reaches into rows the same save adds)
+    for (let a = 0; a < cells.length; a++) for (let b = a + 1; b < cells.length; b++) { const x = cells[a], y = cells[b];
+      if (x.tab === y.tab && x.r1 <= y.r1 + y.h - 1 && y.r1 <= x.r1 + x.h - 1 && x.c1 <= y.c1 + y.w - 1 && y.c1 <= x.c1 + x.w - 1)
+        return { ok: false, reason: 'two parts of one save change the same cells (' + x.name + ', ' + y.name + '). Nothing was saved.' }; }
     const receipt = { op, kind: steps.length > 1 ? 'transition' : 'save', state: 'committed', records: plan.filter(p => p.t === 'rec').map(p => ({ entity: p.e, id: p.id, revision: p.rev, revId: p.id + '@' + p.rev })),
       ranges: plan.filter(p => p.t !== 'rec').map(p => p.t === 'append' ? p.tab + '!' + p.at + ':' + (p.at + p.after.length - 1) : p.a1), actor: P.actor, agent: P.agent, verifiedBy: P.by, at: new Date().toISOString(), label: saveText_(d.label || '', 80) };
+    const lp = plan.find(p => p.lease);   // a lease's grant is part of its receipt, so a replay answers with the generation granted then
+    if (lp) { const a = lp.after.map(saveUnimg_); receipt.lease = { job: lp.id, generation: Number(a[2]), holder: String(a[3]), until: a[4] instanceof Date ? a[4].toISOString() : String(a[4]), revision: lp.rev }; }
     started = true;
     const jrow = saveJournal_(log, op, P, receipt.kind, 'intent', receipt, reqHash, plan);   // 1. intent, with everything needed to finish or undo it
     plan.forEach(p => saveApply_(P, p));                                                    // 2. each record / range
     saveLogState_(log, jrow, 'committed', receipt, '');                                     // 3. committed
-    return { ok: true, receipt, records: saveViews_(P, receipt) };
+    return { ok: true, receipt, records: saveViews_(P, receipt) };   // read back under the same lock: exactly what was just committed
   } catch (e) { if (e && typeof e === 'object' && e.saveStarted === undefined) e.saveStarted = started; throw e; }
   finally { if (!internal) lock.releaseLock(); }
 }
@@ -2003,6 +2051,7 @@ function saveCtxTab_(ctx, entity, create) {
 }
 function saveLinkOk_(P, ctx, entity, v) {   // a link names an existing record (and, with @n, a committed revision) of the caller's own agent
   const m = /^([A-Z]-[a-z0-9]{8,40})(?:@(\d+))?$/.exec(v); if (!m || m[1].charAt(0) !== SAVE_TYPES[entity].prefix) return 'a link must be a ' + entity + ' record ID';
+  if (ctx.held) { const h = saveHeldWhy_(ctx.held, entity, m[1]); if (h) return h + '; nothing was saved'; }
   const planned = ctx.planned && ctx.planned[m[1]];   // a revision made earlier in this same transition
   if (planned) return m[2] && Number(m[2]) > planned ? 'linked revision ' + v + ' does not exist yet' : '';
   const t = saveCtxTab_(ctx, entity, false), hit = t ? saveFind_(t.sh, t.c, m[1]) : [];
@@ -2013,7 +2062,51 @@ function saveLinkOk_(P, ctx, entity, v) {   // a link names an existing record (
 }
 function saveViews_(P, receipt) {
   if (!receipt || !receipt.records) return [];
-  return receipt.records.map(x => { const r = saveRead_(P, { entity: x.entity, id: x.id }); return r.ok && r.records[0] ? r.records[0] : null; }).filter(Boolean);
+  return receipt.records.map(x => { const r = saveReadIn_(P, { entity: x.entity, id: x.id }, { ids: {}, tabs: {} }); return r.ok && r.records[0] ? r.records[0] : null; }).filter(Boolean);
+}
+function saveJournalViews_(j) {   // the records exactly as an operation committed them (its journal after-images)
+  return (j.plan || []).filter(p => p.t === 'rec').map(p => { const spec = SAVE_TYPES[p.e], n = spec.fields.length, a = p.after.map(saveUnimg_);
+    const f = a.slice(0, n).map(x => typeof x === 'string' && x.charAt(0) === "'" ? x.slice(1) : x);   // the Sheet drops the apostrophe that keeps text as text
+    const v = saveView_(p.e, { id: p.id, revision: p.rev, hash: '', fields: f, links: String(a[n] || '') }); v.asCommitted = true; return v; });
+}
+function saveRangeTab_(range) { const m = /^(?:'((?:[^']|'')+)'|([^!]+))!/.exec(String(range || '')); return m ? (m[1] || m[2]).replace(/''/g, "'") : ''; }
+/* ---- held: what a stopped save still has open. Nobody reads or saves those records until the save is finished, undone or resolved ---- */
+const SAVE_OPEN = { intent: 1, undoing: 1, 'needs a look': 1 };
+function saveHeld_(log, agent) {
+  const held = { all: '', ids: {}, tabs: {}, cellTabs: {} }; if (!log) return held;   // cellTabs: tabs holding a held record (no cell write may reach it)
+  const n = log.getLastRow(); if (n < 2) return held;
+  const v = log.getRange(2, 1, n - 1, 8).getValues();
+  v.forEach((r, i) => {
+    if (!SAVE_OPEN[String(r[6])]) return;
+    const kind = String(r[5]), op = String(r[0]);
+    if (/^migrate/.test(kind)) { held.all = held.all || 'Saving is closed until the one-time ID migration finishes and checks out (' + op.split('.')[0] + ')'; return; }
+    if (String(r[2]) !== agent) return;
+    const j = saveLogRead_(log, i + 2), why = 'Waiting for a look: a save that stopped part way (' + op + ') still has this open', before = Object.keys(held.ids).length + Object.keys(held.tabs).length;
+    (j.plan || []).forEach(p => { if (p.id) held.ids[p.id] = why; if (p.tab) held.tabs[p.tab] = why; if (p.e && SAVE_TYPES[p.e]) held.cellTabs[SAVE_TYPES[p.e].tab] = why; });
+    ((j.receipt && j.receipt.records) || []).forEach(x => { held.ids[x.id] = why; if (SAVE_TYPES[x.entity]) held.cellTabs[SAVE_TYPES[x.entity].tab] = why; });
+    ((j.receipt && j.receipt.ranges) || []).forEach(x => { const t = String(x).split('!')[0].replace(/^'|'$/g, '').replace(/''/g, "'"); if (t) held.tabs[t] = why; });
+    if (!j.plan && Object.keys(held.ids).length + Object.keys(held.tabs).length === before) held.all = held.all || 'Saving is closed: a save that stopped part way (' + op + ') can\u2019t be read, so what it touched is unknown; it waits for the owner';
+  });
+  return held;
+}
+function saveHeldWhy_(held, entity, id, tab) {
+  if (!held) return ''; if (held.all) return held.all;
+  if (tab && held.cellTabs && held.cellTabs[tab]) return held.cellTabs[tab];   // a cell write to a tab with a held record
+  if (id && held.ids[id]) return held.ids[id];
+  const t = tab || (entity && SAVE_TYPES[entity] ? SAVE_TYPES[entity].tab : ''); return t && held.tabs[t] ? held.tabs[t] : '';
+}
+/** Chris closes a save that waits for a look ("needs a look"), after checking its records. Owner only. d: { op } */
+function saveResolve_(P, d) {
+  if (!P.owner) return { ok: false, reason: 'only the owner can close a save that needs a look' };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, busy: true, reason: 'Busy for a moment. Try again.' };
+  try {
+    const log = book_().getSheetByName('Saves'), row = log ? saveLogFind_(log, String(d.op || '')) : 0; if (!row) return { ok: false, reason: 'no such operation' };
+    const j = saveLogRead_(log, row); if (j.agent !== P.agent) return { ok: false, reason: 'no such operation' };
+    if (/^migrate/.test(j.kind)) return { ok: false, reason: 'the migration is closed by running it again, once its problems are fixed' };
+    if (j.state !== 'needs a look') return { ok: false, reason: 'that save does not need a look (' + j.state + ')' };
+    saveLogState_(log, row, 'resolved by the owner', null, (j.note ? j.note + ' | ' : '') + 'closed by ' + P.actor + ' on ' + new Date().toISOString());
+    return { ok: true, op: j.op, state: 'resolved by the owner' };
+  } finally { lock.releaseLock(); }
 }
 function saveJournal_(log, op, P, kind, state, receipt, reqHash, plan) {
   const s = JSON.stringify(plan), cells = []; for (let i = 0; i < s.length; i += SAVE_PART - 1) cells.push('~' + s.slice(i, i + SAVE_PART - 1));   // "~" first: a slice that starts with = or ' is never read as a formula
@@ -2064,29 +2157,42 @@ function savePlanRange_(s, ctx) {   // the Office's old cell-range writes, throu
   return { t: 'range', tab, a1, r1, c1, before: now, beforeRaw: raw.map(r => r.map(saveImg_)), after: vals.map(r => { const x = r.slice(); while (x.length < w) x.push(''); return x.map(v => saveImg_(saveCell_(v))); }) };
 }
 function saveColsAny_(sh) { const w = Math.max(sh.getLastColumn(), 1), h = sh.getRange(1, 1, 1, w).getValues()[0].map(String), i = h.indexOf('Record ID'); return i >= 0 ? i + 1 : 0; }
-function saveFence_(P, f) {   // a worker's write counts only while it holds the job's current generation
+// A run's write counts only while the caller (the verified principal) holds the job's current generation, the lease hasn't run out and
+// the job is running. It returns the run's scope: its own job record and its listing.
+function saveFence_(P, f, held) {
   const t = saveCtxTab_({ tabs: {} }, 'job', false), hit = t ? saveFind_(t.sh, t.c, String(f.job || '')) : [];
   if (hit.length !== 1) return { ok: false, stale: true, reason: 'job not found; nothing was saved' };
   const r = saveRow_(t.sh, t.c, hit[0], SAVE_TYPES.job); if (r.agent !== P.agent) return { ok: false, stale: true, reason: 'job not found; nothing was saved' };
-  const v = saveView_('job', r).fields;
+  const h = saveHeldWhy_(held, 'job', r.id); if (h) return { ok: false, held: true, reason: h + '. Nothing was saved.' };
+  const v = saveView_('job', r).fields, until = Date.parse(String(v.leaseUntil || ''));
   if (Number(v.generation) !== Number(f.generation) || String(v.state) !== 'running') return { ok: false, stale: true, reason: 'A newer run of this job has started (or it was stopped). This run’s result was not saved.' };
-  return null;
+  if (String(v.holder) !== P.id) return { ok: false, stale: true, reason: 'This job is held by another run. This run’s result was not saved.' };
+  if (!(until > Date.now())) return { ok: false, stale: true, reason: 'This run’s lease ran out. Its result was not saved; lease the job again.' };
+  let L = {}; try { L = JSON.parse(r.links || '{}'); } catch (e) { L = {}; }
+  return { scope: { job: r.id, listing: String(L.listing || '') } };
 }
 /** A worker claims a job: the server bumps its generation, so any older run is fenced out from that moment. d: { op, listing:'L-…', kind, holder, minutes } */
 function saveLease_(P, d) {
   if (!saveMayWrite_(P, 'job')) return { ok: false, reason: 'not allowed to run jobs' };
   const kind = saveText_(d.kind, 40), listing = String(d.listing || ''); if (!kind || !/^L-[a-z0-9]{8,40}$/.test(listing)) return { ok: false, reason: 'a job needs a kind and a listing ID' };
+  const op = String(d.op || ''); if (!/^[A-Za-z0-9_-]{8,80}$/.test(op)) return { ok: false, reason: 'each lease needs its own operation id' };
   const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return { ok: false, busy: true, reason: 'Busy for a moment. Try again.' };
   try {
     saveRecover_();
+    const log0 = book_().getSheetByName('Saves'), again = log0 && saveLogFind_(log0, op);
     const t = saveCtxTab_({ tabs: {} }, 'job', true), n = t.sh.getLastRow(); let rec = null;
     for (let r = 2; r <= n; r++) { const x = saveRow_(t.sh, t.c, r, SAVE_TYPES.job); let l = {}; try { l = JSON.parse(x.links || '{}'); } catch (e) { l = {}; }
       if (x.id && x.agent === P.agent && String(x.fields[0]) === kind && l.listing === listing) { if (rec) return { ok: false, reason: 'two job records for this listing; fix it first' }; rec = x; } }
+    if (rec && !again && !P.owner) {   // another principal's live claim is never taken over (only the owner, or the same principal retrying, may)
+      const v = saveView_('job', rec).fields, live = String(v.state) === 'running' && Date.parse(String(v.leaseUntil || '')) > Date.now();
+      if (live && String(v.holder) !== P.id) return { ok: false, taken: true, reason: 'Another run holds this job until ' + v.leaseUntil + '. Nothing was changed.' };
+    }
     const until = new Date(Date.now() + Math.min(Math.max(Number(d.minutes) || 30, 5), 240) * 60000);
-    const step = { entity: 'job', id: rec ? rec.id : undefined, _server: true, _lease: true, changes: { kind, listing, holder: saveText_(d.holder || P.actor, 60), leaseUntil: until, state: 'running' }, links: { listing } };
-    const r = saveRun_(P, { op: d.op, steps: [step], label: 'lease ' + kind, reqKey: JSON.stringify({ lease: kind, listing }) }, true);
+    const step = { entity: 'job', id: rec ? rec.id : undefined, _server: true, _lease: true, changes: { kind, listing, holder: saveText_(P.id, 80), leaseUntil: until, state: 'running' }, links: { listing } };   // the holder is the verified principal, never a name from the request
+    const r = saveRun_(P, { op, steps: [step], label: 'lease ' + kind, reqKey: JSON.stringify({ lease: kind, listing }) }, true);
     if (!r.ok) return r;
-    const job = r.records[0]; return { ok: true, repeat: !!r.repeat, job: job.id, generation: Number(job.fields.generation), revision: job.revision, receipt: r.receipt };
+    const g = r.receipt && r.receipt.lease; if (!g) return { ok: false, reason: 'that operation was not a lease' };
+    return { ok: true, repeat: !!r.repeat, job: g.job, generation: g.generation, holder: g.holder, until: g.until, revision: g.revision, receipt: r.receipt };
   } finally { lock.releaseLock(); }
 }
 
@@ -2142,10 +2248,11 @@ function saveUndo_(P, p) {   // put a landed part back the way it was (a record 
 }
 /** Finish or undo every operation that stopped part way (a timeout, a Google error). Idempotent: running it again changes nothing more. */
 function saveRecover_() {
-  const log = saveLog_(), n = log.getLastRow(); if (n < 2) return 0;
-  const states = log.getRange(2, 7, n - 1, 1).getValues(); let fixed = 0;
+  const log = book_().getSheetByName('Saves'); if (!log) return 0; const n = log.getLastRow(); if (n < 2) return 0;
+  const states = log.getRange(2, 6, n - 1, 2).getValues(); let fixed = 0;
   for (let i = 0; i < states.length; i++) {
-    const st = String(states[i][0]); if (st !== 'intent' && st !== 'undoing') continue;
+    const st = String(states[i][1]); if (st !== 'intent' && st !== 'undoing') continue;
+    if (/^migrate/.test(String(states[i][0]))) continue;   // a stopped migration is settled by running the migration again (saveMigrate_)
     try { fixed += saveRecoverOne_(log, i + 2, st); }
     catch (e) { try {   // one bad row never stops every later save: it is tried again next time, and after 3 failed tries it waits for Chris
       const k = (Number((/^recovery try (\d+)/.exec(String(log.getRange(i + 2, 10).getValue())) || [])[1]) || 0) + 1, why = String(e && e.message || e).slice(0, 160);
@@ -2188,7 +2295,7 @@ function saveDrain_() {
     const P = { id: owner + ':sheet-' + from, actor: 'sheet-' + from, agent: owner, by: 'Sheet edit access (unverified sender)', mailbox: true, entities: [] };
     let req = null; try { req = JSON.parse(String(r[3] || '')); } catch (e) { req = null; }
     let res; try { res = req ? saveRun_(P, Object.assign({}, req, { op: String(r[1]) })) : { ok: false, reason: 'request not understood' }; } catch (e) { res = { ok: false, unknown: true, reason: String(e.message || e).slice(0, 200) }; }
-    if (res.busy || res.unknown) return;   // left for the next pass
+    if (res.busy || res.unknown || res.held) return;   // left for the next pass (held: until the stopped save it waits on is finished or closed)
     sh.getRange(i + 2, 5).setValue(JSON.stringify(res.ok ? { ok: true, receipt: res.receipt } : { ok: false, conflict: !!res.conflict, reason: res.reason }).slice(0, SAVE_PART)); n++;
   });
   return n;
@@ -2198,11 +2305,16 @@ function saveDrain_() {
 // Gives every existing record row an ID, revision 1, the owner's agent and a hash, in the columns at the right. Changes nothing else.
 // Fails closed: a duplicated or malformed ID, an ID with no agent, or data already sitting where the new columns go stops it before
 // anything is written. Links (a seller's or offer's listing) are filled only when exactly one listing has that exact address.
+// Resumable: the run has a parent journal row ("migrate") and one row per tab chunk ("migrate-tab", with the IDs it writes), each
+// committed as it lands. A run that stopped part way is settled from what actually landed the next time it runs, then finished.
+// It reports done only after every ID and link in every record tab has been checked; until then the save path stays closed (saveHeld_).
 function saveMigrate_(opts) {
   opts = opts || {}; const props = PropertiesService.getScriptProperties(), owner = props.getProperty('OWNER_AGENT') || 'owner', ss = book_();
   const lock = LockService.getScriptLock(); if (!lock.tryLock(30000)) return { ok: false, reason: 'busy' };
   try {
     if (!opts.dry) saveRecover_();
+    const earlier = saveMigrateSettle_(ss.getSheetByName('Saves'), !!opts.dry);   // an earlier run that stopped part way
+    if (earlier.problems.length) return { ok: false, reason: 'Nothing more was changed. An earlier run of the migration stopped part way and left these to look at:', problems: earlier.problems };
     const problems = [], plan = [], seen = {}, addr = s => String(s || '').toLowerCase().replace(/[^a-z0-9#]/g, ' ').replace(/\s+/g, ' ').trim();
     const listings = {};
     Object.keys(SAVE_TYPES).forEach(e => {
@@ -2241,17 +2353,82 @@ function saveMigrate_(opts) {
         if (hits.length === 1) links = JSON.stringify({ listing: hits[0] }); else linksNote.push(p.spec.tab + ' row ' + x.row + ': ' + (hits.length ? hits.length + ' listings match' : 'no listing matches') + ', left unlinked'); }
       x.cells = [x.id, 1, owner, saveHash_(x.vals.concat([links])), links]; }));
     if (opts.dry) return { ok: true, dry: true, wouldAdd: count, unlinked: linksNote };
-    const P = { agent: owner, actor: 'migration', by: 'run by the owner' }, log = saveLog_(), op = 'migrate-' + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
-    const jrow = saveJournal_(log, op, P, 'migrate', 'intent', { op, kind: 'migrate', count }, '', []);
-    plan.forEach(p => {
-      if (!p.out.some(Boolean)) return;
-      p.sh.getRange(1, p.c0, 1, SAVE_COLS.length).setValues([SAVE_COLS]);
-      const lo = p.out.reduce((m, x) => x ? Math.min(m, x.row) : m, 1e9), hi = p.out.reduce((m, x) => x ? Math.max(m, x.row) : m, 0);
-      const block = p.sh.getRange(lo, p.c0, hi - lo + 1, SAVE_COLS.length).getValues();
-      p.out.forEach(x => { if (x) block[x.row - lo] = x.cells; });
-      p.sh.getRange(lo, p.c0, hi - lo + 1, SAVE_COLS.length).setValues(block);   // one write per tab, only the record columns
-    });
-    saveLogState_(log, jrow, 'committed', { op, kind: 'migrate', count, unlinked: linksNote.length }, linksNote.join('; ').slice(0, 2000));
-    return { ok: true, added: count, unlinked: linksNote };
+    const written = {}; let log = ss.getSheetByName('Saves'), op = '', jrow = 0;
+    if (count) {
+      const P = { agent: owner, actor: 'migration', by: 'run by the owner' }; log = saveLog_(); op = 'migrate-' + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+      jrow = saveJournal_(log, op, P, 'migrate', 'intent', { op, kind: 'migrate', count }, '', [{ t: 'migrate', tabs: plan.filter(p => p.out.some(Boolean)).map(p => p.spec.tab) }]);
+      plan.forEach(p => {
+        const rows = p.out.filter(Boolean);
+        for (let k = 0; k < rows.length; k += 200) {   // one journal row per chunk of a tab, committed as soon as its IDs have landed
+          const chunk = rows.slice(k, k + 200), cop = op + '.' + p.e + '.' + (k / 200 + 1);
+          const part = { t: 'migtab', e: p.e, tab: p.spec.tab, c0: p.c0, rows: chunk.map(x => [x.row, x.cells]) };
+          const crow = saveJournal_(log, cop, P, 'migrate-tab', 'intent', { op: cop, kind: 'migrate-tab', parent: op, tab: p.spec.tab, records: chunk.map(x => ({ entity: p.e, id: x.id, revision: 1 })) }, '', [part]);
+          if (p.sh.getRange(1, p.c0).getValue() !== 'Record ID') p.sh.getRange(1, p.c0, 1, SAVE_COLS.length).setValues([SAVE_COLS]);
+          const lo = chunk[0].row, hi = chunk[chunk.length - 1].row, block = p.sh.getRange(lo, p.c0, hi - lo + 1, SAVE_COLS.length).getValues();
+          chunk.forEach(x => { block[x.row - lo] = x.cells; (written[p.spec.tab] = written[p.spec.tab] || {})[x.row] = x.cells; });
+          p.sh.getRange(lo, p.c0, hi - lo + 1, SAVE_COLS.length).setValues(block);   // one write per chunk, only the record columns
+          saveLogState_(log, crow, 'committed', null, '');
+        }
+      });
+    }
+    // Done only when every record tab checks out: every row with content has one well-formed ID of its own, a revision and an agent;
+    // what this run wrote is exactly there, with a hash that matches; every link names an existing record of the same agent.
+    const bad = saveMigrateVerify_(ss, written);
+    if (bad.length) {   // never reported done; the parent row stays open, so the save path stays closed until a run checks out
+      const note = ('checked: ' + bad.join('; ')).slice(0, 2000);
+      if (jrow) saveLogState_(log, jrow, 'needs a look', null, note);
+      else { log = saveLog_(); op = 'migrate-' + Utilities.getUuid().replace(/-/g, '').slice(0, 16); saveJournal_(log, op, { agent: owner, actor: 'migration', by: 'run by the owner' }, 'migrate', 'needs a look', { op, kind: 'migrate', count: 0 }, '', [{ t: 'migrate', tabs: [] }]); saveLogState_(log, saveLogFind_(log, op), 'needs a look', null, note); }
+      return { ok: false, verified: false, reason: (count ? 'IDs were written, but checking' : 'Checking') + ' them found problems. Saving stays closed until they are fixed and the migration is run again:', problems: bad, added: count };
+    }
+    if (jrow) saveLogState_(log, jrow, 'committed', { op, kind: 'migrate', count, unlinked: linksNote.length, verified: true }, linksNote.join('; ').slice(0, 2000));
+    earlier.parents.forEach(r => saveLogState_(log, r, 'stopped part way \u00b7 finished by ' + (op || 'a later run that checked every ID'), null, null));
+    return { ok: true, verified: true, added: count, unlinked: linksNote };
   } finally { lock.releaseLock(); }
+}
+
+// An earlier run that stopped part way: each of its chunk rows still at "intent" is settled from what actually landed (all of its IDs in
+// the tab: committed; none: not applied, so this run redoes those rows; some: needs a look and nothing more is done). Its parent rows are
+// returned, to be closed once this run has checked every ID.
+function saveMigrateSettle_(log, dry) {
+  const out = { problems: [], parents: [] }; if (!log || log.getLastRow() < 2) return out;
+  const v = log.getRange(2, 1, log.getLastRow() - 1, 7).getValues();
+  v.forEach((r, i) => {
+    const kind = String(r[5]), st = String(r[6]); if (!SAVE_OPEN[st]) return;
+    if (kind === 'migrate') { out.parents.push(i + 2); return; }
+    if (kind !== 'migrate-tab') return;
+    const j = saveLogRead_(log, i + 2), part = j.plan && j.plan[0];
+    if (!part || part.t !== 'migtab') { out.problems.push('journal row ' + (i + 2) + ' (' + r[0] + ') can\u2019t be read'); return; }
+    const sh = book_().getSheetByName(part.tab), spec = SAVE_TYPES[part.e], c = sh && saveCols_(sh, spec, false), count = {};
+    if (c && sh.getLastRow() > 1) sh.getRange(2, c['Record ID'], sh.getLastRow() - 1, 1).getValues().forEach(r => { const k = String(r[0]); count[k] = (count[k] || 0) + 1; });   // one read per chunk
+    const found = part.rows.map(x => count[String(x[1][0])] || 0);
+    if (found.some(n => n > 1)) { out.problems.push(part.tab + ': an ID from ' + r[0] + ' is on more than one row'); return; }
+    const landed = found.filter(n => n === 1).length;
+    if (landed && landed < found.length) { out.problems.push(part.tab + ': ' + r[0] + ' landed on ' + landed + ' of ' + found.length + ' rows'); return; }
+    if (!dry) saveLogState_(log, i + 2, landed ? 'committed' : 'not applied \u00b7 redone by a later run', null, landed ? 'found landed by a later run' : '');
+  });
+  return out;
+}
+function saveMigrateVerify_(ss, written) {
+  const bad = [], where = {}, recs = {};
+  Object.keys(SAVE_TYPES).forEach(e => {
+    const spec = SAVE_TYPES[e], sh = ss.getSheetByName(spec.tab); if (!sh || sh.getLastRow() < 2) return;
+    const c = saveCols_(sh, spec, false); if (!c) { if (written[spec.tab]) bad.push(spec.tab + ': record columns missing'); return; }
+    const all = sh.getRange(2, 1, sh.getLastRow() - 1, c.width).getValues(), n = spec.fields.length;   // one read per tab
+    for (let row = 2; row <= all.length + 1; row++) {
+      const v = all[row - 2], r = { row, id: String(v[c['Record ID'] - 1]), revision: Number(v[c.Revision - 1]) || 0, agent: String(v[c.Agent - 1]), hash: String(v[c['Saved hash'] - 1]), fields: v.slice(0, n), links: String(v[c.Links - 1] || '') };
+      const content = r.fields.some(x => x !== '' && x !== null);
+      if (!r.id) { if (content) bad.push(spec.tab + ' row ' + row + ': no ID'); continue; }
+      if (!new RegExp('^' + spec.prefix + '-[a-z0-9]{8,40}$').test(r.id)) { bad.push(spec.tab + ' row ' + row + ': malformed ID'); continue; }
+      if (where[r.id]) { bad.push(spec.tab + ' row ' + row + ': ID also on ' + where[r.id]); continue; }
+      where[r.id] = spec.tab + ' row ' + row; recs[r.id] = { e, agent: r.agent, revision: r.revision, links: r.links, tab: spec.tab, row };
+      if (!(r.revision >= 1) || !r.agent) bad.push(spec.tab + ' row ' + row + ': revision or agent missing');
+      const w = written[spec.tab] && written[spec.tab][row];
+      if (w && (r.id !== w[0] || r.revision !== 1 || r.agent !== w[2] || r.hash !== w[3] || r.links !== w[4] || r.hash !== saveHash_(saveImage_(r)))) bad.push(spec.tab + ' row ' + row + ': not what the migration wrote');
+    }
+  });
+  Object.keys(recs).forEach(id => { const x = recs[id], spec = SAVE_TYPES[x.e]; if (!x.links) return;
+    let L = null; try { L = JSON.parse(x.links); } catch (e) { bad.push(x.tab + ' row ' + x.row + ': links unreadable'); return; }
+    Object.keys(L || {}).forEach(k => { const to = String(L[k]).split('@')[0], t = recs[to], want = (spec.links || {})[k];
+      if (!want || !t || t.e !== want || t.agent !== x.agent) bad.push(x.tab + ' row ' + x.row + ': link ' + k + ' names no ' + (want || k) + ' record of the same agent'); }); });
+  return bad;
 }

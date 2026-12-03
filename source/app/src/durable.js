@@ -149,7 +149,7 @@ const Durable = (function () {
     try { res = await engine(Object.assign({ action: 'save', op: it.op }, body.req)); } catch (e) { return { how: 'kept' }; }   // network: same operation goes again later
     if (!res || typeof res !== 'object') return { how: 'kept' };
     if (res.ok === true && res.receipt && res.receipt.op === it.op) return { how: 'saved', receipt: res.receipt, records: res.records };
-    if (res.busy || res.unknown || res.maint) return { how: 'kept' };
+    if (res.busy || res.unknown || res.maint || res.held) return { how: 'kept' };   // held: a stopped save still has this record open; nothing was written, try again later
     if (res.reason === 'locked') return { how: 'kept', signedOut: true };
     if (res.conflict) return { how: 'conflict', current: res.current, reason: res.reason };
     return { how: 'refused', reason: String(res.reason || res.state || (res.stale ? 'A newer run took over.' : 'Not saved.')).slice(0, 300), stale: !!res.stale };

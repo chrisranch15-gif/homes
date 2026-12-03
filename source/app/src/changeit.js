@@ -19,27 +19,37 @@ var ChangeIt = (function () {
   var MIN = 60000, CHECK_MIN = 15, LOST_MIN = 45, STUCK_WORK_MIN = 120, DOING_WORK_MIN = 180;
   var SHOW_MS = 3 * 864e5, READY_SHOW_MS = 864e5;
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-  // a Sheet time as the page shows it: "2026-12-03 15:33", "12/3/2026 15:33:00", "12/3/2026 3:33 PM" (local time)
+  // Every time in this flow is read, written and shown in the zone the engine writes the To do tab in (Code.gs todo_),
+  // whatever zone the phone or laptop is in, so a note and its To do row always line up (a viewer in Chicago once saw "Not picked up").
+  var ZONE = 'America/Los_Angeles', FMT = null;
+  function parts(t) { if (!FMT) FMT = new Intl.DateTimeFormat('en-US', { timeZone: ZONE, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+    var o = {}; FMT.formatToParts(new Date(t)).forEach(function (x) { o[x.type] = +x.value; }); if (o.hour === 24) o.hour = 0; return o; }
+  function wall(y, mo, d, h, mi, se) { var g = Date.UTC(y, mo - 1, d, h, mi, se || 0), off = function (t) { var p = parts(t); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - t; };
+    var t = g - off(g); return g - off(t); }   // the zone's wall clock → the real moment (twice, so a daylight-saving edge lands right)
+  // a Sheet time as the page shows it: "2026-12-03 15:33", "12/3/2026 15:33:00", "12/3/2026 3:33 PM",
+  // or the engine's Ref form "Thu Dec 03 2026 15:33:00 GMT-0800 (Pacific Standard Time)"
   function when(v) {
     if (v == null || v === '') return null; if (typeof v === 'number') return v; if (v instanceof Date) return v.getTime();
     var s = String(v).trim(), y, mo, d, h = 0, mi = 0, se = 0, ap = '', m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?)?/i.exec(s);
     if (m) { y = +m[3]; mo = +m[1]; d = +m[2]; }
-    else { m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?)?/i.exec(s); if (!m) return null; y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?)?/i.exec(s))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else if ((m = /^\w{3} (\w{3}) (\d{1,2}) (\d{4}) (\d{1,2}):(\d{2}):(\d{2})/.exec(s)) && MONTHS.indexOf(m[1]) >= 0) return wall(+m[3], MONTHS.indexOf(m[1]) + 1, +m[2], +m[4], +m[5], +m[6]);
+    else return null;
     if (m[4] != null) { h = +m[4]; mi = +m[5]; se = +(m[6] || 0); ap = m[7] || ''; }
     if (/pm/i.test(ap) && h < 12) h += 12; if (/am/i.test(ap) && h === 12) h = 0;
-    var t = new Date(y, mo - 1, d, h, mi, se).getTime(); return isNaN(t) ? null : t;
+    var t = wall(y, mo, d, h, mi, se); return isNaN(t) ? null : t;
   }
-  function stamp(t) { var d = new Date(t), p = function (n) { return (n < 10 ? '0' : '') + n; };
-    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); }
+  var two = function (n) { return (n < 10 ? '0' : '') + n; };
+  function stamp(t) { var p = parts(t); return p.year + '-' + two(p.month) + '-' + two(p.day) + ' ' + two(p.hour) + ':' + two(p.minute); }
   // "3:33 PM" today, "Dec 2, 3:33 PM" any other day
-  function clock(t, now) { var d = new Date(t), h = d.getHours(), mi = d.getMinutes(), s = (h % 12 || 12) + ':' + (mi < 10 ? '0' : '') + mi + ' ' + (h < 12 ? 'AM' : 'PM');
-    return d.toDateString() === new Date(now).toDateString() ? s : MONTHS[d.getMonth()] + ' ' + d.getDate() + ', ' + s; }
-  // minutes between two times that fall inside working hours (8 AM to 8 PM), so a note left at night isn't "stuck" by morning
-  function workMinutes(from, to) { if (!from || !to || to <= from) return 0; var total = 0, t = from;
-    for (var guard = 0; t < to && guard < 400; guard++) { var d = new Date(t), s = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 8).getTime(), e = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 20).getTime();
-      var a = Math.max(t, s), b = Math.min(to, e); if (b > a) total += b - a; t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); }
-    return total / MIN; }
+  function clock(t, now) { var p = parts(t), n = parts(now), s = (p.hour % 12 || 12) + ':' + two(p.minute) + ' ' + (p.hour < 12 ? 'AM' : 'PM');
+    return p.year === n.year && p.month === n.month && p.day === n.day ? s : MONTHS[p.month - 1] + ' ' + p.day + ', ' + s; }
+  function working(t) { var h = parts(t).hour; return h >= 8 && h < 20; }
+  // minutes between two times that fall inside working hours (8 AM to 8 PM), so a note left at night isn't "stuck" by morning.
+  // Counted in 5-minute steps, and it stops counting once past the longest limit.
+  function workMinutes(from, to) { if (!from || !to || to <= from) return 0; var total = 0;
+    for (var t = from; t < to && total <= DOING_WORK_MIN + 60; t += 5 * MIN) if (working(t)) total += Math.min(5, (to - t) / MIN);
+    return total; }
   var norm = function (v) { return String(v == null ? '' : v).replace(/^'/, '').replace(/\s+/g, ' ').trim(); };
 
   // Chris's latest call on one TC item, when it is a Change it. fb = TC feedback data rows (fb[0] is Sheet row 2):
@@ -49,20 +59,22 @@ var ChangeIt = (function () {
       if (!/^change it$/i.test(String(r[3] || '').trim())) return null;
       return { row: i + 2, at: when(r[0]), note: norm(r[4]), wake: String(r[5] || '').trim() }; }
     return null; }
-  // the engine's To do row for that feedback row; a row from before the note (a reused row number) doesn't count
+  // the engine's To do row for that feedback row. Its Ref carries the note's own time (tc|fb:<row>:<When>), so a To do row
+  // left from an older note on a reused row number doesn't count.
   function job(todo, row, at) { var hit = null;
-    (todo || []).forEach(function (r) { var m = /^tc\|fb:(\d+):/.exec(String((r || [])[4] || '')); if (!m || +m[1] !== row) return; var t = when(r[0]); if (at && t && t < at - 10 * MIN) return; hit = r; });
+    (todo || []).forEach(function (r) { var m = /^tc\|fb:(\d+):(.*)$/.exec(String((r || [])[4] || '')); if (!m || +m[1] !== row) return; var t = when(m[2]); if (at && t && Math.abs(t - at) > 2 * MIN) return; hit = r; });
     return hit ? { at: when(hit[0]), status: String(hit[5] || '').trim(), doneAt: when(hit[6]), note: String(hit[7] || '').trim() } : null; }
   function wakeKind(w) { return /^woke/i.test(w) ? 'sent' : /^no wake/i.test(w) ? 'office' : /^wake failed/i.test(w) ? 'failed' : ''; }
   // what goes in the Wake cell: the honest result of the nudge
   function wakeCell(res, now) { res = res || {};
-    return res.ok ? 'Woke your TC ' + stamp(now) : res.why === 'office' ? 'No wake from office.ranchpnw.com ' + stamp(now) + '; the 15-minute check picks it up'
+    return res.ok ? 'Woke your TC ' + stamp(now) : res.why === 'office' ? 'No wake from the Office outside Claude ' + stamp(now) + '; the 15-minute check picks it up'
       : 'Wake failed ' + stamp(now) + ': ' + String(res.why || 'no answer').slice(0, 140); }
 
   // The card's state. local = what this screen knows that the Sheet can't: { since, failed } after an append that didn't save,
   // { since, unconfirmed } when it didn't read back, { since, row, wake } until the Wake cell is on the Sheet.
   function state(fb, todo, k, now, local) {
     local = local || {};
+    if (local.saving) return { key: 'saving', tone: 'wait', at: local.since, title: 'Saving…', text: 'Writing your note to the Sheet.' };
     if (local.failed) return { key: 'notsaved', tone: 'bad', at: local.since, title: 'Not saved. Try again.', text: 'Your note didn’t reach the Sheet (' + local.failed + '), so your TC doesn’t have it.' };
     var f = latest(fb, k);
     if (local.unconfirmed && !(f && f.at && f.at >= (local.since || 0) - 2 * MIN))
@@ -70,9 +82,10 @@ var ChangeIt = (function () {
     if (!f) return null;
     var at = f.at || local.since || now, j = job(todo, f.row, f.at), base = { row: f.row, at: at, note: f.note };
     var out = function (key, tone, title, text, more) { var o = { key: key, tone: tone, title: title, text: text }; for (var x in base) o[x] = base[x]; for (var y in (more || {})) o[y] = more[y]; return o; };
+    var w = wakeKind(f.wake || (local.row === f.row ? local.wake || '' : ''));
     if (!j) {
       if (now - at > LOST_MIN * MIN) return out('failed', 'bad', 'Not picked up', 'Saved at ' + clock(at, now) + ', but the 15-minute check never put it in line. The engine’s check may be off; it needs a look.');
-      var w = wakeKind(f.wake || (local.row === f.row ? local.wake || '' : '')), by = at + CHECK_MIN * MIN;
+      var by = at + CHECK_MIN * MIN;
       var next = now < by ? 'The next 15-minute check puts it in line (by about ' + clock(by, now) + '), then the hourly run picks it up.' : 'Waiting on the 15-minute check to put it in line; the hourly run picks it up from there.';
       return out('saved', 'wait', 'Saved ' + clock(at, now),
         w === 'sent' ? 'Your TC was asked to start on it now. It shows as in line here once the 15-minute check logs it.'
@@ -88,10 +101,12 @@ var ChangeIt = (function () {
     if (st && !/^before the switch/i.test(st)) return out('doing', 'wait', 'Marked “' + st + '”', j.note || 'Your TC has it.', more);
     if (st) return null;   // the engine's first-run seed rows: long handled
     if (workMinutes(j.at || at, now) > STUCK_WORK_MIN) return out('failed', 'bad', 'Stuck in line', 'In line since ' + clock(j.at || at, now) + ' and not started. The hourly run may have stopped; it needs a look.', more);
-    return out('queued', 'wait', 'In line since ' + clock(j.at || at, now), 'Not started yet. The hourly run picks it up next, usually within the hour.', more);
+    return out('queued', 'wait', 'In line since ' + clock(j.at || at, now), w === 'sent'   // a woken TC may have done it already; the hourly run then marks the line
+      ? 'Your TC was also woken for it at ' + clock(at, now) + ', so the new version may already be on this deal. The hourly run marks this line done.'
+      : 'Not started yet. The hourly run picks it up next, usually within the hour.', more);
   }
   // a card keeps its status for 3 days; a finished one for a day after it's ready
-  function visible(st, now) { if (!st) return false; if (st.key === 'notsaved' || st.key === 'unconfirmed') return true;
+  function visible(st, now) { if (!st) return false; if (st.key === 'saving' || st.key === 'notsaved' || st.key === 'unconfirmed') return true;
     if (st.key === 'ready' && st.doneAt) return now - st.doneAt < READY_SHOW_MS; return now - (st.at || now) < SHOW_MS; }
 
   // The whole tap, the same on the Office and the Desk. row = [When, Address, Shadow row, 'Change it', Note].
@@ -102,7 +117,7 @@ var ChangeIt = (function () {
     return Promise.resolve().then(function () { return io.append(row); }).then(function () {
       var woke = Promise.resolve().then(io.fire).then(function (r) { return r || { ok: false, why: 'no answer' }; }, function (e) { return { ok: false, why: (e && e.message) || 'no answer' }; });
       return Promise.resolve().then(io.read).then(null, function () { return null; }).then(function (fb) {
-        var f = fb ? latest(fb, k) : null, mine = f && f.note === norm(row[4]) && !(f.at && f.at < now - 5 * MIN);
+        var f = fb ? latest(fb, k) : null, mine = f && !(f.at && f.at < now - 5 * MIN);   // this item's newest Change it, from just now (the Sheet may reformat the note itself)
         return woke.then(function (w) { local.wake = wakeCell(w, now); local.fb = fb;
           if (!mine) { local.unconfirmed = true; return local; }
           local.row = f.row;
@@ -112,6 +127,6 @@ var ChangeIt = (function () {
       });
     }, function (e) { local.failed = (e && e.message) || 'the Sheet didn’t answer'; return local; });
   }
-  return { when: when, clock: clock, stamp: stamp, workMinutes: workMinutes, latest: latest, job: job, wakeCell: wakeCell, state: state, visible: visible, save: save };
+  return { ZONE: ZONE, when: when, clock: clock, stamp: stamp, working: working, workMinutes: workMinutes, latest: latest, job: job, wakeCell: wakeCell, state: state, visible: visible, save: save };
 })();
 if (typeof module !== 'undefined') module.exports = ChangeIt;

@@ -44,16 +44,17 @@ if (!/__CHANGE_IT__/.test(fs.readFileSync(path.join(__dirname, '..', 'office', '
 if (!/changeit\.js/.test(fs.readFileSync(path.join(__dirname, '..', 'app', 'build.py'), 'utf8'))) fails.push('the Desk build no longer bundles changeit.js');
 if (!/todo: "'To do'!A1:H"/.test(html) || !/tcfb: "'TC feedback'!A1:F"/.test(html)) fails.push('loadSheet must read To do and the Wake column of TC feedback');
 if (!/'To do'!A2:H/.test(extras) || !/'TC feedback'!A2:F/.test(extras)) fails.push('the Desk must read To do and the Wake column of TC feedback');
-const K = '2026-12-03 09:10 · 100 Example Ln · Check-in ready: inspection reminder', T = (h, m, d) => new Date(2026, 11, d || 3, h, m).getTime();
+const K = '2026-12-03 09:10 · 100 Example Ln · Check-in ready: inspection reminder';
 const office = (sheet, officeMode, io) => {   // the Office's own Change it functions, run against a fake Sheet
   const S = { officeMode, sheet, tcFixLocal: null }, caps = { mcp: officeMode ? {} : { callTool: 1 } }, calls = [];
   const append = io.append || (async (tab, rows) => { calls.push(['append', tab, rows[0]]); sheet.tcfb.push(rows[0].slice()); });
   const tool = io.tool || (async (srv, name, x) => { calls.push([srv, name, x]); if (name === 'update_values') { const n = +/F(\d+)$/.exec(x.range)[1]; sheet.tcfb[n - 2][5] = x.values[0][0]; } if (srv === 'Claude Code Remote' && io.wakeFails) throw new Error('not connected'); return {}; });
   const sheetRows = async () => JSON.parse(JSON.stringify(sheet.tcfb));
-  const fn = new Function('S', 'caps', 'append', 'tool', 'sheetRows', 'ChangeIt', 'DISPATCH_TASK', 'SHEET', 'nowStamp', 'noFx', 'esc', 'tcShort', 'shadowKey',
+  const fn = new Function('S', 'caps', 'append', 'tool', 'sheetRows', 'ChangeIt', 'DISPATCH_TASK', 'SHEET', 'nowStamp', 'noFx', 'esc', 'tcShort', 'shadowKey', 'tcCalls', 'tcSheetAgain',
     [grab('fireNow'), 'async ' + grab('tcChangeSave'), grab('tcFix'), grab('tcFixShown'), grab('tcFixHtml')].join('\n') + '; return { fireNow, tcChangeSave, tcFix, tcFixShown, tcFixHtml };');
   const nowStamp = () => ChangeIt.stamp(Date.now()), noFx = v => String(v || '').replace(/^[=+\-@]/, "'$&"), esc = v => String(v), tcShort = v => String(v), shadowKey = r => r[0];
-  return Object.assign(fn(S, caps, append, tool, sheetRows, ChangeIt, 'trig_x', 'sheet', nowStamp, noFx, esc, tcShort, shadowKey), { S, calls });
+  const tcCalls = new Function('S', grab('tcCalls') + '; return tcCalls;')(S);
+  return Object.assign(fn(S, caps, append, tool, sheetRows, ChangeIt, 'trig_x', 'sheet', nowStamp, noFx, esc, tcShort, shadowKey, tcCalls, () => { }), { S, calls });
 };
 const shadow = ['2026-12-03 09:10', '100 Example Ln', 'Check-in ready: inspection reminder'];
 const tests4 = (async () => {
@@ -63,7 +64,7 @@ const tests4 = (async () => {
     const l = await o.tcChangeSave(K, shadow, 'Use the new date');
     const st = o.tcFix(K);
     check('saved (office): key', st && st.key, 'saved'); check('saved (office): row', l.row, 3);
-    check('saved (office): Wake cell on the Sheet', /^No wake from office\.ranchpnw\.com/.test(sheet.tcfb[1][5]), true);
+    check('saved (office): Wake cell on the Sheet', /^No wake from the Office outside Claude/.test(sheet.tcfb[1][5]), true);
     check('saved (office): no promise of a rewrite', /rewrit/i.test(st.title + st.text), false);
     check('saved (office): says the next check picks it up', /15-minute check puts it in line/.test(st.text), true);
     check('saved (office): no fire_trigger call from office.ranchpnw.com', o.calls.some(c => c[0] === 'Claude Code Remote'), false);
@@ -79,6 +80,8 @@ const tests4 = (async () => {
     check('ready: card markup carries the state', /data-fixstate="ready"/.test(o.tcFixHtml(r)), true);
     sheet.todo[0][5] = 'Failed: Gmail said no'; check('failed', [o.tcFix(K).key, o.tcFix(K).title], ['failed', 'Stopped']);
     check('the state shows on the tapped item only', [o.tcFixShown([K]), o.tcFixShown(['another item'])], [true, false]);   // shadowKey here is r[0]
+    sheet.tcfb.push([ChangeIt.stamp(Date.now()), '100 Example Ln', K, 'Handled', '']);
+    check('Handled clears the card', o.tcFixShown([K]), false);
   }
   // claude.ai: the wake runs, and its result is written down
   { const sheet = { tcfb: [], todo: [] }, o = office(sheet, false, {});

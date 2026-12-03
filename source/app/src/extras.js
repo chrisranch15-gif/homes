@@ -254,13 +254,13 @@ Object.assign(FORMS, { 'mch-redo': async f => { const row = +f.dataset.row, r = 
 Object.assign(FORMS, { 'tc-ci': () => { }, 'tc-fix': async f => { const k = f.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k), t = f.elements.note.value.trim(); if (!r || !t) return;
     const b = f.querySelector('[type=submit]'); if (b) { b.disabled = true; b.textContent = 'Saving…'; }
     // no means not yet: the engine queues it, the wake nudges it (Chris, Dec 1, 2026). Same steps and words as the Office (changeit.js, Dec 3, 2026)
-    ui.tcFixLocal = ui.tcFixLocal || {}; ui.tcFixLocal[k] = { since: Date.now() };
+    const before = (ui.tcCalls || {})[k]; ui.tcFixLocal = ui.tcFixLocal || {}; ui.tcFixLocal[k] = { since: Date.now(), saving: true }; ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Change it' }); ui.tcFix = null; render();   // the card shows Saving…, its Send buttons gone
     const l = await ChangeIt.save({ append: row => callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A1", values: [row] }), fire: () => deskFire('tc · ' + r[1] + ' · Change it now: ' + t),
       read: () => callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A2:F" }).then(liveRows), write: (row, text) => callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!F" + row, values: [[text]] }) },
-      [liveNow(), r[1], k, 'Change it', noFxJs(t)], Date.now());
+      [ChangeIt.stamp(Date.now()), r[1], k, 'Change it', noFxJs(t)], Date.now());   // stamped in the engine's zone, so it lines up with its To do row
     if (l.fb) ui.tcFb = l.fb; delete l.fb; if (l.failed) l.text = t; ui.tcFixLocal[k] = l; ui.tcFix = null;   // a note that didn't save comes back in the box
-    if (l.failed) { render(); return toast('Not saved. Try again.'); }
-    ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Change it' }); render(); toast(l.unconfirmed ? 'Sent, but it didn’t read back. Check the card.' : 'Saved. The card shows where it stands.'); liveLoad(true); } });
+    if (l.failed) { ui.tcCalls = Object.assign({}, ui.tcCalls); if (before) ui.tcCalls[k] = before; else delete ui.tcCalls[k]; render(); return toast('Not saved. Try again.'); }
+    render(); toast(l.unconfirmed ? 'Sent, but it didn’t read back. Check the card.' : 'Saved. The card shows where it stands.'); liveLoad(true); } });
 Object.assign(FORMS, { 'tc-edit': f => { const b = f.querySelector('[type=submit]'); if (b) { b.disabled = true; b.textContent = 'Saving…'; } tcSaveDesk(f.dataset.k, f.subject.value, f.body.value); } });
 Object.assign(FORMS, {
   follow: async f => { const c = readContact(f); if (!c) return; if (!(await submitLead(f, 'follow', c))) return; const r = E.emit(LID, 'follow.created', { name: c.name, contact: c.email, consent: true, source: session.attribution || 'story' });
@@ -328,7 +328,7 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'To do'!A2:H" }).catch(() => null)
-    ]).then(r => { if (r[8]) ui.tcFb = liveRows(r[8]); if (r[13]) ui.todoRows = liveRows(r[13]); ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+    ]).then(r => { if (r[8]) ui.tcFb = liveRows(r[8]); if (r[13]) ui.todoRows = liveRows(r[13]).filter(x => /^tc\|fb:/.test(x[4] || '')); ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -336,8 +336,9 @@ async function liveLoad(quiet) {
   ui.liveBusy = false; render();
 }
 // a Change it on screen that's still moving follows the Sheet every 2 minutes (not while something is being typed)
-setInterval(() => { if (typeof document === 'undefined' || document.visibilityState !== 'visible' || ui.liveBusy || !document.querySelector('[data-fixstate=saved],[data-fixstate=queued],[data-fixstate=doing]')) return;
-  const ae = document.activeElement; if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return; liveLoad(true); }, 120000);
+// working hours only (the TC runs then), and never over something being typed
+setInterval(() => { if (typeof document === 'undefined' || document.visibilityState !== 'visible' || ui.liveBusy || ui.tcFix || ui.tcEdit || typeof ChangeIt === 'undefined' || !ChangeIt.working(Date.now()) || !document.querySelector('[data-fixstate=saved],[data-fixstate=queued],[data-fixstate=doing]')) return;
+  const ae = document.activeElement; if ((ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) || [...document.querySelectorAll('#app input, #app textarea')].some(x => x.value !== x.defaultValue)) return; liveLoad(true); }, 120000);
 async function liveAppend(tab, row, done) {
   try { await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: tab + '!A1', values: [row] }); toast(done); liveLoad(true); return true; }
   catch (e) { toast('Not saved — ' + ((e && e.message) || 'the Sheet didn’t respond') + '.'); return false; }
@@ -648,7 +649,7 @@ function tcBlock() {
   const fixOf = r => { const st = tcFixDesk(tcKey(r)); return st && st.key !== 'notsaved' && ChangeIt.visible(st, Date.now()) ? st : null; }, sendN = rs.filter(r => !fixOf(r)).length;
   const fixCard = (r, st) => { const k = tcKey(r), bad = st.key === 'failed' || st.key === 'unconfirmed';
     return `<div style="padding:14px 0 6px;border-top:1px solid var(--line)"><div><b>Your change · ${esc(String(r[2]).replace(/^(check-in ready|decision for chris|gmail draft created):\s*/i, '').replace(/\s*\(.*$/, ''))}</b></div>${tcFixHtmlDesk(st)}
-      <div class="chips" style="margin:10px 0 0">${st.key !== 'ready' ? `<button class="chip" type="button" data-act="live-load">Check again</button>` : ''}${bad ? `<button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it again</button>` : ''}<button class="chip" type="button" data-act="tc-handled" data-k="${esc(k)}">Handled</button></div>${fixForm(k)}</div>`; };
+      ${st.key === 'saving' ? '' : `<div class="chips" style="margin:10px 0 0">${st.key !== 'ready' ? `<button class="chip" type="button" data-act="live-load">Check again</button>` : ''}${bad ? `<button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it again</button>` : ''}<button class="chip" type="button" data-act="tc-handled" data-k="${esc(k)}">Handled</button></div>`}${fixForm(k)}</div>`; };
   const fixForm = k => ui.tcFix === k ? fix(k) : '';
   const fix = k => ui.tcFix === k ? `<form data-form="tc-fix" data-k="${esc(k)}" style="margin-top:8px"><div class="field"><label>What would you change, or say instead?</label><textarea name="note" rows="3">${esc(((ui.tcFixLocal || {})[k] || {}).text || '')}</textarea></div><div class="chips"><button class="btn" type="submit">Save</button><button class="chip" type="button" data-act="tc-fixx">Cancel</button></div><p class="small muted" style="margin-top:6px">Your TC reads this on its next run and drafts it your way from then on.</p></form>` : '';
   const decCard = r => { const k = tcKey(r), c = tcCheckinOf(r), os = tcDecOpts(r).sort((a, b) => (b.rec ? 1 : 0) - (a.rec ? 1 : 0));

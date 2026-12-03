@@ -1930,17 +1930,21 @@ function previewDone_(key, note) { const sh = tab_('To do', TODO_HEADERS), v = s
   for (let i = 1; i < v.length; i++) if (String(v[i][4]) === key) sh.getRange(i + 1, 6, 1, 3).setValues([['Done', stamp_(), clean_(note, 300)]]); }
 // Chris tapped "Photos are in Drive" (or Retry): count the folder, save the manifest, re-queue the one job for this listing and folder.
 // ref: { id: Listing ID, address }.
+// A commit that may still be out there (Blocked or Publishing with a commit that was never confirmed or retired) is kept through a tap as
+// "<sha>@<its generation>": the next publish settles it (in main, or main's door shut on it) before anything new is pushed. It is never
+// confirmed as the new generation's publication: previewLive compares the whole cell. A Live or Unlinked row's commit is settled.
+function oldCommit_(prev) { const c = String(prev[PJ.Commit] || ''); if (!c || /^(live|unlinked)$/i.test(String(prev[PJ.State] || ''))) return ''; return c.indexOf('@') >= 0 ? c : c + '@' + (Number(prev[PJ.Generation]) || 0); }
 function photosIn_(ref, why) { return locked_(() => photosInLocked_(ref, why || 'Chris tapped Photos are in Drive')); }
 function photosInLocked_(ref, why, keepTries) {
   const L = listingFind_(ref); if (!L.ok) return L;
   const home = L.home, cols = L.cols, raw = L.vals[cols['Photos folder'] - 1], fid = folderId_(raw);
   const need = yes_(L.vals[cols['Floor plan required'] - 1]), key = previewKey_(L.id, fid);
   const js = previewJobs_(), j = jobRow_(js, key), prev = j.vals || [];
-  if (/^pushing$/i.test(String(prev[PJ.State] || ''))) {   // a publication is being confirmed: never re-queue under it
+  if (/^pushing$/i.test(String(prev[PJ.State] || ''))) {   // a publication whose outcome isn't known yet: never re-queue or republish under it
+    // (its publisher may only be paused, holding a commit that could still land). The job's next run settles it: Live if it's on the site,
+    // otherwise main's door is shut on it first and only then is it published again. Until then a tap changes nothing.
     if (Number(prev[PJ['Lease until']]) > Date.now()) return { ok: false, reason: 'Publishing right now. Tap again in a minute.' };
-    jobWrite_(js, j, { State: 'Publishing', Reason: 'Checking whether the last publication went through', Lease: '', 'Lease until': '' });   // one write: never a Publishing row still holding the old lease
-    previewTodo_(key, home, 'Check the last publication', '');
-    return { ok: true, key: key, state: 'Publishing', reason: '', gen: Number(prev[PJ.Generation]) || 0 };
+    return { ok: false, reason: 'Checking whether the last publication went through. Tap again after the next gallery run.' };
   }
   let state = 'Queued', reason = '', scan = null, manifest = '';
   if (!fid) { state = 'Blocked'; reason = String(raw || '').trim() ? 'That link isn’t a Drive folder. Paste the folder’s link again' : 'No Drive folder linked'; }
@@ -1960,7 +1964,7 @@ function photosInLocked_(ref, why, keepTries) {
     Other: scan ? scan.other : '', 'Newest change': scan && scan.newest ? txt_(stamp_(new Date(scan.newest))) : '', Manifest: manifest, Review: '', Note: state === 'Queued' ? '' : String(prev[PJ.Note] || ''),
     'Floor plan required': need ? 'Yes' : 'No', 'Folder name': scan ? clean_(scan.name, 120) : String(prev[PJ['Folder name']] || ''), Gallery: String(prev[PJ.Gallery] || ''), Included: '', Approved: '',
     Portal: portal.state === 'On' ? 'Ready' : portal.state, 'Portal reason': portal.reason, 'Access approved': String(prev[PJ['Access approved']] || ''), 'Listing ID': L.id, Generation: gen, Lease: '', 'Lease until': '',
-    Held: '', 'Private check': '', 'Approved gen': '', Commit: '', 'Published gen': String(prev[PJ['Published gen']] || '') };
+    Held: '', 'Private check': '', 'Approved gen': '', Commit: oldCommit_(prev), 'Published gen': String(prev[PJ['Published gen']] || '') };
   const vals = PREVIEW_HEADERS.map(h => o[h] == null ? '' : o[h]);
   if (j.row) js.getRange(j.row, 1, 1, vals.length).setValues([vals]); else js.appendRow(vals);
   replaceOthers_(js, L.id, key, true);
@@ -2048,7 +2052,7 @@ function previewTick_(force) {
     const li = live[String(jr[PJ['Listing ID']] || '')];
     if (!unl && (li == null || folderId_(lv[li][cols['Photos folder'] - 1]) !== String(jr[PJ.Folder]))) return;   // a Live one whose folder was relinked stays as it is
     if (!unl && String(lv[li][cols['Gallery'] - 1] || '') === String(jr[PJ.Gallery]) && !openTodo[String(jr[0])]) return;   // nothing to put right: no reads, no writes
-    previewLink_(js, { row: i + 1, vals: jr }, pg); });
+    try { previewLink_(js, { row: i + 1, vals: jr }, pg); } catch (e) { console.log('preview link: ' + e); } });   // one row's trouble never stops the pass
   if (js) js.getDataRange().getValues().forEach((jr, i) => {   // 6: a Ready row whose To do row didn't close (the worker never heard back) closes it
     if (i && openTodo[String(jr[0])] && readyOk_(jr, jr[PJ.Generation])) previewDone_(String(jr[0]), 'Gallery ready for your review'); });
 }
@@ -2060,9 +2064,11 @@ function previewTick_(force) {
    - previewBeat: before each outside write (the review copy, the push) the worker checks it still holds the current lease.
    - previewReady / previewPushing / previewLive / previewFail land only for the current generation and lease. A worker whose job was
      re-tapped, relinked or re-approved meanwhile is told "stale" and must discard its work: nothing it built is linked or published.
-   - A lost acknowledgement: a row left "Pushing" keeps its commit; the next worker (or Chris's Retry once the lease ran out) checks the
-     site for that commit and confirms it (previewLive is idempotent), or publishes it again. The approved gallery is never replaced by
-     anything else, and on any failure the gallery that was live stays live. */
+   - A lost acknowledgement, or a publisher that stopped: a row left "Pushing" keeps its commit and a tap can't move it. Once the lease
+     runs out the next worker checks the site for that commit and confirms it (previewLive is idempotent), or first shuts main's door on
+     it (an empty commit on main's tip; every gallery push is a compare-and-swap on the main it was built from, so the old commit can never
+     land) and only then reports it with previewFail phase reconcile, which clears the commit and publishes again. The approved gallery
+     is never replaced by anything older, and on any failure the gallery that was live stays live. */
 function leaseOk_(r, d) { return String(r[PJ.Lease] || '') === String(d.lease || '-') && Number(r[PJ.Generation]) === Number(d.gen) && Number(r[PJ['Lease until']]) > Date.now(); }
 function jobOut_(r, lid) {
   const L = listingFind_({ id: lid }); const json = (s, d) => { try { return JSON.parse(String(s || '')); } catch (e) { return d; } };
@@ -2083,9 +2089,14 @@ function previewClaim_(d) {
       // The lease carries the build count for this generation ("W-…~2"): a Building row whose lease ran out was built before and never
       // finished. At most 3 builds, then Blocked with the reason, so it never sits at "Building" for ever. (Ready, Blocked and a tap clear the lease.)
       const builds = phase === 'build' ? (/^building$/i.test(st) ? (Number((/~(\d+)$/.exec(String(r[PJ.Lease] || '')) || [])[1]) || 1) : 0) + 1 : 0;
-      if (builds > 3) { const why = 'Build error: the build stopped 3 times without finishing. Tap Retry';
-        jobWrite_(js, { row: i + 1, vals: r }, { State: 'Blocked', Reason: why, Updated: stamp_(), Lease: '', 'Lease until': '' }); previewDone_(String(r[0]), 'Blocked: ' + why); continue; }
-      const lease = newId_('W-', {}) + (builds ? '~' + builds : ''), until = now + LEASE_MIN * 60000;
+      // The same for publishing: "W-…~a4" is this generation's 4th publish or reconcile run. The count lives on through Pushing -> Publishing
+      // (previewFail reconcile keeps it), so a site that refuses the gallery every time can't loop for ever: after 6 runs, Blocked with the
+      // reason. Its Commit stays on the row, so the next publish settles it before anything new is pushed.
+      const tries = phase === 'build' ? 0 : (Number((/~a(\d+)$/.exec(String(r[PJ.Lease] || '')) || [])[1]) || 0) + 1;
+      const stuck = builds > 3 ? 'Build error: the build stopped 3 times without finishing. Tap Retry'
+        : tries > 6 ? 'Publish error: after 6 runs the gallery still isn’t confirmed on the site (the site may be refusing it). Check the site’s latest commit, then tap Retry' : '';
+      if (stuck) { jobWrite_(js, { row: i + 1, vals: r }, { State: 'Blocked', Reason: stuck, Updated: stamp_(), Lease: '', 'Lease until': '' }); previewDone_(String(r[0]), 'Blocked: ' + stuck); continue; }
+      const lease = newId_('W-', {}) + (builds ? '~' + builds : tries ? '~a' + tries : ''), until = now + LEASE_MIN * 60000;
       const back = jobWrite_(js, { row: i + 1, vals: r }, phase === 'build' ? { Lease: lease, 'Lease until': until, State: 'Building', Updated: stamp_() } : { Lease: lease, 'Lease until': until });   // one write
       return { ok: true, phase: phase, job: jobOut_(back, lid) };
     }
@@ -2180,6 +2191,14 @@ function previewLink_(js, j, gen) {
   if (!linked) previewTodo_(key, String(r[PJ.Home]), 'Published, not linked', 'Published, but the link isn’t on the listing: ' + cause, true);
   const gap = String(r[PJ.State]) !== state || String(r[PJ.Reason] || '') !== why || Number(r[PJ['Published gen']]) !== Number(gen) || String(r[PJ.Lease] || '') !== '' || String(r[PJ['Lease until']] || '') !== '';
   if (gap) jobWrite_(js, j, { State: state, Reason: why, 'Published gen': Number(gen), Updated: stamp_(), Lease: '', 'Lease until': '' });
+  // Verified before it is reported: the row, the listing's link and the To do row, read back now, all say what was meant. Anything else is
+  // an error (the caller asks again; every step above is safe to repeat), never a success.
+  const back = js.getRange(j.row, 1, 1, PREVIEW_HEADERS.length).getValues()[0], td = book_().getSheetByName('To do');
+  const tdRow = td ? td.getDataRange().getValues().filter((t, k) => k && String(t[4]) === key) : [], own = tdRow[tdRow.length - 1];   // previewTodo_ keeps the last one
+  const whole = String(back[0]) === key && String(back[PJ.State]) === state && String(back[PJ.Reason] || '') === why && Number(back[PJ['Published gen']]) === Number(gen) && !String(back[PJ.Lease] || '')
+    && (!linked || String(L.ls.getRange(L.row, L.cols['Gallery']).getValue() || '') === url)
+    && (linked ? tdRow.every(t => /^done$/i.test(String(t[5]))) : !!own && /^waiting: /i.test(String(own[5])));
+  if (!whole) throw new Error('The ' + state + ' row didn’t read back whole');
   return { ok: true, state: state, url: url, linked: linked, repaired: fixed || (linked && open) || gap, reason: why };
 }
 function previewLive_(d) {
@@ -2195,8 +2214,13 @@ function previewLive_(d) {
 function previewFail_(d) {
   return previewFenced_(d, /^(building|publishing|pushing)$/i, (js, j) => {
     const why = clean_(d.reason, 200) || 'Something went wrong';
-    if (d.phase === 'reconcile') { jobWrite_(js, j, { State: 'Publishing', Reason: '', Lease: '', 'Lease until': '' }); return { ok: true, state: 'Publishing' }; }   // not on the site: publish it again
-    jobWrite_(js, j, { State: 'Blocked', Reason: why, Lease: '', 'Lease until': '', Updated: stamp_() });
+    // not on the site, and it never can be (the worker shut main's door on it, or its own push was refused): publish it again. Its commit is
+    // cleared, so nothing can confirm it later.
+    if (d.phase === 'reconcile') {   // and it is written down where Chris sees it: the To do row says why it is being published again
+      const n = (/~a(\d+)$/.exec(String(j.vals[PJ.Lease] || '')) || [])[1];   // this generation's publish count goes on (see previewClaim_)
+      jobWrite_(js, j, { State: 'Publishing', Reason: '', Commit: '', Updated: stamp_(), Lease: n ? '~a' + n : '', 'Lease until': '' });
+      previewTodo_(String(j.vals[0]), String(j.vals[PJ.Home]), 'Publishing again: ' + (clean_(d.reason, 160) || 'the last push never reached the site'), ''); return { ok: true, state: 'Publishing' }; }
+    jobWrite_(js, j, Object.assign({ State: 'Blocked', Reason: why, Lease: '', 'Lease until': '', Updated: stamp_() }, d.notPushed ? { Commit: '' } : {}));   // a commit refused before it left: settled
     previewDone_(String(j.vals[0]), 'Blocked: ' + why); return { ok: true, state: 'Blocked' };
   });
 }

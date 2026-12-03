@@ -98,6 +98,8 @@ check('request: same row, Tries + 1, gallery link kept; a new generation; review
   [r.row, rv('Key'), rv('State'), rv('Tries'), rv('Manifest'), rv('Review'), rv('Gallery'), rv('Included'), rv('Held'), rv('Approved'), rv('Approved gen'), rv('Private check'), rv('Lease'), rv('Generation'), rv('Published gen'), rv('Listing ID'), rv('Portal')],
   [2, K, 'Queued', 3, '', '', GU, '', '', '', '', '', '', 4, '2', LID, 'Queued']);
 check('request: refused while a publication is being pushed', !!PK.request(list(F), RJ({ State: 'Pushing' }), A, 'x').error, true);
+check('request: the same words as the engine, while pushing and once its outcome is being checked', [PK.request(list(F), RJ({ State: 'Pushing', 'Lease until': Date.now() + 6e5 }), A, 'x').error, PK.request(list(F), RJ({ State: 'Pushing', 'Lease until': Date.now() - 6e5 }), A, 'x').error],
+  ['Publishing right now. Tap again in a minute.', 'Checking whether the last publication went through. Tap again after the next gallery run.']);
 check('request: refused for a listing with no id yet', !!PK.request([LH, list(F)[1].slice(0, 13).concat([''])], [PK.HEADERS], A, 'x').error, true);
 
 // 3b. The portal's state: one Sellers row per home (slimmed: no emails), Access from that row only

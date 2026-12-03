@@ -184,7 +184,7 @@ var PreviewKit = (function () {
     var L = listing(listRows, address, id); if (!L || L.ambiguous) return null;
     if (!L['Listing ID']) return { error: 'This listing has no id yet. Open the Office once on office.ranchpnw.com (or wait 15 minutes), then tap again.' };
     var fid = folderId(L['Photos folder']), key = keyOf(L['Listing ID'], fid), j = table(jobRows).filter(function (r) { return r.Key === key; }).pop() || {};
-    if (/^pushing$/i.test(j.State || '')) return { error: 'Publishing right now. Tap again in a minute.' };
+    if (/^pushing$/i.test(j.State || '')) return { error: Number(j['Lease until']) > Date.now() ? 'Publishing right now. Tap again in a minute.' : 'Checking whether the last publication went through. Tap again after the next gallery run.' };   // the engine's words
     var o = { Key: key, Home: L.Address, Folder: fid, State: 'Queued', Queued: stamp, Updated: stamp, Tries: (Number(j.Tries) || 0) + 1,
       'Floor plan required': yes(L['Floor plan required']) ? 'Yes' : 'No', 'Folder name': j['Folder name'] || '', Gallery: j.Gallery || '', Portal: 'Queued', 'Access approved': j['Access approved'] || '',
       'Listing ID': L['Listing ID'], Generation: (Number(j.Generation) || 0) + 1, 'Published gen': j['Published gen'] || '' };

@@ -4,11 +4,11 @@
 //                              (WRITER_KEYS, entity "preview-job"), never the office key: the engine refuses that key for these steps
 //   Google Drive connector  -> the pretend Drive file (gas_sim.js driveApp) and a folder of images named by file id
 //   private claude.ai artifact (Chris's review copy) -> <root>/artifacts/<id>/g<generation>/, which server.js serves only to the signed-in owner
-//   commit and push to main -> gallery_publish.py into <root> (a practice git repo served by server.js), a commit, private_paths.py, then
-//                              the "push" (recorded in <root>/artifacts/pushes.log)
+//   commit and push to main -> gallery_publish.py into a fresh clone of <root> (a practice git repo served by server.js), a commit,
+//                              private_paths.py, then a compare-and-swap push to <root> (recorded in <root>/artifacts/pushes.log)
 // Every write that matters goes through the engine's fence: a worker whose job was tapped again, relinked or re-approved meanwhile is told
 // "stale" and throws its work away. Nothing is linked, published or pushed for an old generation.
-//   node source/practice/preview_worker.js --engine URL --key WORKER_KEY --drive drive.json --images DIR --root DIR [--listings DIR] [--origin URL] [--phase build|publish|all]
+//   node source/practice/preview_worker.js --engine URL --key WORKER_KEY --drive drive.json --images DIR --root DIR [--listings DIR inside root] [--origin URL] [--phase build|publish|all]
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto'), { spawnSync } = require('child_process');
 const BUILDER = path.join(__dirname, '../public-site/drive_preview.py'), PUBLISHER = path.join(__dirname, '../public-site/gallery_publish.py'), GUARD = path.join(__dirname, '../checks/private_paths.py');
@@ -17,6 +17,7 @@ const PK = require('../app/src/preview.js');
 function makeWorker(o) {
   const ENGINE = o.engine, KEY = o.key, ROOT = o.root, LISTINGS = o.listings || path.join(ROOT, 'source/listings'), ORIGIN = o.origin || ENGINE.replace(/\/engine$/, '');
   const hooks = o.hooks || {}, name = o.name || 'worker';
+  if (path.relative(ROOT, LISTINGS).startsWith('..')) throw new Error('--listings must be inside --root: the listing facts file is published with the gallery');
   const op = async (x) => { const r = await fetch(ENGINE, { method: 'POST', body: JSON.stringify(Object.assign({ type: 'office', key: KEY }, x)) }), a = await r.json();
     if (hooks.dropAnswer && await hooks.dropAnswer(x, a)) throw new Error('Practice: the engine’s answer was lost');   // the engine did it; the worker never heard
     return a; };
@@ -80,32 +81,75 @@ function makeWorker(o) {
       summary: `${b.rep.photos} photos${b.rep.plans ? ', ' + b.rep.plans + ' floor plans' : ', no floor plan'}${b.rep.held.length ? ', ' + b.rep.held.length + ' held back' : ''}` });
     return r.ok ? ['ready', url, b.rep] : r.stale ? 'stale' : r.blocked ? 'blocked' : 'retry-later';   // no answer: the lease runs out and the job is built again
   }
-  const onSite = commit => !!commit && fs.existsSync(path.join(ROOT, 'artifacts', 'pushes.log')) && fs.readFileSync(path.join(ROOT, 'artifacts', 'pushes.log'), 'utf8').split('\n').some(l => l.split(' ')[0] === commit)
-    && git('merge-base', '--is-ancestor', commit, 'HEAD').status === 0;
+  // The site is <root>, a git repository standing in for main on GitHub. Each publish works in its OWN clone, and a push is a compare-and-swap:
+  // it lands only if main is still exactly the commit this build started from (--force-with-lease=<branch>:<parent>, never a rebase, never
+  // a retry on a newer main). So a publisher paused after its Pushing answer can never land later on top of anything newer.
+  git('config', 'receive.denyCurrentBranch', 'updateInstead');   // practice only: the served copy updates when a push lands
+  const BR = git('rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), gw = (w, ...a) => spawnSync('git', a, { cwd: w, encoding: 'utf8' });
+  const ID = ['-c', 'user.name=Practice', '-c', 'user.email=practice@example.invalid'];
+  const clone = () => { const w = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-')); if (spawnSync('git', ['clone', '-q', ROOT, w], { encoding: 'utf8' }).status === 0) return w; drop(w); return null; };
+  const drop = w => { if (w) fs.rmSync(w, { recursive: true, force: true }); };
+  const push = (w, parent) => gw(w, 'push', '-q', '--force-with-lease=' + BR + ':' + parent, 'origin', 'HEAD:' + BR).status === 0;   // lands only on its own parent
+  const answer = (f, yes) => f.ok ? yes : f.stale ? 'stale' : 'ack-lost';   // no answer is never read as "stale" or as done
+  // Where does this commit stand? Decided on ONE snapshot of main (a fresh clone): it is in main ("landed"), or main's door is shut on it
+  // by an empty "retired" commit pushed on that same tip with the compare-and-swap ("shut": it can never land now), or main kept moving
+  // and neither could be done ("unsettled": try again on the next run; nothing is published meanwhile).
+  function settle(job, commit) {
+    for (let n = 0; n < 3; n++) {
+      const w = clone(); if (!w) continue;
+      try {
+        const tip = gw(w, 'rev-parse', 'HEAD').stdout.trim();
+        if (/^[a-f0-9]{7,40}$/.test(commit || '') && gw(w, 'merge-base', '--is-ancestor', commit, tip).status === 0) return 'landed';
+        if (gw(w, ...ID, 'commit', '-q', '--allow-empty', '-m', 'Gallery job ' + job.key + ' gen ' + job.gen + ': commit ' + String(commit || 'none').slice(0, 12) + ' is retired (it never reached the site)').status !== 0) continue;
+        if (push(w, tip)) { fs.mkdirSync(path.join(ROOT, 'artifacts'), { recursive: true }); fs.appendFileSync(path.join(ROOT, 'artifacts', 'fences.log'), job.key + ' ' + job.gen + ' ' + (commit || '-') + '\n'); return 'shut'; }
+      } finally { drop(w); }
+    }
+    return 'unsettled';
+  }
+  const confirm = async (job, commit, reconciled, url, rep) => { await hook('beforeLive', job); return liveRes(await step(Object.assign({ op: 'previewLive', job: job.key, gen: job.gen, commit }, reconciled ? { reconciled: true } : {})), url, rep); };
+  const again = async (job, why) => answer(await step({ op: 'previewFail', job: job.key, gen: job.gen, lease: job.lease, reason: why, phase: 'reconcile' }), 'republish');
   async function doPublish(job) {
-    if (onSite(job.commit)) {   // this generation was already pushed (its acknowledgement was lost): confirm it, never publish over it
-      return liveRes(await step({ op: 'previewLive', job: job.key, gen: job.gen, commit: job.commit, reconciled: true }), job.gallery); }
+    if (job.commit) {   // a row that still carries a commit nobody confirmed or retired: settle it before building anything new
+      const [c, older] = job.commit.split('@'), st = settle(job, c);   // "<sha>@<gen>": an older generation's, kept through Chris's tap
+      if (st === 'landed' && !older) return confirm(job, c, true, job.gallery);   // this generation's, already pushed (its acknowledgement lost): confirm it, never publish over it
+      if (st === 'unsettled') return 'ack-lost';   // (counted by the engine: 6 runs, then Blocked)
+    }   // retired, or an older generation's that landed: this generation is published over it, on the main that has it
     const m = /^(.+?) · (\d{4}-\d\d-\d\d)/.exec(job.approved || ''); if (!m) { await fail(job, 'No approval on the row. Tap Publish gallery again'); return 'blocked'; }
     const b = await build(job, job.held); if (b.error) { await fail(job, b.error); return 'blocked'; }
-    const head = git('rev-parse', 'HEAD').stdout.trim(), undo = () => { git('reset', '-q', '--hard', head); git('clean', '-qfd', 'preview', 'photos'); };   // the gallery that was live stays live
-    const p = spawnSync('python3', [PUBLISHER, '--build', b.site, '--listing', b.lf, '--by', m[1], '--on', m[2], '--repo', ROOT, '--approved', JSON.stringify(job.included), '--held', JSON.stringify(job.held), '--job', job.key, '--gen', String(job.gen)], { encoding: 'utf8' });
-    if (p.status !== 0) { undo(); await fail(job, (p.stdout + p.stderr).trim().split('\n').pop().replace(/^NOT PUBLISHED: /, 'Not published: ').slice(0, 180)); return 'blocked'; }
-    git('add', 'preview', 'photos', path.relative(ROOT, b.lf)); git('-c', 'user.name=Practice', '-c', 'user.email=practice@example.invalid', 'commit', '-q', '-m', 'Gallery for ' + job.home + ' (approved by ' + m[1] + ', gen ' + job.gen + ')');
-    const g = spawnSync('python3', [GUARD, ROOT], { cwd: ROOT, encoding: 'utf8' });
-    if (g.status !== 0) { undo(); await fail(job, 'The private-pages check refused it: ' + g.stdout.trim().split('\n')[0].slice(0, 140)); return 'blocked'; }
-    const commit = git('rev-parse', 'HEAD').stdout.trim();
-    await hook('beforePushing', job);
-    const pu = await step({ op: 'previewPushing', job: job.key, gen: job.gen, lease: job.lease, commit });
-    if (!pu.ok) { undo(); return pu.stale ? 'stale' : 'retry-later'; }   // re-tapped, taken over or no answer: this commit never leaves this computer
-    if (hooks.failPush) { undo(); await fail(job, 'Push error: the site didn’t take it. The gallery that was live is unchanged'); return 'blocked'; }
-    fs.appendFileSync(path.join(ROOT, 'artifacts', 'pushes.log'), commit + ' ' + job.key + ' ' + b.rep.page + '\n');   // the push
-    if (hooks.loseAck) return 'ack-lost';   // the push went through; the engine never heard
-    return liveRes(await step({ op: 'previewLive', job: job.key, gen: job.gen, commit }), b.rep.live_url, b.rep);   // idempotent; not confirmed: the row stays Pushing and the next run confirms it
+    const lrel = path.relative(ROOT, b.lf);
+    const w = clone(); if (!w) { await fail(job, 'Push error: I couldn’t read the site. The gallery that was live is unchanged'); return 'blocked'; }
+    try {   // the gallery that is live stays live: nothing here touches the site until the push
+      const parent = gw(w, 'rev-parse', 'HEAD').stdout.trim();
+      const p = spawnSync('python3', [PUBLISHER, '--build', b.site, '--listing', path.join(w, lrel), '--by', m[1], '--on', m[2], '--repo', w, '--approved', JSON.stringify(job.included), '--held', JSON.stringify(job.held), '--job', job.key, '--gen', String(job.gen)], { encoding: 'utf8' });
+      if (p.status !== 0) { await fail(job, (p.stdout + p.stderr).trim().split('\n').pop().replace(/^NOT PUBLISHED: /, 'Not published: ').slice(0, 180)); return 'blocked'; }
+      gw(w, 'add', 'preview', 'photos', lrel); const c = gw(w, ...ID, 'commit', '-q', '-m', 'Gallery for ' + job.home + ' (approved by ' + m[1] + ', gen ' + job.gen + ')');
+      const commit = gw(w, 'rev-parse', 'HEAD').stdout.trim();
+      if (c.status !== 0 || !commit || commit === parent) { await fail(job, 'Not published: nothing new to commit for this gallery'); return 'blocked'; }   // never record a commit that is already on main as this one
+      const g = spawnSync('python3', [GUARD, w], { cwd: w, encoding: 'utf8' });
+      if (g.status !== 0) { await fail(job, 'The private-pages check refused it: ' + g.stdout.trim().split('\n')[0].slice(0, 140)); return 'blocked'; }
+      await hook('beforePushing', job);
+      const pu = await step({ op: 'previewPushing', job: job.key, gen: job.gen, lease: job.lease, commit });
+      if (!pu.ok) return pu.stale ? 'stale' : 'retry-later';   // re-tapped, taken over or no answer: this commit never leaves this computer
+      await hook('afterPushingAck', job, commit);   // (practice: a publisher that stalls here, holding a positive answer)
+      if (hooks.failPush) { await op({ op: 'previewFail', job: job.key, gen: job.gen, lease: job.lease, reason: 'Push error: the site didn’t take it. The gallery that was live is unchanged', notPushed: true }); return 'blocked'; }   // refused before it reached the site
+      if (!push(w, parent)) {   // refused, or no clear answer. Look at main itself, never rebase
+        const v = clone(); let tip = ''; try { tip = v ? gw(v, 'rev-parse', 'HEAD').stdout.trim() : ''; if (v && gw(v, 'merge-base', '--is-ancestor', commit, tip).status === 0) tip = 'landed'; } finally { drop(v); }
+        if (tip === 'landed') { fs.appendFileSync(path.join(ROOT, 'artifacts', 'pushes.log'), commit + ' ' + job.key + ' ' + b.rep.page + '\n'); return confirm(job, commit, false, b.rep.live_url, b.rep); }   // it landed after all
+        if (!tip || tip === parent) return 'push-error';   // main didn't move: the outcome isn't certain. The row stays Pushing; the next run settles it
+        return again(job, 'main moved before the push, so it is built again on the new main');   // main moved on without it: it can never land. Still ours: published again; taken over: stale
+      }
+      fs.appendFileSync(path.join(ROOT, 'artifacts', 'pushes.log'), commit + ' ' + job.key + ' ' + b.rep.page + '\n');   // the push (practice record)
+      if (hooks.loseAck) return 'ack-lost';   // the push went through; the engine never heard
+      return confirm(job, commit, false, b.rep.live_url, b.rep);   // idempotent; not confirmed: the row stays Pushing and the next run confirms it
+    } finally { drop(w); }
   }
-  async function doReconcile(job) {   // a row left Pushing: is its commit on the site? Then it's Live. If not, publish it again.
-    if (onSite(job.commit)) {
-      return liveRes(await step({ op: 'previewLive', job: job.key, gen: job.gen, commit: job.commit }), job.gallery); }
-    await fail(job, 'Not on the site yet', 'reconcile'); return 'republish';
+  // A row left Pushing: its commit is on the site (confirm it), or its outcome is unknown: the publisher may only be paused, holding a
+  // commit that could still land. Before anything is published again, main's door is shut on it (settle). Only then back to Publishing.
+  async function doReconcile(job) {
+    const st = settle(job, job.commit);
+    if (st === 'landed') return confirm(job, job.commit, false, job.gallery);
+    if (st === 'shut') return again(job, 'the last push never reached the site');
+    return 'ack-lost';   // main kept moving: the next run tries again (3 runs, then the engine says Blocked)
   }
   async function run(phase) {
     const done = [];

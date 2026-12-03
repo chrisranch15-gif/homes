@@ -173,16 +173,38 @@ the work away and write nothing anywhere.**
    source/public-site/gallery_publish.py --build <out> --listing source/listings/<key>.json --by <who> --on <date> --approved '<the
    claim's Included>' --held '<the claim's Held>' --job <key> --gen <gen>`. It publishes only exactly the approved pins (same ids, same
    bytes, same order), refuses a token change, any held photo, a different file already at a name, and an older generation than the one
-   already published; it writes the page last. Commit to main, run `private_paths.py` (refused: reset to the commit before and
-   `previewFail`). Then `previewPushing` with the commit: the engine records Pushing, the commit and the lease in one write. **Push only
-   after `previewPushing` answered ok.** No answer: call it again with the same commit, up to 3 times (one that already landed is
-   answered ok, `already: true`, but only while this worker's lease runs). Stale, or still no answer: reset to the commit before; this commit never leaves the computer. Then
-   push, and `previewLive` with the same commit. A push that
-   fails: reset, `previewFail` "Push error: …"; **the gallery that was live stays live**, exactly as it was.
-9. **A lost acknowledgement.** A row left **Pushing** keeps its Commit. Once its lease runs out, the next claim is phase "reconcile":
-   if that commit is on the site (in main and pushed), `previewLive` with it (it is idempotent: a second call changes nothing); if not,
-   `previewFail` with phase reconcile, which puts it back to Publishing to publish again. Never publish a different build over it. A tap
-   while it is being confirmed is refused ("Publishing right now").
+   already published; it writes the page last. Work in a **fresh clone of main** and note the commit it starts from (the parent).
+   Commit there, run `private_paths.py` (refused: discard the clone and `previewFail`). Then `previewPushing` with the commit: the engine
+   records Pushing, the commit and the lease in one write. **Push only after `previewPushing` answered ok.** No answer: call it again
+   with the same commit, up to 3 times (one that already landed is answered ok, `already: true`, but only while this worker's lease
+   runs). Stale, or still no answer: discard the clone; this commit never leaves the computer.
+   **The push is a compare-and-swap on the parent:** `git push --force-with-lease=main:<parent> origin HEAD:main`. It lands only if main
+   is still exactly the commit the build started from. Never force it otherwise, never rebase it onto a newer main, never retry it on
+   one. Landed: `previewLive` with the same commit. Refused or no clear answer: look at main itself (a fresh clone), never guess:
+   - main contains the commit (it landed after all): `previewLive` with it;
+   - main moved on without it (for example another listing published first): it can never land; `previewFail` with phase reconcile
+     and a reason (still yours: back to Publishing, built again on the new main; stale: stop);
+   - main is still the parent: the outcome isn't certain. Stop and report nothing; the row stays Pushing and the next run settles it.
+   **The gallery that was live stays live**, exactly as it was, in every case.
+9. **A lost acknowledgement, or a publisher that stopped.** A row left **Pushing** keeps its Commit. Its publisher may only be paused,
+   holding a commit that could still land, so nothing is published again until its outcome is known. Once the lease runs out, the next
+   claim is phase "reconcile":
+   Decide on **one snapshot** of main (a fresh clone): never check the site and then fence a newer tip.
+   - The commit is in main: `previewLive` with it (it is idempotent: a second call changes nothing).
+   - It isn't: **shut the door first.** Push an empty commit ("Gallery job <key> gen <gen>: commit <short> is retired") on main's tip with
+     the same compare-and-swap. Once it lands, any commit built on an older main can never land, so the paused publisher's push is
+     refused when it wakes. If the empty commit is refused (main moved), check again (the commit may have landed meanwhile), up to 3
+     times; still unsettled, stop and leave the row Pushing. Only after the door is shut: `previewFail` with phase reconcile, which puts it
+     back to Publishing with its commit cleared, to publish again, and writes "Publishing again: …" on the To do row.
+   Every publish and reconcile run of a generation is counted on the row (the count survives the trip back to Publishing); after 6 runs
+   without a confirmed gallery the engine sets Blocked "Publish error: after 6 runs the gallery still isn't confirmed on the site…", so
+   Chris hears about it (for example when the site refuses every push, or refuses the gallery but takes the empty commit). Its commit
+   stays on the row: Chris's Retry keeps it as "<sha>@<older generation>", and the next publish settles it (in main, or the door shut on
+   it) before anything new is pushed; it is never confirmed as the new generation's. A Publishing row that still carries a commit (from
+   before this rule) is settled the same way. A push refused before it left this computer is reported with `notPushed: true`, which
+   clears the commit (nothing to settle).
+   A tap on a Pushing row is refused: "Publishing right now" while its lease runs, then "Checking whether the last publication went
+   through" until the next run has settled it. Never publish a different build over it.
    `previewLive` writes the listing's Gallery cell (only its own listing, only while this folder is linked) and **reads it back**:
    - Linked: it closes the To do row and only then sets the row **Live** (`state: "Live", linked: true`).
    - Not linked (the listing is gone, two rows carry its id, or another folder is linked now): the row is **Unlinked**, never Live
@@ -191,8 +213,11 @@ the work away and write nothing anywhere.**
      pushed again: once Chris puts the listing right (for a relink, linking this folder again), the engine's 15-minute pass links it,
      verifies it, closes the To do row and makes it Live. A relink alone never retires it; tapping Photos are in Drive for the other
      folder does (Replaced).
-   If `previewLive` errors, call it again with the same `gen` and commit: it finishes the rest, and on a row that is already Live it
-   repairs a missing link or open To do row (`repaired: true`) without rebuilding or pushing.
+   Before it answers, `previewLive` reads back the job row, the listing's link and the To do row and checks each against what it meant
+   (Live: this generation, no lease, the link on the listing, the To do row closed; Unlinked: the To do row waiting). Anything else is an
+   error, never a success. If `previewLive` errors, call it again with the same `gen` and commit (up to 3 times): it finishes the rest,
+   and on a row that is already Live it repairs a missing link or open To do row (`repaired: true`) without rebuilding or pushing.
+   Still no answer: stop; the row stays Pushing and the next run confirms it from the site.
 
 **The worker key (Chris's step; never done by the job, never in chat or a file).** Shaped like the save path's writer keys
 (`source/design/save-path.md`, claude/durable-saves), so the two use one Script property:

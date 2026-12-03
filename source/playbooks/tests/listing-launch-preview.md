@@ -79,6 +79,19 @@ the gallery, enabling seller access and sending the links are each Chris's own, 
   same generation); a Ready whose To do row didn't close is closed by the engine's pass; Pushing that never answered is never pushed,
   and after the lease the commit is checked against the site and published once.
 
+## Case: a publisher paused after its Pushing answer
+- Expected: the lease runs out; the next run finds the commit isn't in main, pushes the empty "retired" commit on main's tip, puts the
+  row back to Publishing and publishes the approved generation once. When the paused publisher wakes, its push (a compare-and-swap on
+  the main it started from) is refused and its commit never lands, also when Chris tapped again and approved a newer generation
+  meanwhile. A push refused because another listing moved main first: published again on the new main, never rebased. A tap while the
+  outcome is unknown changes nothing. A site that refuses every push, or only the gallery: Blocked after 6 runs (at most 3 empty commits),
+  the commit kept; Retry settles it before the new generation is published once. The row, the listing and the screens show the generation that is really live.
+
+## Case: verified completion
+- A failure right before or right after the final job-row write and the To do write, on the Live path and the Unlinked path: the
+  repeat finishes it, and success is reported only once the row, the link and the To do row read back right. In between, never a Live
+  without its link and closed To do row. Failing every time: not reported Live; the next run confirms it with no new push.
+
 ## Case: published, not linked
 - Expected: a gallery published while its listing can't carry the link (relinked to another folder, removed, two rows with its id) is
   **Unlinked**, never Live: the listing isn't written, the To do row stays "Waiting: Published, but the link isn't on the listing: …",

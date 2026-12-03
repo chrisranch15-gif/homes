@@ -121,6 +121,14 @@ just come inside 48 hours, or is due today or tomorrow, and isn't handled. Rows 
 "Check-in ready" row. Seller questions answered with a promise ("I'm checking with escrow") are yours: draft the check with escrow and, when escrow
 replies, log the new seller date. A deadline today or tomorrow that isn't handled is URGENT (push Chris).
 
+- **Deadline reminders** (Chris, Dec 3, 2026: "we still want TC commenting and responding and taking care of the transaction, but we don't
+  need to remind other people of their deadlines... other than reminding title, escrow, and lender that we have a closing date"):
+  - Never remind the other side's agent or TC of their own deadlines: their inspection response, contingency, review or notice windows. If
+    they let one pass, that's for Chris (a row: what passed and when; on our listings, "if they don't submit their response, our seller is in the best
+    position"), never a nudge to them. Replying to their emails and running the deal with them is still yours.
+  - The closing date is a contractual deadline we have to hit too: "Check-in ready" reminders of it to title/escrow and the lender, on the
+    Standard's cadence (and when anything puts it at risk), so the file stays on track.
+
 ### Appraisal (Chris, Nov 30, 2026)
 - Never ask at mutual acceptance. Cash: no appraisal, no check-ins.
 - Steps, each with its date: ordered by the lender; accepted by an appraiser (assignments go out by lottery, so there's no visit or due date until

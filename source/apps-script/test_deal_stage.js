@@ -23,7 +23,7 @@ const setOffer = st => w => w.b.getSheetByName('Offers').getRange(2, 10).setValu
 const key = (price) => ({ keyAt: price || 0 });   // resolved when written: the engine's key for the practice offer (optionally at another price)
 const offerRow = (w, who) => tab(w, 'Offers').slice(1).filter(r => who ? r[2] === who : r[1] === F.HOME)[0];
 const keyOf = (w, price) => { const r = offerRow(w).slice(); if (price) r[5] = price; return w.E.call('offerKey_', r); };
-const seenJSON = r => JSON.stringify({ b: r[2], p: r[5], w: r[0], f: r[6], e: r[7], c: r[8], d: r[13], i: r[14], m: r[12] });
+const seenJSON = r => JSON.stringify({ b: r[2], a: r[3] == null ? '' : r[3], p: r[5], w: r[0], f: r[6], e: r[7], c: r[8], d: r[13], i: r[14], m: r[12], s: r[15] == null ? '' : r[15], t: r[16] == null ? '' : r[16] });   // every reviewed term, as the Office and Desk write it
 const CHECKER = { 'Paperwork checked': 'Paperwork clerk', 'Independent audit': 'Auditor' };
 const evidence = (ev, o) => w => { const sh = w.b.getSheetByName('Mutual acceptance') || w.b.insertSheet('Mutual acceptance');
   if (!sh.getLastRow()) sh.appendRow(['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note', 'Seen']);
@@ -212,7 +212,7 @@ const addOffer = (w, at, price, status) => w.b.getSheetByName('Offers').appendRo
   const m = w.E.call('mutualState_', n => w.b.getSheetByName(n) ? w.b.getSheetByName(n).getDataRange().getValues() : []);
   t((m['88 buyside ct'] || {}).confirmed, 'a buyer deal keeps its confirmation when the TC fills in the contract date afterwards'); }
 // 18. Chris's Dec 2 asks: the tap binds to the exact offer he reviewed; each tap gets its real outcome so the screens never claim more than happened
-const seenOf = (r, fmt) => JSON.stringify({ b: r[2], p: r[5], w: fmt ? fmt(r[0]) : r[0], f: r[6], e: r[7], c: r[8], d: r[13], i: r[14], m: r[12] });
+const seenOf = (r, fmt) => JSON.stringify({ b: r[2], a: r[3] == null ? '' : r[3], p: r[5], w: fmt ? fmt(r[0]) : r[0], f: r[6], e: r[7], c: r[8], d: r[13], i: r[14], m: r[12], s: r[15] == null ? '' : r[15], t: r[16] == null ? '' : r[16] });
 const tap = (w, seen, when) => evidence('Broker confirmed in Office', { seen, link: 'Office tap ' + (when || '2026-12-02 10:00') })(w);
 const result = w => String(tab(w, 'Mutual acceptance').slice(-1)[0][9] || '');
 { const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
@@ -566,5 +566,15 @@ const tlWhat = w => (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).ma
   t(n >= 2 && tags.some(x => /\(c2\)/.test(x)), 'the real return is counted as c2 and the new contract gets its own public page task (' + n + ' / ' + tags.join(', ') + ')'); }
 { const office = fs.readFileSync(path.join(__dirname, '../office/index.html'), 'utf8');
   t(/'Seller timeline'!A" \+ mine\[j\] \+ ':E' \+ mine\[j\], values: \[want\[j\] \|\| \['', '', '', '', ''\]\]/.test(office), 'Office seller-dates writes and blanks A:E only, never the engine\'s restore note in F'); }
+// Round 2 review, finding 2: an omitted term is never a wildcard, and amounts are compared exactly (no rounding)
+['a', 's', 't', 'f', 'c'].forEach(k => { const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); const o = JSON.parse(seenOf(tab(w, 'Offers')[1])); delete o[k];
+  tap(w, JSON.stringify(o)); pass15(w); t(!/pending/i.test(st(w).listing), 'a tap whose Seen leaves out "' + k + '" does not bind (' + lastTap(w) + ')'); });
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); const r = tab(w, 'Offers')[1]; tap(w, seenOf(r)); pass15(w);
+  t(/pending/i.test(st(w).listing), 'setup: a full Seen still binds and moves the home (' + lastTap(w) + ')'); }
+{ const w = world(); const r = offerRow(w).slice(), k1 = w.E.call('offerKey_', r); r[7] = Number(r[7] || 0) + 0.4; const k2 = w.E.call('offerKey_', r);
+  const r2 = offerRow(w).slice(); r2[8] = 0.03; const r3 = r2.slice(); r3[8] = 0.0275;
+  t(k1 !== k2, 'an earnest-money change smaller than a dollar is a new offer revision'); t(w.E.call('offerKey_', r2) !== w.E.call('offerKey_', r3), 'a 3% vs 2.75% seller credit is a new offer revision'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Paperwork checked', { seen: JSON.stringify({ b: offerRow(w)[2], p: offerRow(w)[5], w: offerRow(w)[0] }) })(w); evidence('Independent audit')(w); pass15(w);
+  t(!/pending/i.test(st(w).listing), 'paperwork evidence that lists only buyers, price and time does not bind (' + st(w).listing + ')'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

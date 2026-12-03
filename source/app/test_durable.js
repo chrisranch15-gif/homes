@@ -34,7 +34,8 @@ function sheet() {
   const S = { tabs, mode: {}, sends: 0, later: [],
     raw: async (server, tool, input) => {
       const m = S.mode;
-      if (tool === 'get_values') { if (m.readDown) throw new Error('read outage');
+      if (tool === 'get_values') { if (name(input.range) === 'Saves' && !tabs.Saves) throw new Error('Unable to parse range: ' + input.range);   // no save path on this Sheet yet
+        if (m.readDown) throw new Error('read outage');
         const t = T(name(input.range)), a = String(input.range).split('!')[1], mm = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(a);
         const c0 = mm[1].charCodeAt(0) - 65, r0 = +mm[2] - 1, c1 = mm[3].charCodeAt(0) - 65, r1 = +mm[4] - 1;
         return { range: input.range, values: t.slice(r0, r1 + 1).map(r => (r || []).slice(c0, c1 + 1).map(v => String(v == null ? '' : v))) }; }
@@ -291,6 +292,30 @@ const states = D => D.waiting().map(x => x.state).join(',');
     ok(W.rec().revision === b0 + 2 && W.rec().fields.price === 700000 && W.rec().fields.status === 'Pending' && W.rec().fields.city !== 'Buckley', 'the replay overwrote nothing: the newer edit from the other device stands');
     ok(D.waiting().length === 1 && states(D) === 'conflict', 'the change not yet sent is kept (waiting for Chris as a conflict with the newer version), never dropped or forced'); }
 
+  // ---- Codex 7369158698 (P0): the cutover gate. The claude.ai copy writes straight to the Sheet, where the engine can't check it, so once
+  // the save path is set up on the Sheet (a Saves journal exists) it only reads ----
+  { store = {}; withLocks(true); const S = sheet(), D = tab(); D.start(S.raw, () => {}, () => true, () => true, 'office'); await D.signIn({ principal: 'claude.ai' });
+    S.tabs['To do'] = [['When', 'Job']];
+    ok((await settled(ap(D, 'To do', ['12/3/2026', 'before cutover']))).ok && S.tabs['To do'].length === 2, 'gate: no save path on this Sheet yet: the claude.ai copy writes as today');
+    S.mode = { writeDown: true }; await settled(ap(D, 'To do', ['12/3/2026', 'kept from before'])); S.mode = {}; const kept = D.waiting().length;
+    S.tabs.Saves = [['Op', 'When', 'Agent', 'Actor', 'Verified by', 'Kind', 'State']]; const n0 = S.sends;
+    S.tabs.Leads = [['When']]; const r = await settled(ap(D, 'Leads', ['12/3/2026', 'after cutover']));
+    ok(r.err && /only reads your Sheet/.test(r.err.message) && S.sends === n0 && S.tabs.Leads.length === 1, 'gate: once the Sheet has a Saves journal, a new change from the claude.ai copy is refused before anything is sent');
+    ok(D.waiting().some(x => x.state === 'refused'), 'gate: the refused change stays on the device for Chris (nothing lost quietly)');
+    ok(kept === 1, 'setup: a change kept from before the cutover'); const old = D.waiting().find(x => x.state === 'uncertain'); await D.again(old.id); await D.flush(true);
+    ok(S.sends === n0 && S.tabs['To do'].length === 2 && D.waiting().find(x => x.id === old.id).state === 'refused', 'gate: a change kept from before the cutover is refused too when it is sent again (never sent)');
+    S.tabs.Deals = [['A', 'B'], ['x', 'before cutover']]; const g = await settled(up(D, "'Deals'!B2", [['edited']])); ok(g.err && S.tabs.Deals[1][1] === 'before cutover' && S.sends === n0, 'gate: updates too');
+    const E2 = tab(); E2.start(async (sv, n, i) => { if (n === 'get_values' && /Saves/.test(i.range)) throw new Error('quota exceeded'); return S.raw(sv, n, i); }, () => {}, () => true, () => true, 'office');
+    await E2.signIn({ principal: 'claude.ai' }); const n1 = S.sends, r3 = await settled(E2.call('Google Sheets', 'append_values', { spreadsheetId: 'S', range: 'To do!A1', values: [['x', 'unknown gate']] }));
+    ok(r3.err && S.sends === n1, 'gate: when it can\u2019t tell whether the save path is set up, nothing is written (kept, tried later)');
+    S.tabs['Save requests'] = [['When', 'Op', 'From', 'Request', 'Result']]; const n2 = S.sends;
+    const mb = await settled(D.call('Google Sheets', 'append_values', { spreadsheetId: 'S', range: "'Save requests'!A1", values: [['12/3/2026', 'opmailbox1', 'desk', '{"steps":[]}', '']] }));
+    ok(mb.ok && S.sends === n2 + 1 && S.tabs['Save requests'].length === 2, 'gate: a request to the mailbox ("Save requests") still goes, after the cutover too (the engine checks it before anything is saved)');
+    const E3 = tab(); E3.start(async (sv, n, i) => { if (n === 'get_values' && /Saves/.test(i.range)) throw new Error('Range not found'); return S.raw(sv, n, i); }, () => {}, () => true, () => true, 'office');
+    await E3.signIn({ principal: 'claude.ai' }); const n3 = S.sends; ok((await settled(E3.call('Google Sheets', 'append_values', { spreadsheetId: 'S', range: 'To do!A1', values: [['x', 'no tab, older wording']] }))).ok && S.sends === n3 + 1, 'gate: "Range not found" (an older engine\u2019s words) also means no Saves tab yet: written as today');
+    const O = tab(); O.start(S.raw, () => {}, () => true, () => true, 'office'); await O.signIn({ principal: 'owner:office' });
+    ok((await settled(O.call('Google Sheets', 'append_values', { spreadsheetId: 'S', range: 'To do!A1', values: [['x', 'office old route']] }))).ok, 'gate: the office copy\u2019s old route (through the engine, which has its own gate) is not affected'); }
+
   // ---- round 4 (Codex 6164007764): sheetHeld, the connector's own check for a save half done (shared by the Office and the Desk) ----
   { const direct = (b, fail) => async (server, name, input) => {   // the Sheets connector: reads straight from the Sheet, as text
       const m = /^(?:'((?:[^']|'')+)'|([^!]+))!([A-Z]+)(\d+)(?::([A-Z]+)(\d*))?$/.exec(input.range), tabN = (m[1] || m[2]).replace(/''/g, "'"), sh = b.getSheetByName(tabN);
@@ -323,6 +348,33 @@ const states = D => D.waiting().map(x => x.state).join(',');
     const W7 = engineWorld(), b7 = new Book('Q', { Listings: [['Address']] }), e7 = await D.sheetHeld(direct(b7), 'Q');   // then the first save lands
     const s7 = await D.sheetHeld(direct({ getSheetByName: n => n === 'Saves' ? W7.b.getSheetByName('Saves') : b7.getSheetByName(n) }), 'Q', e7.rows);
     ok(e7.rows === 0 && s7.since.Listings, 'sheetHeld: since 0 (no journal yet) is a count: the first save, landing mid-read, is in since');
+    // sheetSnapshot (Codex 7369158698, P1): one coherent multi-tab view, or the whole earlier one
+    const S1 = engineWorld(), rd = direct(S1.b), saveBoth = (st, todo) => S1.E.post({ type: 'save', key: KEY, action: 'save', op: 'opsnap' + Math.random().toString(36).slice(2, 10),
+      steps: [{ entity: 'listing', id: S1.listing, base: S1.rec().revision, changes: { status: st } }, { append: 'To do', values: [[todo]] }] });
+    let reads = 0, during = [];
+    const readAll = async () => { reads++; const l = (await rd('Google Sheets', 'get_values', { range: 'Listings!A1:D' })).values; const hook = during.shift(); if (hook) hook();   // a save lands between the two tabs
+      const td = (await rd('Google Sheets', 'get_values', { range: "'To do'!A1:A" })).values; return { values: { status: (l.filter(r => r[0] === '4242 Practice Ln E').pop() || [])[3], todo: td.map(r => r[0]) } }; };
+    const coherent = v => (v.status === 'Active' && !v.todo.some(x => /^gen/.test(x))) || (/^gen\d$/.test(v.status) && v.todo.includes(v.status) && !v.todo.some(x => /^gen\d$/.test(x) && x > v.status));
+    let sn = await D.sheetSnapshot(rd, 'P', readAll); ok(sn.ok && reads === 1 && sn.values.status === 'Active', 'sheetSnapshot: nothing landing: one read, taken as it is');
+    reads = 0; during = [() => saveBoth('gen1', 'gen1')]; sn = await D.sheetSnapshot(rd, 'P', readAll);
+    ok(sn.ok && reads === 2 && sn.values.status === 'gen1' && sn.values.todo.includes('gen1') && coherent(sn.values), 'sheetSnapshot: a save landing between two tabs (Listings old, To do new): thrown away and read again from the top, so both tabs show it');
+    reads = 0; during = [() => saveBoth('gen2', 'gen2'), () => saveBoth('gen3', 'gen3')]; sn = await D.sheetSnapshot(rd, 'P', readAll);
+    ok(sn.ok && reads === 3 && sn.values.status === 'gen3' && sn.values.todo.includes('gen3') && coherent(sn.values), 'sheetSnapshot: two successive saves across both tabs: only a read no save overlapped is taken (both from the second)');
+    reads = 0; during = [() => saveBoth('gen4', 'gen4'), () => saveBoth('gen5', 'gen5'), () => saveBoth('gen6', 'gen6')]; sn = await D.sheetSnapshot(rd, 'P', readAll);
+    ok(!sn.ok && /landing/.test(sn.held) && reads === 3, 'sheetSnapshot: saves still landing after three tries: no view (the caller keeps the whole earlier one)');
+    const hrow = S1.E.call('saveJournal_', S1.E.call('saveLog_'), 'opsnapheld1', P, 'save', 'needs a look', { records: [{ entity: 'listing', id: S1.listing, revision: 9 }] }, '', []);
+    let waits = 0; reads = 0; sn = await D.sheetSnapshot(rd, 'P', readAll, 3, async () => { waits++; }); ok(!sn.ok && /stopped part way/.test(sn.held) && reads === 0 && waits === 2, 'sheetSnapshot: a save that stays open: no tab is read or shown (never some old and some new), after waiting twice for it');
+    const hash = () => { const v = S1.E.post({ type: 'save', key: KEY, action: 'read', entity: 'listing', id: S1.listing, inspect: true }).records[0]; return { entity: 'listing', id: S1.listing, revision: v.revision, hash: v.contentHash }; };
+    ok(S1.E.post({ type: 'save', key: KEY, action: 'resolve', op: 'opsnapheld1', outcome: 'reconcile', records: [hash()] }).ok && hrow > 0, 'setup: the stopped save is reconciled');
+    reads = 0; during = [() => { S1.E.call('saveJournal_', S1.E.call('saveLog_'), 'opsnapheld2', P, 'save', 'needs a look', { records: [{ entity: 'listing', id: S1.listing, revision: 9 }] }, '', []);
+      S1.E.post({ type: 'save', key: KEY, action: 'resolve', op: 'opsnapheld2', outcome: 'reconcile', records: [hash()] }); }];
+    sn = await D.sheetSnapshot(rd, 'P', readAll); ok(sn.ok && reads === 2 && coherent(sn.values), 'sheetSnapshot: a hold that opens and clears during the read: that read is thrown away; the next one is taken');
+    ok((await D.sheetSnapshot(rd, 'P', async () => ({ values: {}, held: 'the engine says Listings is held' }))).held === 'the engine says Listings is held', 'sheetSnapshot: a tab the engine refuses as held: no view');
+    ok(!(await D.sheetSnapshot(direct(S1.b, t => t === 'Saves'), 'P', readAll)).ok, 'sheetSnapshot: a journal that can\u2019t be read: no view (fail closed)');
+    { const S2 = engineWorld(), r2 = direct(S2.b); S2.E.call('saveJournal_', S2.E.call('saveLog_'), 'opsnapflight', P, 'save', 'intent', { records: [{ entity: 'listing', id: S2.listing, revision: 2 }] }, '', []);
+      let n2 = 0; const ra2 = async () => { n2++; return { values: { ok: 1 } }; };
+      const f = await D.sheetSnapshot(r2, 'P', ra2, 3, async () => { S2.b.getSheetByName('Saves').rows.find(x => x[0] === 'opsnapflight')[6] = 'committed'; });   // the save in flight lands while it waits
+      ok(f.ok && n2 === 1, 'sheetSnapshot: a save in flight at the first check: it waits and tries again, and takes the view once the save has landed (not held for a normal save)'); }
     const W6 = engineWorld(), g6 = await D.sheetHeld(direct(W6.b), 'P'); W6.b.getSheetByName('Saves').rows.pop();
     ok((await D.sheetHeld(direct(W6.b), 'P', g6.rows)).since['*'], 'sheetHeld: a journal that got shorter since: unknown (\'*\'), so the caller reads again'); }
 

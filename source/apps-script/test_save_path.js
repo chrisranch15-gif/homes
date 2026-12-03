@@ -730,6 +730,55 @@ const CLIENT = { address: 'x', city: 'x', price: 1, status: 'Sold', sellers: 'x'
   jrow(w, k0, 'save', 'rolled back', { records: [{ entity: 'listing', id: L, revision: 2 }] }, []);   // an earlier approval that stopped and was undone by recovery
   const again = w.api(OFFICE, { action: 'decide', op: p.o, decision: 'approve' });
   t(again.ok && again.receipt.op !== k0 && one(w, 'listing', L).fields.status === 'Pending' && jstate(w, k0) === 'rolled back', 'an approval that stopped and was undone can be approved again (a fresh attempt; the undone one is left as it was)'); }
+// Codex 7369158698 (P1): approving is two journal writes. Stopped at every write of a mixed approval (Desk state + listing), then
+// decided again from a fresh session: never declined over an applied change, never applied twice, always the final receipt.
+{ const mixed = () => { const x = mworld(); x.w.E.props.SAVE_MAILBOX = 'proposals';
+    x.p = ask(x.w, [{ entity: 'deskState', changes: { listing: x.L, body: 'mixed approval' }, links: { listing: x.L } }, { entity: 'listing', id: x.L, base: 1, changes: { price: 611000, status: 'Pending' } }]); return x; };
+  const applied = x => { const d = x.w.read('deskState').records.filter(r => r.fields.body === 'mixed approval').length, l = one(x.w, 'listing', x.L);
+    return { d, l: l.fields.price === 611000 && l.fields.status === 'Pending', none: d === 0 && l.fields.price === 600000 && l.fields.status === 'Active' }; };
+  const m0 = mixed(), wr0 = m0.w.b.writes; m0.w.api(OFFICE, { action: 'decide', op: m0.p.o, decision: 'approve' }); const total = m0.w.b.writes - wr0;
+  let declineOk = true, approveOk = true, listOk = true, partial = false;
+  for (let k = 0; k <= total; k++) {
+    for (const second of ['decline', 'approve']) {
+      const x = mixed(); crashAfter(x.w, k); let r1 = null; try { r1 = x.w.api(OFFICE, { action: 'decide', op: x.p.o, decision: 'approve' }); } catch (e) { } x.w.b.onWrite = null;
+      const list = x.w.api(OFFICE, { action: 'proposals' }), mid = applied(x);   // a fresh session: recovery runs first
+      if (!mid.none && !(mid.d === 1 && mid.l)) partial = true;
+      if (mid.d === 1 && list.proposals.some(q => q.op === x.p.o && !q.finishing)) listOk = false;   // applied, yet still offered to approve or decline
+      const r2 = x.w.api(OFFICE, { action: 'decide', op: x.p.o, decision: second }), st = jstate(x.w, x.p.o), end = applied(x);
+      if (second === 'decline') { if (mid.d === 1 ? (r2.ok || st !== 'approved' || !end.l) : (!r2.ok || st !== 'declined' || !end.none)) declineOk = false; }
+      else if (!(r2.ok && st === 'approved' && end.d === 1 && end.l && r2.receipt && r2.receipt.records.length === 2 && r2.receipt.proposal === x.p.o)) approveOk = false;
+      x.w.E.call('saveDrain_'); const a = answer(x.w, x.p);
+      if (st === 'approved' && !(a && a.ok && a.receipt.records.length === 2)) approveOk = false;
+    }
+  }
+  t(total >= 5 && !partial, 'a mixed approval stopped at any of its ' + total + ' writes is never left half applied');
+  t(listOk, 'an approval that committed before the stop is never listed as waiting again (it settles as approved)');
+  t(declineOk, 'decline from a fresh session after a stop at any write: refused when the change applied (it is approved), declined only when nothing applied');
+  t(approveOk, 'approve again from a fresh session after a stop at any write: applied exactly once, answered with the final receipt (both records), and the mailbox gets it'); }
+{ const { w, L } = mworld(); w.E.props.SAVE_MAILBOX = 'proposals';   // an approval that stops and stays open: it waits, never declined
+  const p = ask(w, [{ entity: 'listing', id: L, base: 1, changes: { price: 612000 } }]), k0 = w.E.call('saveProposalOps_', p.o)[0];
+  jrow(w, k0, 'save', 'needs a look', { records: [{ entity: 'listing', id: L, revision: 2 }] }, []);
+  const ls = w.api(OFFICE, { action: 'proposals' }).proposals.find(q => q.op === p.o), dn = w.api(OFFICE, { action: 'decide', op: p.o, decision: 'decline' });
+  t(ls && ls.finishing && !dn.ok && jstate(w, p.o) === 'proposed', 'while its approval is open (needs a look) a proposal shows as finishing and can\u2019t be declined'); }
+{ const { w, L } = mworld(); w.E.props.SAVE_MAILBOX = 'proposals';   // code review of round 5: an approval's name can't be taken from outside
+  const p = ask(w, [{ entity: 'listing', id: L, base: 1, changes: { price: 613000 } }]), k0 = w.E.call('saveProposalOps_', p.o)[0];
+  const sq = mbox(w); sq.appendRow(['12/3/2026', k0, 'desk', JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: L, body: 'squat' }, links: { listing: L } }] }), '']); w.E.call('saveDrain_');
+  const viaSave = w.api(OFFICE, { action: 'save', op: w.E.call('saveProposalOps_', p.o)[1], steps: [{ entity: 'deskState', changes: { listing: L, body: 'squat2' }, links: { listing: L } }] });
+  t(!JSON.parse(sq.rows[sq.rows.length - 1][4]).ok && !viaSave.ok && !jstate(w, k0) && jstate(w, p.o) === 'proposed', 'an op named like an approval (ok-…) is refused from the mailbox and from save: the proposal still waits, never marked approved by someone else\u2019s save');
+  const ok1 = w.api(OFFICE, { action: 'decide', op: p.o, decision: 'approve' });
+  t(ok1.ok && ok1.state === 'approved' && one(w, 'listing', L).fields.price === 613000, 'and the owner can still approve it'); }
+{ let found = null;   // the approval committed, then the proposal row was edited before it said approved
+  for (let k = 0; k < 12 && !found; k++) { const x = mworld(); x.w.E.props.SAVE_MAILBOX = 'proposals'; x.p = ask(x.w, [{ entity: 'listing', id: x.L, base: 1, changes: { price: 614000 } }]);
+    crashAfter(x.w, k); try { x.w.api(OFFICE, { action: 'decide', op: x.p.o, decision: 'approve' }); } catch (e) { } x.w.b.onWrite = null;
+    if (one(x.w, 'listing', x.L).fields.price === 614000 && jstate(x.w, x.p.o) === 'proposed') found = x; }   // the stop between the two writes
+  const { w, p } = found || mworld(), pr = found && w.b.getSheetByName('Saves').rows.find(x => x[0] === p.o); if (pr) pr[11] = String(pr[11]).replace('614000', '1');   // the row no longer checks out
+  const ls = found && w.api(OFFICE, { action: 'proposals' }).proposals.some(q => q.op === p.o), st = found && jstate(w, p.o);
+  t(found && !ls && st === 'approved' && !w.api(OFFICE, { action: 'decide', op: p.o, decision: 'decline' }).ok, 'an approval that committed settles its proposal even when the proposal row was edited since: approved, not listed, can\u2019t be declined (never stuck as finishing)'); }
+{ const { w, L } = mworld(); w.E.props.SAVE_MAILBOX = 'proposals';   // another agent's proposal: refused before anything is written
+  const p = ask(w, [{ entity: 'listing', id: L, base: 1, changes: { price: 615000 } }]), k0 = w.E.call('saveProposalOps_', p.o)[0];
+  const r0 = w.b.getSheetByName('Saves').rows.find(x => x[0] === p.o); r0[2] = 'someone-else';
+  const wr0 = w.b.writes, dn = w.api(OFFICE, { action: 'decide', op: p.o, decision: 'decline' });
+  t(!dn.ok && /no such change/.test(dn.reason) && w.b.writes === wr0, 'a decision on another agent\u2019s row is refused before anything is written'); }
 { const { w, L } = mworld();   // the Desk's long-request format (#7): "~" + JSON split over Request and the cells after Result
   const req = mbox(w), o = op(), j = '~' + JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: L, body: 'split over cells' }, links: { listing: L } }] });
   req.appendRow(['12/3/2026', o, 'desk', j.slice(0, 40), '', '~' + j.slice(40, 90), '~' + j.slice(90)]); w.E.call('saveDrain_');

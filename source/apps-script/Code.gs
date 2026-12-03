@@ -1290,6 +1290,7 @@ function officeCall_(server, name, a) {
   a = a || {};
   if (server === 'Google Sheets') {
     const ss = book_();
+    if (name === 'get_values' && !ss.getSheetByName(saveRangeTab_(a.range))) throw new Error('Unable to parse range: ' + a.range);   // as the Sheets API says it (Apps Script says "Range not found"), so a missing tab reads the same on both routes
     if (name === 'get_values') { const v = ss.getRange(a.range).getDisplayValues(); while (v.length && !v[v.length - 1].some(x => x !== '')) v.pop(); return { values: v }; }   // blank rows in the middle stay, like the Sheets API, so row numbers line up
     if (name === 'update_values') { const v = a.values || [[]], r = ss.getRange(a.range); r.offset(0, 0, v.length, Math.max.apply(null, v.map(x => x.length))).setValues(v.map(x => x.concat(Array(Math.max.apply(null, v.map(y => y.length)) - x.length).fill('')))); return { ok: true }; }
     if (name === 'append_values') { const sh = ss.getSheetByName(String(a.range).split('!')[0].replace(/'/g, '')); (a.values || []).forEach(r => sh.appendRow(r)); return { ok: true }; }
@@ -2031,7 +2032,7 @@ function saveStatus_(P, op) {
     const j = saveLogRead_(log, row);
     if (!j.signed) return { ok: false, known: true, held: true, reason: 'That operation’s journal row doesn’t check out, so it waits for the owner. Keep the change.' };
     if (!saveMine_(P, j)) return { ok: true, known: false };
-    if (j.kind === 'proposal') return Object.assign(saveProposalAnswer_(P, j), { known: true });
+    if (j.kind === 'proposal') return Object.assign(saveProposalAnswer_(P, j, log), { known: true });
     const out = { ok: /^committed/.test(j.state), known: true, state: j.state, receipt: j.receipt, note: j.note, latest: saveLatest_(P, j.receipt) };
     if (SAVE_OPEN[j.state]) out.held = true;
     if (j.receipt && j.receipt.reconciledBy) out.reconciled = j.receipt.set;
@@ -2071,6 +2072,7 @@ function saveReadIn_(P, d, held) {   // the caller holds the lock
     -> { ok:true, receipt, records } | { ok:false, conflict:true, current } | { ok:false, stale:true } | { ok:false, busy:true } | { ok:false, reason } */
 function saveRun_(P, d, internal) {   // internal: called by the engine itself, already holding the lock (saveLease_)
   const op = String(d.op || ''); if (!/^(?=.*[A-Za-z])[A-Za-z0-9_-]{8,80}$/.test(op)) return { ok: false, reason: 'each save needs its own operation id (8 to 80 letters, digits, - or _, with at least one letter)' };
+  if (!internal && /^ok-/.test(op)) return { ok: false, reason: 'operation ids starting with ok- are the engine\u2019s own (an approval); use another id. Nothing was saved.' };
   let steps = Array.isArray(d.steps) ? d.steps : []; if (!steps.length || steps.length > 12) return { ok: false, reason: 'a save has 1 to 12 parts' };
   if (!internal) steps = steps.map(s => { const o = {}; Object.keys(s || {}).forEach(k => { if (k.charAt(0) !== '_') o[k] = s[k]; }); return o; });   // the server-only switches can't come from outside
   // One part per target: a record is named by at most one part of an operation, and a tab is changed either as records or by cells,
@@ -2104,7 +2106,7 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
       if (!j.signed) return { ok: false, held: true, reason: 'That operation\u2019s journal row doesn\u2019t check out, so it waits for the owner. Keep the change; nothing was saved again.' };
       if (!saveMine_(P, j)) return { ok: false, reason: 'no such operation' };
       if (j.reqHash !== reqHash) return { ok: false, reason: 'that operation id was already used for a different change; nothing was saved' };
-      if (j.kind === 'proposal') return saveProposalAnswer_(P, j);
+      if (j.kind === 'proposal') return saveProposalAnswer_(P, j, log);
       const ok = /^committed/.test(j.state);   // the answer is what was committed then (from the journal), never today's view
       const out = { ok, repeat: true, state: j.state, receipt: j.receipt, records: ok ? saveJournalViews_(j) : [], latest: saveLatest_(P, j.receipt) };   // latest: never show records over a newer revision
       if (SAVE_OPEN[j.state]) out.held = true;   // still waiting for recovery or the owner: keep the change
@@ -2612,8 +2614,31 @@ function saveDrain_() {
    A proposal is a journal row (kind "proposal", state "proposed") with the change as it was asked, checked against the committed revision
    it names, signed like every row, and nothing applied. The owner sees it (action "proposals") and approves or declines it (action
    "decide"). Approving applies it as the owner, as its own operation, against the revision it named: if the record changed since, it is
-   a conflict and nothing is applied. The mailbox row then gets the receipt of what was applied (or "not approved"). */
-function saveProposalAnswer_(P, j) {
+   a conflict and nothing is applied. The mailbox row then gets the receipt of what was applied (or "not approved").
+   Approving is two journal writes (the applied operation commits, then the proposal row says approved), so the proposal row is never
+   trusted on its own: before a proposal is answered, listed or decided, its applied operations are looked up (saveProposalChild_). One
+   that committed makes it approved (saveProposalSettle_), with that operation's receipt; one still open makes it wait (never declined). */
+function saveProposalOps_(op) { const a = []; for (let k = 0; k < 10; k++) a.push('ok-' + saveDigest_('proposal|' + op + (k ? '|' + k : '')).slice(0, 40)); return a; }
+// { state:'committed', j } | { state:'open' } (open, or a row that doesn't check out: unknown) | { state:'none', next } (next: the op a new approval uses, '' when out of tries)
+function saveProposalChild_(log, op, agent) {
+  let next = '';
+  for (const c of saveProposalOps_(op)) { const at = saveLogFind_(log, c); if (!at) { next = next || c; break; } const a = saveLogRead_(log, at);
+    if (!a.signed || SAVE_OPEN[a.state]) return { state: 'open' };
+    if (/^committed/.test(a.state)) return a.by === 'office key' && a.agent === agent && /^approved: /.test(String(a.receipt && a.receipt.label || '')) ? { state: 'committed', j: a }
+      : { state: 'open' }; }   // only the owner's approval of this agent's change counts; anything else under that name is never taken as one (it blocks a decision)   // otherwise undone or not applied: the next name is a fresh attempt
+  return { state: 'none', next };
+}
+function saveProposalSettle_(log, j) {   // the caller holds the lock; j: a proposal row. Answers j as it now stands.
+  if (j.kind !== 'proposal' || j.state !== 'proposed') return j;
+  const c = saveProposalChild_(log, j.op, j.agent); if (c.state !== 'committed') return Object.assign({}, j, { child: c.state });
+  const rc = Object.assign({}, c.j.receipt, { proposal: j.op, approvedAs: c.j.op, decidedBy: c.j.by, decidedAt: c.j.receipt && c.j.receipt.at });
+  if (j.signed) saveLogState_(log, j.row, 'approved', rc, 'approved by the owner');
+  else { const open = saveOpenGet_(); if (!open || open.indexOf(j.op) >= 0) return Object.assign({}, j, { child: 'open' });   // an open save's row: only resolve closes it
+    saveLogForce_(log, j, 'approved', rc, 'approved by the owner (the row did not check out; the approval did)'); }   // the signed approval is the proof
+  return saveLogRead_(log, j.row);
+}
+function saveProposalAnswer_(P, j, log) {
+  if (log) j = saveProposalSettle_(log, j);
   if (j.state === 'proposed') return { ok: false, proposed: true, state: j.state, receipt: j.receipt, reason: 'Waiting for the owner\u2019s OK in the Office. Nothing changes until then.' };
   if (j.state === 'approved') return { ok: true, repeat: true, state: j.state, receipt: j.receipt, records: [], latest: saveLatest_(P, j.receipt) };
   return { ok: false, repeat: true, state: j.state, receipt: j.receipt, reason: 'The owner didn\u2019t approve this change. Nothing was saved.' };
@@ -2635,7 +2660,9 @@ function saveProposals_(P) {
     const held = saveHeld_(log, P.agent), open = saveOpenGet_() || [], out = [];
     log.getRange(2, 1, n - 1, 7).getValues().forEach((r, i) => {
       if (String(r[5]) !== 'proposal' || String(r[6]) !== 'proposed' || String(r[2]) !== P.agent || open.indexOf(String(r[0])) >= 0) return;   // an open save is never a proposal (resolve closes it)
-      const j = saveLogRead_(log, i + 2), p = Array.isArray(j.plan) && j.plan[0];
+      const j = saveProposalSettle_(log, saveLogRead_(log, i + 2)), p = Array.isArray(j.plan) && j.plan[0];
+      if (j.state !== 'proposed') return;   // its approval had already committed: settled just now
+      if (j.child === 'open' || (!j.signed && saveProposalChild_(log, j.op, j.agent).state !== 'none')) { out.push({ op: j.op, finishing: true, reason: 'Your OK on this is still being applied (or needs a look), so it can\u2019t be approved or declined now.' }); return; }
       if (!j.signed || !p || p.t !== 'proposal') { out.push({ op: j.op, bad: true, reason: 'This one doesn\u2019t check out, so it can only be declined.' }); return; }
       out.push({ op: j.op, at: (j.receipt && j.receipt.at) || '', from: j.actor.replace(/^sheet-/, ''), verifiedBy: j.by, label: (j.receipt && j.receipt.label) || '',
         steps: p.steps.map(s => { const now = s.id && SAVE_TYPES[s.entity] ? (saveReadIn_(P, { entity: s.entity, id: s.id }, held).records || [])[0] : null, cur = {};
@@ -2652,10 +2679,13 @@ function saveDecide_(P, d) {
   try {
     saveRecover_();
     const log = saveLog_(), row = saveLogFind_(log, String(d.op || '')); if (!row) return { ok: false, reason: 'no such change' };
-    const j = saveLogRead_(log, row), at = new Date().toISOString();
-    if (j.kind !== 'proposal' || j.agent !== P.agent) return { ok: false, reason: 'no such change' };
+    const j0 = saveLogRead_(log, row), at = new Date().toISOString();
+    if (j0.kind !== 'proposal' || j0.agent !== P.agent) return { ok: false, reason: 'no such change' };   // checked before anything is written
+    const j = saveProposalSettle_(log, j0);
     if (j.state === 'approved' || j.state === 'declined') return { ok: j.state === (how === 'approve' ? 'approved' : 'declined'), repeat: true, state: j.state, receipt: j.receipt, reason: 'That change was already ' + j.state + '.' };
     if (j.state !== 'proposed') return { ok: false, reason: 'that change isn\u2019t waiting for an OK' };
+    const child = saveProposalChild_(log, j.op, j.agent);   // never declined over an approval that applied, or may have
+    if (child.state !== 'none') return { ok: false, held: true, reason: 'Your OK on this is still being applied (or needs a look). Nothing was changed.' };
     if (!j.signed) {   // never applied: what it says can't be trusted
       const open = saveOpenGet_(); if (!open || open.indexOf(j.op) >= 0) return { ok: false, reason: 'That row belongs to a save that is still open, so it isn\u2019t a change to decline. Close it as a save that needs a look (resolve). Nothing was changed.' };
       if (how !== 'decline') return { ok: false, reason: 'That one doesn\u2019t check out, so it can only be declined. Nothing was changed.' };
@@ -2663,16 +2693,13 @@ function saveDecide_(P, d) {
     }
     if (how === 'decline') { saveLogState_(log, row, 'declined', Object.assign({}, j.receipt, { state: 'declined', decidedBy: P.by, decidedAt: at }), 'declined by the owner'); return { ok: true, state: 'declined' }; }
     const p = Array.isArray(j.plan) && j.plan[0]; if (!p || p.t !== 'proposal') return { ok: false, reason: 'That change can\u2019t be read; decline it. Nothing was changed.' };
-    let applyOp = '';   // the same approval twice applies once; one that stopped and was undone gets a fresh attempt
-    for (let k = 0; k < 10 && !applyOp; k++) { const c = 'ok-' + saveDigest_('proposal|' + j.op + (k ? '|' + k : '')).slice(0, 40), at2 = saveLogFind_(log, c);
-      if (!at2) { applyOp = c; break; } const a = saveLogRead_(log, at2);
-      if (/^committed/.test(a.state) || SAVE_OPEN[a.state] || !a.signed) applyOp = c; }   // committed: answered from the journal; open or unchecked: its answer says it waits
+    const applyOp = child.next;   // one that stopped and was undone gets a fresh attempt (a committed one settled it above)
     if (!applyOp) return { ok: false, reason: 'This change couldn\u2019t be applied after several tries; decline it and ask for it again. Nothing was changed.' };
     const r = saveRun_(P, { op: applyOp, steps: p.steps.map(s => ({ entity: s.entity, id: s.id, base: s.base, changes: s.changes, links: s.links })),
       requires: (p.requires || []).map(x => ({ entity: x.entity, id: x.id, revision: x.revision })), label: 'approved: ' + String((j.receipt && j.receipt.label) || 'a change from the Sheet') }, true);
     if (!r.ok) return Object.assign({}, r, { reason: (r.reason || 'Not applied.') + (r.conflict ? ' It still waits; decline it or ask for it again.' : '') });
-    saveLogState_(log, row, 'approved', Object.assign({}, r.receipt, { proposal: j.op, approvedAs: applyOp, decidedBy: P.by, decidedAt: at }), 'approved by the owner');
-    return { ok: true, state: 'approved', receipt: r.receipt, records: r.records };
+    const fin = saveProposalSettle_(log, saveLogRead_(log, row));   // the proposal row says approved only after its operation committed
+    return { ok: true, state: fin.state, receipt: fin.receipt, records: r.records };
   } finally { lock.releaseLock(); }
 }
 

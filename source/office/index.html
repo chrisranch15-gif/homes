@@ -236,31 +236,18 @@ const I = {
 const PROPOSAL_FIELDS = { address: 'Address', city: 'City', price: 'Price', status: 'Status', sellers: 'Sellers', page: 'Page', desk: 'Desk link', portalCode: 'Portal code', listed: 'Listed', photo: 'Photo', launchPlan: 'Launch plan', body: 'Desk state', listing: 'Listing' };
 async function loadSheet() {
   const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
-  // Never a save half done (source/design/save-path.md, "Reading through the connector"). Through the engine (this page outside Claude),
-  // the engine refuses to read a tab a stopped save still has open. Read straight through the Sheets connector (the claude.ai copy), this
-  // page checks the journal itself before and after reading (Durable.sheetHeld): a tab a stopped save has open, or every tab when that
-  // can't be checked, keeps what it showed last; a tab a save changed while it was being read is read again.
-  const out = {}, held = {}, prev = S.sheet || {}, tabOf = k => tabs[k].split('!')[0].replace(/^'|'$/g, '').replace(/''/g, "'");
-  const direct = !S.officeMode && typeof Durable !== 'undefined';
-  const check = async since => { try { return await Durable.sheetHeld(rawTool, SHEET, since); } catch (e) { return { failed: 'unfinished saves couldn’t be checked' }; } };
-  const why = (h, k) => h.failed || h.all || h.tabs[tabOf(k)] || h.recordTabs[tabOf(k)] || '';
-  const read = keys => Promise.all(keys.map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { const m = e.message || String(e);
-    if (/^Waiting: /.test(m)) held[k] = m.replace(/^Waiting: /, '').replace(/\. Nothing was changed\.$/, ''); else { out[k] = null; S.err.sheet = m; } } }));
-  let todo = Object.keys(tabs), base = direct ? await check() : null;
-  for (let pass = 0; pass < 3; pass++) {
-    if (direct) todo = todo.filter(k => { const w = why(base, k); if (w) held[k] = w; return !w; });
-    await read(todo); if (!direct) break;
-    const after = await check(base.failed ? null : base.rows);
-    todo = todo.filter(k => { const w = why(after, k); if (w) held[k] = w; return !w; });
-    const moved = todo.filter(k => after.since['*'] || after.since[tabOf(k)]);   // a save landed while these were read: read them again
-    if (!moved.length) break;
-    if (pass === 2) { moved.forEach(k => { held[k] = 'it’s changing right now'; }); break; }
-    base = after; todo = moved;
-  }
-  Object.keys(held).forEach(k => { out[k] = prev[k] !== undefined ? prev[k] : null; });   // what it showed last (read whole), never part of a save
-  S.held = held; S.sheet = out; S.at = Date.now();
+  // One coherent view, never a save half done or two moments mixed (source/design/save-path.md, "Reading through the connector"). On
+  // both routes (the engine outside Claude, the Sheets connector inside it) every tab is read between two checks of the journal
+  // (Durable.sheetSnapshot): the view is taken only when no save was open or landed while it was read; otherwise it is read again from
+  // the top, and if it still can't be, the whole earlier view stays (or, on a fresh page, nothing), and the status line says why.
+  const read = async () => { const out = {}; let held = '';
+    await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { const m = e.message || String(e);
+      if (/^Waiting: /.test(m)) held = held || m.replace(/^Waiting: /, '').replace(/\. Nothing was changed\.$/, ''); else { out[k] = null; S.err.sheet = m; } } }));
+    return { values: out, held }; };
+  const snap = typeof Durable !== 'undefined' ? await Durable.sheetSnapshot(rawTool, SHEET, read) : await read().then(g => g.held ? { held: g.held } : { ok: true, values: g.values });
+  if (!snap.ok) { S.held = { view: snap.held || 'a save is open' }; if (!S.sheet) S.sheet = Object.fromEntries(Object.keys(tabs).map(k => [k, null])); }   // the whole earlier view, never part of a newer one
+  else { S.held = {}; S.sheet = snap.values; S.at = Date.now(); try { store('sheet', JSON.stringify({ at: S.at, out: snap.values })); } catch (e) { } }
   if (S.officeMode && S.office && S.office.principal) { try { const r = await engineSave({ action: 'proposals' }); S.proposals = r && r.ok ? r.proposals : r && r.busy ? S.proposals : []; } catch (e) { S.proposals = []; } }   // never buttons that can only fail   // changes waiting for your OK (only the engine can apply them)
-  try { store('sheet', JSON.stringify({ at: S.at, out })); } catch (e) { }
 }
 async function loadPosts() {
   try {
@@ -762,7 +749,9 @@ function needs() {
   if (typeof SocialUI !== 'undefined') SocialUI.waiting().slice().sort((x, y) => String(x.set.made || '').localeCompare(String(y.set.made || ''))).forEach(w => { const n = w.posts.length;
     out.unshift({ ask: 1, ico: I.star || I.doc, soc: { key: w.set.key, event: w.set.event, address: w.set.address }, kt: `${w.set.title}: ${n} post${n > 1 ? 's' : ''} ready${w.set.made ? ' · ' + w.set.made : ''}`, t: `Social posts to approve · ${w.set.title} · ${n} post${n > 1 ? 's' : ''}`, s: `${w.set.made ? 'Made ' + shortDay(Date.parse(w.set.made)) + '. ' : ''}Finished posts with this home’s photos: Instagram, Facebook, stories and Google. Look them over, then Approve. Nothing posts until you do.`,
       acts: `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${w.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:64px;height:80px;object-fit:cover;border-radius:6px">`).join('')}</div><button class="pill" data-act="socopen" data-k="${esc(w.set.key)}">Review and approve</button>` }); });
-  (S.proposals || []).forEach(p => { const st = p.steps || [], where = (st.find(x => x.now && x.now.address) || { now: {} }).now.address;   // option (c): a listing change asked for through the Sheet waits for your OK
+  (S.proposals || []).forEach(p => { if (p.finishing) { out.unshift({ kind: 'listing', kt: 'proposal ' + p.op, ico: I.q, t: 'A change you approved is still being finished',   // its OK is saving (or needs a look): no Approve or Decline until that settles
+      s: String(p.reason || 'Still being applied.') + ' Refresh in a minute.', acts: '' }); return; }
+    const st = p.steps || [], where = (st.find(x => x.now && x.now.address) || { now: {} }).now.address;   // option (c): a listing change asked for through the Sheet waits for your OK
     const full = v => String(v == null ? '' : v) || '(empty)';   // every value in full: Approve is the only check on what the Sheet asked for
     const rows = p.bad ? '' : st.map(x => Object.keys(x.changes || {}).map(k => `<div style="margin:4px 0"><b>${esc(PROPOSAL_FIELDS[k] || k)}</b>${x.now && x.now.fields ? `<div class="s" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:8em;overflow:auto">Now: ${esc(full(x.now.fields[k]))}</div>` : ''}<div style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto">New: ${esc(full(x.changes[k]))}</div></div>`).join('')).join('');
     out.unshift({ kind: 'listing', kt: 'proposal ' + p.op, ico: I.q, t: p.bad ? 'A change asked for through the Sheet doesn’t check out' : `Change to approve${where ? ' · ' + where : ''}`,
@@ -897,7 +886,7 @@ function render() {
   const d = new Date(), h = d.getHours();
   const hi = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   const n = S.sheet ? upNext() : [], ng = upGroups(n), ck = checks(), biz = business();
-  const hk = Object.keys(S.held || {}), statusLine = !S.sheet ? 'Getting your day ready…' : hk.length ? (/couldn’t be checked/.test(S.held[hk[0]]) ? 'Unfinished saves couldn’t be checked, so nothing new is shown. Refresh in a minute.' : `A save didn’t finish or is landing now, so ${hk.length === 1 ? 'one part of your day shows' : hk.length + ' parts of your day show'} what they showed before. Refresh in a minute.`) : ng.length === 0 ? 'Everything is running. You’re all caught up.' : `Everything is running. ${ng.length === 1 ? 'One thing needs' : (ng.length < 10 ? ['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][ng.length] : ng.length) + ' things need'} you.`;
+  const hv = (S.held || {}).view, statusLine = hv ? (/couldn’t be checked/.test(hv) ? 'Unfinished saves couldn’t be checked, so nothing new is shown. Refresh in a minute.' : `A save didn’t finish or is landing now, so ${S.at ? 'everything shows as of ' + new Date(S.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'nothing is shown yet'}. Refresh in a minute.`) : !S.sheet ? 'Getting your day ready…' : ng.length === 0 ? 'Everything is running. You’re all caught up.' : `Everything is running. ${ng.length === 1 ? 'One thing needs' : (ng.length < 10 ? ['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][ng.length] : ng.length) + ' things need'} you.`;
   $('#root').innerHTML = `<div class="wrap">
   <header class="top"><span class="brand"><span class="mark">The Office</span><span class="sub">Your whole business</span></span>
     <div style="display:flex;align-items:center;gap:10px">

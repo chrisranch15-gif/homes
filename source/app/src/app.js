@@ -147,23 +147,32 @@ function restoreBackup(key) {   // "Restore mine": through the Desk state record
   let text = null; try { text = localStorage.getItem(key); } catch (e) {} let d = null; try { d = JSON.parse(text); } catch (e) {}
   if (!d || d.v !== 3) return false; boot(d); dirty = true; scheduleSave(); render(); return true;
 }
-// for the practice rehearsal (source/practice/rehearse_desk.py): the same calls the Desk itself makes, nothing more
+/* practice-only:start (build.py keeps this block only when DESK_PRACTICE=1: source/practice/rehearse_desk.py; never in the Desk Chris opens) */
 window.__desk = { status: () => (deskSync ? deskSync.status() : null), route: () => deskSyncRoute, sync: () => (deskSync ? deskSync.sync() : null),
   flush: () => (typeof Durable !== 'undefined' ? Durable.flush(true) : null), mark: () => (DB.settings || {}).practiceMark || null,
   change: v => { DB.settings = DB.settings || {}; DB.settings.practiceMark = v; dirty = true; return save(); } };
-function deskSyncSoon() { clearTimeout(deskSyncSoon.t); deskSyncSoon.t = setTimeout(() => { if (deskSync) deskSync.sync(); }, 5000); }
+/* practice-only:end */
+// Each Desk save puts the whole state (and the one before it) in the engine's journal, so saves are spaced: 5 seconds after the last
+// change, and at most one every 30 seconds while Chris keeps working. Leaving the page sends what's waiting at once.
+const DESK_GAP = 30000;
+function deskSyncSoon() {
+  clearTimeout(deskSyncSoon.t);
+  const wait = Math.max(5000, (deskSyncSoon.last || 0) + DESK_GAP - Date.now());
+  deskSyncSoon.t = setTimeout(() => { deskSyncSoon.t = null; if (deskSync) { deskSyncSoon.last = Date.now(); deskSync.sync(); } }, wait);
+}
 function startDeskSync(o) {
   if (deskSync || typeof DeskState === 'undefined' || !o || (!o.engine && !o.mailbox)) return;
   deskSyncRoute = o.engine ? 'engine' : 'mailbox';
   deskSync = DeskState.create({
     read: o.engine ? DeskState.engineReader(o.engine) : DeskState.sheetReader(rawCallTool, LIVE_SHEET),
     save: req => Durable.save(req), waiting: () => Durable.waiting(), forget: id => Durable.forget(id),
+    status: op => Promise.resolve((o.engine || o.mailbox)({ action: 'status', op })),
     deskUrl: ARTIFACT_URL, fresh: deskFresh, body: () => JSON.stringify(trim(DB)),
     adopt: text => { const d = JSON.parse(text); if (!d || d.v !== 3) throw new Error('not a Desk state'); boot(d); try { localStorage.setItem('lc.state', JSON.stringify(trim(DB))); } catch (e) {} dirty = true; scheduleSave(); render(); },
     notify: deskNotice });
   deskSync.sync();
   setInterval(() => deskSync.sync(), 60000);
-  try { window.addEventListener('online', () => deskSync.sync()); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') deskSync.sync(); }); } catch (e) {}
+  try { window.addEventListener('online', () => deskSync.sync()); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' || deskSyncSoon.t) { clearTimeout(deskSyncSoon.t); deskSyncSoon.t = null; deskSync.sync(); } }); } catch (e) {}
 }
 function deskNotice(n) {
   const once = deskNotice.seen = deskNotice.seen || {};
@@ -184,6 +193,7 @@ function deskNotice(n) {
   const say = { nobackup: 'This Desk changed on another device, but I couldn’t keep a backup of this one, so I left yours open and didn’t load theirs. Free up space on this device and reload.',
     duplicate: 'There are two saved Desk states for this listing, so I’m keeping this one on this device until that’s sorted out.',
     corrupt: 'The saved Desk state in the Sheet is damaged, so I kept this device’s copy open and didn’t load it.',
+    held: 'Your latest Desk changes are kept on this device for now: an earlier save to this listing stopped part way and is waiting for a look. Nothing was overwritten, and I’ll send yours once that’s cleared.',
     missing: 'The saved Desk state was removed from the Sheet, so I’m keeping this device’s copy and not saving over it until you look.',
     unlinked: 'This Desk isn’t linked to a listing in the Sheet yet (' + (n.why || '') + '), so changes stay on this device.' }[n.kind];
   if (say) toast(say);

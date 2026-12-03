@@ -44,8 +44,25 @@ const DeskState = (function () {
   }
   const SHEET_TABS = { listing: { tab: 'Listings', fields: ['address', 'city', 'price', 'status', 'sellers', 'page', 'desk'] },
     deskState: { tab: 'Desk state', fields: ['listing', 'parts', 'checksum', 'p1', 'p2', 'p3', 'p4'] } };
+  // What a stopped save still has open (the engine's saveHeld_, read through the Sheet): the record IDs in the receipts of journal rows
+  // still open. A row whose receipt can't be read, or an open migration, holds everything (fail closed).
+  const OPEN = { intent: 1, undoing: 1, 'needs a look': 1 };
+  async function sheetHeld(raw, sheet) {
+    let r; try { r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: "'Saves'!A1:H" }); } catch (e) { if (/unable to parse range|not found/i.test(String(e && e.message || e))) return { all: '', ids: {} }; throw e; }
+    const held = { all: '', ids: {} };
+    ((r && r.values) || []).slice(1).forEach(row => {
+      if (!OPEN[String(row[6] || '')]) return;
+      const why = 'a save that stopped part way (' + String(row[0]) + ') still has it open';
+      if (/^migrate/.test(String(row[5] || ''))) { held.all = held.all || 'saving is closed until the ID migration checks out'; return; }
+      let rc = null; try { rc = JSON.parse(String(row[7] || 'null')); } catch (e) { rc = null; }
+      if (!rc || !Array.isArray(rc.records)) { held.all = held.all || why; return; }
+      rc.records.forEach(x => { held.ids[x.id] = why; });
+    });
+    return held;
+  }
   function sheetReader(raw, sheet) {   // the claude.ai copy (Sheets connector): the record columns read the way the engine reads them
     return async (entity, links) => {
+      const held = await sheetHeld(raw, sheet);
       const spec = SHEET_TABS[entity], q = "'" + spec.tab + "'!"; let r;
       try { r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: q + 'A1:ZZZ1' }); } catch (e) { if (/unable to parse range|not found/i.test(String(e && e.message || e))) return []; throw e; }
       const width = (((r && r.values) || [])[0] || []).length; if (!width) return [];   // as wide as the tab is: the record columns sit at its right edge
@@ -60,6 +77,7 @@ const DeskState = (function () {
         spec.fields.forEach((f, i) => { o.fields[f] = row[i] == null ? '' : row[i]; });
         try { o.links = row[c.links] ? JSON.parse(String(row[c.links])) : {}; } catch (e) { o.links = {}; o.badLinks = true; }
         if (links && Object.keys(links).some(k => String(o.links[k] || '') !== String(links[k]))) continue;
+        const hw = held.all || held.ids[id]; if (hw) { out.push({ entity, id, held: true, reason: hw }); continue; }   // never shown: it may not be committed
         if (entity === 'deskState') { const b = await bigBody(o.fields); ['p1', 'p2', 'p3', 'p4'].forEach(k => delete o.fields[k]); if (b.ok) o.fields.body = b.body; else o.corrupt = b.reason; }
         out.push(o);
       }
@@ -99,7 +117,8 @@ const DeskState = (function () {
     };
   }
 
-  /** create(o): o = { read(entity, links) -> records, save(req) -> Durable.save, waiting() -> Durable.waiting(), forget(id), open(item),
+  /** create(o): o = { read(entity, links) -> records, save(req) -> Durable.save, status(op) -> the engine's (or mailbox's) answer for an op,
+        waiting() -> Durable.waiting(), forget(id),
         deskUrl, body() -> this Desk's state as text, adopt(text) -> load it into this Desk, store, notify({kind, ...}) } */
   function create(o) {
     const st = o.store || (typeof localStorage !== 'undefined' ? localStorage : null);
@@ -109,19 +128,20 @@ const DeskState = (function () {
     // What this open Desk's state descends from. Saved meta counts only when it describes the lc.state this Desk opened from.
     const valid = meta && local != null && meta.hash === h(local);
     const me = { listing: valid ? meta.listing : null, id: valid ? meta.id : null, base: valid ? meta.base : 0,
-      ack: valid ? (meta.ack === meta.hash ? h(first) : meta.ack) : (o.fresh ? h(first) : null), sent: valid ? meta.sent || null : null };
+      ack: valid ? (meta.ack === meta.hash ? h(first) : meta.ack) : (o.fresh ? h(first) : null), sent: valid ? meta.sent || null : null, op: valid ? meta.op || null : null };
     // A Desk that started from nothing (no copy on this device or in the artifact's storage) never creates the record: the starter data
     // must never become everyone's Desk. It opens the record when there is one.
     const fresh = !!o.fresh;
     let state = 'starting', why = '', running = null, again = false, bad = 0;
     function persist(text) {   // only while lc.state holds exactly this Desk's content, so a tab never pairs its base with another tab's state
-      try { if (st && st.getItem('lc.state') === text) st.setItem(META, JSON.stringify({ listing: me.listing, id: me.id, base: me.base, ack: me.ack, sent: me.sent, hash: h(text) })); } catch (e) {}
+      try { if (st && st.getItem('lc.state') === text) st.setItem(META, JSON.stringify({ listing: me.listing, id: me.id, base: me.base, ack: me.ack, sent: me.sent, op: me.op, hash: h(text) })); } catch (e) {}
     }
     const mineIn = () => (o.waiting() || []).filter(x => x.label === LABEL);
     async function listingId() {
       if (me.listing) return me.listing;
       const want = normUrl(o.deskUrl); if (!want || want.indexOf('http') !== 0) return null;
-      const hits = (await o.read('listing')).filter(r => normUrl(r.fields.desk) === want);
+      const all = await o.read('listing'), hits = all.filter(r => !r.held && normUrl(r.fields.desk) === want);
+      if (hits.length !== 1 && all.some(r => r.held)) { state = 'held'; why = 'a listing is held by a save that stopped part way'; o.notify({ kind: 'held' }); return null; }
       if (hits.length !== 1) { state = 'unlinked'; why = hits.length ? 'two listings point to this Desk' : 'no listing points to this Desk yet'; o.notify({ kind: 'unlinked', why }); return null; }
       return (me.listing = hits[0].id);
     }
@@ -135,13 +155,24 @@ const DeskState = (function () {
     async function pass() {
       // 1. a Desk save still on its way: never a second one behind it
       const q = mineIn(), live = q.filter(x => x.state === 'pending' || x.state === 'claimed' || x.state === 'sending');
-      if (live.length) { state = 'sending'; return; }
+      if (live.length) {   // waiting on its answer; if the record is held by a stopped save, say so (the change stays here and goes later)
+        if (live[0].op && me.op !== live[0].op) { me.op = live[0].op; persist(o.body()); }
+        state = 'sending';
+        if (me.listing && me.id) { const r0 = (await o.read('deskState', { listing: me.listing }))[0]; if (r0 && r0.held) { state = 'held'; why = r0.reason || ''; o.notify({ kind: 'held' }); } }
+        return;
+      }
+      if (me.op && o.status) {   // our save left the queue: its own receipt says which revision it made (never today's view of the record)
+        const st0 = await o.status(me.op).catch(() => null), k0 = st0 && st0.ok && st0.receipt && (st0.receipt.records || []).find(x => x.entity === 'deskState');
+        if (k0 && me.sent) { me.id = k0.id; me.base = k0.revision; me.ack = me.sent; me.sent = null; }
+        if (st0 && (st0.known === false || st0.ok || st0.receipt)) { me.op = null; persist(o.body()); }
+      }
       const stuck = q.filter(x => x.state !== 'conflict');
       if (stuck.length) { state = 'paused'; why = 'a Desk save needs a look'; return; }   // refused or sealed under another sign-in: Durable's bar shows it to Chris
       const lid = await listingId(); if (!lid) return;
       const recs = await o.read('deskState', { listing: lid });
       if (recs.length > 1) { state = 'paused'; why = 'two Desk states for this listing'; o.notify({ kind: 'duplicate' }); return; }
       const rec = recs[0] || null, text = o.body();
+      if (rec && rec.held) { state = 'held'; why = rec.reason || ''; o.notify({ kind: 'held' }); return; }   // kept here; nothing is sent over it until it's finished or closed
       if (rec && rec.corrupt) { state = 'paused'; why = 'the saved Desk state is damaged (' + rec.corrupt + ')'; o.notify({ kind: 'corrupt' }); return; }
       if (rec && me.sent && h(rec.fields.body) === me.sent) { me.id = rec.id; me.base = rec.revision; me.ack = me.sent; me.sent = null; persist(text); }   // our own save landed while we weren't looking
       const clean = me.ack != null && h(text) === me.ack;
@@ -161,18 +192,20 @@ const DeskState = (function () {
       try {
         const r = await o.save({ steps: [step], label: LABEL });
         const k = (r.records || []).find(x => x.entity === 'deskState') || (r.receipt && (r.receipt.records || []).find(x => x.entity === 'deskState'));
-        if (k) { me.id = k.id; me.base = k.revision; me.ack = me.sent; me.sent = null; persist(o.body()); }
+        if (k) { me.id = k.id; me.base = k.revision; me.ack = me.sent; me.sent = null; me.op = null; persist(o.body()); }   // a replay answers asCommitted: the revision this save made
         state = 'synced';
       } catch (e) {
         if (e && e.conflict) { again = true; return; }   // handled on the next pass (backup first, then the newer version)
         state = e && e.queued ? 'sending' : 'paused'; why = (e && e.message) || 'not saved';   // kept: Durable sends the same operation again
+        const kept = mineIn().find(x => x.op && (x.state === 'pending' || x.state === 'claimed' || x.state === 'sending'));
+        if (kept) { me.op = kept.op; persist(o.body()); }   // so its own receipt can be asked for later, even after a reload
       }
     }
     function sync() {   // one pass at a time; a change made during a pass is picked up by the pass right after it (never dropped)
       if (running) { again = true; return running; }
-      running = (async () => { do { again = false; try { await pass(); } catch (e) { state = 'offline'; why = (e && e.message) || ''; } } while (again && state !== 'paused');
+      running = (async () => { do { again = false; try { await pass(); } catch (e) { state = 'offline'; why = (e && e.message) || ''; } } while (again && state !== 'paused' && state !== 'held');
         // say so when the Desk hasn't reached the Sheet for two passes running (once per stretch), so it never looks saved everywhere when it isn't
-        if (state === 'offline' || state === 'paused') { if (++bad === 2) o.notify({ kind: 'stuck', why }); } else bad = 0; })()
+        if (state === 'offline' || state === 'paused' || state === 'held') { if (++bad === 2) o.notify({ kind: 'stuck', why }); } else bad = 0; })()
         .finally(() => { running = null; });
       return running;
     }

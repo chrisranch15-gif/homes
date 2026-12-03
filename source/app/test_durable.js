@@ -266,6 +266,13 @@ const states = D => D.waiting().map(x => x.state).join(',');
     const r2 = await settled(D2.call('Google Sheets', 'append_values', { spreadsheetId: 'P', range: "'To do'!A1", values: [['12/3/2026', 'Ping failed check', 'x', '', 'r5', 'Open', '', '']] }));
     ok(r2.ok && D2.principal() === 'owner:office', 'if the ping fails, the Desk still signs in (the office key’s connector route) instead of refusing every change'); }
 
+  { store = {}; withLocks(true); const W = engineWorld(), D = tab(); D.start(W.tool, () => {}, () => true, () => true, 'office'); await D.signIn({ principal: 'chris:office', secret: KEY, engine: W.send });
+    W.b.getSheetByName('Saves').appendRow(['op-held-durable-1', new Date(), 'chris', 'office', 'office key', 'save', 'needs a look', JSON.stringify({ records: [{ entity: 'listing', id: W.listing, revision: 2 }] }), '', '', '~[]']);
+    const r = await settled(D.save({ steps: [{ entity: 'listing', id: W.listing, base: 1, changes: { status: 'Pending' } }] }));
+    ok(r.err && r.err.queued && states(D) === 'pending', 'a save to a record a stopped save still holds is kept on the device (not refused for good)');
+    W.E.post({ type: 'save', key: KEY, action: 'resolve', op: 'op-held-durable-1' }); await D.flush();
+    ok(!D.waiting().length && W.rec().fields.status === 'Pending', 'once it is closed, the kept change goes, once'); }
+
   console.log((failN ? 'FAIL' : 'PASS') + ': durable saves v4 (' + pass + ' checks' + (failN ? ', ' + failN + ' failed' : '') + ': one server gate, baselines fixed when Chris makes the change, verified principal, sealed and locked storage)');
   process.exit(failN ? 1 : 0);
 })().catch(e => { console.error('FAIL: crashed', e); process.exit(1); });

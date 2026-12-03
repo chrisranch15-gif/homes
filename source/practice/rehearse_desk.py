@@ -25,6 +25,8 @@ def main():
     shutil.copytree(os.path.join(R, 'source/app'), app, ignore=shutil.ignore_patterns('index.html', 'photos', 'thumbs'))
     for d in ('photos', 'thumbs'): os.makedirs(os.path.join(app, d), exist_ok=True)
     subprocess.run([sys.executable, 'build.py', DESK], cwd=app, check=True, capture_output=True)
+    plain = open(os.path.join(app, 'index.html')).read()
+    subprocess.run([sys.executable, 'build.py', DESK], cwd=app, check=True, capture_output=True, env=dict(os.environ, DESK_PRACTICE='1'))   # with the rehearsal hook
     subprocess.run([sys.executable, 'build_office.py', t], cwd=app, check=True, capture_output=True)   # -> t/desk/index.html
     d = json.loads(subprocess.run(['node', '-e', "console.log(JSON.stringify(require('%s/fixture.js').data()))" % HERE], capture_output=True, text=True, check=True).stdout)
     json.dump(d, open(state, 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'OWNER_AGENT': 'chris', 'SAVE_PATH': 'on'}, open(state + '.props', 'w'))
@@ -59,6 +61,7 @@ def main():
                 settle(pg)
             seen = lambda pg: pg.evaluate('() => __desk.mark()')
 
+            check('window.__desk' not in plain and 'practice-only' not in plain, 'the Desk Chris opens is built without the rehearsal hook')
             print('\n1. Device A opens the Desk')
             A = device(); pa = open_desk(A)
             check(len(recs()) == 0, 'a device starting from nothing does not make its starter data everyone’s Desk')

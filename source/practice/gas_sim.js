@@ -56,7 +56,7 @@ class Sheet {
   _raw(r, c) { const row = this.rows[r - 1]; const v = row ? row[c - 1] : ''; return v === undefined || v === null ? '' : v; }
   _get(r, c) { const v = this._raw(r, c), k = r + ',' + c; return this.fx && typeof v === 'string' && v.startsWith('=') && k in this.fx ? this.fx[k] : v; }   // a formula reads as its value (tests set it with _formula)
   _formula(r, c, f, value) { this._set(r, c, f); (this.fx = this.fx || {})[r + ',' + c] = value; }
-  _set(r, c, v) { if (this.maxRows != null && r > this.maxRows) throw new Error('Those rows are out of bounds.'); if (this.fx && this._raw(r, c) !== v) delete this.fx[r + ',' + c]; while (this.rows.length < r) this.rows.push([]); const row = this.rows[r - 1]; while (row.length < c) row.push(''); row[c - 1] = v; }   // callers record the write (one per setValue / setValues / appendRow call)
+  _set(r, c, v) { if (this.book.down) throw new Error('Service Spreadsheets failed while accessing document'); if (this.maxRows != null && r > this.maxRows) throw new Error('Those rows are out of bounds.'); if (this.fx && this._raw(r, c) !== v) delete this.fx[r + ',' + c]; while (this.rows.length < r) this.rows.push([]); const row = this.rows[r - 1]; while (row.length < c) row.push(''); row[c - 1] = v; }   // callers record the write (one per setValue / setValues / appendRow call)
   getName() { return this.name; } setName(n) { delete this.book.sheets[this.name]; this.name = n; this.book.sheets[n] = this; return this; }
   getLastRow() { for (let i = this.rows.length; i > 0; i--) if ((this.rows[i - 1] || []).some(v => v !== '' && v !== null && v !== undefined)) return i; return 0; }
   getLastColumn() { return this.rows.reduce((m, r) => Math.max(m, r.length), 0); }

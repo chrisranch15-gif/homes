@@ -47,7 +47,7 @@ async function desk(w, opts) {
   let hide = 0;
   t.ds = DS.create({ read: async (e, l) => { if (dev.down) throw new Error('offline'); if (e === 'deskState' && hide > 0) { hide--; return []; }
       const r = await read(e, l); if (e === 'deskState' && t.duringRead) { const f = t.duringRead; t.duringRead = null; await f(); } return r; },
-    save: req => D.save(req), waiting: () => D.waiting(), forget: id => D.forget(id), deskUrl: opts.deskUrl || DESK, fresh, body: () => t.text,
+    save: req => D.save(req), status: op => (opts.mailbox ? mb : engine)({ action: 'status', op }), waiting: () => D.waiting(), forget: id => D.forget(id), deskUrl: opts.deskUrl || DESK, fresh, body: () => t.text,
     adopt: s => { t.text = s; dev.store.setItem('lc.state', s); }, notify: x => notes.push(x), store: dev.store });
   t.hideOnce = () => { hide = 1; };
   t.edit = async s => { use(dev); t.text = s; dev.store.setItem('lc.state', s); t.ds.persist(s); };   // what the Desk's save() does
@@ -226,6 +226,43 @@ const bodyOf = r => r && r.fields.body;
   // ================= a malformed step is refused, not retried forever =================
   { const w = world(); const r = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.listing, body: '{}' }, links: 5 }] });
     ok(r.ok === false && !r.unknown && /links must be an object/.test(r.reason), 'links that aren’t an object are refused with a reason'); }
+  // ================= #2's rules (687a445): held records, replays as committed, one part per record =================
+  const holdRow = (w, K, rev) => { const t = w.b.getSheetByName('Saves'); t.appendRow(['op-stopped-' + rev, new Date(), 'chris', 'office', 'office key', 'save', 'needs a look', JSON.stringify({ op: 'op-stopped-' + rev, records: [{ entity: 'deskState', id: K, revision: rev }] }), 'x', '', '~[]']); return t.getLastRow(); };
+  const release = (w, row) => { w.b.getSheetByName('Saves').rows[row - 1][6] = 'resolved by the owner'; };
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    const K = w.records()[0].id, row = holdRow(w, K, 2);
+    ok(w.records()[0].held === true && w.records()[0].fields === undefined, 'the engine reads a held Desk state as held, with no state in it');
+    await A.edit(state('A-while-held')); await A.sync();
+    ok(A.ds.status().state === 'held' && A.notes.some(x => x.kind === 'held') && A.kept().length === 0, 'the Desk keeps its change on the device, sends nothing over it, and says so');
+    ok(A.dev.store.getItem('lc.state') === state('A-while-held'), 'the change is on the device');
+    release(w, row); await A.sync();
+    ok(bodyOf(w.records()[0]) === state('A-while-held') && w.records()[0].revision === 2, 'once the stopped save is closed, the change saves on the revision it came from');
+    // held while a save is on its way: the engine refuses it as held, Durable keeps it, and it lands once cleared
+    A.dev.loseAnswer = true; await A.edit(state('A-in-flight')); await A.sync();   // sent, answer lost (it landed: revision 3)
+    A.dev.down = true; await A.edit(state('A-next')); A.dev.down = false;
+    const row2 = holdRow(w, K, 99); await A.sync();
+    ok(A.ds.status().state === 'held' && w.records()[0].held, 'a save still waiting while the record is held: the Desk says so and waits');
+    release(w, row2); await A.flush(); await A.sync();
+    ok(bodyOf(w.records()[0]) === state('A-next') && w.records()[0].revision === 4 && !A.notes.some(x => x.kind === 'restore'), 'cleared: the waiting save is confirmed, the next change lands on top (revision 4), no false conflict');
+    const two = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', id: K, base: 4, changes: { body: '1' } }, { entity: 'deskState', id: K, base: 4, changes: { body: '2' } }] });
+    ok(!two.ok && /twice/.test(two.reason) && w.records()[0].revision === 4, 'one part per record per save (the Desk sends one part; two are refused)');
+  }
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    const B = await desk(w); await B.sync();
+    A.dev.loseAnswer = true; await A.edit(state('A2')); await A.sync();   // landed as revision 2; A didn't hear back
+    await B.sync(); await B.edit(state('B3')); await B.sync();            // B opens A2 and saves revision 3
+    await A.flush(); await A.sync();
+    ok(A.text === state('B3') && !A.notes.some(x => x.kind === 'restore') && !Object.keys(A.dev.store.m).some(k => k.indexOf('lc.desk.backup.') === 0),
+      'a replay answers with the revision A’s own save made (as committed), so A sees B’s newer save as newer and opens it: no false conflict, no backup');
+  }
+  { const w = world({ mailbox: true }); w.E.call('saveDrain_'); const A = await desk(w, { text: state('A1') }); await A.sync();
+    const C = await desk(w, { mailbox: true }); await C.sync();
+    ok(C.text === state('A1'), 'the claude.ai copy opens the saved state');
+    const row = holdRow(w, w.records()[0].id, 2); await C.edit(state('C-held')); await C.sync();
+    ok(C.ds.status().state === 'held' && C.kept().length === 0 && C.notes.some(x => x.kind === 'held'), 'read through the Sheet, a held record is held too: nothing is sent and Chris is told');
+    release(w, row); await C.sync(); w.E.call('saveDrain_'); await C.flush(); await C.sync();
+    ok(bodyOf(w.records()[0]) === state('C-held') && C.kept().length === 0, 'once cleared it goes through the mailbox and lands');
+  }
   console.log(pass + '/' + (pass + failN) + ' Desk state checks passed');
   if (failN) process.exit(1);
 })().catch(e => { console.error(e); process.exit(1); });

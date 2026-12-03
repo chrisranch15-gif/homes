@@ -114,6 +114,11 @@ var ChangeIt = (function () {
       ? 'Your TC was also woken for it at ' + clock(at, now) + ', so the new version may already be on this deal. The hourly run marks this line done.'
       : 'Not started yet. The hourly run picks it up next, usually within the hour.', more);
   }
+  // A Change it revision that repeats an earlier one (the same "(replaces: Change it fb:N, W)" line at the end of E, the same minute) is
+  // hidden on both screens: Chris sees ONE revision to send whatever the runs did (tc.md "Once only"). rows: TC shadow in Sheet order.
+  function revId(x) { var m = /\(replaces: Change it fb:(\d+), (.*)\)\s*$/.exec(String((x && x[4]) || '')); if (!m) return null; var t = when(m[2]); return m[1] + '|' + (t == null ? m[2] : Math.floor(t / 60000)); }
+  function repeat(rows, r) { var k = revId(r); if (!k) return false;
+    for (var i = 0; i < rows.length; i++) { if (rows[i] === r) return false; if (revId(rows[i]) === k) return true; } return false; }
   // a card keeps its status for 3 days; a finished one for a day after it's ready
   function visible(st, now) { if (!st) return false; if (st.key === 'saving' || st.key === 'notsaved' || st.key === 'unconfirmed') return true;
     if (st.key === 'ready' && st.doneAt) return now - st.doneAt < READY_SHOW_MS; return now - (st.at || now) < SHOW_MS; }
@@ -139,6 +144,6 @@ var ChangeIt = (function () {
       });
     }, function (e) { local.failed = (e && e.message) || 'the Sheet didn’t answer'; return local; });
   }
-  return { ZONE: ZONE, when: when, clock: clock, stamp: stamp, working: working, workMinutes: workMinutes, latest: latest, job: job, wakeCell: wakeCell, state: state, visible: visible, save: save };
+  return { ZONE: ZONE, when: when, clock: clock, stamp: stamp, working: working, workMinutes: workMinutes, latest: latest, job: job, wakeCell: wakeCell, state: state, visible: visible, save: save, repeat: repeat };
 })();
 if (typeof module !== 'undefined') module.exports = ChangeIt;

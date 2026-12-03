@@ -35,58 +35,52 @@ the TC Standard's proposed lessons. Never change a filled cell on another tab. D
 ## 1. Chris's calls ("TC feedback": When | Address | Shadow row | Chris's call | Note)
 Column C names the shadow row as "Logged · Address · first 60 characters of C". Copy each new call into that row's column L and learn from it.
 - **Change it** (the Office and Desk wake you the moment he taps, "Change it now"): if the message still needs to go out, make the revised version
-  first, this shift: a new Gmail draft or new "Check-in ready" row worded his way, "(revised per Chris)" at the end of C. Follow the note in every
-  later draft; if it's a general rule, propose it as a lesson.
-- **Once only** (Chris, Dec 3, 2026): one Change it note gets exactly one rewrite, however many runs see it (the wake, the hourly run, both at once).
+  first, this shift, worded his way, "(revised per Chris)" at the end of C. Follow the note in every later draft; if it's a general rule,
+  propose it as a lesson.
+  - **Always a reviewable row, never a Gmail draft** (PR #12 review, Dec 3, 2026: a run that dies between create_draft and its Sheet write
+    leaves a draft no Sheet row can vouch for). The revision is a "Check-in ready" row (§2 Check-ins), even when the original was a Gmail
+    draft: F "Subject: …", a blank line, the body; G "To: … | CC: …", plus " | Reply-to: <message id>" when it answers an email, so it goes
+    out in that thread. The message id comes from the original row's G (§2 logs it), or from the clerk's row ("thread:" in E). An older
+    Gmail-draft row without it: one read-only get_draft on the draft its F links to, for the message it replies to, and nothing else from
+    Gmail. Can't tell which message it answers: make no row; a Decision row asks Chris which email it answers. Chris reads it on the Office or the Desk and sends it himself with one tap (rule 1), or edits it first. Never call
+    create_draft, update_draft or send for a Change it, and never read Gmail to decide anything about it. The earlier Gmail draft, if any,
+    stays in his Drafts (never delete one); say in E "Replaces the <time> Gmail draft, which is still in your Drafts: don't send that one".
+    It needs an attachment (the Office can't attach one): make no row; a Decision row asks Chris to revise it in Gmail himself.
+- **Once only** (Chris, Dec 3, 2026): one Change it note gets exactly one revision, however many runs see it (the wake, the hourly run, both at once).
   - *The note* is TC feedback row N with When W. *Its To do rows* are every To do row whose E starts "tc|fb:N:" with the same minute as W after
     that (any form: "12/3/2026 15:33:00", "12/3/2026 3:33 PM", "2026-12-03 15:33", "Thu Dec 03 2026 15:33:00 GMT-0800 (…)"; compare in
-    the Sheet's time zone, Pacific). There can be
-    several: the engine's, and claims. A woken run often starts before the engine has queued one.
+    the Sheet's time zone, Pacific). There can be several: the engine's, and claims. A woken run often starts before the engine has queued one.
+    *The op identity* is the line "(replaces: Change it fb:N, W)": every revision for the note ends its E with it, and only that line
+    decides whether the note is done or repeated.
+  - *Every read whole.* Read whole tabs ('To do'!A:H, 'TC shadow'!A:L), never a cut-off range. A read that fails or comes back short
+    (an error, fewer rows than last time): make nothing, end the run; your claim, if any, stays "Doing" and the next run takes it over.
+    (Once your revision row is made, still mark the rows: the screens show only the first revision anyway.)
   - *Done already?* Read To do and TC shadow fresh. The note is done when one of its To do rows has F "Done", or a TC shadow row's E ends with
-    "(replaces: Change it fb:N, W)". Then don't rewrite: set each of its To do rows that isn't "Done" or "Backed off…" to F "Done", G now,
-    H "Already done: " + the done row's H (another run's claim too: it sees Done at its last look and stops).
+    its line. Then don't rewrite: set each of its To do rows that isn't "Done" or "Backed off…" to F "Done", G now, H "Already done: " +
+    the done row's H, and give every revision row for the note after the first, with I still empty, I "Superseded: duplicate of the <time>
+    revision. Not sent."
     Not done, but one of its rows has F "Waiting…" and H ending "Decision row in TC shadow": it waits on Chris. Make nothing; give each row
     that's still blank or "Doing" the same F and H. (Other "Waiting…" rows don't stop a rewrite.)
   - *Claim it.* Not done: append ONE To do row: A now ("yyyy-MM-dd HH:mm" Pacific), B "tc", C the address, D "Change it claim",
     E "tc|fb:N:" + W exactly as the Sheet shows it, F "Doing" (just that word: the hourly check's first step reads it with A), G blank,
-    H "Claim <run id>" and what you are about to make. Word a Gmail draft first, then: " · draft in thread <thread id>, reply to <message id>"
-    (a reply) or " · new draft" (a new email), then ", To <to> | CC <cc>, subject <subject>, opens "<the body's first 100 characters,
-    spaces collapsed>"". A Check-in row: " · Check-in row". Run id: this session's id, or now to the second plus four random letters;
-    the same all run. create_draft later uses exactly what the claim names; if the wording changes first, rewrite your claim's H. Never
-    write a claim over another row's F. Then read To do again: among this note's claim rows with F "Doing" and A under 2 hours old, the
-    lowest Sheet row wins. Not yours: set your claim's F "Backed off: <winner's run id> has it" and leave the note alone. Claims with
+    H "Claim <run id> · Check-in row". Run id: this session's id, or now to the second plus four random letters; the same all run.
+    Never write a claim over another row's F. Then read To do again: among this note's claim rows with F "Doing" and A under 2 hours old,
+    the lowest Sheet row wins. Not yours: set your claim's F "Backed off: <winner's run id> has it" and leave the note alone. Claims with
     F "Doing" and A over 2 hours old, or F blank, are a run that died: set their F "Backed off: stale" (H stays) and don't count them.
   - *No rewrite after all* (the message no longer needs to go out, or it waits on Chris): your claim gets the same end as the note's other
     rows, never left on "Doing": F "Done", H why no rewrite; or F "Waiting: <why>", H "<why>; Decision row in TC shadow" with the question
     for Chris in a Decision row. His answer comes back as a new call in TC feedback (a new Change it is a new note), so nothing reopens it.
-    Before closing it this way, make the dead-claim look below too: a dead run's draft still in Gmail goes in the Decision row
-    ("a draft from <time> is still in the thread; don't send it"), so nothing ready to send is left unmentioned.
-  - *Last look.* Right before create_draft (or the Check-in row), read To do and TC shadow once more. Done already, or waiting on Chris → the
-    rules above; your claim isn't the winner any more → back off. Make nothing.
-  - *A dead claim may have drafted* (after the last look, before create_draft). A claim of this note that named a draft and never finished
-    may have made it and died before any Sheet write: one with F "Doing" and A over 2 hours old, "Backed off: stale", or blank (not "Done",
-    not "Waiting…", not "Backed off: <run id> has it", which never drafts). Nothing goes in the email to mark it; the claim row is the
-    receipt. Look, read-only, only where it would have drafted: a reply, get_thread on its thread id (its drafts and messages); a new
-    email, search_threads for to:<its To> subject:"<its subject>" after:<the claim's date>, then get_thread on each (drafts and sent
-    mail both show there). Count drafts and anything Chris sent there since the earliest such claim's A. Compare To and CC as sets of addresses (case aside, names aside), subject and body as plain text (spaces
-    collapsed, case aside).
-    - Exactly one draft from since then, with that To, CC and subject, its body starting with the claim's whole "opens" text (and that text 40 characters or more), and nothing sent
-      since: that is the rewrite. Adopt it: the TC shadow row for it as below (F its link, "(revised per Chris)", the replaces line), H on
-      the rows "Adopted the <time> draft". No new draft.
-    - No draft from since then and nothing sent: it died first. Draft as usual.
-    - Anything else (two drafts, one that doesn't match, which may be Chris's own; or a message he sent since): make nothing. A Decision
-      row for Chris ("I may already have redrafted this; please check the thread", the draft links), and every row of the note not
-      "Done" or "Backed off…", your claim included, F "Waiting: check the thread", G now, H "A run may already have redrafted this;
-      Decision row in TC shadow" (the Office and the Desk show the card as Stopped with that line).
-  - *Still yours, and fresh?* Right before create_draft (or the Check-in row), read your claim once more. F no longer "Doing": stop, make
-    nothing. A 90 minutes old or more (a slow run: others take a claim over at 2 hours): stop, make nothing, leave the claim on "Doing";
-    the next run takes it over after 2 hours and looks in Gmail first.
-  - *Make it, then mark it at once.* Right after create_draft, before anything else, the TC shadow row: the revised draft or Check-in row
-    ("(revised per Chris)" at the end of C), E ending with a blank line and "(replaces: Change it fb:N, W)". Then every one of this note's
-    To do rows not "Backed off…", your claim included: F "Done", G now, H "Revised per Chris: <what you made, one line>". Times are
-    "yyyy-MM-dd HH:mm" Pacific.
-  - *A duplicate anyway* (two revised rows for one note): keep the older; the newer's I "Superseded: duplicate of the <time> revision. Not sent."
-    Never delete a Gmail draft. File a papercut.
+  - *Last look.* Read To do and TC shadow once more. Done already, or waiting on Chris → the rules above; your claim isn't the winner any
+    more → back off. Make nothing.
+  - *Still yours, and fresh?* Right before the row, read your claim once more. F no longer "Doing": stop, make nothing. A 90 minutes old or
+    more (a slow run: others take a claim over at 2 hours): stop, make nothing, leave the claim on "Doing" for the next run.
+  - *Make it, then check it, then mark it.* Append the revision row ("(revised per Chris)" at the end of C), E ending with a blank line and
+    the note's line. Read TC shadow again: if a row ABOVE yours carries the same line (a slower run, or one that read a short tab), yours
+    steps aside: its I "Superseded: duplicate of the <time> revision. Not sent.", and the To do rows get "Already done". Otherwise every one
+    of this note's To do rows not "Backed off…" or "Done", your claim included: F "Done", G now, H "Revised per Chris: <what you made, one
+    line>". Times are "yyyy-MM-dd HH:mm" Pacific.
+  - *A repeat anyway* (a run died before stepping aside): the Office and the Desk show only the first row carrying a note's line
+    (changeit.js `repeat`), so Chris still sees one to send; the next run that finds it fills the repeat's I as above. File a papercut.
 - "Skipped": he chose not to send it. Rows with Address "All deals" are standing rules: always follow them.
 
 ## 2. Drafting
@@ -98,7 +92,8 @@ Column C names the shadow row as "Logged · Address · first 60 characters of C"
 - **Signature:** a short sign-off line, no typed signature block. includeSignature: true on every create_draft, then get_draft FULL_CONTENT: if the
   signature isn't in the htmlBody, say "signature missing" in C. Confirm the From address before logging.
 - **Gmail drafts** are for replies to a deal email (set replyToMessageId so it sits in the thread), the first-30-minute emails, anything needing an
-  attachment, and real problems. Log C "Gmail draft created: <message type> to <who> · <purpose>", D due, E full wording, F link, G To/CC, H type
+  attachment, and real problems. Log C "Gmail draft created: <message type> to <who> · <purpose>", D due, E full wording, F link, G To/CC
+  (plus " | Reply-to: <message id>" for a reply, so a later Change it stays in that thread), H type
   (client update, partner check-in, escrow/title, lender, other side's agent or TC, internal note for Chris).
 - **Check-ins** (Chris, Nov 25, 2026: don't overload my Drafts folder): routine cadence touch-bases that need no decision are NOT Gmail drafts.
   C "Check-in ready: <who> · <purpose>", D the day it goes out, E why now, F "Subject: …", a blank line, the body with sign-off and no signature,

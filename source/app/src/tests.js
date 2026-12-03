@@ -429,6 +429,13 @@ var LCTests = (function () {
     return { pass: r.key === 'ready' && r.title === 'Ready 3:39 PM' && /check-in with the new date/.test(r.text) && d.key === 'doing' && only.key === 'saved', detail: [r.title, d.title, 'backed-off alone: ' + only.title].join(' · ') };
   });
 
+  test('Change it', 'A second revision for the same note (same replaces line, any time form) is hidden: one revision to send', function () {
+    var CI = CIx(), line = function (w) { return 'Chris asked for the date.\n\n(replaces: Change it fb:3, ' + w + ')'; };
+    var a = ['2026-12-03 15:40', 'x', 'Check-in ready: lender (revised per Chris)', '', line('12/3/2026 15:33:00')], b = ['2026-12-03 17:50', 'x', 'Check-in ready: lender (revised per Chris)', '', line('Thu Dec 03 2026 15:33:00 GMT-0800 (Pacific Standard Time)')],
+      other = ['2026-12-03 17:55', 'x', 'Check-in ready: lender (revised per Chris)', '', line('12/3/2026 16:10:00')], plain = ['2026-12-03 18:00', 'x', 'Check-in ready: title', '', 'why'], rows = [['Logged'], a, b, other, plain];
+    return { pass: !CI.repeat(rows, a) && CI.repeat(rows, b) && !CI.repeat(rows, other) && !CI.repeat(rows, plain), detail: 'first kept · same note hidden · another note kept · plain row kept' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

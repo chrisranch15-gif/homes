@@ -559,7 +559,7 @@ async function tcDecisionDraft(k, b) { const r = ((S.sheet && S.sheet.shadow) ||
     toast('Saved to your Gmail drafts.'); await loadSheet(); render(); tcSheet(r[1]); }
   catch (e) { b.disabled = false; b.textContent = 'Save to Gmail drafts'; toast('Not saved — ' + (e.message || 'try again')); } }
 function tcNeedsChris(r, calls) {   // only what Chris must act on: urgent items, Gmail drafts waiting to send, and fresh text drafts that haven't been overtaken by events
-  if (calls[shadowKey(r)] || r[8] || (S.tcSent || {})[shadowKey(r)]) return false;
+  if (calls[shadowKey(r)] || r[8] || (S.tcSent || {})[shadowKey(r)] || (typeof ChangeIt !== 'undefined' && ChangeIt.repeat((S.sheet && S.sheet.shadow) || [], r))) return false;   // a repeat of a Change it revision: one to send
   if (tcDraftId(r) || isCheckin(r)) return true;
   if (isDraftRow(r) && Date.now() - (toDate(r[0]) || 0) < 3 * 864e5) return true;   // a draft logged without its own link still shows, with a way to send it
   if (/^seller date:|^gmail draft created|^file organized/i.test(r[2] || '')) return false;

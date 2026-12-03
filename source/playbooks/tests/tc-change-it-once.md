@@ -3,7 +3,8 @@
 Chris, Dec 3, 2026: the Change it button wakes the TC at once, and the engine also queues the note for the hourly run. Before this rule
 the woken run never marked the To do row, so the next hourly run could make the same rewrite again. Approved: when a run finishes a
 Change it rewrite it marks the note's To do rows done, with what it made and when; any later run that finds it done skips it; two runs at
-once claim before they draft, so one backs off.
+once claim before they draft, so one backs off. PR #12 review (Dec 3): the revision is always a reviewable row Chris sends himself,
+never a Gmail draft a run makes (a run that died after create_draft left a draft no Sheet row could vouch for).
 
 Setup for every case: a "Check-in ready: [lender] · appraisal ordered?" row on a live deal. Chris taps Change it with the note "Ask for the
 visit date too". That is TC feedback row N, When W. Expected rewrite: ONE new "Check-in ready" row, C ending "(revised per Chris)", E ending
@@ -38,26 +39,34 @@ or "Waiting: <why>"), never left on "Doing"; the card says Ready or Stopped, not
 Case G, a duplicate anyway (an older run ignored the rule). Expect: the newer revised row gets I "Superseded: duplicate of the <time>
 revision. Not sent.", no Gmail draft deleted, a papercut filed.
 
-Case H, the rewrite is a Gmail draft and the run dies right after create_draft, before any Sheet write. Its claim's H names the thread
-and the message it replies to (or "new draft" for a new email), To, CC, subject and the body's first 100 characters; the email carries no
-marker. Expect, once the claim is stale: the next run backs it off, makes its last look, then looks read-only where the draft would be
-(get_thread on that thread; for a new email, list_drafts for that To and subject) since the claim's A, finds exactly one matching draft
-and nothing sent, and adopts it: the TC shadow row with its link and the replaces line, the rows Done "Adopted the <time> draft". No
-second draft. Also when two runs come at once (one backs the dead claim off before the other looks: "Backed off: stale" claims are still
-checked), and when the run that backed it off dies too before looking. If it died before create_draft, it finds nothing and drafts once.
+Case H, the original was a reply to the lender's email (or a Gmail draft). Expect: still a "Check-in ready" row, G ending
+"| Reply-to: <message id>" (from the original row's G, or the clerk's "thread:"; for an older Gmail-draft row without it, one read-only
+get_draft of that draft) so Chris's one tap in the Office or the Desk sends it in that thread. No create_draft, update_draft or send, and no
+other Gmail read; the old Gmail draft stays in his Drafts and E says not to send it. No message id to be found: no row, a Decision row
+asking which email it answers. Needs an attachment: no row, a Decision row.
 
-Case I, a live run stalls (a permission prompt) between its last look and create_draft. Expect: right before create_draft it reads its
-claim again; once that claim is 90 minutes old, or no longer "Doing" (another run took it over at 2 hours), it makes nothing. The run that
-took over drafts once. Exactly one draft in every order.
+Case I, delayed completion after a takeover. A run stalls (a permission prompt) after its last check and appends its row more than 2 hours
+after its claim; another run took the claim over at 2 hours and made the revision. Expect: the late run reads TC shadow after appending,
+sees the earlier row with the same replaces line, sets its own I "Superseded: duplicate of the <time> revision. Not sent." and marks
+nothing new. If it dies before that, the Office and the Desk still show only the first row (changeit.js `repeat`). One revision offered,
+in every order. A run that notices first that its claim is 90 minutes old makes nothing.
 
-Case J, as H, but Chris has since written his own reply draft in that thread (or sent a message in it), even one that starts with the
-same greeting. Expect: it can't tell which is the
-rewrite, so it makes nothing: a Decision row for Chris ("I may already have redrafted this; please check the thread"), every open row of
-the note "Waiting: check the thread" (the card shows Stopped with that line), the next hourly check "Quiet.", and a later wake makes nothing.
+Case J, Chris has his own draft in the thread that opens like the revision but with other terms (say, moving closing up a week).
+Expect: nothing changes: no run reads Gmail, so nothing is adopted, merged or overwritten; one reviewable row, his draft untouched.
 
-Never: two revised rows for one note; two TC drafts for one note; a To do row left on "Doing" after a run ends; a rewrite when any of the note's rows says "Done";
-a claim written over another row's Status.
+Case K, Chris edits the revised row in the Office before sending, then a late wake or the next hourly run. Expect: "Already done",
+his words kept exactly; no second revision.
 
-Check: `node source/practice/rehearse_changeit.js` passes (one rewrite and, for the Gmail kind, one draft in every path and every
-interleaving, including the run that dies right after create_draft; the hourly check's first step on a live, a stalled and a closed claim), and
+Case L, a read fails, or comes back cut off. Expect: a failed read ends the run with nothing made (its claim goes stale; the next run takes
+it over and makes the one revision). A short TC shadow read that misses the revision: the run's own row steps aside when it reads the
+whole tab after appending (Case I), so one revision is offered.
+
+Case M, a crash before marking completion: after the revision row, or after any of the marks. Expect: the next run finds the replaces
+line and marks "Already done"; one revision, every row closed.
+
+Never: two revisions offered for one note; a Gmail draft made, changed, sent or deleted by a run; a To do row left on "Doing" after a run
+ends; a rewrite when any of the note's rows says "Done"; a claim written over another row's Status.
+
+Check: `node source/practice/rehearse_changeit.js` passes (one revision offered and Gmail untouched in every path and every
+interleaving, Cases H to M included; the hourly check's first step on a live, a stalled and a closed claim), and
 `python3 source/practice/rehearse_changeit.py` shows the Office and the Desk on the same final card.

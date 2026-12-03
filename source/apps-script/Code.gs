@@ -1882,10 +1882,12 @@ function scanFolder_(id) {   // every file in the folder and its subfolders, sor
 function canon_(files) { return (files || []).map(f => [f.id, f.name, f.path || '', f.kind, Number(f.size) || 0, Number(f.modified) || 0].join('\u0001')).sort().join('\u0002'); }
 function sig_(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return String(h) + ':' + s.length; }
 // A listing's jobs for any other folder stop (Replaced) and their generation moves on, so a worker still building one can't land it.
-function replaceOthers_(js, lid, key) {
-  js.getDataRange().getValues().forEach((r, i) => { if (i && String(r[0]) !== key && String(r[PJ['Listing ID']] || '') === lid && /^(queued|blocked|building|ready|publishing)$/i.test(String(r[PJ.State]))) {
-    js.getRange(i + 1, PJ.State + 1, 1, 2).setValues([['Replaced', 'Another folder was linked']]); js.getRange(i + 1, PJ.Generation + 1).setValue((Number(r[PJ.Generation]) || 0) + 1);
-    js.getRange(i + 1, PJ.Lease + 1, 1, 2).setValues([['', '']]); previewTodo_(String(r[0]), String(r[1]), 'Replaced by another folder', 'replaced by another folder'); } });
+// A Pushing one is left alone (its commit is being confirmed) and a Live one stays as the record of what was published.
+function replaceOthers_(js, lid, key, tapped) {   // tapped: Photos are in Drive for this folder, which also retires a published-but-unlinked gallery of another folder
+  const rx = tapped ? /^(queued|blocked|building|ready|publishing|unlinked)$/i : /^(queued|blocked|building|ready|publishing)$/i;   // a relink alone keeps an Unlinked one, so linking its folder again still links it
+  js.getDataRange().getValues().forEach((r, i) => { if (i && String(r[0]) !== key && String(r[PJ['Listing ID']] || '') === lid && rx.test(String(r[PJ.State]))) {
+    jobWrite_(js, { row: i + 1, vals: r }, { State: 'Replaced', Reason: 'Another folder was linked', Generation: (Number(r[PJ.Generation]) || 0) + 1, Lease: '', 'Lease until': '' });   // one write
+    previewTodo_(String(r[0]), String(r[1]), 'Replaced by another folder', 'replaced by another folder'); } });
 }
 function previewKey_(lid, fid) { return 'preview|' + lid + '|' + (fid || 'none'); }
 function jobRow_(sh, key) { const v = sh.getDataRange().getValues(); for (let i = 1; i < v.length; i++) if (String(v[i][0]) === key) return { row: i + 1, vals: v[i] }; return { row: 0, vals: null }; }
@@ -1915,13 +1917,14 @@ function previewLegacy_(js) {
     const td = book_().getSheetByName('To do'); if (td) td.getDataRange().getValues().forEach((t, k) => { if (k && String(t[4]) === old) td.getRange(k + 1, 5).setValue(key); });
   }
 }
-function previewTodo_(key, home, why, waiting) {   // the job's ONE To do row (E = the job key): re-opened on every tap, never a second row
+function previewTodo_(key, home, why, waiting, add) {   // the job's ONE To do row (E = the job key): re-opened on every tap, never a second row
+  // add: a waiting row is added even when there is none yet (a gallery that is published but not linked always shows)
   const sh = tab_('To do', TODO_HEADERS), v = sh.getDataRange().getValues(); let row = 0;
   for (let i = 1; i < v.length; i++) if (String(v[i][4]) === key) row = i + 1;
   const st = waiting ? 'Waiting: ' + clean_(waiting, 160) : '';
   if (row) { if (!waiting || String(v[row - 1][5] || '') !== st) sh.getRange(row, 1, 1, 8).setValues([[stamp_(), 'preview', home, clean_(why, 200), key, st, '', '']]); return row; }
-  if (waiting) return 0;   // nothing for the builder to do, and no row yet: none is added
-  sh.appendRow([stamp_(), 'preview', home, clean_(why, 200), key, '', '', '']); return sh.getLastRow();
+  if (waiting && !add) return 0;   // nothing for the builder to do, and no row yet: none is added
+  sh.appendRow([stamp_(), 'preview', home, clean_(why, 200), key, st, '', '']); return sh.getLastRow();
 }
 function previewDone_(key, note) { const sh = tab_('To do', TODO_HEADERS), v = sh.getDataRange().getValues();
   for (let i = 1; i < v.length; i++) if (String(v[i][4]) === key) sh.getRange(i + 1, 6, 1, 3).setValues([['Done', stamp_(), clean_(note, 300)]]); }
@@ -1935,7 +1938,7 @@ function photosInLocked_(ref, why, keepTries) {
   const js = previewJobs_(), j = jobRow_(js, key), prev = j.vals || [];
   if (/^pushing$/i.test(String(prev[PJ.State] || ''))) {   // a publication is being confirmed: never re-queue under it
     if (Number(prev[PJ['Lease until']]) > Date.now()) return { ok: false, reason: 'Publishing right now. Tap again in a minute.' };
-    js.getRange(j.row, PJ.State + 1, 1, 2).setValues([['Publishing', 'Checking whether the last publication went through']]); js.getRange(j.row, PJ.Lease + 1, 1, 2).setValues([['', '']]);
+    jobWrite_(js, j, { State: 'Publishing', Reason: 'Checking whether the last publication went through', Lease: '', 'Lease until': '' });   // one write: never a Publishing row still holding the old lease
     previewTodo_(key, home, 'Check the last publication', '');
     return { ok: true, key: key, state: 'Publishing', reason: '', gen: Number(prev[PJ.Generation]) || 0 };
   }
@@ -1960,7 +1963,7 @@ function photosInLocked_(ref, why, keepTries) {
     Held: '', 'Private check': '', 'Approved gen': '', Commit: '', 'Published gen': String(prev[PJ['Published gen']] || '') };
   const vals = PREVIEW_HEADERS.map(h => o[h] == null ? '' : o[h]);
   if (j.row) js.getRange(j.row, 1, 1, vals.length).setValues([vals]); else js.appendRow(vals);
-  replaceOthers_(js, L.id, key);
+  replaceOthers_(js, L.id, key, true);
   if (state === 'Queued') previewTodo_(key, home, why + ': ' + scan.photos + ' photo' + (scan.photos === 1 ? '' : 's') + (scan.plans ? ', ' + scan.plans + ' floor plan' + (scan.plans === 1 ? '' : 's') : ', no floor plan'), '');
   else previewTodo_(key, home, why, reason);
   return { ok: true, key: key, id: L.id, gen: gen, state: state, reason: reason, photos: scan ? scan.photos : 0, plans: scan ? scan.plans : 0, other: scan ? scan.other : 0, folder: fid, name: scan ? scan.name : '', tries: tries,
@@ -2037,9 +2040,17 @@ function previewTick_(force) {
         js.getRange(i + 1, PJ.State + 1, 1, 2).setValues([['Blocked', why]]); js.getRange(i + 1, PJ.Updated + 1).setValue(txt_(stamp_())); js.getRange(i + 1, PJ.Generation + 1).setValue((Number(jr[PJ.Generation]) || 0) + 1);
         previewTodo_(String(jr[0]), String(jr[1]), 'Folder changed', why); } });
   });
-  if (js && cols['Gallery']) js.getDataRange().getValues().forEach((jr, i) => { if (!i || !/^live$/i.test(String(jr[PJ.State])) || !jr[PJ.Gallery] || !String(jr[PJ.Approved] || '').trim()) return;   // 5
-    const li = live[String(jr[PJ['Listing ID']] || '')]; if (li == null || folderId_(lv[li][cols['Photos folder'] - 1]) !== String(jr[PJ.Folder])) return;
-    if (String(lv[li][cols['Gallery'] - 1] || '') !== String(jr[PJ.Gallery])) ls.getRange(li + 1, cols['Gallery']).setValue(String(jr[PJ.Gallery])); });
+  const td = ss.getSheetByName('To do'), openTodo = {}; (td ? td.getDataRange().getValues() : []).forEach((t, k) => { if (k && !/^done$/i.test(String(t[5]))) openTodo[String(t[4])] = 1; });
+  if (js && cols['Gallery']) js.getDataRange().getValues().forEach((jr, i) => {   // 5: a published gallery's link, verified on its own listing; an Unlinked one is linked once the listing is put right
+    const st = String(jr[PJ.State]), unl = /^unlinked$/i.test(st), pg = Number(jr[PJ['Published gen']]) || Number(jr[PJ.Generation]);
+    if (!i || !(unl || /^live$/i.test(st)) || !jr[PJ.Gallery] || !String(jr[PJ.Approved] || '').trim()) return;
+    if (unl && pg !== Number(jr[PJ.Generation])) return;   // an Unlinked row is always its own latest publication
+    const li = live[String(jr[PJ['Listing ID']] || '')];
+    if (!unl && (li == null || folderId_(lv[li][cols['Photos folder'] - 1]) !== String(jr[PJ.Folder]))) return;   // a Live one whose folder was relinked stays as it is
+    if (!unl && String(lv[li][cols['Gallery'] - 1] || '') === String(jr[PJ.Gallery]) && !openTodo[String(jr[0])]) return;   // nothing to put right: no reads, no writes
+    previewLink_(js, { row: i + 1, vals: jr }, pg); });
+  if (js) js.getDataRange().getValues().forEach((jr, i) => {   // 6: a Ready row whose To do row didn't close (the worker never heard back) closes it
+    if (i && openTodo[String(jr[0])] && readyOk_(jr, jr[PJ.Generation])) previewDone_(String(jr[0]), 'Gallery ready for your review'); });
 }
 
 /* ---------------- the gallery job's worker: claim, review, publish, each fenced by generation and lease ----------------
@@ -2065,87 +2076,127 @@ function previewClaim_(d) {
     const v = js.getDataRange().getValues(), now = Date.now(), free = r => !String(r[PJ.Lease] || '') || Number(r[PJ['Lease until']]) <= now;
     for (let i = 1; i < v.length; i++) { const r = v[i], st = String(r[PJ.State]), lid = String(r[PJ['Listing ID']] || ''); if (!lid || !free(r)) continue;
       let phase = '';
-      if (d.phase !== 'publish' && /^queued$/i.test(st) && String(r[PJ.Manifest] || '').trim()) phase = 'build';
+      if (d.phase !== 'publish' && /^(queued|building)$/i.test(st) && String(r[PJ.Manifest] || '').trim()) phase = 'build';   // a Building row whose lease ran out (its worker stopped or never heard back) is built again, same generation
       else if (d.phase !== 'build' && /^publishing$/i.test(st) && String(r[PJ.Approved] || '').trim() && Number(r[PJ['Approved gen']]) === Number(r[PJ.Generation])) phase = 'publish';
       else if (d.phase !== 'build' && /^pushing$/i.test(st)) phase = 'reconcile';
       if (!phase) continue;
-      const lease = newId_('W-', {}), until = now + LEASE_MIN * 60000;
-      js.getRange(i + 1, PJ.Lease + 1, 1, 2).setValues([[lease, until]]);
-      if (phase === 'build') { js.getRange(i + 1, PJ.State + 1).setValue('Building'); js.getRange(i + 1, PJ.Updated + 1).setValue(txt_(stamp_())); }
-      r[PJ.Lease] = lease; r[PJ['Lease until']] = until;
-      return { ok: true, phase: phase, job: jobOut_(r, lid) };
+      // The lease carries the build count for this generation ("W-…~2"): a Building row whose lease ran out was built before and never
+      // finished. At most 3 builds, then Blocked with the reason, so it never sits at "Building" for ever. (Ready, Blocked and a tap clear the lease.)
+      const builds = phase === 'build' ? (/^building$/i.test(st) ? (Number((/~(\d+)$/.exec(String(r[PJ.Lease] || '')) || [])[1]) || 1) : 0) + 1 : 0;
+      if (builds > 3) { const why = 'Build error: the build stopped 3 times without finishing. Tap Retry';
+        jobWrite_(js, { row: i + 1, vals: r }, { State: 'Blocked', Reason: why, Updated: stamp_(), Lease: '', 'Lease until': '' }); previewDone_(String(r[0]), 'Blocked: ' + why); continue; }
+      const lease = newId_('W-', {}) + (builds ? '~' + builds : ''), until = now + LEASE_MIN * 60000;
+      const back = jobWrite_(js, { row: i + 1, vals: r }, phase === 'build' ? { Lease: lease, 'Lease until': until, State: 'Building', Updated: stamp_() } : { Lease: lease, 'Lease until': until });   // one write
+      return { ok: true, phase: phase, job: jobOut_(back, lid) };
     }
     return { ok: true, job: null };
   });
 }
-function previewFenced_(d, states, fn) {   // the one gate every worker write goes through
-  return locked_(() => {
-    const js = book_().getSheetByName('Preview jobs'), j = js ? jobRow_(js, String(d.job || '')) : { row: 0 };   // found by its key, wherever the row is now
-    if (!j.row) return { ok: false, stale: true, reason: 'This job is gone' };
-    if (!states.test(String(j.vals[PJ.State])) || !leaseOk_(j.vals, d)) return { ok: false, stale: true, reason: 'Stale: this job was tapped again, relinked or taken over. Discard this work.' };
-    return fn(js, j);
-  });
+function previewFenced_(d, states, fn) { return locked_(() => fencedIn_(d, states, fn)); }   // the one gate every worker write goes through
+function fencedIn_(d, states, fn) {   // the same gate, for a caller that already holds the lock
+  const js = book_().getSheetByName('Preview jobs'), j = js ? jobRow_(js, String(d.job || '')) : { row: 0 };   // found by its key, wherever the row is now
+  if (!j.row) return { ok: false, stale: true, reason: 'This job is gone' };
+  if (!states.test(String(j.vals[PJ.State])) || !leaseOk_(j.vals, d)) return { ok: false, stale: true, reason: 'Stale: this job was tapped again, relinked or taken over. Discard this work.' };
+  return fn(js, j);
 }
 function previewBeat_(d) { return previewFenced_(d, /^(building|publishing|pushing)$/i, (js, j) => { js.getRange(j.row, PJ['Lease until'] + 1).setValue(Date.now() + LEASE_MIN * 60000); return { ok: true }; }); }
+// One guarded update per transition (Codex review, Dec 3, 2026): the whole job row is written in ONE call, so no reader ever sees a
+// state without the facts it stands for (Ready without its pins and privacy check, Pushing without its commit). Text goes back as text.
+// After the write the row is read again and every prerequisite checked before the state is reported; the To do row comes after, and a
+// repeat of the same step (same generation, same payload) finishes it without writing the row again.
+function jobWrite_(js, j, o) {
+  const cur = js.getRange(j.row, 1, 1, PREVIEW_HEADERS.length).getValues()[0];   // the row as it is now, not as some caller read it earlier
+  const row = PREVIEW_HEADERS.map((h, i) => Object.prototype.hasOwnProperty.call(o, h) ? o[h] : (cur[i] == null ? '' : cur[i]));
+  js.getRange(j.row, 1, 1, row.length).setValues([row.map(v => typeof v === 'string' && v !== '' ? "'" + v : v)]);   // Sheets keeps the text after one apostrophe, even text that starts with one
+  const back = js.getRange(j.row, 1, 1, row.length).getValues()[0]; j.vals = back; return back;
+}
+const todoOpen_ = key => { const td = book_().getSheetByName('To do'); return !!td && td.getDataRange().getValues().some((t, k) => k && String(t[4]) === key && !/^done$/i.test(String(t[5]))); };
+// Ready means all of this, for this generation: the review copy, the gallery link, every photo and held photo pinned, the privacy check passed, no lease.
+function readyOk_(r, gen) {
+  const pins = s => { try { const a = JSON.parse(String(s || '')); return Array.isArray(a) ? a : null; } catch (e) { return null; } };
+  const pin = x => x && /^[A-Za-z0-9_-]{6,}$/.test(String(x.id || '')) && /^[a-f0-9]{64}$/.test(String(x.sha256 || ''));
+  const inc = pins(r[PJ.Included]), held = pins(r[PJ.Held]);
+  return /^ready$/i.test(String(r[PJ.State])) && Number(r[PJ.Generation]) === Number(gen) && !!String(r[PJ.Review] || '') && !!String(r[PJ.Gallery] || '')
+    && !!inc && inc.length > 0 && inc.every(pin) && !!held && held.every(pin) && new RegExp('^Passed · .* · gen ' + Number(gen) + '$').test(String(r[PJ['Private check']] || ''))
+    && !String(r[PJ.Lease] || '') && !!String(r[PJ.Manifest] || '').trim();
+}
 function previewReady_(d) {
-  return previewFenced_(d, /^building$/i, (js, j) => {
-    const pc = d.privateCheck || {}, inc = Array.isArray(d.included) ? d.included : [], held = Array.isArray(d.held) ? d.held : [];
-    const pin = x => x && /^[A-Za-z0-9_-]{6,}$/.test(String(x.id || '')) && /^[a-f0-9]{64}$/.test(String(x.sha256 || ''));
-    let why = '';
-    if (pc.page !== 'denied' || pc.asset !== 'denied') why = 'Privacy check failed: the review copy or its photos opened without signing in. Nothing was shared';
-    else if (!inc.length || !inc.every(pin) || !held.every(pin)) why = 'Build error: the photos aren’t pinned to their Drive files';
-    else if (!/^https:\/\/|^http:\/\/localhost[:\/]/.test(String(d.review || '')) || !/\/preview\/[A-Za-z0-9]+-[a-f0-9]{8,32}\.html$/.test(String(d.gallery || ''))) why = 'Build error: the review copy or the gallery link is missing';
-    const when = stamp_();
-    if (why) { js.getRange(j.row, PJ.State + 1, 1, 2).setValues([['Blocked', why]]); js.getRange(j.row, PJ.Lease + 1, 1, 2).setValues([['', '']]); previewDone_(String(j.vals[0]), 'Blocked: ' + why); return { ok: false, blocked: true, reason: why }; }
-    const o = { State: 'Ready', Reason: '', Updated: txt_(when), Review: String(d.review), Gallery: String(d.gallery), Included: JSON.stringify(inc), Held: JSON.stringify(held),
-      Note: held.length ? held.length + ' held back for your OK' : '', 'Private check': 'Passed · ' + when + ' · gen ' + d.gen, Lease: '', 'Lease until': '' };
-    Object.keys(o).forEach(h => js.getRange(j.row, PJ[h] + 1).setValue(o[h]));
-    previewDone_(String(j.vals[0]), 'Gallery ready for your review: ' + clean_(d.summary || '', 200));
-    return { ok: true, state: 'Ready' };
+  const inc = Array.isArray(d.included) ? d.included : [], held = Array.isArray(d.held) ? d.held : [];
+  const same = r => readyOk_(r, d.gen) && String(r[PJ.Review]) === String(d.review || '') && String(r[PJ.Gallery]) === String(d.gallery || '') && String(r[PJ.Included]) === JSON.stringify(inc) && String(r[PJ.Held]) === JSON.stringify(held);
+  return locked_(() => {   // a repeat of a Ready that landed (its answer was lost): finish the To do row, write nothing else
+    const js = book_().getSheetByName('Preview jobs'), j = js ? jobRow_(js, String(d.job || '')) : { row: 0 };
+    if (j.row && same(j.vals)) { if (todoOpen_(String(j.vals[0]))) previewDone_(String(j.vals[0]), 'Gallery ready for your review: ' + clean_(d.summary || '', 200)); return { ok: true, state: 'Ready', already: true }; }
+    return fencedIn_(d, /^building$/i, (js2, j2) => {
+      const pc = d.privateCheck || {}, pin = x => x && /^[A-Za-z0-9_-]{6,}$/.test(String(x.id || '')) && /^[a-f0-9]{64}$/.test(String(x.sha256 || ''));
+      let why = '';
+      if (pc.page !== 'denied' || pc.asset !== 'denied') why = 'Privacy check failed: the review copy or its photos opened without signing in. Nothing was shared';
+      else if (!inc.length || !inc.every(pin) || !held.every(pin)) why = 'Build error: the photos aren’t pinned to their Drive files';
+      else if (!/^https:\/\/|^http:\/\/localhost[:\/]/.test(String(d.review || '')) || !/\/preview\/[A-Za-z0-9]+-[a-f0-9]{8,32}\.html$/.test(String(d.gallery || ''))) why = 'Build error: the review copy or the gallery link is missing';
+      const when = stamp_();
+      if (why) { jobWrite_(js2, j2, { State: 'Blocked', Reason: why, Updated: when, Lease: '', 'Lease until': '' }); previewDone_(String(j2.vals[0]), 'Blocked: ' + why); return { ok: false, blocked: true, reason: why }; }
+      const back = jobWrite_(js2, j2, { State: 'Ready', Reason: '', Updated: when, Review: String(d.review), Gallery: String(d.gallery), Included: JSON.stringify(inc), Held: JSON.stringify(held),
+        Note: held.length ? held.length + ' held back for your OK' : '', 'Private check': 'Passed · ' + when + ' · gen ' + Number(d.gen), Lease: '', 'Lease until': '' });
+      if (!same(back)) {   // never leave a Ready the engine didn't report: the row says what happened instead
+        const why2 = 'Build error: the Ready row didn’t save whole. Tap Retry';
+        jobWrite_(js2, j2, { State: 'Blocked', Reason: why2, 'Private check': '', Lease: '', 'Lease until': '' }); previewDone_(String(back[0]), 'Blocked: ' + why2); return { ok: false, blocked: true, reason: why2 }; }
+      previewDone_(String(back[0]), 'Gallery ready for your review: ' + clean_(d.summary || '', 200));
+      return { ok: true, state: 'Ready' };
+    });
   });
 }
+// Pushing: the commit this generation will push, recorded with the state in the same write. Only then may the worker push. A repeat with
+// the same generation and commit (its answer was lost) is answered ok without a write; another commit for the same generation is refused.
 function previewPushing_(d) {
-  return previewFenced_(d, /^publishing$/i, (js, j) => {
-    if (Number(j.vals[PJ['Approved gen']]) !== Number(d.gen) || !String(j.vals[PJ.Approved] || '').trim()) return { ok: false, stale: true, reason: 'Not approved for this generation' };
-    if (!/^[a-f0-9]{7,40}$/.test(String(d.commit || ''))) return { ok: false, reason: 'No commit' };
-    js.getRange(j.row, PJ.State + 1, 1, 2).setValues([['Pushing', '']]); js.getRange(j.row, PJ.Commit + 1).setValue(String(d.commit)); js.getRange(j.row, PJ['Lease until'] + 1).setValue(Date.now() + LEASE_MIN * 60000);
-    return { ok: true };
+  const commit = String(d.commit || '');
+  const same = r => /^pushing$/i.test(String(r[PJ.State])) && Number(r[PJ.Generation]) === Number(d.gen) && Number(r[PJ['Approved gen']]) === Number(d.gen) && String(r[PJ.Commit] || '') === commit && !!String(r[PJ.Approved] || '').trim();
+  if (!/^[a-f0-9]{7,40}$/.test(commit)) return { ok: false, reason: 'No commit' };
+  return locked_(() => {
+    const js = book_().getSheetByName('Preview jobs'), j = js ? jobRow_(js, String(d.job || '')) : { row: 0 };
+    if (j.row && same(j.vals) && leaseOk_(j.vals, d)) return { ok: true, already: true };   // only while this worker's lease still runs: after it, the row is someone else's to reconcile
+    return fencedIn_(d, /^publishing$/i, (js2, j2) => {
+      if (Number(j2.vals[PJ['Approved gen']]) !== Number(d.gen) || !String(j2.vals[PJ.Approved] || '').trim()) return { ok: false, stale: true, reason: 'Not approved for this generation' };
+      const back = jobWrite_(js2, j2, { State: 'Pushing', Reason: '', Commit: commit, 'Lease until': Date.now() + LEASE_MIN * 60000 });
+      if (!same(back)) { jobWrite_(js2, j2, { State: 'Publishing', Commit: '', Reason: '' }); return { ok: false, reason: 'The Pushing row didn’t save whole. Nothing was pushed' }; }   // never a Pushing without its commit
+      return { ok: true };
+    });
   });
 }
 // Live: the commit recorded at Pushing is on the site. Accepted from the worker that pushed it, or later from any worker that checked
-// the site (a lost acknowledgement), but only for the same generation and the same commit; a second call changes nothing.
+// the site (a lost acknowledgement), but only for the same generation and the same commit.
+// Live means the listing shows the link. The listing's Gallery cell (only its own listing, only while this folder is linked) and the To do
+// row are written first, then the job row in one write. A gallery that is on the site but can't be linked (the listing is gone, two rows
+// carry its id, or another folder is linked now) is its own outcome, "Unlinked": never Live, its To do row stays open with the reason, the
+// screens say so, and the engine's 15-minute pass links it (and only then makes it Live) once the listing is put right. Nothing is pushed again.
+function previewLink_(js, j, gen) {
+  const r = j.vals, url = String(r[PJ.Gallery] || ''), key = String(r[0]), L = listingFind_({ id: String(r[PJ['Listing ID']] || '') });
+  const mine = L.ok && L.cols['Gallery'] && folderId_(L.vals[L.cols['Photos folder'] - 1]) === String(r[PJ.Folder]);
+  let fixed = false;
+  if (mine && String(L.vals[L.cols['Gallery'] - 1] || '') !== url) { L.ls.getRange(L.row, L.cols['Gallery']).setValue(url); fixed = true; }
+  const linked = mine && String(L.ls.getRange(L.row, L.cols['Gallery']).getValue() || '') === url;   // verified, not assumed
+  const cause = linked ? '' : (L.ok ? (mine ? 'the Gallery cell didn’t take it' : 'another folder is linked now') : String(L.reason || 'Listing not found').replace(/[.\s]+$/, '').split('. ')[0]);
+  const why = linked ? '' : cause + '. Fix the listing; it links within 15 minutes';   // the job row keeps the cause; the screens put "Published, not linked" in front
+  const state = linked ? 'Live' : 'Unlinked', open = todoOpen_(key);
+  if (linked && open) previewDone_(key, 'Gallery live: ' + url);
+  if (!linked) previewTodo_(key, String(r[PJ.Home]), 'Published, not linked', 'Published, but the link isn’t on the listing: ' + cause, true);
+  const gap = String(r[PJ.State]) !== state || String(r[PJ.Reason] || '') !== why || Number(r[PJ['Published gen']]) !== Number(gen) || String(r[PJ.Lease] || '') !== '' || String(r[PJ['Lease until']] || '') !== '';
+  if (gap) jobWrite_(js, j, { State: state, Reason: why, 'Published gen': Number(gen), Updated: stamp_(), Lease: '', 'Lease until': '' });
+  return { ok: true, state: state, url: url, linked: linked, repaired: fixed || (linked && open) || gap, reason: why };
+}
 function previewLive_(d) {
   return locked_(() => {
     const js = book_().getSheetByName('Preview jobs'), j = js ? jobRow_(js, String(d.job || '')) : { row: 0 }; if (!j.row) return { ok: false, stale: true, reason: 'This job is gone' };
     const r = j.vals, st = String(r[PJ.State]);
     if (Number(r[PJ.Generation]) !== Number(d.gen) || String(r[PJ.Commit] || '') !== String(d.commit || '') || Number(r[PJ['Approved gen']]) !== Number(d.gen)) return { ok: false, stale: true, reason: 'Stale: not this generation’s publication' };
-    const live = /^live$/i.test(st);
-    if (!live && !/^pushing$/i.test(st) && !(/^publishing$/i.test(st) && d.reconciled)) return { ok: false, stale: true, reason: 'Not publishing' };
-    // What Live means everywhere, written first and repaired on every repeat (same generation, folder and commit): the listing's Gallery
-    // cell (only its own listing, only while this folder is linked) and the job's To do row. The row says Live last, so a run that stops
-    // half way is still Pushing and is confirmed again; and a row already Live with a missing link is put right here, never republished.
-    const url = String(r[PJ.Gallery] || ''), lid = String(r[PJ['Listing ID']] || ''), L = listingFind_({ id: lid });
-    const mine = L.ok && L.cols['Gallery'] && folderId_(L.vals[L.cols['Photos folder'] - 1]) === String(r[PJ.Folder]);
-    const fixed = mine && String(L.vals[L.cols['Gallery'] - 1] || '') !== url;
-    if (fixed) L.ls.getRange(L.row, L.cols['Gallery']).setValue(url);   // only now, and only on its own listing
-    const td = book_().getSheetByName('To do'), open = td && td.getDataRange().getValues().some((t, k) => k && String(t[4]) === String(r[0]) && !/^done$/i.test(String(t[5])));
-    if (open) previewDone_(String(r[0]), 'Gallery live: ' + url);
-    const why = mine ? '' : 'Live, but the link isn’t on the listing: ' + (L.ok ? 'another folder is linked now' : L.reason);
-    if (live) {   // also what an older engine (Live written first) may have left: Published gen, the lease
-      const gap = Number(r[PJ['Published gen']]) !== Number(d.gen) || String(r[PJ.Lease] || '') !== '';
-      if (gap) { js.getRange(j.row, PJ['Published gen'] + 1).setValue(Number(d.gen)); js.getRange(j.row, PJ.Lease + 1, 1, 2).setValues([['', '']]); }
-      if (String(r[PJ.Reason] || '') !== why) js.getRange(j.row, PJ.Reason + 1).setValue(why);
-      return { ok: true, already: true, repaired: !!(fixed || open || gap), url: url, linked: !!mine }; }
-    js.getRange(j.row, PJ['Published gen'] + 1).setValue(Number(d.gen)); js.getRange(j.row, PJ.Updated + 1).setValue(txt_(stamp_())); js.getRange(j.row, PJ.Lease + 1, 1, 2).setValues([['', '']]);
-    js.getRange(j.row, PJ.State + 1, 1, 2).setValues([['Live', why]]);
-    return { ok: true, url: url, linked: !!mine };
+    const done = /^(live|unlinked)$/i.test(st);
+    if (!done && !/^pushing$/i.test(st) && !(/^publishing$/i.test(st) && d.reconciled)) return { ok: false, stale: true, reason: 'Not publishing' };
+    const out = previewLink_(js, j, d.gen); if (done) out.already = true; return out;
   });
 }
 function previewFail_(d) {
   return previewFenced_(d, /^(building|publishing|pushing)$/i, (js, j) => {
     const why = clean_(d.reason, 200) || 'Something went wrong';
-    if (d.phase === 'reconcile') { js.getRange(j.row, PJ.State + 1, 1, 2).setValues([['Publishing', '']]); js.getRange(j.row, PJ.Lease + 1, 1, 2).setValues([['', '']]); return { ok: true, state: 'Publishing' }; }   // not on the site: publish it again
-    js.getRange(j.row, PJ.State + 1, 1, 2).setValues([['Blocked', why]]); js.getRange(j.row, PJ.Lease + 1, 1, 2).setValues([['', '']]); js.getRange(j.row, PJ.Updated + 1).setValue(txt_(stamp_()));
+    if (d.phase === 'reconcile') { jobWrite_(js, j, { State: 'Publishing', Reason: '', Lease: '', 'Lease until': '' }); return { ok: true, state: 'Publishing' }; }   // not on the site: publish it again
+    jobWrite_(js, j, { State: 'Blocked', Reason: why, Lease: '', 'Lease until': '', Updated: stamp_() });
     previewDone_(String(j.vals[0]), 'Blocked: ' + why); return { ok: true, state: 'Blocked' };
   });
 }

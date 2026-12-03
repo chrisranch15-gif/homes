@@ -112,7 +112,9 @@ when the count stops changing; Chris's tap stays the trigger.
   photos Chris reviews, each pinned `{slug, id, sha256}`), **Approved** ("<who> · <when>"), Portal, Portal reason, Access approved,
   **Listing ID**, **Generation**, **Lease**, **Lease until**, **Held** (the held-back photos, pinned the same way), **Private check**,
   **Approved gen**, **Commit**, **Published gen**. State: Queued, Building, Ready (for review), Publishing (approved), Pushing, Live,
-  Blocked, Replaced. Only the engine writes this row: never add or edit one by hand. Every tap or Retry moves **Generation** on and clears
+  **Unlinked** (published, but the listing doesn't carry the link yet), Blocked, Replaced. The engine writes each step's row in **one
+  write** (state and every fact it stands for together) and reads it back before it answers, so no screen ever sees a Ready without its
+  pins and privacy check, or a Pushing without its commit. Only the engine writes this row: never add or edit one by hand. Every tap or Retry moves **Generation** on and clears
   the review, the pins, the approval, the privacy check and the lease, so nothing from an older generation can land; the gallery link
   (its token) and Published gen stay. A row from before listing ids is re-keyed by the engine once (its To do row follows); one that was
   Building, Ready or Publishing then waits for Retry, because what it had reviewed wasn't pinned. A Live one stays Live.
@@ -159,7 +161,12 @@ the work away and write nothing anywhere.**
    Chris's approval: do not touch them here.)
 7. **Ready for review.** `previewReady` with Review, Gallery (the link it will have), Included and Held (build.json's pins), the privacy
    result and a summary. The engine checks the lease, the generation, the pins and the privacy result, then sets Ready and Private check
-   "Passed · <when> · gen N". Do **not** write the listing's Gallery cell, push anything, or open the portal.
+   "Passed · <when> · gen N", all in one write, and closes the To do row. Do **not** write the listing's Gallery cell, push anything, or
+   open the portal. No answer (an error, or the reply never came): call `previewReady` again with the same payload, up to 3 times. A
+   Ready that already landed is answered ok (`already: true`) and only its To do row is finished; nothing is written twice. Still no
+   answer: stop. The row stays Building, and once its lease runs out the next claim builds it again for the same generation (at most 3
+   builds per generation; then the engine sets Blocked "the build stopped 3 times without finishing. Tap Retry"). A Ready whose To do row
+   didn't close is closed by the engine's 15-minute pass.
 8. **Publish, only when Chris approved this generation.** Chris's Publish gallery records Approved and **Approved gen** (it is refused
    for a screen that showed an older generation, or before the privacy check passed). A publish claim comes only for a Publishing row
    whose Approved gen is its Generation. Rebuild from the same folder (steps 2-4, with the claim's Held), then `python3
@@ -167,16 +174,25 @@ the work away and write nothing anywhere.**
    claim's Included>' --held '<the claim's Held>' --job <key> --gen <gen>`. It publishes only exactly the approved pins (same ids, same
    bytes, same order), refuses a token change, any held photo, a different file already at a name, and an older generation than the one
    already published; it writes the page last. Commit to main, run `private_paths.py` (refused: reset to the commit before and
-   `previewFail`). Then `previewPushing` with the commit (stale: reset to the commit before; this commit never leaves the computer),
-   push, and `previewLive` with the same commit: the engine sets Live and only then writes the listing's **Gallery** cell. A push that
+   `previewFail`). Then `previewPushing` with the commit: the engine records Pushing, the commit and the lease in one write. **Push only
+   after `previewPushing` answered ok.** No answer: call it again with the same commit, up to 3 times (one that already landed is
+   answered ok, `already: true`, but only while this worker's lease runs). Stale, or still no answer: reset to the commit before; this commit never leaves the computer. Then
+   push, and `previewLive` with the same commit. A push that
    fails: reset, `previewFail` "Push error: …"; **the gallery that was live stays live**, exactly as it was.
 9. **A lost acknowledgement.** A row left **Pushing** keeps its Commit. Once its lease runs out, the next claim is phase "reconcile":
    if that commit is on the site (in main and pushed), `previewLive` with it (it is idempotent: a second call changes nothing); if not,
    `previewFail` with phase reconcile, which puts it back to Publishing to publish again. Never publish a different build over it. A tap
    while it is being confirmed is refused ("Publishing right now").
-   `previewLive` writes what Live means everywhere first (the listing's Gallery cell, only on its own listing while this folder is linked,
-   and the job's To do row) and sets the row Live last. If it errors, call it again with the same `gen` and commit: it finishes the
-   rest, and on a row that is already Live it repairs a missing link or open To do row (`repaired: true`) without rebuilding or pushing.
+   `previewLive` writes the listing's Gallery cell (only its own listing, only while this folder is linked) and **reads it back**:
+   - Linked: it closes the To do row and only then sets the row **Live** (`state: "Live", linked: true`).
+   - Not linked (the listing is gone, two rows carry its id, or another folder is linked now): the row is **Unlinked**, never Live
+     (`state: "Unlinked", linked: false`, with the reason). Its To do row stays open as "Waiting: Published, but the link isn't on the
+     listing: …", the Office and the Desk say "Published, not linked", and the job reports it as **unlinked**, not as done. Nothing is
+     pushed again: once Chris puts the listing right (for a relink, linking this folder again), the engine's 15-minute pass links it,
+     verifies it, closes the To do row and makes it Live. A relink alone never retires it; tapping Photos are in Drive for the other
+     folder does (Replaced).
+   If `previewLive` errors, call it again with the same `gen` and commit: it finishes the rest, and on a row that is already Live it
+   repairs a missing link or open To do row (`repaired: true`) without rebuilding or pushing.
 
 **The worker key (Chris's step; never done by the job, never in chat or a file).** Shaped like the save path's writer keys
 (`source/design/save-path.md`, claude/durable-saves), so the two use one Script property:

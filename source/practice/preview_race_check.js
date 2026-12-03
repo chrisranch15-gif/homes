@@ -214,6 +214,93 @@ const ids = j => { try { return JSON.parse(j.Included || '[]').map(x => x.id); }
   done = await run('publish', { failPush: true });
   ok(done[0] && done[0][1] === 'blocked' && sha(pageOf(U4)) === before4 && head() === h3 && listingOf(U4).Gallery === link4 && /Push error/.test(jobOf(U4).Reason), 'a failed push: Blocked, and the live gallery, the commit and the link are unchanged', JSON.stringify([done, jobOf(U4).Reason]));
 
+  // ---------- 2b. One guarded write per step (Codex, Dec 3, 2026): a failure right before or right after EACH write of Ready and
+  // Pushing. No reader ever sees a Ready without its facts, retries keep the generation, the pins and the publication, and nothing is
+  // pushed twice. "after" = the write lands, then the answer is lost.
+  { const k4 = () => jobOf(U4).Key, f4ids = new Set(files[HOMES[U4].folder].map(f => f.id)), heldId = files[HOMES[U4].folder][1].id;
+    const armed = async () => (await (await fetch(BASE + '/__practice/fault')).json());
+    const arm = (tab, n, after) => fetch(BASE + '/__practice/fault?tab=' + encodeURIComponent(tab) + '&n=' + n + (after ? '&after=1' : ''));
+    const left = async tab => { const f = (await armed())[tab]; return typeof f === 'object' && f ? f.n : Number(f || 0); };
+    // Ready is whole or not Ready at all: this generation's review copy, the gallery link, every photo and held photo pinned, the privacy check for this generation, no lease
+    const whole = j => j.State !== 'Ready' || (String(j.Review).endsWith('/g' + j.Generation + '/') && /\/preview\/1200u4-[a-f0-9]+\.html$/.test(j.Gallery) && ids(j).length === 5 && ids(j).every(x => f4ids.has(x)) && !ids(j).includes(heldId)
+      && JSON.parse(j.Included).every(x => /^[a-f0-9]{64}$/.test(x.sha256)) && JSON.parse(j.Held).length === 1 && JSON.parse(j.Held)[0].id === heldId && /^[a-f0-9]{64}$/.test(JSON.parse(j.Held)[0].sha256)
+      && new RegExp('^Passed · .* · gen ' + j.Generation + '$').test(j['Private check']) && !j.Lease && !!String(j.Manifest || '').trim());
+    for (const [tab, after] of [['Preview jobs', false], ['Preview jobs', true], ['To do', false], ['To do', true]]) {
+      const what = 'Ready, ' + tab + ' write ' + (after ? 'lands, then its answer is lost' : 'fails before it lands');
+      await tap(U4); const g = Number(jobOf(U4).Generation), pubs = fs.readFileSync(path.join(ROOT, 'artifacts/publishes.log'), 'utf8');
+      let seen = null; done = await run('build', { beforeReady: async () => { await arm(tab, 1, after); } , dropAnswer: async (x) => { if (x.op === 'previewReady' && !seen) seen = jobOf(U4); return false; } });
+      const j = jobOf(U4);
+      ok(done[0] && done[0][1] === 'ready' && j.State === 'Ready' && whole(j) && Number(j.Generation) === g && /^done$/i.test(todoOf(k4()).Status) && (await left(tab)) === 0
+        && fs.readFileSync(path.join(ROOT, 'artifacts/publishes.log'), 'utf8').slice(pubs.length).trim().split('\n').length === 1,
+        what + ': the repeat finishes it, same generation, its own pins, one review copy, the To do row closed', JSON.stringify([done.map(x => x.slice(0, 2)), j.State, j.Generation, g, todoOf(k4()).Status, await left(tab)]));
+      ok(seen && whole(seen), what + ': the first answer\'s row was never a partial Ready', JSON.stringify(seen && [seen.State, seen['Private check']]));
+    }
+    // failing every time: the row write never lands -> still Building, never Ready; the next run (after the lease) builds it again, same generation
+    await tap(U4); let g = Number(jobOf(U4).Generation);
+    done = await run('build', { beforeReady: async () => { await arm('Preview jobs', 3, false); } });
+    ok(done[0] && done[0][1] === 'retry-later' && jobOf(U4).State === 'Building' && whole(jobOf(U4)) && !/^done$/i.test(todoOf(k4()).Status) && (await left('Preview jobs')) === 0,
+      'Ready\'s row write fails every time: the job stays Building (never a partial Ready), its To do row open', JSON.stringify([done, jobOf(U4).State, todoOf(k4()).Status]));
+    await later(21); done = await run('build');
+    ok(done[0] && done[0][1] === 'ready' && whole(jobOf(U4)) && Number(jobOf(U4).Generation) === g && /^done$/i.test(todoOf(k4()).Status), 'after the lease: built again, Ready for the same generation', JSON.stringify([done.map(x => x.slice(0, 2)), jobOf(U4).Generation, g]));
+    // the To do write fails every time: the row is a whole Ready (written in one go); the engine's pass closes the To do row, nothing is rebuilt
+    await tap(U4); g = Number(jobOf(U4).Generation); let pubs = fs.readFileSync(path.join(ROOT, 'artifacts/publishes.log'), 'utf8');
+    done = await run('build', { beforeReady: async () => { await arm('To do', 3, false); } });
+    ok(done[0] && done[0][1] === 'retry-later' && jobOf(U4).State === 'Ready' && whole(jobOf(U4)) && !/^done$/i.test(todoOf(k4()).Status), 'the To do write fails every time: the row is a whole Ready, the To do row still open', JSON.stringify([done, jobOf(U4).State, todoOf(k4()).Status]));
+    await later(15); done = await run('build');
+    ok(!done.length && /^done$/i.test(todoOf(k4()).Status) && whole(jobOf(U4)) && Number(jobOf(U4).Generation) === g && fs.readFileSync(path.join(ROOT, 'artifacts/publishes.log'), 'utf8').slice(pubs.length).trim().split('\n').length === 1,
+      'the engine\'s pass closes it; nothing is built again', JSON.stringify([done, todoOf(k4()).Status]));
+    // a build that never finishes: built at most 3 times for one generation, then Blocked with the reason (never "Building" for ever)
+    await tap(U4); g = Number(jobOf(U4).Generation); const failReady = { beforeReady: async () => { await arm('Preview jobs', 3, false); } };
+    const runs = []; runs.push(await run('build', failReady)); for (let n = 0; n < 3; n++) { await later(21); runs.push(await run('build', failReady)); }
+    ok(runs.slice(0, 3).every(x => x[0] && x[0][1] === 'retry-later') && !runs[3].length && jobOf(U4).State === 'Blocked' && /stopped 3 times/.test(jobOf(U4).Reason) && /^done$/i.test(todoOf(k4()).Status) && /Blocked/.test(todoOf(k4()).Note) && Number(jobOf(U4).Generation) === g,
+      'a build that never finishes: 3 tries, then Blocked with the reason', JSON.stringify([runs.map(x => x.map(y => y[1])), jobOf(U4).State, jobOf(U4).Reason, todoOf(k4())]));
+    // Pushing: before or after its one write, once (the repeat lands it, one push) and every time (nothing is pushed; the next run publishes once)
+    const pushCount = () => pushes().trim().split('\n').filter(Boolean).length;
+    const ready = async () => { await tap(U4); await run('build'); r = await approve(U4); return Number(jobOf(U4).Generation); };
+    for (const after of [false, true]) {
+      g = await ready(); const p0 = pushCount();
+      done = await run('publish', { beforePushing: async () => { await arm('Preview jobs', 1, after); } });
+      const j = jobOf(U4);
+      ok(done[0] && done[0][1] === 'live' && j.State === 'Live' && Number(j.Generation) === g && Number(j['Published gen']) === g && j.Commit === head() && pushCount() === p0 + 1 && pushes().includes(j.Commit) && listingOf(U4).Gallery === j.Gallery && (await left('Preview jobs')) === 0,
+        'Pushing, its write ' + (after ? 'lands, then its answer is lost' : 'fails before it lands') + ' once: the repeat lands it, one push, the commit and generation kept', JSON.stringify([done.map(x => x.slice(0, 2)), j.State, pushCount() - p0]));
+    }
+    g = await ready(); let p0 = pushCount(), h0 = head();
+    done = await run('publish', { beforePushing: async () => { await arm('Preview jobs', 3, false); } });
+    ok(done[0] && done[0][1] === 'retry-later' && jobOf(U4).State === 'Publishing' && pushCount() === p0 && head() === h0,
+      'Pushing\'s write fails every time: nothing pushed, the commit undone, the row still Publishing', JSON.stringify([done, jobOf(U4).State, pushCount() - p0]));
+    await later(21); done = await run('publish');
+    ok(done[0] && done[0][1] === 'live' && Number(jobOf(U4)['Published gen']) === g && pushCount() === p0 + 1 && jobOf(U4).Commit === head(), 'the next run publishes it once', JSON.stringify([done.map(x => x.slice(0, 2)), pushCount() - p0]));
+    // Pushing lands, every answer lost: the worker never pushes; the commit on the row is checked against the site, isn't there, and is published once
+    g = await ready(); p0 = pushCount(); h0 = head();
+    done = await run('publish', { dropAnswer: async x => x.op === 'previewPushing' });
+    const lost = jobOf(U4).Commit;
+    ok(done[0] && done[0][1] === 'retry-later' && jobOf(U4).State === 'Pushing' && lost && pushCount() === p0 && head() === h0 && !pushes().includes(lost),
+      'Pushing landed but every answer was lost: the worker doesn\'t push, the commit stays on this computer', JSON.stringify([done, jobOf(U4).State, pushCount() - p0]));
+    await later(21);
+    r = await wop({ op: 'previewPushing', job: jobOf(U4).Key, gen: g, lease: jobOf(U4).Lease, commit: lost });
+    ok(!r.ok && r.stale, 'its lease ran out: a late repeat of Pushing is refused, so it can\'t push under the next worker', JSON.stringify(r));
+    done = await run('all');
+    ok(done.length === 2 && done[0][1] === 'republish' && done[1][1] === 'live' && pushCount() === p0 + 1 && pushes().split('\n').filter(l => l.split(' ')[0] === jobOf(U4).Commit).length === 1 && jobOf(U4).Commit === head() && Number(jobOf(U4)['Published gen']) === g && Number(jobOf(U4).Generation) === g,
+      'after the lease: not on the site, so published again once, same generation', JSON.stringify([done.map(x => x.slice(0, 2)), pushCount() - p0]));
+    // Published but not linked: its own outcome. The listing was relinked to another folder while the push's answer was lost.
+    g = await ready(); p0 = pushCount();
+    done = await run('publish', { loseAck: true }); const k = jobOf(U4).Key, gal = jobOf(U4).Gallery, commitU = jobOf(U4).Commit, hU = head();
+    r = await eng({ op: 'photosFolder', address: U4, id: idOf(U4), folder: 'FIXu4second0folder', save: true });
+    const cellBefore = listingOf(U4).Gallery;
+    await later(21); done = await run('all'); const ju = tab('Preview jobs').find(j => j.Key === k);
+    ok(done[0] && done[0][1] === 'unlinked' && ju.State === 'Unlinked' && /another folder is linked/.test(ju.Reason) && listingOf(U4).Gallery === cellBefore && pushCount() === p0 + 1 && head() === hU,
+      'published while the listing was relinked: Unlinked, never Live; the listing is not written; no second push', JSON.stringify([done, ju.State, ju.Reason]));
+    ok(/^Waiting: Published, but the link isn’t on the listing/.test(todoOf(k).Status), 'its To do row stays open with the reason', todoOf(k).Status);
+    r = await wop({ op: 'previewLive', job: k, gen: g, commit: commitU }); ok(r.ok && r.state === 'Unlinked' && !r.linked && r.already, 'confirming it again: still Unlinked, never reported Live', JSON.stringify(r));
+    { const S = JSON.parse(fs.readFileSync(STATE, 'utf8')), rows = n => (S[n] || []).map(x => x.map(v => v == null ? '' : String(v)));
+      const st = PK.status(rows('Listings'), rows('Preview jobs'), rows('Photo folders'), U4, Date.now(), rows('Sellers'), { id: idOf(U4) });
+      ok(st && /published but isn’t linked/.test(st.detail), 'the Office and Desk show it on the listing', JSON.stringify(st && [st.state, st.detail])); }
+    await later(15); ok(tab('Preview jobs').find(j => j.Key === k).State === 'Unlinked' && /^Waiting: /.test(todoOf(k).Status), 'the engine\'s pass keeps it Unlinked and in sight (a relink alone never retires it)', tab('Preview jobs').find(j => j.Key === k).State);
+    await eng({ op: 'photosFolder', address: U4, id: idOf(U4), folder: HOMES[U4].folder, save: true }); await later(15);
+    const jl = tab('Preview jobs').find(j => j.Key === k);
+    ok(jl.State === 'Live' && !jl.Reason && listingOf(U4).Gallery === gal && /^done$/i.test(todoOf(k).Status) && pushCount() === p0 + 1 && head() === hU && Number(jl['Published gen']) === g,
+      'the listing put right: the engine\'s pass links it, verifies it and only then makes it Live; the To do row closes; no new push', JSON.stringify([jl.State, jl.Reason, listingOf(U4).Gallery === gal, todoOf(k).Status])); }
+
   // ---------- 5. The job's own key: only the six job steps; the office key can't run them ----------
   { const sellersBefore = JSON.stringify(JSON.parse(fs.readFileSync(STATE, 'utf8')).Sellers), listingsBefore = JSON.stringify(JSON.parse(fs.readFileSync(STATE, 'utf8')).Listings);
     const owner = [['galleryApprove', { address: U5, id: idOf(U5), gen: Number(jobOf(U5).Generation), by: 'Chris' }], ['photosFolder', { address: U5, id: idOf(U5), folder: 'FIXu4second0folder', save: true }],

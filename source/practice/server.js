@@ -38,7 +38,10 @@ http.createServer((req, res) => {
   if (u.pathname === '/__practice/ripple') {   // the engine's 15-minute timer, on demand; clock=N moves the engine's clock N minutes ahead first
     if (u.query.clock) CLOCK += Number(u.query.clock) * 60000;
     E.cache.clear(); if (u.query.preview) E.props.previewTick = '0'; E.call('ripple_'); saveProps(); res.writeHead(200); return res.end('ok'); }   // the engine's 15-minute timer, on demand
-  if (u.pathname === '/__practice/fault') { book.faults = Object.assign(book.faults || {}, { [String(u.query.tab)]: Number(u.query.n || 1) }); res.writeHead(200); return res.end('ok'); }   // the next n writes to that tab fail
+  if (u.pathname === '/__practice/fault' && !u.query.tab) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(book.faults || {})); }   // what is still armed
+  if (u.pathname === '/__practice/fault') {   // the next n writes to that tab fail (after=1: they land first, then fail; skip=k: let k writes through first)
+    const n = Number(u.query.n || 1), f = u.query.after || u.query.skip ? { n, after: u.query.after === '1', skip: Number(u.query.skip || 0) } : n;
+    book.faults = Object.assign(book.faults || {}, { [String(u.query.tab)]: f }); res.writeHead(200); return res.end('ok'); }
   if (u.pathname === '/__practice/log') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ mail: E.log.mail, drafts: E.log.drafts, fetches: E.log.fetches, writes })); }
   // Chris's private review copies (the practice twin of a private claude.ai artifact): only for the signed-in owner, page and photos alike
   if (/^\/artifacts(\/|$)/.test(u.pathname) && !new RegExp('(^|;\\s*)practice_owner=' + OWNER + '(;|$)').test(req.headers.cookie || '')) { res.writeHead(403); return res.end('sign in'); }

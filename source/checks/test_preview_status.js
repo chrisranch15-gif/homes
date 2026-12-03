@@ -62,6 +62,12 @@ check('publishing', [pubg.state, pubg.text, pubg.canPublish, /Approved by Chris 
 const liveg = st(list(F, false, GU), job({ Key: K, Home: A, Folder: F, State: 'Live', Photos: 29, Review: 'r', Gallery: GU, Included: INC, Approved: 'Chris · 2026-12-03 15:04' }));
 check('live', [liveg.state, liveg.text, liveg.live], ['live', 'Live', GU]);
 check('Live without the link on the listing is not live', st(list(F), job({ Key: K, Home: A, Folder: F, State: 'Live', Gallery: GU })).state, 'blocked');
+const WHY = 'Published, but the link isn’t on the listing: another folder is linked now. Fix the listing; it links within 15 minutes';
+const unl = st(list(F, false, GU), job({ Key: K, Home: A, Folder: F, State: 'Unlinked', Reason: WHY, Photos: 29, Review: 'r', Gallery: GU, Included: INC, Approved: 'Chris · 2026-12-03 15:04', 'Listing ID': LID }));
+check('published but not linked: its own outcome, never Live, nothing to tap (fixing the listing links it)', [unl.state, unl.unlinked, unl.text, unl.canRetry, unl.canPublish, unl.email],
+  ['blocked', true, 'Published, not linked: ' + WHY, false, false, null]);
+const stray = st(list('FIX239second0folder'), [PK.HEADERS, job({ Key: K, Home: A, Folder: F, State: 'Unlinked', Reason: WHY, Gallery: GU, 'Listing ID': LID })[1]]);
+check('a published, unlinked gallery for another folder stays in sight on the listing', [stray.state, /published but isn’t linked/.test(stray.detail)], ['linked', true]);
 check('ready without a link is not ready', st(list(F), job({ Key: K, Home: A, Folder: F, State: 'Ready' })).state, 'blocked');
 check('a live link shows from the listing\'s Gallery cell only', [st(list(F, false, GU)).live, st(list(F)).live], [GU, '']);
 const bl = st(list(F, true), job({ Key: K, Home: A, Folder: F, State: 'Blocked', Reason: 'A floor plan is required for this listing, and none is in the folder', Photos: 29, 'Floor plans': 0 }));

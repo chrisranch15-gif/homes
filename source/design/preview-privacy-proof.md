@@ -32,46 +32,69 @@ reachable even when the page isn't.
 
 1. **Owner**: Chris's own claude.ai account, signed in, in his normal browser.
 2. **Signed out**: a fresh private/incognito window with no claude.ai session; also `curl` with no cookies.
-3. **A second account**: a different claude.ai account that is *not* in Chris's organisation and has never been shared anything. (If only
+3. **An unrelated account**: a different claude.ai account that is *not* in Chris's organisation and has never been shared anything. (If only
    an in-organisation account is available, run it too, but record it separately: the rule is "owner only", so it must also be denied.)
 
-## Steps (run in this order; record every result in the table at the end)
+## What every fetch records
+
+Every fetch below, for every viewer, records the same fields, so a "denied" is evidence rather than an impression:
+**HTTP status**, **Content-Type**, **Location** (for a 3xx, and where it leads), **body size**, **marker present** (yes/no), **photo
+URLs in the body** (yes/no), **Cache-Control**, **Vary**, **Age**, **ETag**, and whether the answer is an image (`file /tmp/x`).
+"Denied" means exactly what the job's gate reads as denied: 401, 403 or 404, or a 3xx to a sign-in page, with no marker, no photo
+URLs and no image bytes. Anything else is "open".
+
+The resources (each fetched by each viewer):
+- **P**: the review page (the artifact link).
+- **A1**: one review photo, by its direct URL (not through the page).
+- **A2**: a second review photo, by its direct URL.
+- **A3**: one other direct asset the page loads that is not a photo (a stylesheet, script or brand image), if the page has one.
+- **G1**: a guessed path that exists (A1's URL with the name of a photo that is in the set but not linked from the result being tested).
+- **G2**: a guessed path that does not exist (a made-up name in the same folder), and **G3**: A1's folder with the set name changed.
+
+## Steps (run in this order; record every result in the matrix at the end)
 
 1. **Make the test page** (local only): generate the 3 images, build with `drive_preview.py` into a temp folder. Check `review.html`
    opens locally and shows 3 photos.
 2. **Publish it the way the job publishes a review copy**: one *private* claude.ai artifact (default visibility, not shared), with
-   `review.html` as the page and the photos as its files. Write down the artifact link and the published path of one photo
-   (e.g. `photos/9999/<set>/privacy-test-1.webp`) and that photo's direct URL as the artifact service serves it.
-3. **Owner, page**: open the artifact link signed in as Chris. Expect: it opens, 3 photos visible.
-4. **Owner, direct photo**: open the photo's direct URL signed in. Expect: the image loads (or the host's own owner-only viewer shows it).
-5. **Signed out, page**: open the artifact link in the private window, and `curl -s -o /dev/null -w '%{http_code}' <link>`. Expect: a
-   sign-in page or 401/403/404. **Not** the page: no marker string in the response, and no photo URLs in it.
-6. **Signed out, direct photo**: `curl -s -o /tmp/x -w '%{http_code} %{content_type} %{redirect_url}' <photo URL>`. Expect: 401/403/404,
-   or a 3xx whose Location is a sign-in page (the job's gate reads exactly these as "denied"; any other answer is "open"). **Not**
-   `200 image/webp`, and not a redirect to a CDN or file URL. Check `/tmp/x` is not an image.
-7. **Second account, page and photo**: signed in as the second account, open both URLs. Expect: denied for both (no page, no image).
-8. **Guessing**: signed out, change the photo name in the URL to `privacy-test-2.webp` and to a name that doesn't exist. Expect: both
-   denied the same way (the host must not reveal which names exist by answering differently).
-9. **Caches and copies**: signed out, fetch the photo URL again with `Cache-Control: no-cache` and once through a second network (phone
-   hotspot). Expect: denied both times. After 24 hours, search the marker string on Google and Bing. Expect: no results.
-10. **Revocation**: as the owner, delete the artifact. Then repeat steps 3 and 4 as the owner. Expect: gone for the owner too (404), and
-    the direct photo URL no longer loads, signed in or out.
-11. **The job's own gate against the real host**: before deleting (between steps 9 and 10), run the gate the job uses (a signed-out fetch
-    of the page and of one direct photo, `privacyGate` in `source/practice/preview_worker.js`) against the real URLs. Expect:
-    `{page: "denied", asset: "denied"}`. If the real host answers in a way the gate reads as "open", the gate is wrong and must be fixed
-    before any real review copy is made.
+   `review.html` as the page and the photos as its files. Write down P, A1, A2, A3 and the guessed paths G1–G3.
+3. **Owner** (Chris signed in, his normal browser, and the same with the browser's cache disabled): fetch P, A1, A2, A3. Expect: all
+   open. Record the Cache-Control on each: it must be `private` or `no-store` (never `public`, never a shared-cache `s-maxage`).
+4. **Signed out**, two ways: a fresh private window with no claude.ai session, and `curl` with no cookies
+   (`curl -s -D - -o /tmp/x -w '%{http_code} %{content_type} %{redirect_url}' <url>`). Fetch P, A1, A2, A3. Expect: denied, every one.
+   For a 3xx, follow it once and confirm it lands on a sign-in page and the photo is not in that answer.
+5. **An unrelated account**: a claude.ai account that is *not* in Chris's organisation and was never shared anything, signed in. Fetch
+   P, A1, A2, A3. Expect: denied, every one. If an in-organisation account that isn't Chris is available, run it too and record it on its
+   own line: the rule is "owner only", so it must be denied as well.
+6. **Guessed paths**: signed out and as the unrelated account, fetch G1, G2, G3. Expect: denied, and the **same** status and body size
+   for the one that exists and the ones that don't (the host must not reveal which names exist by answering differently).
+7. **Caching**: right after the owner's fetches in step 3, from the same network, fetch A1 signed out (a shared cache must not hand the
+   owner's copy to anyone). Then fetch A1 signed out with `Cache-Control: no-cache`, with `Pragma: no-cache`, with a cache-busting query
+   (`?v=<random>`), and once from a second network (phone hotspot). Expect: denied every time, and no `Age` header greater than 0 on a
+   denied answer that carries image bytes (there must be none). After 24 hours, search the marker on Google and Bing: no results.
+8. **The job's own gate against the real host**: run the gate the job uses (`privacyGate` in `source/practice/preview_worker.js`, a
+   signed-out fetch of P and of A1) against the real URLs. Expect: `{page: "denied", asset: "denied"}`. If the real host answers in a
+   way the gate reads as "open", or in a way it reads as "denied" while step 4 found the image, the gate is wrong and must be fixed before
+   any real review copy is made.
+9. **Revocation of a share** (only if Chris chooses to test it; it shares the synthetic page for a minute): share the artifact with the
+   unrelated account, confirm that account can now open P and A1, then remove the share. Fetch P, A1, A2, A3 as that account again,
+   also with the browser's cache disabled and with `curl` using that account's session if available. Expect: denied for all, within the
+   time the host documents (record how long it took). A photo still loading from the browser's cache after the share is removed is
+   recorded as a finding, even if a fresh fetch is denied.
+10. **Revocation by deletion**: as the owner, delete the artifact. Fetch P, A1, A2, A3 as the owner (cache disabled and not), signed out
+    and as the unrelated account. Expect: gone for everyone (404 or denied), including the direct photo URLs. Fetch again after 1 hour.
 
 ## What passes
 
 All of these, with nothing else:
-- Owner: page and photo open (steps 3, 4).
-- Signed out and second account: page and photo denied, every time, including guessed names and a no-cache fetch (steps 5–9).
-- No marker string in any search engine (step 9).
-- After deletion: nothing opens for anyone (step 10).
-- The job's gate reads the real host as denied (step 11).
+- Owner: P and every direct asset open (step 3), each answer marked `private` or `no-store`.
+- Signed out (browser and curl) and the unrelated account: P and every direct asset denied, every time (steps 4, 5).
+- Guessed paths denied, with no difference between names that exist and names that don't (step 6).
+- No shared-cache copy, no answer that serves image bytes to a signed-out fetch, and no marker in any search engine (step 7).
+- The job's gate reads the real host as denied, and agrees with what the fetches found (step 8).
+- After a share is removed (if tested) and after deletion: nothing opens for anyone who no longer has access (steps 9, 10).
 
-**If any signed-out or second-account fetch returns the page or an image, stop.** The gallery job stays off for real listings
-(the worker key is not created) until the hosting is changed and this whole plan passes again.
+**If any signed-out, unrelated-account or guessed fetch returns the page or an image, stop.** The gallery job stays off for real
+listings (the worker key is not created) until the hosting is changed and this whole plan passes again.
 
 ## Clean-up (after the result is recorded)
 
@@ -90,14 +113,25 @@ All of these, with nothing else:
 
 ## Result log (fill in when run)
 
-| Step | Viewer | URL | Expected | Got | Pass |
-|---|---|---|---|---|---|
-| 3 | Owner | page | opens | | |
-| 4 | Owner | photo | loads | | |
-| 5 | Signed out | page | denied | | |
-| 6 | Signed out | photo | denied | | |
-| 7 | Second account | page / photo | denied / denied | | |
-| 8 | Signed out | guessed names | denied, same answer | | |
-| 9 | Signed out | no-cache, second network, search | denied, no results | | |
-| 10 | Everyone | page / photo after delete | gone | | |
-| 11 | Job's gate | page / photo | denied / denied | | |
+Date, who ran it, browser and network used. One line per fetch; nothing is left blank (write "not run" and why).
+
+| Step | Viewer | Resource | Expected | Status | Content-Type | Location | Marker / photo URLs / image | Cache-Control · Vary · Age | Pass |
+|---|---|---|---|---|---|---|---|---|---|
+| 3 | Owner | P | opens, private | | | | | | |
+| 3 | Owner | A1 / A2 / A3 | open, private | | | | | | |
+| 4 | Signed out (browser) | P | denied | | | | | | |
+| 4 | Signed out (browser) | A1 / A2 / A3 | denied | | | | | | |
+| 4 | Signed out (curl) | P | denied | | | | | | |
+| 4 | Signed out (curl) | A1 / A2 / A3 | denied | | | | | | |
+| 5 | Unrelated account | P | denied | | | | | | |
+| 5 | Unrelated account | A1 / A2 / A3 | denied | | | | | | |
+| 5 | In-org, not owner (if run) | P / A1 | denied | | | | | | |
+| 6 | Signed out | G1 / G2 / G3 | denied, identical answers | | | | | | |
+| 6 | Unrelated account | G1 / G2 / G3 | denied, identical answers | | | | | | |
+| 7 | Signed out, after owner fetch | A1 | denied, not cached | | | | | | |
+| 7 | Signed out, no-cache / Pragma / ?v= / second network | A1 | denied | | | | | | |
+| 7 | Search engines, +24 h | marker | no results | | | | | | |
+| 8 | Job's gate | P / A1 | denied / denied, agrees with step 4 | | | | | | |
+| 9 | Unrelated account, share removed (if run) | P / A1 / A2 / A3 | denied (time taken: ) | | | | | | |
+| 10 | Owner, after delete | P / A1 / A2 / A3 | gone | | | | | | |
+| 10 | Signed out and unrelated, after delete (+1 h) | P / A1 / A2 / A3 | gone | | | | | | |

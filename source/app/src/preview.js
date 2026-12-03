@@ -108,6 +108,7 @@ var PreviewKit = (function () {
   }
 
   // Everything a screen needs for one listing. Gallery state: none | linked | queued | building | ready | publishing | live | blocked
+  // (blocked with unlinked: true is a published gallery the listing doesn't link yet: "Published, not linked", nothing to tap)
   function status(listRows, jobRows, folderRows, address, now, sellerRows, opts) {
     var L = listing(listRows, address, opts && opts.id); if (!L) return null;
     if (L.ambiguous) return { state: 'blocked', ambiguous: true, address: L.Address, text: 'Blocked: two listings match this address', reason: 'Two listings match this address. Mark the old one Removed', detail: '', canTap: false, canRetry: false, canPublish: false,
@@ -129,9 +130,15 @@ var PreviewKit = (function () {
       if (!o.canPublish) o.detail = [o.detail, 'Waiting on the review copy’s privacy check'].filter(Boolean).join(' · '); }
     else if (st === 'publishing' || st === 'pushing') { o.state = 'publishing'; o.text = 'Approved, publishing'; o.detail = [c, job.Approved ? 'Approved by ' + job.Approved : ''].filter(Boolean).join(' · '); }
     else if (st === 'live' && o.live) { o.state = 'live'; o.text = 'Live'; o.detail = [c, job.Approved ? 'Approved by ' + job.Approved : ''].filter(Boolean).join(' · '); }
+    else if (st === 'unlinked') {   // published, but the listing doesn't carry the link: its own exception, never "Live". Fixing the listing links it; Retry would only rebuild
+      o.state = 'blocked'; o.unlinked = true; o.reason = String(job.Reason || '') || 'The link isn’t on the listing'; o.text = 'Published, not linked: ' + o.reason; o.canRetry = false;
+      o.detail = [c, job.Approved ? 'Approved by ' + job.Approved : ''].filter(Boolean).join(' · '); }
     else if (st === 'blocked' || st === 'ready' || st === 'live') { o.state = 'blocked'; o.reason = String(job.Reason || '') || (st === 'live' ? 'The live link isn’t on the listing yet' : 'The review copy is missing'); o.text = 'Blocked: ' + o.reason; o.canRetry = true; o.detail = job.Photos !== '' && job.Photos != null ? c : ''; }
     else if (fid) { o.state = 'linked'; o.text = 'Folder linked'; o.detail = f ? (f.Name ? f.Name + ' · ' : '') + counts(f.Photos, f['Floor plans'], required) : 'Tap Photos are in Drive when the upload is done'; }
     else { o.state = 'none'; o.text = 'No Drive folder linked'; o.detail = 'Paste the photos folder link, then tap Photos are in Drive'; }
+    // Another folder's gallery for this listing that was published but never linked (the listing was relinked meanwhile) stays in sight
+    var stray = lid ? table(jobRows).filter(function (j) { return j['Listing ID'] === lid && j.Key !== key && /^unlinked$/i.test(String(j.State || '')); }) : [];
+    if (stray.length) o.detail = [o.detail, 'A gallery for another folder was published but isn’t linked: link that folder again, or tap Photos are in Drive for this one'].filter(Boolean).join(' · ');
     // What will be shared: shown with Ready for review (and kept while it publishes and once it's live)
     var inc = included(job);
     if (job && inc.length && /^(ready|publishing|live)$/.test(o.state)) {
@@ -142,7 +149,7 @@ var PreviewKit = (function () {
         held: held ? plural(held, 'photo') + ' held back for your OK (not in the gallery)' : 'Nothing held back', warning: FORWARD, url: o.galleryUrl };
     }
     // Drive has no "upload finished" event: the engine marks a folder that held still for two looks 15+ minutes apart. A suggestion only.
-    if (f && yes(f['Looks finished']) && o.state !== 'queued' && o.state !== 'building' && o.state !== 'publishing'
+    if (f && yes(f['Looks finished']) && !o.unlinked && o.state !== 'queued' && o.state !== 'building' && o.state !== 'publishing'
       && (!job || (o.state === 'blocked' && /changed since|no photos|not found/i.test(o.reason)) || (o.state !== 'blocked' && (Number(job.Photos) !== Number(f.Photos) || Number(job['Floor plans']) !== Number(f['Floor plans']))))) {
       var since = Number(f['Unchanged since (ms)']) || 0, mins = since ? Math.max(15, Math.round((now - since) / 60000)) : 15;
       o.suggest = 'Looks finished: ' + plural(f.Photos, 'photo') + ', no change in ' + mins + ' min. Tap ' + (o.state === 'blocked' ? 'Retry' : 'Photos are in Drive');

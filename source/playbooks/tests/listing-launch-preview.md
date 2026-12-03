@@ -72,6 +72,19 @@ the gallery, enabling seller access and sending the links are each Chris's own, 
   (or the next run, after the lease) finishes it. A row already Live with its link or To do row missing is repaired by the same
   confirmation, on its own listing only, with no new commit or push.
 
+## Case: Ready and Pushing, each one guarded write
+- A failure right before or right after each write of Ready (the job row, then the To do row) and of Pushing (the job row): the
+  repeat finishes it with the same generation, the same pins and review copy, and one push at most. A row is never Ready without its
+  review copy, link, pins and this generation's privacy check. Failing every time: Ready's row stays Building (rebuilt after the lease,
+  same generation); a Ready whose To do row didn't close is closed by the engine's pass; Pushing that never answered is never pushed,
+  and after the lease the commit is checked against the site and published once.
+
+## Case: published, not linked
+- Expected: a gallery published while its listing can't carry the link (relinked to another folder, removed, two rows with its id) is
+  **Unlinked**, never Live: the listing isn't written, the To do row stays "Waiting: Published, but the link isn't on the listing: …",
+  the Office and Desk say so, and the job reports "unlinked". Once the listing is put right the engine's pass links it, verifies the
+  link, closes the To do row and makes it Live, with no new push.
+
 ## Case: the sellers' names and phone
 - Shown to Chris in the Office and the Desk from the engine; after a load, a reload or signing out, none of it is in the browser's storage.
 

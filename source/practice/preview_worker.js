@@ -17,7 +17,9 @@ const PK = require('../app/src/preview.js');
 function makeWorker(o) {
   const ENGINE = o.engine, KEY = o.key, ROOT = o.root, LISTINGS = o.listings || path.join(ROOT, 'source/listings'), ORIGIN = o.origin || ENGINE.replace(/\/engine$/, '');
   const hooks = o.hooks || {}, name = o.name || 'worker';
-  const op = async (x) => { const r = await fetch(ENGINE, { method: 'POST', body: JSON.stringify(Object.assign({ type: 'office', key: KEY }, x)) }); return r.json(); };
+  const op = async (x) => { const r = await fetch(ENGINE, { method: 'POST', body: JSON.stringify(Object.assign({ type: 'office', key: KEY }, x)) }), a = await r.json();
+    if (hooks.dropAnswer && await hooks.dropAnswer(x, a)) throw new Error('Practice: the engine’s answer was lost');   // the engine did it; the worker never heard
+    return a; };
   const git = (...a) => spawnSync('git', a, { cwd: ROOT, encoding: 'utf8' });
   const hook = async (k, ...a) => { if (hooks[k]) return hooks[k](...a); };
 
@@ -56,6 +58,10 @@ function makeWorker(o) {
       return [401, 403, 404].includes(r.status) || (r.status >= 300 && r.status < 400 && /log-?in|sign-?in|auth/i.test(loc)) ? 'denied' : 'open'; } catch (e) { return 'open'; } };
     return { page: await deny(url), asset: await deny(asset) };
   }
+  // A step whose answer may be lost (the engine changed the row, then the reply never came): asked again, up to 3 times. The engine answers
+  // a repeat of a step that already landed with ok and writes nothing, so a retry never doubles anything. Stops on ok, stale or blocked.
+  const step = async x => { let r = {}; for (let n = 0; n < 3; n++) { try { r = await op(x); } catch (e) { r = { ok: false, reason: e.message }; } if (r.ok || r.stale || r.blocked) break; } return r; };
+  const liveRes = (lv, url, rep) => lv.ok ? [lv.linked ? 'live' : 'unlinked', url].concat(rep ? [rep] : []) : lv.stale ? 'stale' : 'ack-lost';   // published but not linked is its own outcome
   const fail = (job, reason, phase) => op({ op: 'previewFail', job: job.key, gen: job.gen, lease: job.lease, reason, phase });
 
   async function doBuild(job) {
@@ -70,16 +76,15 @@ function makeWorker(o) {
     const url = ORIGIN + '/artifacts/' + id + '/g' + job.gen + '/', first = b.rep.included[0].slug;
     const gate = hooks.gate ? await hooks.gate(url) : await privacyGate(url, url + 'photos/' + b.rep.key + '/' + b.rep.set + '/' + first + '.webp');
     await hook('beforeReady', job);
-    const r = await op({ op: 'previewReady', job: job.key, gen: job.gen, lease: job.lease, review: url, gallery: b.rep.live_url, included: b.rep.included, held: b.rep.held_pins, privateCheck: gate,
+    const r = await step({ op: 'previewReady', job: job.key, gen: job.gen, lease: job.lease, review: url, gallery: b.rep.live_url, included: b.rep.included, held: b.rep.held_pins, privateCheck: gate,
       summary: `${b.rep.photos} photos${b.rep.plans ? ', ' + b.rep.plans + ' floor plans' : ', no floor plan'}${b.rep.held.length ? ', ' + b.rep.held.length + ' held back' : ''}` });
-    return r.ok ? ['ready', url, b.rep] : r.stale ? 'stale' : 'blocked';
+    return r.ok ? ['ready', url, b.rep] : r.stale ? 'stale' : r.blocked ? 'blocked' : 'retry-later';   // no answer: the lease runs out and the job is built again
   }
   const onSite = commit => !!commit && fs.existsSync(path.join(ROOT, 'artifacts', 'pushes.log')) && fs.readFileSync(path.join(ROOT, 'artifacts', 'pushes.log'), 'utf8').split('\n').some(l => l.split(' ')[0] === commit)
     && git('merge-base', '--is-ancestor', commit, 'HEAD').status === 0;
   async function doPublish(job) {
     if (onSite(job.commit)) {   // this generation was already pushed (its acknowledgement was lost): confirm it, never publish over it
-      let lv = {}; for (let n = 0; n < 3; n++) { lv = await op({ op: 'previewLive', job: job.key, gen: job.gen, commit: job.commit, reconciled: true }); if (lv.ok || lv.stale) break; }
-      return lv.ok ? ['live', job.gallery] : lv.stale ? 'stale' : 'ack-lost'; }
+      return liveRes(await step({ op: 'previewLive', job: job.key, gen: job.gen, commit: job.commit, reconciled: true }), job.gallery); }
     const m = /^(.+?) · (\d{4}-\d\d-\d\d)/.exec(job.approved || ''); if (!m) { await fail(job, 'No approval on the row. Tap Publish gallery again'); return 'blocked'; }
     const b = await build(job, job.held); if (b.error) { await fail(job, b.error); return 'blocked'; }
     const head = git('rev-parse', 'HEAD').stdout.trim(), undo = () => { git('reset', '-q', '--hard', head); git('clean', '-qfd', 'preview', 'photos'); };   // the gallery that was live stays live
@@ -90,18 +95,16 @@ function makeWorker(o) {
     if (g.status !== 0) { undo(); await fail(job, 'The private-pages check refused it: ' + g.stdout.trim().split('\n')[0].slice(0, 140)); return 'blocked'; }
     const commit = git('rev-parse', 'HEAD').stdout.trim();
     await hook('beforePushing', job);
-    const pu = await op({ op: 'previewPushing', job: job.key, gen: job.gen, lease: job.lease, commit });
-    if (!pu.ok) { undo(); return 'stale'; }   // re-tapped or taken over: this commit never leaves this computer
+    const pu = await step({ op: 'previewPushing', job: job.key, gen: job.gen, lease: job.lease, commit });
+    if (!pu.ok) { undo(); return pu.stale ? 'stale' : 'retry-later'; }   // re-tapped, taken over or no answer: this commit never leaves this computer
     if (hooks.failPush) { undo(); await fail(job, 'Push error: the site didn’t take it. The gallery that was live is unchanged'); return 'blocked'; }
     fs.appendFileSync(path.join(ROOT, 'artifacts', 'pushes.log'), commit + ' ' + job.key + ' ' + b.rep.page + '\n');   // the push
     if (hooks.loseAck) return 'ack-lost';   // the push went through; the engine never heard
-    let lv = {}; for (let n = 0; n < 3; n++) { lv = await op({ op: 'previewLive', job: job.key, gen: job.gen, commit }); if (lv.ok || lv.stale) break; }   // idempotent: safe to repeat
-    return lv.ok ? ['live', b.rep.live_url, b.rep] : lv.stale ? 'stale' : 'ack-lost';   // not confirmed: the row stays Pushing and the next run confirms it
+    return liveRes(await step({ op: 'previewLive', job: job.key, gen: job.gen, commit }), b.rep.live_url, b.rep);   // idempotent; not confirmed: the row stays Pushing and the next run confirms it
   }
   async function doReconcile(job) {   // a row left Pushing: is its commit on the site? Then it's Live. If not, publish it again.
     if (onSite(job.commit)) {
-      let lv = {}; for (let n = 0; n < 3; n++) { lv = await op({ op: 'previewLive', job: job.key, gen: job.gen, commit: job.commit }); if (lv.ok || lv.stale) break; }
-      return lv.ok ? ['live', job.gallery] : lv.stale ? 'stale' : 'ack-lost'; }
+      return liveRes(await step({ op: 'previewLive', job: job.key, gen: job.gen, commit: job.commit }), job.gallery); }
     await fail(job, 'Not on the site yet', 'reconcile'); return 'republish';
   }
   async function run(phase) {

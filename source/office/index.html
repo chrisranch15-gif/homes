@@ -1192,7 +1192,7 @@ function pvKeepable(out) {   // what may stay on this device: the Sheet without 
 function pvId(a) { const st = previewOf(a); return (st && st.id) || ''; }
 function previewOf(a) { const sh = S.sheet || {}; return typeof PreviewKit === 'undefined' || !sh.listraw ? null : PreviewKit.status(sh.listraw, sh.pjobs || [], sh.pfolders || [], a, Date.now(), sh.sellers || [], { agent: pvAgent(), contacts: S.contacts || [] }); }
 function pvAgent() { try { return SIG.name; } catch (e) { return ''; } }   // the agent's own name from the profile (rule 18); SIG loads later in the page
-function pvShort(a) { const st = previewOf(a); if (!st) return ''; const g = { queued: 'gallery queued', building: 'gallery building', ready: 'gallery ready for review', publishing: 'gallery publishing', live: 'gallery live', blocked: 'gallery blocked' }[st.state];
+function pvShort(a) { const st = previewOf(a); if (!st) return ''; const g = { queued: 'gallery queued', building: 'gallery building', ready: 'gallery ready for review', publishing: 'gallery publishing', live: 'gallery live', blocked: st.unlinked ? 'gallery published, not linked' : 'gallery blocked' }[st.state];
   return g ? 'Photos: ' + g + (st.portal.state === 'on' ? ' · portal on' : st.portal.state === 'ready' ? ' · portal ready for review' : st.portal.state === 'blocked' ? ' · portal blocked' : '') : st.suggest ? 'Photos look finished' : ''; }
 function pvSure(a, act) { return S.pvSure && S.pvSure.a === a && S.pvSure.act === act && Date.now() - S.pvSure.t < 15000; }
 function pvActs(st, a) {

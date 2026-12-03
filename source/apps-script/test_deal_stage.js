@@ -583,5 +583,15 @@ const tlWhat = w => (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).ma
   t(v(8, '-5000') !== v(8, '5000'), 'a sign is kept');
   t(v(8, '3%') !== v(8, '3'), 'a percent and a bare 3 are different');
   t(v(7, 'TBD') !== v(7, ''), 'malformed text is kept, never read as blank'); }
+// Chris, Dec 3, 2026: this release requires his tap; after a withdrawal or Active only a fresh tap counts (an email row and paperwork never do)
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); tap(w, seenOf(tab(w, 'Offers')[1])); pass15(w);
+  t(/pending/i.test(st(w).listing), 'setup: tapped home is under contract');
+  w.b.getSheetByName('Listings').getRange(2, 4).setValue('Active'); pass15(w); pass15(w);
+  evidence('Broker outbound email')(w); evidence('Paperwork checked')(w); evidence('Independent audit')(w); pass15(w); pass15(w);
+  t(/active/i.test(st(w).listing) && st(w).pub !== 'Under contract', 'after Active, a sent-email row plus paperwork and audit never put it back under contract (' + st(w).listing + ')');
+  tap(w, seenOf(tab(w, 'Offers')[1]), '2026-12-04 09:00'); pass15(w);
+  t(/pending/i.test(st(w).listing) && /^Applied/.test(lastTap(w)), 'his fresh tap does (' + lastTap(w) + ')'); }
+{ const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Broker outbound email')(w); pass15(w); try { w.E.call('watch_'); } catch (e) { }
+  t(tab(w, 'To do').slice(1).some(r => r[1] === 'tc' && /mutual acceptance/i.test(String(r[3]))), 'with a sent-email row waiting for his tap, the paperwork check still runs (tc row)'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

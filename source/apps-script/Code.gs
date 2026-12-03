@@ -1554,8 +1554,11 @@ function bigPut_(props, name, text) { const size = 8000, n = Math.ceil(text.leng
    buyer Deals row), or marks the row "Needs your look" when there isn't exactly one. A counter or a price change is a new revision.
    Undo is positive and narrow: a broker "Withdrawn" row on the very offer the engine confirmed. A missing row, a withdrawal of some
    other offer, or Chris's own Listings status are never undone by this. Free text never counts anywhere.
-   "Broker outbound email" (a row saying Chris's own sent email confirms it) moves nothing by itself (Chris, Dec 2, 2026): the engine cannot yet
-   verify from the Sheet that he sent it or that it confirms this exact offer, so the row is brought to him to confirm with a tap. */
+   "Broker outbound email" (a row saying Chris's own sent email confirms it) moves nothing by itself in this release (Chris, Dec 3, 2026,
+   in a Claude conversation): "require my Confirm tap in this release." The row is brought to him to open and tap Confirm; the paperwork
+   checks keep running. His longer-term rule: his own sent email may count for an initial confirmation only when the system verifies the
+   original sent message and matches it to the exact transaction and offer he confirmed (not built; until it is, he taps). After he
+   withdraws or sets the listing back to Active, only a fresh tap of his counts, never an email. */
 const MUTUAL_HEADERS = ['When', 'Home', 'Offer', 'Evidence', 'Evidence link', 'Confirmed by', 'Status', 'Note', 'Seen', 'Result'];   // Seen: the offer as the writer saw it (every term, as JSON, as the Sheet displays the Offers row; buyer deals with no Offers row: |price), so the engine never binds to a revision nobody looked at. Result: what the engine did with an Office/Desk tap (Applied … / Not applied: why), so the screens never claim more than happened
 const MUTUAL_BROKER = ['broker confirmed in office'], MUTUAL_PAPER = 'paperwork checked', MUTUAL_AUDIT = 'independent audit';
 function offerWhen_(v) {   // when an offer came in, to the minute, Pacific

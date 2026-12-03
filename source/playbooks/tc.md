@@ -45,19 +45,46 @@ Column C names the shadow row as "Logged · Address · first 60 characters of C"
   - *Done already?* Read To do and TC shadow fresh. The note is done when one of its To do rows has F "Done", or a TC shadow row's E ends with
     "(replaces: Change it fb:N, W)". Then don't rewrite: set each of its To do rows that isn't "Done" or "Backed off…" to F "Done", G now,
     H "Already done: " + the done row's H (another run's claim too: it sees Done at its last look and stops).
-  - *Claim it.* Not done: append ONE To do row: A now, B "tc", C the address, D "Change it claim", E "tc|fb:N:" + W exactly as the Sheet
-    shows it, F "Doing <run id> <now>", G and H blank. Run id: this session's id, or now to the second plus four random letters; the same
-    all run. Never write a claim over another row's F. Then read To do again: among this note's claim rows whose F starts "Doing" and is under
-    2 hours old, the lowest Sheet row wins. Not yours: set your claim's F "Backed off: <winner's run id> has it" and leave the note alone.
-    Claims over 2 hours old with no Done are a run that died: set their F "Backed off: stale" and don't count them.
+    Not done, but one of its rows has F "Waiting…" and H ending "Decision row in TC shadow": it waits on Chris. Make nothing; give each row
+    that's still blank or "Doing" the same F and H. (Other "Waiting…" rows don't stop a rewrite.)
+  - *Claim it.* Not done: append ONE To do row: A now ("yyyy-MM-dd HH:mm" Pacific), B "tc", C the address, D "Change it claim",
+    E "tc|fb:N:" + W exactly as the Sheet shows it, F "Doing" (just that word: the hourly check's first step reads it with A), G blank,
+    H "Claim <run id>" and what you are about to make. Word a Gmail draft first, then: " · draft in thread <thread id>, reply to <message id>"
+    (a reply) or " · new draft" (a new email), then ", To <to> | CC <cc>, subject <subject>, opens "<the body's first 100 characters,
+    spaces collapsed>"". A Check-in row: " · Check-in row". Run id: this session's id, or now to the second plus four random letters;
+    the same all run. create_draft later uses exactly what the claim names; if the wording changes first, rewrite your claim's H. Never
+    write a claim over another row's F. Then read To do again: among this note's claim rows with F "Doing" and A under 2 hours old, the
+    lowest Sheet row wins. Not yours: set your claim's F "Backed off: <winner's run id> has it" and leave the note alone. Claims with
+    F "Doing" and A over 2 hours old, or F blank, are a run that died: set their F "Backed off: stale" (H stays) and don't count them.
   - *No rewrite after all* (the message no longer needs to go out, or it waits on Chris): your claim gets the same end as the note's other
-    rows, never left on "Doing": F "Done", H why no rewrite; or F "Waiting: <why>" with the question for Chris in a Decision row. His
-    answer comes back as a new call in TC feedback (a new Change it is a new note), so nothing reopens the waiting claim itself.
-  - *Last look.* Right before create_draft (or the Check-in row), read To do and TC shadow once more. Done already → the rule above; your
-    claim isn't the winner any more → back off. Either way make nothing.
-  - *Make it, then mark it at once.* The revised draft or Check-in row ("(revised per Chris)" at the end of C), E ending with a blank line
-    and "(replaces: Change it fb:N, W)". Then every one of this note's To do rows not "Backed off…", your claim included: F "Done",
-    G now, H "Revised per Chris: <what you made, one line>". Times are "yyyy-MM-dd HH:mm" Pacific.
+    rows, never left on "Doing": F "Done", H why no rewrite; or F "Waiting: <why>", H "<why>; Decision row in TC shadow" with the question
+    for Chris in a Decision row. His answer comes back as a new call in TC feedback (a new Change it is a new note), so nothing reopens it.
+    Before closing it this way, make the dead-claim look below too: a dead run's draft still in Gmail goes in the Decision row
+    ("a draft from <time> is still in the thread; don't send it"), so nothing ready to send is left unmentioned.
+  - *Last look.* Right before create_draft (or the Check-in row), read To do and TC shadow once more. Done already, or waiting on Chris → the
+    rules above; your claim isn't the winner any more → back off. Make nothing.
+  - *A dead claim may have drafted* (after the last look, before create_draft). A claim of this note that named a draft and never finished
+    may have made it and died before any Sheet write: one with F "Doing" and A over 2 hours old, "Backed off: stale", or blank (not "Done",
+    not "Waiting…", not "Backed off: <run id> has it", which never drafts). Nothing goes in the email to mark it; the claim row is the
+    receipt. Look, read-only, only where it would have drafted: a reply, get_thread on its thread id (its drafts and messages); a new
+    email, search_threads for to:<its To> subject:"<its subject>" after:<the claim's date>, then get_thread on each (drafts and sent
+    mail both show there). Count drafts and anything Chris sent there since the earliest such claim's A. Compare To and CC as sets of addresses (case aside, names aside), subject and body as plain text (spaces
+    collapsed, case aside).
+    - Exactly one draft from since then, with that To, CC and subject, its body starting with the claim's whole "opens" text (and that text 40 characters or more), and nothing sent
+      since: that is the rewrite. Adopt it: the TC shadow row for it as below (F its link, "(revised per Chris)", the replaces line), H on
+      the rows "Adopted the <time> draft". No new draft.
+    - No draft from since then and nothing sent: it died first. Draft as usual.
+    - Anything else (two drafts, one that doesn't match, which may be Chris's own; or a message he sent since): make nothing. A Decision
+      row for Chris ("I may already have redrafted this; please check the thread", the draft links), and every row of the note not
+      "Done" or "Backed off…", your claim included, F "Waiting: check the thread", G now, H "A run may already have redrafted this;
+      Decision row in TC shadow" (the Office and the Desk show the card as Stopped with that line).
+  - *Still yours, and fresh?* Right before create_draft (or the Check-in row), read your claim once more. F no longer "Doing": stop, make
+    nothing. A 90 minutes old or more (a slow run: others take a claim over at 2 hours): stop, make nothing, leave the claim on "Doing";
+    the next run takes it over after 2 hours and looks in Gmail first.
+  - *Make it, then mark it at once.* Right after create_draft, before anything else, the TC shadow row: the revised draft or Check-in row
+    ("(revised per Chris)" at the end of C), E ending with a blank line and "(replaces: Change it fb:N, W)". Then every one of this note's
+    To do rows not "Backed off…", your claim included: F "Done", G now, H "Revised per Chris: <what you made, one line>". Times are
+    "yyyy-MM-dd HH:mm" Pacific.
   - *A duplicate anyway* (two revised rows for one note): keep the older; the newer's I "Superseded: duplicate of the <time> revision. Not sent."
     Never delete a Gmail draft. File a papercut.
 - "Skipped": he chose not to send it. Rows with Address "All deals" are standing rules: always follow them.

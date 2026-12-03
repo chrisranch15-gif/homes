@@ -41,8 +41,12 @@ def main():
             print('\n1. The Office, on the deal')
             _, po, errs = page(); po.goto('http://localhost:%d/office/' % PORT); po.wait_for_timeout(1500)
             if po.locator('#keyf').count(): po.fill('#keyf [name=k]', KEY); po.locator('#keyf').evaluate('f => f.requestSubmit()'); po.wait_for_timeout(2500)
-            try: po.wait_for_function('() => typeof S !== "undefined" && S.sheet && S.sheet.todo', timeout=20000)
-            except Exception: print('     (the Office has not loaded the To do tab: %s)' % po.evaluate('() => typeof S === "undefined" ? "no S" : JSON.stringify(Object.keys(S.sheet || {}))'))
+            for attempt in range(2):   # a cold first load of the page in this sandbox can come up before its script runs: reload once
+                try: po.wait_for_function('() => typeof S !== "undefined" && typeof tcSheet === "function" && S.sheet && S.sheet.todo', timeout=20000); break
+                except Exception:
+                    if attempt:
+                        print('     (the Office has not loaded the To do tab: %s)' % po.evaluate('() => typeof S === "undefined" ? "no S" : JSON.stringify(Object.keys(S.sheet || {}))')); raise
+                    print('     (the Office was not ready after 20 seconds; reloading once)'); po.reload(); po.wait_for_timeout(1500)
             po.evaluate('a => tcSheet(a)', home); po.wait_for_timeout(600)
             o_state = po.evaluate("() => [...document.querySelectorAll('#sheet [data-fixstate]')].map(e => ({ key: e.dataset.fixstate, title: e.querySelector('.t').innerText.trim(), text: e.querySelector('.s').innerText.trim() }))")
             o_body = po.inner_text('#sheet'); o_rev = len(re.findall(r'\(revised per Chris\)', o_body))

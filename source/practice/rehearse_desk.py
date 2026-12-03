@@ -1,6 +1,7 @@
 """Desk state rehearsal (practice only): the real Desk built for office.ranchpnw.com/desk, open on two simulated devices (two browser
 profiles, each with its own storage) against the practice engine with the save path on. Nothing here touches Google or the live Sheet.
-  1. device A opens the Desk: it finds its listing by its own address and keeps ONE Desk state record (K-...) for it
+  1. device A opens the Desk: starter data is never saved; with A's own work it finds its listing by its own address and keeps ONE
+     Desk state record (K-...) for it
   2. device B opens the same Desk: it opens A's state (the right deal), and no second record or branch is made
   3. B saves a change; A opens it on its next look
   4. a stale tab on A changes the Desk after B saved: nothing is overwritten; A's change is backed up, the newer one is opened, and
@@ -60,6 +61,8 @@ def main():
 
             print('\n1. Device A opens the Desk')
             A = device(); pa = open_desk(A)
+            check(len(recs()) == 0, 'a device starting from nothing does not make its starter data everyone’s Desk')
+            pa.evaluate('v => __desk.change(v)', 'A0'); pa.close(); pa = open_desk(A)   # A's own work on this device, opened again
             st = pa.evaluate('__desk.status()')
             check(not errs and st['listing'] == lid, 'the Desk finds its own listing (by the Desk link, not by a street name): %s' % st['listing'])
             mark(pa, 'A1'); r = recs()

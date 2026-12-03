@@ -45,7 +45,8 @@ async function desk(w, opts) {
   const fresh = t.text == null; if (fresh) t.text = state('seed');
   const read = opts.mailbox ? DS.sheetReader(raw, 'P') : DS.engineReader(engine);
   let hide = 0;
-  t.ds = DS.create({ read: async (e, l) => { if (dev.down) throw new Error('offline'); if (e === 'deskState' && hide > 0) { hide--; return []; } return read(e, l); },
+  t.ds = DS.create({ read: async (e, l) => { if (dev.down) throw new Error('offline'); if (e === 'deskState' && hide > 0) { hide--; return []; }
+      const r = await read(e, l); if (e === 'deskState' && t.duringRead) { const f = t.duringRead; t.duringRead = null; await f(); } return r; },
     save: req => D.save(req), waiting: () => D.waiting(), forget: id => D.forget(id), deskUrl: opts.deskUrl || DESK, fresh, body: () => t.text,
     adopt: s => { t.text = s; dev.store.setItem('lc.state', s); }, notify: x => notes.push(x), store: dev.store });
   t.hideOnce = () => { hide = 1; };
@@ -178,7 +179,9 @@ const bodyOf = r => r && r.fields.body;
     const raw = async (s, n, i) => w.tool(s, n, i);
     ok(!(await DS.hasMailbox(raw, 'P')), 'no "Save requests" tab yet (before cutover step 7): no mailbox, so nothing is sent that way');
     const w2 = world({ mailbox: true }), raw2 = async (s, n, i) => w2.tool(s, n, i);
-    ok(await DS.hasMailbox(raw2, 'P'), 'with the tab, the mailbox is used');
+    ok(!(await DS.hasMailbox(raw2, 'P')), 'the tab alone isn’t enough: until the engine has drained it, changes stay on the device (nothing looks connected that isn’t)');
+    w2.E.call('saveDrain_');
+    ok(await DS.hasMailbox(raw2, 'P') && !(await DS.hasMailbox(raw2, 'P', Date.now() + 3 * 3600000)), 'once the engine drains it the mailbox is used, and a drain stamp hours old is not trusted');
     const big = state('C1', { pad: 'é😀'.repeat(30000) + '=SUM(A1)' });   // > one cell; emoji on the boundaries; a formula-looking slice
     const C = await desk(w2, { text: big, mailbox: true }); await C.sync();
     ok(C.kept().length === 1 && w2.records().length === 0, 'the save waits in the mailbox until the engine drains it (kept, shown as not saved yet)');
@@ -198,6 +201,31 @@ const bodyOf = r => r && r.fields.body;
     const bad = await DS.sheetReader(raw2, 'P')('deskState');
     ok(bad[0].corrupt && bad[0].fields.body === undefined, 'a damaged row read through the Sheet is reported, never returned as a shorter state');
   }
+  // ================= a device that started from nothing never makes its starter data everyone's Desk =================
+  { const w = world(), F0 = await desk(w); await F0.sync();
+    ok(w.records().length === 0 && F0.kept().length === 0, 'a brand-new device with nothing saved anywhere creates no Desk state record');
+    const A = await desk(w, { text: state('A-real') }); await A.sync();
+    await F0.sync();
+    ok(F0.text === state('A-real') && bodyOf(w.records()[0]) === state('A-real'), 'when a real Desk is saved, the new device opens it');
+  }
+  // ================= a change made while a pass waits on the network never loses its pairing with lc.state =================
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    A.duringRead = () => A.edit(state('A2-during-read'));
+    await A.edit(state('A1b')); await A.sync();
+    const meta = JSON.parse(A.dev.store.getItem('lc.desk.sync'));
+    ok(meta.hash === DS.hash(A.dev.store.getItem('lc.state')), 'the saved sync note still describes what lc.state holds (a pass never writes an older one over it)');
+    await A.sync();
+    const A2 = await desk(w, { device: A.dev }); await A2.sync();
+    ok(bodyOf(w.records()[0]) === state('A2-during-read') && !A2.notes.some(x => x.kind === 'restore'), 'after a reload: the latest change is saved, with no false conflict');
+  }
+  // ================= backups never fill the device =================
+  { const st = memStore(); for (let i = 0; i < 6; i++) ok(DS.keepBackup(st, 'b' + i), 'backup ' + i + ' stored and read back');
+    const keys = Object.keys(st.m).filter(k => k.indexOf('lc.desk.backup.') === 0);
+    ok(keys.length === 3 && keys.map(k => st.m[k]).sort().join() === 'b3,b4,b5', 'only the three newest backups stay');
+  }
+  // ================= a malformed step is refused, not retried forever =================
+  { const w = world(); const r = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.listing, body: '{}' }, links: 5 }] });
+    ok(r.ok === false && !r.unknown && /links must be an object/.test(r.reason), 'links that aren’t an object are refused with a reason'); }
   console.log(pass + '/' + (pass + failN) + ' Desk state checks passed');
   if (failN) process.exit(1);
 })().catch(e => { console.error(e); process.exit(1); });

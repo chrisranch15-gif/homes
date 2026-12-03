@@ -74,7 +74,9 @@ today's readers look for ("closed", "pending", "cancel"), so the new columns can
 
 The claude.ai copies of the Office and the Desk, and AI jobs that use the Sheets connector, can't call the engine directly today. They
 append one row to **Save requests**: `[when, op, from, JSON {steps, requires, fence}, '']`. A request longer than one cell (the Desk's
-state) continues in the cells after Result, each starting with `~` so no slice is read as a formula. `saveDrain_()` applies it under the same lock
+state) continues in the cells after Result, each starting with `~` so no slice is read as a formula. Each drain stamps `Drained <time>` in
+F1 (at most every 10 minutes); the claude.ai Desk uses the mailbox only while that stamp is under 2 hours old, so nothing looks connected
+before the drain is actually scheduled. `saveDrain_()` applies it under the same lock
 and journal, and writes the result into the row's last cell. Appending the same op twice is harmless. The sender is **unverified**
 (anyone with edit access to the Sheet), and the receipt says so. So the mailbox accepts only record types marked `mailbox` (listing,
 deskState). Offers, deals, documents and sellers need a verified key. `saveDrain_` isn't on any schedule yet (see the cutover).

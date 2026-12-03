@@ -1931,6 +1931,7 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
     if (s.id && spec.immutable) return { ok: false, reason: spec.tab + ' records never change once saved; save a new one that links to it' };
     const bad = Object.keys(s.changes || {}).filter(k => (spec.big ? ['listing', 'body'] : spec.fields).indexOf(k) < 0 || (spec.serverOnly || []).indexOf(k) >= 0);
     if (bad.length && !s._server) return { ok: false, reason: 'unknown or server-only field: ' + bad.join(', ') };
+    if (s.links !== undefined && (!s.links || typeof s.links !== 'object' || Array.isArray(s.links))) return { ok: false, reason: 'links must be an object' };
     const badL = Object.keys(s.links || {}).filter(k => !(spec.links || {})[k]); if (badL.length) return { ok: false, reason: 'unknown link: ' + badL.join(', ') };
     if (spec.onePer && !s.id && !String((s.links || {})[spec.onePer] || '')) return { ok: false, reason: 'a new ' + s.entity + ' record needs its ' + spec.onePer + ' link' };
     if (spec.onePer && s.id && s.links && spec.onePer in s.links) return { ok: false, reason: 'a ' + s.entity + ' record keeps the ' + spec.onePer + ' it was made for' };
@@ -2196,7 +2197,10 @@ function saveRecoverOne_(log, row, st) {
 // They append one row to "Save requests": [when, op, from, JSON {steps,...}, '']. The engine applies it here, under the same lock and
 // journal, and writes the result back on that row. Appending the same op twice is harmless: the second is answered with the same receipt.
 function saveDrain_() {
-  const ss = book_(), sh = ss.getSheetByName('Save requests'); if (!sh || sh.getLastRow() < 2) return 0;
+  const ss = book_(), sh = ss.getSheetByName('Save requests'); if (!sh) return 0;
+  const stamp = sh.getRange(1, SAVE_REQUEST_HEADERS.length + 1), last = Date.parse(String(stamp.getValue() || '').replace(/^Drained\s*/, ''));
+  if (!(last > Date.now() - 600000)) stamp.setValue('Drained ' + new Date().toISOString());   // the claude.ai Desk uses the mailbox only while this is recent (refreshed every 10 min at most)
+  if (sh.getLastRow() < 2) return 0;
   const props = PropertiesService.getScriptProperties(), owner = props.getProperty('OWNER_AGENT') || 'owner';
   const v = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(sh.getLastColumn(), SAVE_REQUEST_HEADERS.length)).getValues(); let n = 0;
   v.forEach((r, i) => {

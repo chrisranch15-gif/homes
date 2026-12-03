@@ -87,7 +87,27 @@ console.log('\n4. Flags (plain-word rules)');
   ok(/^Money or wire/.test(fl('w')), 'wire or bank details are flagged first');
   ok(/^Look-alike/.test(fl('l')), 'an address one letter off a known escrow company is flagged');
   ok(/deadline/.test(fl('n')), 'a 35R notice is flagged');
-  ok(fl('p') === '', 'routine mail has no flag'); }
+  ok(fl('p') === '', 'routine mail has no flag');
+  const G = setup([
+    { id: 'i', messages: [M('Pat Agent <pat@buyeragent.invalid>', 'Inspection response 4242 Practice Ln', 'Buyers ask for two repairs.')] },
+    { id: 'a', messages: [M('Lou Lender <lou@lender.invalid>', 'Appraisal is in', 'Value came in at contract price.')] }], 'on'); G.pass();
+  const gl = id => (G.rows().filter(r => r[2] === id)[0] || [])[8];
+  ok(gl('i') === 'Inspection response', 'an inspection response is flagged');
+  ok(gl('a') === 'Appraisal', 'an appraisal is flagged'); }
+
+console.log('\n4b. Who counts as a party, and what deal mail may do in Gmail');
+{ const P = setup([
+    { id: 'cc', messages: [M('Unknown Sender <x@somewhere.invalid>', 'Quick question', 'Copying the lender here.', 0.1, { cc: 'Lou Lender <lou@lender.invalid>' })] },
+    { id: 'to', messages: [M('Helper <h@other.invalid>', 'Docs', 'Sent to the buyer agent too.', 0.1, { to: ME + ', pat@buyeragent.invalid' })] },
+    { id: 'sel', messages: [M('Sam Sample <sam@sellers.invalid>', 'Question', 'When do we hand over the keys?')] },
+    { id: 'rm', messages: [M('Former Helper <ex@gone.invalid>', 'Hello again', 'Checking in.')] }], 'on');
+  P.E.books.P.getSheetByName('Deal contacts').rows.push(['4242 Practice Ln E', 'Lender', 'Ex', 'ex@gone.invalid', '', 'TC'], ['4242 Practice Ln E', 'Remove', 'Ex', 'ex@gone.invalid', '', 'TC']); P.pass();
+  const home = id => (P.rows().filter(r => r[2] === id)[0] || [])[3];
+  ok(home('cc') === '4242 Practice Ln E', 'mail that only copies a party (cc) is deal mail');
+  ok(home('to') === '4242 Practice Ln E', 'mail addressed to a party (to) is deal mail');
+  ok(home('sel') === '4242 Practice Ln E', 'the sellers, from the Sellers tab, are parties without naming the address');
+  ok(!home('rm'), 'someone whose newest Deal contacts row says Remove is no longer a party');
+  ok(P.box.log.calls.every(c => c === 'search' || c === 'getThreadById') && P.box.log.sent.length === 0 && P.box.log.drafts.length === 0, 'deal mail only reads Gmail: no draft, send, label, archive or delete'); }
 
 console.log('\n5. Switching');
 { const off = setup(T, null); off.pass(); ok(off.E.books.P.getSheetByName('Deal mail') === null, 'off (no DEAL_MAIL property): nothing new is written, as today');

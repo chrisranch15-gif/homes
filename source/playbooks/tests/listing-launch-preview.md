@@ -59,10 +59,13 @@ the gallery, enabling seller access and sending the links are each Chris's own, 
 - A held photo renamed in a new delivery: held anyway once it is pinned by its bytes; not yet pinned, the build stops.
 
 ## Case: the privacy gate (before anything is Ready)
-- Signed out, the review copy and one of its photos fetched directly, decided on content: the page is open only if it carries this
-  build's marker, the photo only if its bytes hash-match the published file. A 200 sign-in shell or a redirect to sign-in: denied. Real
-  content: open, so Blocked "Privacy check failed", and it can't be approved. A bot challenge (cf-mitigated or a challenge page), a
-  network error, a timeout, a 429 or a 5xx: unknown, never denied: held as Blocked "Privacy check couldn't decide (…)", never Ready.
+- Signed out, the review copy and every file it serves fetched directly (no cap: a file past #80 counts), decided on content: the page is
+  open only if it carries this build's marker, a file only if its bytes hash-match the published file. Denied only when positively
+  recognised: the known sign-in page (by its recorded signature), a redirect to sign-in, or a 401/403 that is not a challenge. Real
+  content: open, so Blocked "Privacy check failed", and it can't be approved. Everything else is unknown, never denied: a generic 200 app
+  shell, a transformed file with a generic content-type, a 404 or any other unrecognised 4xx, a bot challenge (cf-mitigated or a
+  challenge page), a network error, a timeout, a 429 or a 5xx, a set not fully checked in time: held as Blocked "Privacy check couldn't
+  decide (…)", never Ready.
 
 ## Case: the job's own key
 - Expected: the worker key (WRITER_KEYS, entity "preview-job") does the six job steps and nothing else; approve, relink, Retry, seller

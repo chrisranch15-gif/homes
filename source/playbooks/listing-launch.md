@@ -153,17 +153,23 @@ the work away and write nothing anywhere.**
 5. **Beat, then publish the review copy privately.** `previewBeat` first (stale: stop). Then review.html and its photos as a **private**
    claude.ai artifact for this generation. Never share it.
 6. **The privacy gate (separate from the gallery, before anything is Ready).** Signed out (a browser with no claude.ai session) and from
-   another account, open the review copy's link **and one of its photos directly**: both must be refused. Decide on **content, not
+   another account, open the review copy's link **and every file it serves directly**: all must be refused. Decide on **content, not
    status**: the review copy carries this build's own marker (`<meta name="ranch-review" content="ranch-review-…">`, added when it is
-   published), and the page is "open" if the answer carries it, whatever the status; **every photo** in the review copy is fetched, and
-   one whose bytes hash-match the published file is "open". A sign-in shell (even a 200), a 401/403/404 without the content, or a
-   redirect to a sign-in page (by its path or host, not any address that mentions "auth") is "denied". A bot challenge (a `cf-mitigated`
-   header or a challenge page), a network error, a timeout, a 429 or a 5xx without the content, or a 2xx image that isn't the published
-   bytes is "unknown": never "denied". Record `{page, asset, why}`.
+   published), and the page is "open" if the answer carries it, whatever the status; **every file** the review copy serves (every photo,
+   held ones too, the signature, any stylesheet or script; no cap) is fetched, at most 6 at once within an overall time limit, and one
+   whose bytes hash-match the published file is "open". "Denied" is only a refusal the gate positively recognises, without the content:
+   an explicit 401/403 that is not a bot challenge or firewall block and carries no image or binary body, a redirect to a sign-in page
+   (by its path or host, not any address that mentions "auth"), or the host's **known** sign-in page (a 2xx or 404), recognised by its
+   stable, specific content (the signature of 2+ strings the proof records; until it is recorded, such a page is "unknown"). Everything
+   else is "unknown", never "denied": an unrecognised 200 body or app shell, a file that isn't the published bytes (re-encoded or
+   transformed, whatever its content-type), an unrecognised 404 or any other 4xx, a 429 or 5xx, a bot challenge or firewall block (a
+   `cf-mitigated` header, a challenge page, a Cloudflare "error code: 10xx"), a network error, a timeout, and any file not checked in time. Record `{page, asset, why}` with the build: it goes to `previewReady`, and the row keeps the verdict for this generation.
    Anything open: `previewReady` turns the row Blocked "Privacy check failed…". Anything unknown: it is held as Blocked "Privacy check
    couldn't decide (…). Tap Retry to build a new review copy and check again" with Private check "Unknown · …". Either way nothing is Ready or shared. A hidden
    or unlinked page is not private. This gate is about the review copy and its direct assets only; the live gallery is unlisted by design.
-   Before the first real review copy, the real host must have passed `source/design/preview-privacy-proof.md` (Chris approves and runs it).
+   Before the first real review copy, the real host must have passed `source/design/preview-privacy-proof.md` (Chris approves and runs it),
+   including the unrelated-account test (a synthetic second account Chris creates himself, or documented host access-control evidence).
+   Until then: no client photos in a review copy and no seller sharing.
    (Photos already in the public repository that were held back, such as photos/239 03 and 11, are a separate cleanup that waits for
    Chris's approval: do not touch them here.)
 7. **Ready for review.** `previewReady` with Review, Gallery (the link it will have), Included and Held (build.json's pins), the privacy

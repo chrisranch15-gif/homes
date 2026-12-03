@@ -8,48 +8,68 @@
 //                              private_paths.py, then a compare-and-swap push to <root> (recorded in <root>/artifacts/pushes.log)
 // Every write that matters goes through the engine's fence: a worker whose job was tapped again, relinked or re-approved meanwhile is told
 // "stale" and throws its work away. Nothing is linked, published or pushed for an old generation.
-//   node source/practice/preview_worker.js --engine URL --key WORKER_KEY --drive drive.json --images DIR --root DIR [--listings DIR inside root] [--origin URL] [--phase build|publish|all]
+//   node source/practice/preview_worker.js --engine URL --key WORKER_KEY --drive drive.json --images DIR --root DIR [--listings DIR inside root] [--origin URL] [--sign-in-shell signature.json] [--phase build|publish|all]
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto'), { spawnSync } = require('child_process');
 const BUILDER = path.join(__dirname, '../public-site/drive_preview.py'), PUBLISHER = path.join(__dirname, '../public-site/gallery_publish.py'), GUARD = path.join(__dirname, '../checks/private_paths.py');
 const PK = require('../app/src/preview.js');
 
-// The privacy gate (PR #10 privacy test, Dec 3, 2026): signed-out fetches of the review copy and of its photos, decided on CONTENT,
-// never on the status code alone, because a host can answer 200 with a sign-in shell or 403 with a bot challenge.
-//   page:  "open" if the body carries this build's marker (whatever the status, even a 5xx); "denied" for a clear answer without it
-//          (a sign-in shell, even a 200; 401/403/404; a redirect to a sign-in page).
-//   asset: every published photo, each "open" if its bytes hash-match the published file; "denied" for a clear answer without them.
-//          A 2xx image whose bytes don't match is "unknown" (a re-encoded copy can't be told apart from a stranger's), never "denied".
-//   "unknown": a bot challenge (a cf-mitigated header or a challenge page), a network error, a timeout, a 429 or a 5xx without the
-//          content, a redirect loop. Unknown is never "denied": it holds the gallery (nothing is Ready, nothing is shared).
+// The privacy gate (PR #10 privacy test, Dec 3, 2026; decided positively after Codex's review the same day): signed-out fetches of the
+// review copy and of EVERY file it serves, each one sorted into one of three answers. Nothing is "denied" by default.
+//   open:    the page's body carries this build's marker (whatever the status, even a 5xx), or a file's bytes hash-match the published file.
+//   denied:  only a positively recognised refusal, and only without the content:
+//            - an explicit 401 or 403 that is not a bot challenge or a firewall block (no cf-mitigated header, no challenge or block
+//              page) and carries no image or other binary body;
+//            - a 3xx whose Location is a sign-in page (by its path or host, not any address that merely mentions "auth");
+//            - the host's known sign-in page, answered with a 2xx or a 404, recognised by its stable, specific content
+//              (opts.signInShell: a list of signatures, each two or more strings of 8+ characters that must ALL appear in the body).
+//              Until the real host's page is recorded by the proof (source/design/preview-privacy-proof.md, step 8), the list is
+//              empty and such a page is "unknown", which holds the gallery.
+//   unknown: everything else. An unrecognised 200 body or a generic app shell, a 2xx file that isn't the published bytes (re-encoded,
+//            transformed, any content-type), an unrecognised 404 or any other 4xx, a 429 or 5xx without the content, a bot challenge
+//            or firewall block, a redirect loop or one that leads nowhere decidable, a network error, a timeout, a check that breaks,
+//            and any file not checked before the overall time limit. Unknown is never "denied": it holds the gallery.
+// A bare 404 is unknown, not denied: right after publishing, the file exists, so a 404 most likely means the gate is looking at the
+// wrong address, which is exactly how a public copy could pass unseen.
+// Every file is checked, with at most opts.concurrency (default 6) fetches at once and an overall limit of opts.totalMs (default 120 s).
 // The page URL must be the one that serves the review copy's own HTML (the proof's step 8 checks the owner reads it as "open").
-const CHALLENGE = /cf[-_]chl|challenge-platform|cf-challenge|Just a moment\.\.\.|Attention Required! \| Cloudflare/i;
+const CHALLENGE = /cf[-_]chl|challenge-platform|cf-challenge|Just a moment\.\.\.|Attention Required! \| Cloudflare|used Cloudflare to restrict access|Sorry, you have been blocked|error code:? ?10\d\d|cf-error-details|Request blocked|Access Denied<\/title>[\s\S]*Reference ?#/i;
+const BINARY = b => b.length > 0 && (/^(\xff\xd8\xff|\x89PNG|GIF8|RIFF....WEBP|....ftyp)/.test(b.slice(0, 16).toString('latin1')) || b.slice(0, 512).includes(0));   // image magic bytes, or any NUL: not a text refusal
 const signIn = loc => { try { const u = new URL(loc, 'http://x'); return /^\/(login|log-in|signin|sign-in|sign_in|auth\/(login|signin)|oauth\/authorize)(\/|$)/i.test(u.pathname) || /^(login|signin|accounts|auth)\./i.test(u.hostname); } catch (e) { return false; } };
+const shellsOf = list => (Array.isArray(list) ? list : []).filter(s => Array.isArray(s) && s.length >= 2 && s.every(x => typeof x === 'string' && x.trim().length >= 8));
 async function privacyGate(page, assets, want, opts) {
-  const ms = (opts && opts.timeoutMs) || 15000, fetchFn = (opts && opts.fetch) || fetch;
-  const look = async (u, decide, image, hops) => {
-    let r; try { r = await fetchFn(u, { redirect: 'manual', signal: AbortSignal.timeout(ms) }); } catch (e) { return { v: 'unknown', why: /abort|timeout/i.test(String(e && (e.name + e.message))) ? 'timed out' : 'no answer (network error)' }; }
-    let body; try { body = Buffer.from(await r.arrayBuffer()); } catch (e) { return { v: 'unknown', why: 'the answer broke off' }; }   // always read: no socket left open
+  opts = opts || {};
+  const ms = opts.timeoutMs || 15000, fetchFn = opts.fetch || fetch, deadline = Date.now() + (opts.totalMs || 120000), width = Math.max(1, Math.min(16, opts.concurrency || 6));
+  const shells = shellsOf(opts.signInShell), isShell = text => shells.some(s => s.every(x => text.includes(x)));
+  const failed = e => /abort|timeout/i.test(String(e && (e.name + e.message))) ? 'timed out' : null;
+  const look = async (u, decide, hops) => {
+    const left = deadline - Date.now(); if (left <= 0) return { v: 'unknown', why: 'not checked in time' };
+    let r; try { r = await fetchFn(u, { redirect: 'manual', signal: AbortSignal.timeout(Math.min(ms, left)) }); } catch (e) { return { v: 'unknown', why: failed(e) || 'no answer (network error)' }; }
+    let body; try { body = Buffer.from(await r.arrayBuffer()); } catch (e) { return { v: 'unknown', why: failed(e) || 'the answer broke off' }; }   // always read: no socket left open
     if (decide(body)) return { v: 'open', why: r.status + ' with the real content' };   // the content decides first: present is open, whatever the status
-    if (r.headers.get('cf-mitigated')) return { v: 'unknown', why: 'a bot challenge answered (cf-mitigated), not the host' };
+    const text = body.slice(0, 200000).toString('utf8'), type = r.headers.get('content-type') || '';
+    if (r.headers.get('cf-mitigated') || CHALLENGE.test(text)) return { v: 'unknown', why: r.status + ' bot challenge or firewall block' };
     if (r.status >= 300 && r.status < 400) {
       const loc = r.headers.get('location') || '';
       if (loc && signIn(loc)) return { v: 'denied', why: r.status + ' to sign-in' };
-      if ((hops || 0) >= 5 || !loc) return { v: 'unknown', why: r.status + ' redirect that leads nowhere decidable' };
-      return look(new URL(loc, u).href, decide, image, (hops || 0) + 1);   // a redirect elsewhere: judged by where it leads
+      if ((hops || 0) >= 5 || !loc) return { v: 'unknown', why: r.status + ' redirect leads nowhere decidable' };
+      return look(new URL(loc, u).href, decide, (hops || 0) + 1);   // a redirect elsewhere: judged by where it leads
     }
-    if (r.status === 429 || r.status >= 500) return { v: 'unknown', why: 'the host answered ' + r.status };
-    if (CHALLENGE.test(body.slice(0, 200000).toString('latin1'))) return { v: 'unknown', why: 'a bot challenge page answered (' + r.status + '), not the host' };
-    if (image && r.status >= 200 && r.status < 300 && /^image\//i.test(r.headers.get('content-type') || '')) return { v: 'unknown', why: r.status + ' an image, but not the published bytes' };
-    return { v: 'denied', why: r.status + ' without the content' };
+    if ((r.status === 401 || r.status === 403) && !/^image\//i.test(type) && !BINARY(body)) return { v: 'denied', why: r.status + ' refused' };
+    if (((r.status >= 200 && r.status < 300) || r.status === 404) && isShell(text)) return { v: 'denied', why: r.status + ' known sign-in page' };
+    return { v: 'unknown', why: r.status + ' unrecognised' };
   };
+  const guarded = async (u, decide) => { try { return await look(u, decide); } catch (e) { return { v: 'unknown', why: 'the check broke (' + String(e && e.message).slice(0, 40) + ')' }; } };
   const list = Array.isArray(assets) ? assets : [];
   if (!/^ranch-review-[a-f0-9]{16,}$/.test(String((want || {}).marker || '')) || !list.length || !list.every(a => a && a.url && /^[a-f0-9]{64}$/.test(String(a.sha256 || ''))))
-    return { page: 'unknown', asset: 'unknown', why: 'nothing to compare against (no marker or photo hashes)' };   // never "denied" by default
-  const p = await look(page, b => b.toString('utf8').includes(want.marker), false);
-  const rs = []; for (const a of list.slice(0, 80)) rs.push(await look(a.url, b => crypto.createHash('sha256').update(b).digest('hex') === a.sha256, true));
-  const worst = rs.find(x => x.v === 'open') || rs.find(x => x.v === 'unknown') || rs[0];   // one open photo is open; one unknown holds it
-  return { page: p.v, asset: worst.v, why: 'page: ' + p.why + '; photos (' + rs.length + '): ' + worst.why };
+    return { page: 'unknown', asset: 'unknown', why: 'nothing to compare against (no marker or file hashes)' };   // never "denied" by default
+  const p = await guarded(page, b => b.toString('utf8').includes(want.marker));
+  const rs = list.map(() => ({ v: 'unknown', why: 'not checked' })); let next = 0;   // a file no lane reached stays unknown
+  const lane = async () => { while (next < list.length) { const i = next++, a = list[i]; rs[i] = await guarded(a.url, b => crypto.createHash('sha256').update(b).digest('hex') === a.sha256); } };
+  await Promise.all(Array.from({ length: Math.min(width, list.length) }, lane));
+  const oi = rs.findIndex(x => x.v === 'open'), ui = rs.findIndex(x => x.v === 'unknown'), wi = oi >= 0 ? oi : ui >= 0 ? ui : 0;   // one open file is open; one unknown holds it
+  // files first, short: the engine keeps the first 120 characters of this in the row's Reason
+  return { page: p.v, asset: rs[wi].v, why: 'files (' + rs.length + '): ' + (rs.length > 1 ? '#' + (wi + 1) + ' ' : '') + rs[wi].why + '; page: ' + p.why };
 }
 
 function makeWorker(o) {
@@ -108,9 +128,10 @@ function makeWorker(o) {
     if (fs.existsSync(path.join(b.site, 'brand'))) fs.cpSync(path.join(b.site, 'brand'), path.join(dest, 'brand'), { recursive: true });
     fs.appendFileSync(path.join(ROOT, 'artifacts', 'publishes.log'), id + '/g' + job.gen + ' ' + job.key + '\n');
     const url = ORIGIN + '/artifacts/' + id + '/g' + job.gen + '/';
-    const photos = fs.readdirSync(path.join(dest, 'photos'), { recursive: true }).map(String).filter(n => fs.statSync(path.join(dest, 'photos', n)).isFile()).sort();   // every photo in the review copy, held ones too
-    const assets = photos.map(n => ({ url: url + 'photos/' + n.split(path.sep).join('/'), sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(dest, 'photos', n))).digest('hex') }));
-    const gate = hooks.gate ? await hooks.gate(url) : await privacyGate(url, assets, { marker });
+    // every file the review copy serves besides its page: photos (held ones too), the signature, any stylesheet or script. All of them, no cap.
+    const files = fs.readdirSync(dest, { recursive: true }).map(String).filter(n => n !== 'index.html' && fs.statSync(path.join(dest, n)).isFile()).sort();
+    const assets = files.map(n => ({ url: url + n.split(path.sep).join('/'), sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(dest, n))).digest('hex') }));
+    const gate = hooks.gate ? await hooks.gate(url, assets) : await privacyGate(url, assets, { marker }, { signInShell: o.signInShell });
     await hook('beforeReady', job);
     const r = await step({ op: 'previewReady', job: job.key, gen: job.gen, lease: job.lease, review: url, gallery: b.rep.live_url, included: b.rep.included, held: b.rep.held_pins, privateCheck: gate,
       summary: `${b.rep.photos} photos${b.rep.plans ? ', ' + b.rep.plans + ' floor plans' : ', no floor plan'}${b.rep.held.length ? ', ' + b.rep.held.length + ' held back' : ''}` });
@@ -203,6 +224,10 @@ function makeWorker(o) {
 module.exports = { makeWorker, privacyGate };
 if (require.main === module) (async () => {
   const args = process.argv.slice(2), arg = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
-  const w = makeWorker({ engine: arg('--engine'), key: arg('--key'), drive: arg('--drive'), images: arg('--images'), root: arg('--root'), listings: arg('--listings'), origin: arg('--origin') });
+  // the host's recorded sign-in page signature (the proof, step 8): checked here, loudly, so a mistyped file never silently holds every gallery
+  const sig = arg('--sign-in-shell') ? JSON.parse(fs.readFileSync(arg('--sign-in-shell'), 'utf8')) : undefined;
+  if (sig !== undefined && (!Array.isArray(sig) || !sig.length || shellsOf(sig).length !== sig.length)) { console.error('--sign-in-shell: expected [["specific string", "another specific string", ...], ...], each list 2+ strings of 8+ characters'); process.exit(2); }
+  const w = makeWorker({ engine: arg('--engine'), key: arg('--key'), drive: arg('--drive'), images: arg('--images'), root: arg('--root'), listings: arg('--listings'), origin: arg('--origin'),
+    signInShell: sig });
   const phase = arg('--phase', 'all'); console.log(JSON.stringify({ done: await w.run(phase === 'start' || phase === 'finish' ? 'build' : phase) }));
 })().catch(e => { console.error(e); process.exit(1); });

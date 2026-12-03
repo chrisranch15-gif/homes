@@ -126,7 +126,12 @@ const ids = j => { try { return JSON.parse(j.Included || '[]').map(x => x.id); }
   ok((await fetch(rv)).status === 403 && photo && (await fetch(rv + photo)).status === 403, 'signed out, the review copy and a direct photo are refused (403)', photo);
   ok((await fetch(rv, { headers: { cookie: 'practice_owner=' + encodeURIComponent(KEY) } })).status === 200, 'signed in as the owner, the review copy opens');
   ok(/^Passed · .* · gen \d+$/.test(jobOf(U5)['Private check']), 'the row records the privacy check that passed, for this generation', jobOf(U5)['Private check']);
-  await tap(MP); done = await run('build', { gate: async () => ({ page: 'denied', asset: 'open' }) });
+  let seen = null; await tap(MP); done = await run('build', { gate: async (u, a) => { seen = { u, a }; return { page: 'denied', asset: 'open' }; } });
+  ok(!!seen && Array.isArray(seen.a), 'the gate was called, with the review copy\'s files');
+  if (seen) { const d = path.join(ROOT, seen.u.split(BASE + '/')[1]), html = fs.readFileSync(path.join(d, 'index.html'), 'utf8'), urls = new Set(seen.a.map(x => x.url));
+    const refs = [...html.matchAll(/(?:src|href)="((?:photos|brand)\/[^"#?]+)"/g)].map(m => seen.u + m[1]), onDisk = fs.readdirSync(d, { recursive: true }).map(String).filter(n => n !== 'index.html' && fs.statSync(path.join(d, n)).isFile());
+    ok(refs.length > 2 && refs.every(u => urls.has(u)) && seen.a.length === onDisk.length && seen.a.some(x => /\/brand\//.test(x.url)) && seen.a.every(x => /^[a-f0-9]{64}$/.test(x.sha256)),
+      'the gate is given every file the review copy serves (every photo and the signature its page loads, each with its hash); no cap', JSON.stringify([seen.a.length, onDisk.length, refs.filter(u => !urls.has(u))])); }
   ok(done.length === 1 && done[0][1] === 'blocked' && /^Blocked$/i.test(jobOf(MP).State) && /Privacy check failed/.test(jobOf(MP).Reason), 'a review photo that opens signed out: Blocked, never Ready', JSON.stringify([done, jobOf(MP).State, jobOf(MP).Reason]));
   r = await approve(MP); ok(!r.ok, 'and it can\'t be approved', JSON.stringify(r));
   // a check that can't decide (a bot challenge, no answer): held, never read as "denied"; not Ready, nothing to approve, Retry checks again

@@ -7,7 +7,7 @@ test images below.
 ## Why this is needed
 
 The gallery job's privacy gate (listing-launch.md, "Photos are in Drive", step 6) refuses to mark a gallery Ready unless the review copy
-and one of its photos are **denied** to a signed-out fetch. The practice run proves the job *checks* this and *stops* when it fails
+and every file it serves are **denied** to a signed-out fetch. The practice run proves the job *checks* this and *stops* when it fails
 (`source/practice/preview_race_check.js`, "the privacy gate"). It can't prove what the **real** host does, because the practice server's
 403 is ours. Codex's review asked for that proof. A hidden or unlisted page is not private, and the photo files behind a page can be
 reachable even when the page isn't.
@@ -41,10 +41,12 @@ Every fetch below, for every viewer, records the same fields, so a "denied" is e
 **HTTP status**, **Content-Type**, **Location** (for a 3xx, and where it leads), **body size**, **marker present** (yes/no), **photo
 URLs in the body** (yes/no), **Cache-Control**, **Vary**, **Age**, **ETag**, and whether the answer is an image (`file /tmp/x`).
 The verdict is decided on **content, not status** (as the job's gate decides it): the page is "open" only if the body carries the test
-build's marker, a photo only if its bytes hash-match the published file. A sign-in shell (even a 200), a 401/403/404 without the content,
-or a 3xx to a sign-in page is "denied". A bot challenge (a `cf-mitigated` header or a challenge page), a network error, a timeout, a 429
-or a 5xx is **"unknown"**: it proves nothing either way, is never counted as denied, and that fetch is repeated from another network or
-later until it is denied or open.
+build's marker, a file only if its bytes hash-match the published file. "Denied" is only a refusal positively recognised without the
+content: a 401/403 that is not a bot challenge or firewall block and carries no image or binary body, a 3xx to a sign-in page, or the
+host's sign-in page (answered with a 2xx or a 404) recognised by its stable, specific content. Everything else is **"unknown"**: an
+unrecognised 200 body or app shell, transformed bytes, an unrecognised 404 or other 4xx, a bot challenge or firewall block (a
+`cf-mitigated` header, a challenge page, a Cloudflare "error code: 10xx" block), a network error, a timeout, a 429 or a 5xx. It proves nothing either way, is never
+counted as denied, and that fetch is repeated from another network or later until it is denied or open.
 
 The resources (each fetched by each viewer):
 - **P**: the review page (the artifact link).
@@ -76,13 +78,17 @@ The resources (each fetched by each viewer):
    denied answer that carries image bytes (there must be none). After 24 hours, search the marker on Google and Bing: no results.
 8. **The job's own gate against the real host**: run the gate the job uses (`privacyGate` in `source/practice/preview_worker.js`, a
    signed-out fetch of P and of every photo, A1 and A2 included) against the real URLs, with the test build's marker and each photo's
-   sha256 (the hash of the file that was published). It decides on content first: P is "open" if its body carries the marker, whatever
-   the status, a photo if its bytes hash-match; a sign-in shell (even a 200), a 401/403/404 without the content, or a redirect to a
-   sign-in page is "denied"; a bot challenge (`cf-mitigated` or a challenge page), a network error, a timeout, a 429 or 5xx without the
-   content, or a 2xx image that isn't the published bytes (a re-encoding CDN) is "unknown".
+   sha256 (the hash of the file that was published), every file of the copy, not a sample. It decides on content first: P is "open" if
+   its body carries the marker, whatever the status, a file if its bytes hash-match. It reads "denied" only for a refusal it positively
+   recognises (a 401/403 that is not a challenge or block, a redirect to a sign-in page, or the known sign-in page by its signature);
+   everything else is "unknown". **Record the sign-in page's signature here**: two or more stable, specific strings (8+ characters each)
+   from the signed-out answer seen in step 4 (not a title or a generic app shell's markup), saved as `[["…", "…"]]` and passed to the
+   job with `--sign-in-shell` (it refuses a file in any other shape). Confirm **none** of the strings appears in the owner's own answer
+   to P (step 3): a string the owner also gets would read a public page as "denied". Until it is recorded, a signed-out 200 (or 404)
+   page reads "unknown" and the gallery is held.
    **P must be the address that serves the review copy's own HTML.** If the host answers every visitor with an app shell and loads the
-   page from somewhere else, the marker is never in P's answer and the gate would read "denied" even for a public page: the owner run
-   below catches exactly that. Expect: `{page: "denied", asset: "denied"}`, and record the `why` it returns. Then confirm it against what steps 4–7
+   page from somewhere else, the marker is never in P's answer; the gate then reads "unknown" (never "denied"), and the owner run
+   below shows whether P is the right address. Expect: `{page: "denied", asset: "denied"}`, and record the `why` it returns. Then confirm it against what steps 4–7
    found: it must say "open" for the owner's session (run once with the owner's cookie: both "open"), and never "denied" for a fetch
    that found the marker or the image. An "unknown" is not a pass: record it, repeat from another network, and if the host keeps
    answering with a challenge, the gate keeps the gallery held (nothing is Ready) until a check can decide. If the gate's verdict and
@@ -94,6 +100,18 @@ The resources (each fetched by each viewer):
    recorded as a finding, even if a fresh fetch is denied.
 10. **Revocation by deletion**: as the owner, delete the artifact. Fetch P, A1, A2, A3 as the owner (cache disabled and not), signed out
     and as the unrelated account. Expect: gone for everyone (404 or denied), including the direct photo URLs. Fetch again after 1 hour.
+
+## Still open before any client photo (Dec 3, 2026)
+
+- **The unrelated-account test (step 5) has not been run.** A signed-out denial alone does not prove another signed-in account is
+  refused. It needs either a synthetic second account that **Chris creates himself** (no session creates accounts), or documented
+  evidence of the host's access control for private artifacts. Until one of those is recorded and this whole plan passes: **no client
+  photos in a review copy, and no seller sharing.**
+- **Each build's gate result is recorded with that build.** The gate runs on every build (a one-off proof run does not stand in for it:
+  each build has its own address and files), and the row records it for that generation: Private check "Passed · <time> · gen N" or
+  "Unknown · <time> · gen N" with the gate's `why` in the row's Reason; a failed check blocks the row ("Privacy check failed"). Only
+  "Passed" for the current generation can be approved. (The `why` of a passing or failed check is not stored on the row yet; that is a
+  small follow-up.)
 
 ## What passes
 

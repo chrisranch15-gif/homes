@@ -65,12 +65,14 @@ function* tcRun(id, N, clock, what) {
 }
 // The hourly check (dispatch.md): the cheap check ends "Quiet" when nothing waits, unless the message named the job (the wake);
 // step 2 sets "Doing" on the waiting tc rows; a "Doing" row older than 2 hours is a shift that died: taken again. Claim rows
-// (D "Change it claim") are tc.md's own and are left to it. Then the TC job (tc.md) on the note.
+// (D "Change it claim") are tc.md's own: never set "Doing" here, but one stuck over 2 hours makes the shift run. Then the TC job (tc.md) on the note.
 function* dispatch(id, N, clock, named) {
   const todo = yield { op: 'read', tab: 'To do' }, now = clock();
-  const waiting = []; todo.forEach((r, i) => { if (!i || r[1] !== 'tc' || !/^tc\|fb:/.test(String(r[4] || '')) || r[3] === 'Change it claim') return;
-    const f = String(r[5] || '').trim(), at = ChangeIt.when(r[0]); if (!f || (/^doing$/i.test(f) && at != null && now - at > 2 * HOUR)) waiting.push(i + 1); });
-  if (!waiting.length && !named) return 'quiet';
+  const waiting = []; let staleClaim = false; todo.forEach((r, i) => { if (!i || r[1] !== 'tc' || !/^tc\|fb:/.test(String(r[4] || ''))) return;
+    const f = String(r[5] || '').trim(), at = ChangeIt.when(r[0]);
+    if (r[3] === 'Change it claim') { const m = /^Doing \S+ (.+)$/.exec(f), t = m && ChangeIt.when(m[1]); if (t != null && now - t > 2 * HOUR) staleClaim = true; return; }   // tc.md's own: never set Doing here
+    if (!f || (/^doing$/i.test(f) && at != null && now - at > 2 * HOUR)) waiting.push(i + 1); });
+  if (!waiting.length && !staleClaim && !named) return 'quiet';
   for (const row of waiting) yield { op: 'set', tab: 'To do', row, col: 6, values: ['Doing'] };
   return yield* tcRun(id, N, clock);
 }

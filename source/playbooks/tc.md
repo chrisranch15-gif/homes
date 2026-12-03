@@ -39,7 +39,8 @@ Column C names the shadow row as "Logged · Address · first 60 characters of C"
   later draft; if it's a general rule, propose it as a lesson.
 - **Once only** (Chris, Dec 3, 2026): one Change it note gets exactly one rewrite, however many runs see it (the wake, the hourly run, both at once).
   - *The note* is TC feedback row N with When W. *Its To do rows* are every To do row whose E starts "tc|fb:N:" with the same minute as W after
-    that (any form: "12/3/2026 15:33:00", "2026-12-03 15:33", "Thu Dec 03 2026 15:33:00 GMT-0800 (…)"; compare in Pacific time). There can be
+    that (any form: "12/3/2026 15:33:00", "12/3/2026 3:33 PM", "2026-12-03 15:33", "Thu Dec 03 2026 15:33:00 GMT-0800 (…)"; compare in
+    the Sheet's time zone, Pacific). There can be
     several: the engine's, and claims. A woken run often starts before the engine has queued one.
   - *Done already?* Read To do and TC shadow fresh. The note is done when one of its To do rows has F "Done", or a TC shadow row's E ends with
     "(replaces: Change it fb:N, W)". Then don't rewrite: set each of its To do rows that isn't "Done" or "Backed off…" to F "Done", G now,
@@ -49,6 +50,8 @@ Column C names the shadow row as "Logged · Address · first 60 characters of C"
     all run. Never write a claim over another row's F. Then read To do again: among this note's claim rows whose F starts "Doing" and is under
     2 hours old, the lowest Sheet row wins. Not yours: set your claim's F "Backed off: <winner's run id> has it" and leave the note alone.
     Claims over 2 hours old with no Done are a run that died: set their F "Backed off: stale" and don't count them.
+  - *No rewrite after all* (the message no longer needs to go out, or it waits on Chris): your claim gets the same end as the note's other
+    rows, never left on "Doing": F "Done", H why no rewrite; or F "Waiting: <why>".
   - *Last look.* Right before create_draft (or the Check-in row), read To do and TC shadow once more. Done already → the rule above; your
     claim isn't the winner any more → back off. Either way make nothing.
   - *Make it, then mark it at once.* The revised draft or Check-in row ("(revised per Chris)" at the end of C), E ending with a blank line

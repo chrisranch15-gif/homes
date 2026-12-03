@@ -65,7 +65,10 @@ function verdict(s) {
   const revised = shadow.filter(r => /\(revised per Chris\)$/.test(r[2]));
   const mine = todo.filter(r => /^tc\|fb:3:/.test(r[4]));
   const open = mine.filter(r => !/^(done|backed off)/i.test(String(r[5]).trim()));
-  const office = ChangeIt.state(fb, todo.filter(r => /^tc\|fb:/.test(r[4] || '')), KEY, NOW + 3600e3), desk = ChangeIt.state(fb, todo.filter(x => /^tc\|fb:/.test(x[4] || '')), KEY, NOW + 3600e3);
+  // each screen's own read, as it loads it: the Office 'TC feedback'!A1:F and 'To do'!A1:H without the header (loadSheet), the Desk A2:F and A2:H (liveLoad)
+  const rng = (r, a) => { const v = book.getRange(r).getDisplayValues(); while (v.length && !v[v.length - 1].some(x => x !== '')) v.pop(); return a ? v.slice(1) : v; };
+  const office = ChangeIt.state(rng("'TC feedback'!A1:F", 1), rng("'To do'!A1:H", 1).filter(r => /^tc\|fb:/.test(r[4] || '')), KEY, NOW + 3600e3);
+  const desk = ChangeIt.state(rng("'TC feedback'!A2:F"), rng("'To do'!A2:H").filter(x => /^tc\|fb:/.test(x[4] || '')), KEY, NOW + 3600e3);
   return { revised: revised.length, rows: mine.length, open: open.length, office: office && office.key, desk: desk && desk.key, outs: s.procs.map(p => p.name + '=' + p.out).join(' '), todo: mine };
 }
 const results = []; let failed = 0;
@@ -112,11 +115,14 @@ let s5 = { sheet: queued, procs: [wake('run-wake')].map(p => Object.assign({}, p
 s5 = dies(s5, 0, op => op.op === 'append' && op.tab === 'TC shadow');
 s5.procs.push(Object.assign(proc('later', () => dispatch('run-later', N, clockOf(3 * 3600e3), false)), { got: [] })); while (!s5.procs[1].done) s5 = step(s5, 1);
 v = verdict(s5); check(good(v), line(v) + ' (the "(replaces: ...)" line tells it the rewrite is made)');
-console.log('\n6. The run dies right after its claim; the claim goes stale; a run three hours later');
-let s6 = { sheet: queued, procs: [wake('run-wake')].map(p => Object.assign({}, p, { got: [] })), trace: [] };
+for (const [label, from] of [['before the 15-minute check queued anything', snap0], ['after the engine queued its row', queued]]) {
+console.log('\n6. The run dies right after its claim, ' + label + '; the claim goes stale; the engine checks; a run three hours later');
+let s6 = { sheet: from, procs: [wake('run-wake')].map(p => Object.assign({}, p, { got: [] })), trace: [] };
 s6 = dies(s6, 0, op => op.op === 'append' && op.tab === 'To do');
-s6.procs.push(Object.assign(proc('later', () => dispatch('run-later', N, clockOf(3 * 3600e3), false)), { got: [] })); while (!s6.procs[1].done) s6 = step(s6, 1);
+s6.procs.push(Object.assign(engine(), { got: [] })); while (!s6.procs[1].done) s6 = step(s6, 1);
+s6.procs.push(Object.assign(proc('later', () => dispatch('run-later', N, clockOf(3 * 3600e3), false)), { got: [] })); while (!s6.procs[2].done) s6 = step(s6, 2);
 v = verdict(s6); check(good(v) && v.todo.some(r => /^Backed off: stale/.test(r[5])), line(v) + ' · the dead claim: ' + (v.todo.find(r => /^Backed off/.test(r[5])) || [])[5]);
+}
 console.log('\n7. Without the claim (the old playbook: rewrite, no To do marks), the same wake then hourly run');
 const oldRun = (id, off) => proc(id, function* () { const clock = clockOf(off); const fb = yield { op: 'read', tab: 'TC feedback' }; const todo = yield { op: 'read', tab: 'To do' };
   const waiting = todo.some((r, i) => i && /^tc\|fb:3:/.test(r[4]) && !String(r[5]).trim()); if (id === 'hourly-old' && !waiting) return 'quiet';

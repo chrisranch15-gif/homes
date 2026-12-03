@@ -72,7 +72,7 @@ var ChangeIt = (function () {
       if (!/^backed off/i.test(String(r[5] || '').trim())) hits.push(r); });
     var rank = function (r) { var s = String(r[5] || '').trim(); return /^done/i.test(s) ? 5 : /^doing/i.test(s) ? 4 : /^(waiting|blocked|failed)/i.test(s) ? 3 : s && !/^before the switch/i.test(s) ? 2 : !s ? 1 : 0; };
     var hit = null; hits.forEach(function (r) { var k = rank(r), h = hit ? rank(hit) : -1; if (k > h || (k === h && (k === 4 || k === 3))) hit = r; });   // the first Done, the newest Doing or stop, the first in line
-    return hit ? { at: when(hit[0]), status: String(hit[5] || '').trim(), doneAt: when(hit[6]), note: String(hit[7] || '').trim(), rows: hits.length } : null; }
+    return hit ? { at: when(hit[0]), status: String(hit[5] || '').trim(), doneAt: when(hit[6]), note: String(hit[7] || '').trim() } : null; }
   function wakeKind(w) { return /^woke/i.test(w) ? 'sent' : /^no wake/i.test(w) ? 'office' : /^wake failed/i.test(w) ? 'failed' : ''; }
   // what goes in the Wake cell: the honest result of the nudge
   function wakeCell(res, now) { res = res || {};

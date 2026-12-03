@@ -42,7 +42,9 @@ def build(key):
              f'<p style="max-width:640px;font-size:17px;line-height:1.65;margin:14px 0 0">{E(G.get("text", ""))}</p>'
              f'<div class="ctas"><a class="btn dark" href="{E(G["url"])}">Explore the {E(G["name"])} guide</a></div></div></section>') if G else ''
     credit = f'<p class="credit">Photos: {E(L["credit"])}</p>' if L.get('credit') else ''
-    cfg = json.dumps({'api': API, 'key': key, 'listing': addr, 'photos': [{'src': ph(s), 'alt': title_of(s)} for s in order]})
+    group_of = {s: n for n, g in L['groups'] for s in g}
+    cap = lambda s: group_of.get(s, '') if title_of(s).startswith(key) else title_of(s)  # a bare file-name title shows its room group instead
+    cfg = json.dumps({'api': API, 'key': key, 'listing': addr, 'photos': [{'src': ph(s), 'alt': cap(s)} for s in order]})
     ld = json.dumps({'@context': 'https://schema.org', '@type': L.get('type', 'SingleFamilyResidence'), 'name': addr, 'url': url,
                      'address': {'@type': 'PostalAddress', 'streetAddress': addr, 'addressLocality': L['city'], 'addressRegion': L['state']},
                      **({} if land else {'numberOfRooms': L['beds'], **({'floorSize': {'@type': 'QuantitativeValue', 'value': sq, 'unitCode': 'FTK'}} if sq else {})}),
@@ -95,15 +97,15 @@ input,select,textarea{{font:inherit;font-size:16px;padding:12px 14px;border-radi
 .chris .nm{{font-family:var(--serif);font-size:30px}}footer{{padding:26px 0 40px;font-size:12px;color:#6B655C;border-top:1px solid var(--line)}}.credit{{font-size:12px;color:var(--muted);margin-top:16px}}
 .lb{{position:fixed;inset:0;z-index:20;background:rgba(10,12,13,.96);display:none;align-items:center;justify-content:center}}.lb.on{{display:flex}}
 .lb img{{max-width:94vw;max-height:84vh;object-fit:contain}}.lb p{{position:absolute;bottom:18px;left:0;right:0;text-align:center;color:#ddd;font-size:14px;margin:0}}
-.lb button{{position:absolute;background:rgba(255,255,255,.12);color:#fff;border:0;width:48px;height:48px;border-radius:999px;font-size:22px;cursor:pointer}}
+.lb button{{position:absolute;background:rgba(22,25,27,.78);color:#fff;border:1px solid rgba(255,255,255,.4);width:48px;height:48px;border-radius:999px;font-size:22px;cursor:pointer}}
 .lb .x{{top:16px;right:16px}}.lb .pv{{left:14px;top:50%}}.lb .nx{{right:14px;top:50%}}
-.brand{{min-width:0}}@media(max-width:760px){{.brand{{font-size:15px}}.spec{{grid-template-columns:repeat(2,minmax(0,1fr))}}ul.feats,ul.feats.n4{{grid-template-columns:repeat(2,minmax(0,1fr))}}.grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}.two{{grid-template-columns:1fr}}}}
+.brand{{min-width:0}}@media(max-width:760px){{.lb .pv,.lb .nx{{top:auto;bottom:52px}}.lb img{{max-height:72vh}}.brand{{font-size:15px}}.spec{{grid-template-columns:repeat(2,minmax(0,1fr))}}ul.feats,ul.feats.n4{{grid-template-columns:repeat(2,minmax(0,1fr))}}.grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}.two{{grid-template-columns:1fr}}}}
 </style></head><body>
 <header class="hero"><img src="photos/{key}/{L['hero']}.webp" alt="{E(addr)}, {E(place)}" fetchpriority="high">
 <div class="top"><div class="wrap"><span class="brand">{E(A['team'])}</span><a class="call" href="tel:{A['tel']}">{E(A['phone'])}</a></div></div>
 <div class="hc"><div class="wrap"><p class="eb">{E('Coming soon' if soon else L['status'])} · {E((hood + ' · ' if hood else '') + L['city'])}</p><h1>{E(addr)}</h1><p class="place">{E(place)}</p>
 <div class="row"><span class="price">{price}</span><span class="facts">{' · '.join(facts)}</span></div>
-<div class="ctas"><a class="btn gold" href="#tour">Request a tour</a><a class="btn line" href="#photos">See all {len(order)} photos</a></div></div></div></header>
+<div class="ctas"><a class="btn gold" href="#tour">Request a tour</a><a class="btn line" href="#photos" data-i="0">See all {len(order)} photos</a></div></div></div></header>
 <main>
 <section class="s"><div class="wrap"><p class="eb">{E(L.get('eyebrow', 'The home'))}</p>{'<p class="lede">' + E(lede) + '</p>' if lede else ''}
 <div class="spec">{spec}</div>{more}
@@ -136,9 +138,10 @@ fetch(C.api+'?api=openhouses&page='+encodeURIComponent(C.key)).then(r=>r.json())
 const post=b=>fetch(C.api,{{method:'POST',headers:{{'Content-Type':'text/plain;charset=utf-8'}},body:JSON.stringify(Object.assign({{listing:C.listing,page:C.key,source:src}},b))}}).then(r=>r.json());
 post({{type:'visit',view:'home',visitor:vid}}).catch(()=>{{}});
 let i=0;const lb=$('#lb'),show=n=>{{i=(n+C.photos.length)%C.photos.length;$('#lbi').src=C.photos[i].src;$('#lbi').alt=C.photos[i].alt;$('#lbc').textContent=C.photos[i].alt+'  ·  '+(i+1)+' / '+C.photos.length}};
-document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{{show(+b.dataset.i);lb.classList.add('on');lb.querySelector('.x').focus()}});
-lb.querySelector('.x').onclick=()=>lb.classList.remove('on');lb.querySelector('.pv').onclick=()=>show(i-1);lb.querySelector('.nx').onclick=()=>show(i+1);
-document.addEventListener('keydown',e=>{{if(!lb.classList.contains('on'))return;if(e.key==='Escape')lb.classList.remove('on');if(e.key==='ArrowLeft')show(i-1);if(e.key==='ArrowRight')show(i+1)}});
+const open=n=>{{show(n);lb.classList.add('on');document.body.style.overflow='hidden';lb.querySelector('.x').focus()}},shut=()=>{{lb.classList.remove('on');document.body.style.overflow=''}};
+document.querySelectorAll('[data-i]').forEach(b=>b.onclick=e=>{{e.preventDefault();open(+b.dataset.i)}});
+lb.querySelector('.x').onclick=shut;let sx=null;lb.addEventListener('touchstart',e=>{{sx=e.touches[0].clientX}},{{passive:true}});lb.addEventListener('touchend',e=>{{if(sx===null)return;const dx=e.changedTouches[0].clientX-sx;sx=null;if(Math.abs(dx)>40)show(i+(dx<0?1:-1))}});lb.querySelector('.pv').onclick=()=>show(i-1);lb.querySelector('.nx').onclick=()=>show(i+1);
+document.addEventListener('keydown',e=>{{if(!lb.classList.contains('on'))return;if(e.key==='Escape')shut();if(e.key==='ArrowLeft')show(i-1);if(e.key==='ArrowRight')show(i+1)}});
 let T='tour';const LABEL={{tour:'Request a tour',question:'Send my question',follow:'Follow this home'}},OK={{tour:"Thank you. I'll reach out personally to set a time.",question:"Thank you. I'll get you an answer personally.",follow:"You're following this home. I'll let you know if anything changes."}};
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{{T=t.dataset.t;document.querySelectorAll('.tab').forEach(x=>x.setAttribute('aria-selected',x===t));document.querySelectorAll('[data-for]').forEach(x=>x.hidden=x.dataset.for!==T);$('#go').textContent=LABEL[T]}});
 $('#lf').onsubmit=async e=>{{e.preventDefault();const f=e.target,v=n=>(f.elements[n]?f.elements[n].value.trim():''),b=$('#go');

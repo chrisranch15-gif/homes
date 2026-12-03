@@ -232,9 +232,10 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:F", todo: "'To do'!A1:H", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
+  if (out.todo) out.todo = out.todo.filter(r => /^tc\|fb:/.test(r[4] || ''));   // only the Change it rows the cards read (the tab is long)
   S.sheet = out; S.at = Date.now();
   try { store('sheet', JSON.stringify({ at: S.at, out })); } catch (e) { }
 }
@@ -569,7 +570,7 @@ function tcNeedsChris(r, calls) {   // only what Chris must act on: urgent items
 function tcSheet(a) {
   const rs = shadowRows(a), calls = tcCalls(), day = t => new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
   // 1. what needs Chris: urgent items, notes for him and drafts he hasn't ruled on (newest first, max 6)
-  const need0 = rs.filter(r => tcNeedsChris(r, calls)).reverse(), need = need0.filter(r => /^urgent/i.test(r[2] || '')).concat(need0.filter(isDecision), need0.filter(isDraftRow), need0.filter(r => isCheckin(r) && !isDecision(r)), need0.filter(r => !isDraftRow(r) && !isCheckin(r) && !/^urgent/i.test(r[2] || ''))).slice(0, 10);   // urgent, then emails ready to send, check-ins, then notes
+  const need0 = rs.filter(r => tcNeedsChris(r, calls) || tcFixShown(r, calls)).reverse(), need = need0.filter(r => /^urgent/i.test(r[2] || '')).concat(need0.filter(isDecision), need0.filter(isDraftRow), need0.filter(r => isCheckin(r) && !isDecision(r)), need0.filter(r => !isDraftRow(r) && !isCheckin(r) && !/^urgent/i.test(r[2] || ''))).slice(0, 10);   // urgent, then emails ready to send, check-ins, then notes
   // 2. key dates: the seller dates read from the contract (newest row per step); otherwise upcoming deadlines
   const sd = {}; rs.filter(r => /^seller date:/i.test(r[2] || '')).forEach(r => { sd[String(r[2]).replace(/^seller date:\s*/i, '')] = r; });
   const dates = Object.entries(sd).map(([m, r]) => ({ m, t: dueAt(r[3]), note: r[4] }));
@@ -577,7 +578,11 @@ function tcSheet(a) {
   ((S.sheet && S.sheet.sellertl) || []).filter(r => sameHome(r[1], a) && r[2]).forEach(r => { let x = dates.find(d => d.m === r[2]); if (!x) dates.push(x = { m: r[2] });
     if (r[0]) x.t = dueAt(r[0]); if (r[3]) x.note = r[3]; x.done = /^done/i.test(String(r[4] || '').trim()); });
   dates.sort((p, q) => (p.done === q.done ? 0 : p.done ? -1 : 1) || (p.t || 9e15) - (q.t || 9e15));
-  const card = r => { const k = shadowKey(r), urgent = /^urgent/i.test(r[2] || '');
+  const card = r => { const k = shadowKey(r), fx = tcFix(k);   // a Change it shows where it stands, right on the card Chris tapped
+    if (fx && fx.key !== 'notsaved' && tcFixShown(r, calls)) return tcFixCard(r, k, fx);
+    if (fx && fx.key === 'notsaved' && (!calls[k] || /^change it$/i.test(calls[k].call || ''))) return card0(r).replace(/^<div class="row" style="display:block">/, m => m + tcFixHtml(fx));
+    return card0(r); };
+  const card0 = r => { const k = shadowKey(r), urgent = /^urgent/i.test(r[2] || '');
     if (isDecision(r) && !(S.tcPick || {})[k]) return tcDecisionHtml(r, k);
     if (isCheckin(r)) return tcCheckinHtml(r, k);
     if (isDraftRow(r)) return `<div class="row" style="display:block"><div class="t"><span class="tag">Ready to send</span> ${esc(tcShort(String(r[2]).replace(/^gmail draft created:\s*/i, ''), 160))}</div>${tcDraftHtml(r, k)}
@@ -631,10 +636,33 @@ async function sellerDatesSheet(a) {
 }
 // "This feels off" on a check-in: the same as Change it, but quiet (no toast, no reopening the sheet) and it throws if nothing was saved
 async function tcChangeNow(k, note) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) throw new Error('that check-in is gone');
-  await append('TC feedback', [[nowStamp(), r[1], k, 'Change it', noFx(note)]]); fireNow('tc · ' + r[1] + ' · Change it now: ' + note); loadSheet().then(render); }
+  const l = await tcChangeSave(k, r, note); if (l.failed) throw new Error(l.failed); loadSheet().then(() => { render(); tcSheetAgain(); }); }
+/* Change it (Chris, Dec 3, 2026): save the note, read it back, nudge the TC, and write down whether the nudge went (column F, "Wake").
+   The card then shows where it really stands, read from the To do row the engine queues for it (ChangeIt in source/app/src/changeit.js). */
+async function tcChangeSave(k, r, note) { S.tcFixLocal = S.tcFixLocal || {}; S.tcFixLocal[k] = { since: Date.now(), saving: true }; { const el = $('#sheet'); if (el && el.dataset.tc) tcSheet(el.dataset.tc); }   // the card shows Saving… (the box's own text is what's being saved)
+  const l = await ChangeIt.save({ append: row => append('TC feedback', [row]), fire: () => fireNow('tc · ' + r[1] + ' · Change it now: ' + note),
+    read: () => sheetRows("'TC feedback'!A1:F"), write: (row, text) => tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'TC feedback'!F" + row, values: [[text]] }) },
+    [ChangeIt.stamp(Date.now()), r[1], k, 'Change it', noFx(note)], Date.now());   // stamped in the engine's zone, so it lines up with its To do row
+  if (l.fb && S.sheet) S.sheet.tcfb = l.fb; delete l.fb; if (l.failed) l.text = note; S.tcFixLocal[k] = l; return l; }   // a note that didn't save comes back in the box
+function tcFix(k) { return typeof ChangeIt === 'undefined' ? null : ChangeIt.state((S.sheet && S.sheet.tcfb) || [], (S.sheet && S.sheet.todo) || [], k, Date.now(), (S.tcFixLocal || {})[k]); }
+function tcFixShown(r, calls) { const k = shadowKey(r), c = (calls || tcCalls())[k];   // a later call (Handled, Sent, Skipped) clears it
+  return typeof ChangeIt !== 'undefined' && (!c || /^change it$/i.test(c.call || '')) && ChangeIt.visible(tcFix(k), Date.now()); }
+function tcFixHtml(st) { const c = st.tone === 'ok' ? 'var(--good)' : st.tone === 'bad' ? 'var(--warn)' : 'var(--accent)';
+  return `<div data-fixstate="${esc(st.key)}" style="margin-top:8px;padding:8px 12px;border-left:3px solid ${c};background:var(--raised);border-radius:8px"><div class="t" style="font-size:14px;color:${c}">${esc(st.title)}</div><div class="s" style="margin-top:2px">${esc(st.text)}</div>${st.note ? `<div class="s" style="margin-top:4px">Your note: ${esc(tcShort(st.note, 200))}</div>` : ''}</div>`; }
+// a TC item with a Change it on it: what it was, where the change stands, and Handled to clear it
+function tcFixCard(r, k, st) { const t = tcShort(String(r[2]).replace(/^(check-in ready|decision for chris|gmail draft created|urgent):\s*/i, ''), 160), bad = st.key === 'failed' || st.key === 'unconfirmed';
+  return `<div class="row" style="display:block"><div class="t"><span class="tag${bad ? ' now' : ''}">Your change</span> ${esc(t)}</div>${tcFixHtml(st)}
+    ${st.key === 'saving' ? '' : `<div class="acts" style="margin-top:8px">${st.key !== 'ready' ? `<button class="pill ghost" type="button" data-act="tcfixcheck" data-k="${esc(k)}">Check again</button>` : ''}${bad ? `<button class="pill ghost" type="button" data-act="tcfix" data-k="${esc(k)}">Change it again</button>` : ''}<button class="pill ghost" type="button" data-act="tccall" data-k="${esc(k)}" data-v="Handled">Handled</button></div>`}</div>`; }
 async function tcCall(k, call, note) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return;
-  try { await append('TC feedback', [[nowStamp(), r[1], k, call, noFx(note || '')]]); if (call === 'Change it') fireNow('tc · ' + r[1] + ' · Change it now: ' + note);   // no means not yet: the engine queues it too, this wakes the TC now (Chris, Dec 1, 2026)
-    toast(call === 'Skipped' ? 'Skipped. Your TC learns from that too.' : call === 'Change it' ? 'Got it. Your TC is rewriting it; the new version comes back here.' : 'Saved. Your TC reads this on its next run.'); await loadSheet(); render(); tcSheet(r[1]); } catch (e) { toast('Not saved — try again.'); } }
+  if (call === 'Change it') {   // no means not yet: the engine queues it, the wake nudges it (Chris, Dec 1, 2026); the card says which really happened
+    const l = await tcChangeSave(k, r, note || ''); if (l.failed) { tcSheet(r[1]); return toast('Not saved. Try again.'); }
+    toast(l.unconfirmed ? 'Sent, but it didn’t read back. Check the card.' : 'Saved. The card shows where it stands.'); render(); tcSheet(r[1]); loadSheet().then(() => { render(); tcSheetAgain(); }); return; }
+  try { await append('TC feedback', [[nowStamp(), r[1], k, call, noFx(note || '')]]); if (S.tcFixLocal) delete S.tcFixLocal[k];
+    toast(call === 'Skipped' ? 'Skipped. Your TC learns from that too.' : 'Saved. Your TC reads this on its next run.'); await loadSheet(); render(); tcSheet(r[1]); } catch (e) { toast('Not saved — try again.'); } }
+// redraw an open deal sheet that shows a Change it, so its status follows the Sheet (not while Chris is typing in it)
+function tcSheetAgain() { const el = $('#sheet'); if (!el || !el.dataset.tc || S.tcEdit || !el.querySelector('[data-fixstate]')) return; const ae = document.activeElement;
+  if ((ae && el.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) || [...el.querySelectorAll('input,textarea')].some(x => x.value !== x.defaultValue)) return;   // never over something being typed
+  tcSheet(el.dataset.tc); }
 function business() {
   const ds = deals(), y = new Date().getFullYear(), gci = d => d.gci || (d.price && d.pct ? d.price * d.pct / 100 : 0);
   const closed = ds.filter(d => /closed|sold/i.test(d.status) && d.closing && new Date(d.closing).getFullYear() === y);
@@ -1551,7 +1579,9 @@ function runLaunchNow(listing, photos) { queueJob('launch', listing, photos ? 'P
 const noFx = v => String(v || '').replace(/^[=+\-@]/, "'$&");   // a note that starts with - or = stays text in the Sheet
 // Wake the hourly check right now for something the engine also queues (it writes the To do row within 15 minutes, so nothing is lost
 // if this can't reach it, as on office.ranchpnw.com). No To do row here, so the same job never runs twice.
-function fireNow(what) { tool('Claude Code Remote', 'fire_trigger', { trigger_id: DISPATCH_TASK, text: 'From the Office, do this now: ' + what }).catch(() => { }); }
+// Resolves to what really happened ({ ok } or { ok: false, why }), never throws. office.ranchpnw.com has no way to wake it: 'office'.
+function fireNow(what) { if (S.officeMode || !caps.mcp) return Promise.resolve({ ok: false, why: 'office' });
+  return tool('Claude Code Remote', 'fire_trigger', { trigger_id: DISPATCH_TASK, text: 'From the Office, do this now: ' + what }).then(() => ({ ok: true }), e => ({ ok: false, why: (e && e.message) || 'no answer' })); }
 async function socRedo(set, note) {   // a social set Chris turned down, with what to change: a Redo row (listing-marketing.md JOB 2); the engine queues it, and this wakes it now
   await append('Marketing changes', [[nowStamp(), set.address, 'Social posts · ' + set.event, noFx(note), 'Redo', '', 'Chris asked for a redo of the ' + set.event + ' posts']]);
   fireNow('marketing · ' + set.address + ' · Social posts · ' + set.event + ': Redo: ' + note); }
@@ -1897,7 +1927,8 @@ document.addEventListener('click', async e => {
   else if (a === 'tcview') { const v = b.dataset.k + '#' + b.dataset.i; S.tcView = S.tcView === v ? null : v; const el = $('#sheet'); tcSheet(el && el.dataset.tc); }
   else if (a === 'tceditx') { S.tcEdit = null; const el = $('#sheet'); tcSheet(el && el.dataset.tc); }
   else if (a === 'tccopy') { const r = ((S.sheet && S.sheet.shadow) || []).find(r => shadowKey(r) === b.dataset.k); try { await navigator.clipboard.writeText(r ? r[5] : ''); toast('Draft copied.'); } catch (err) { toast('Couldn’t copy on this device.'); } }
-  else if (a === 'tcfix') { const box = document.createElement('div'); box.className = 'form'; box.innerHTML = `<textarea rows="3" placeholder="What would you change, or say instead?" style="width:100%"></textarea><div class="acts" style="margin-top:8px"><button class="pill" type="button">Save</button></div>`; b.parentElement.replaceWith(box); box.querySelector('textarea').focus(); box.querySelector('button').onclick = ev => { const t = box.querySelector('textarea').value.trim(); if (t) { ev.target.disabled = true; tcCall(b.dataset.k, 'Change it', t); } }; }
+  else if (a === 'tcfix') { const box = document.createElement('div'); box.className = 'form'; box.innerHTML = `<textarea rows="3" placeholder="What would you change, or say instead?" style="width:100%">${esc(((S.tcFixLocal || {})[b.dataset.k] || {}).text || '')}</textarea><div class="acts" style="margin-top:8px"><button class="pill" type="button">Save</button></div>`; b.parentElement.replaceWith(box); box.querySelector('textarea').focus(); box.querySelector('button').onclick = ev => { const t = box.querySelector('textarea').value.trim(); if (t) { ev.target.disabled = true; ev.target.textContent = 'Saving…'; tcCall(b.dataset.k, 'Change it', t); } }; }
+  else if (a === 'tcfixcheck') { b.disabled = true; b.textContent = 'Checking…'; await loadSheet(); render(); const el = $('#sheet'); if (el && el.dataset.tc) tcSheet(el.dataset.tc); }
   else if (a === 'kit') kitSheet(x);
   else if (a === 'rsvp') { b.disabled = true; try { await tool('Google Calendar', 'respond_to_event', { calendarId: b.dataset.c, eventId: b.dataset.id, responseStatus: b.dataset.v }); toast(b.dataset.v === 'accepted' ? 'Accepted.' : 'Declined.'); await loadCalendar(); render(); } catch (err) { b.disabled = false; toast('Didn’t go through — ' + (err.message || 'try again')); } }
   else if (a === 'market') marketSheet(x);
@@ -2063,6 +2094,7 @@ function unlockSheet(msg) {
 
 /*__SOCIAL_UI__*/
 /*__IMPROVE_UI__*/
+/*__CHANGE_IT__*/
 function socSheet(key) { S.socKey = key; const set = SOCIAL.find(x => x.key === key) || {}, pk = PENDING_PACKS.find(x => x.key === key), card = (pk && pk.items.find(a => a.kind === 'Print' && (!a.look || a.look === pk.look))) || null;
   sheet(`<p class="date">Social · approve to schedule</p><h3>${esc(set.address || key)}</h3><p class="s" style="margin:-4px 0 6px">Each post as it will look. Edit a caption or time if you like, then Approve. Nothing posts until you do.</p>${card ? `<p class="s" style="margin:0 0 6px">For the neighbors: <a href="${esc(card.u)}" target="_blank" rel="noopener">${esc(card.t)}</a> (print-ready).</p>` : ''}<div id="socbody">${SocialUI.html(key)}</div><div class="acts"><button class="pill ghost" data-act="close">Close</button></div>`);
   const c = $('#sheet .card'); if (c) { c.style.maxWidth = '1180px'; c.style.width = 'calc(100vw - 32px)'; c.style.maxHeight = '92vh'; c.style.overflow = 'auto'; } }
@@ -2070,7 +2102,7 @@ function socSheet(key) { S.socKey = key; const set = SOCIAL.find(x => x.key === 
 S.theme = store('theme') || 'daylight';
 try { const c = JSON.parse(store('sheet') || 'null'); if (c && c.out && Date.now() - c.at < 7 * 864e5) { S.sheet = c.out; S.at = c.at; } } catch (e) { }
 render();
-async function quietRefresh() { if (!caps.mcp || S.busy.all || S.busy.quiet) return; S.busy.quiet = true; try { await loadSheet(); render(); if (!S.busy.inbox && Date.now() - (S.inboxAt || 0) > 5 * 60e3) loadInbox(); } finally { S.busy.quiet = false; } }
+async function quietRefresh() { if (!caps.mcp || S.busy.all || S.busy.quiet) return; S.busy.quiet = true; try { await loadSheet(); render(); tcSheetAgain(); if (!S.busy.inbox && Date.now() - (S.inboxAt || 0) > 5 * 60e3) loadInbox(); } finally { S.busy.quiet = false; } }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - (S.at || 0) > 45e3) quietRefresh(); });
 window.addEventListener('pageshow', e => { if (e.persisted) quietRefresh(); });
 setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (S.at || 0) > 150e3) quietRefresh(); }, 30e3);

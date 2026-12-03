@@ -303,6 +303,29 @@ function todo_(job, address, why, ref, seen) {
   const key = job + '|' + ref; if (seen[key]) return; seen[key] = 1;
   tab_('To do', TODO_HEADERS).appendRow([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), job, address || '', clean_(why, 200), key, seen._seed ? 'Before the switch' : '', '', '']);
 }
+// A Change it note's Ref: "fb:<row>:<When>" with the time written in the SHEET's time zone with its offset ("Thu Dec 03 2026 15:33:00
+// GMT-0800" for a Pacific Sheet), whatever time zone the script itself is set to (it used to be the date's own text in the script's zone,
+// which matched the Sheet only while the two zones agreed). A To do row already there for the same feedback row and the same minute on
+// the Sheet's clock, in any form (the old text, a TC run's claim "12/3/2026 15:33:00" or "12/3/2026 3:33:00 PM"), is that note: its
+// Ref is returned, so todo_ sees it and adds nothing (tc.md "Once only"). The existing rows are indexed once per check.
+function fbRef_(row, when, seen, tz) {
+  tz = tz || 'America/Los_Angeles';
+  const d = when instanceof Date ? when : null, two = n => ('0' + n).slice(-2);
+  const ref = 'fb:' + row + ':' + (d ? Utilities.formatDate(d, tz, "EEE MMM dd yyyy HH:mm:ss 'GMT'Z") : String(when));
+  if (seen['tc|' + ref]) return ref;
+  const minute = v => { const s = String(v).trim(); let m = /^\w{3} \w{3} \d{1,2} \d{4} \d{1,2}:\d{2}(:\d{2})? GMT[+-]\d{4}/.exec(s);
+    if (m) { const t = Date.parse(m[0]); return isNaN(t) ? null : Utilities.formatDate(new Date(t), tz, 'yyyy-MM-dd HH:mm'); }
+    let y, mo, dd; if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?)/i.exec(s))) { y = m[3]; mo = m[1]; dd = m[2]; }
+    else if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?)/i.exec(s))) { y = m[1]; mo = m[2]; dd = m[3]; }
+    else return null;
+    let h = +m[4]; if (/pm/i.test(m[6] || '') && h < 12) h += 12; if (/am/i.test(m[6] || '') && h === 12) h = 0;
+    return y + '-' + two(mo) + '-' + two(dd) + ' ' + two(h) + ':' + m[5]; };
+  if (fbRef_.seen !== seen) { fbRef_.seen = seen; fbRef_.idx = {};
+    Object.keys(seen).forEach(k => { const m = /^tc\|fb:(\d+):(.*)$/.exec(k); if (!m) return; fbRef_.idx[m[1] + '|' + m[2]] = k; const mi = minute(m[2]); if (mi && !fbRef_.idx[m[1] + '@' + mi]) fbRef_.idx[m[1] + '@' + mi] = k; }); }
+  const want = d ? Utilities.formatDate(d, tz, 'yyyy-MM-dd HH:mm') : minute(when), hit = fbRef_.idx[row + '|' + String(when)] || (want && fbRef_.idx[row + '@' + want]);
+  if (!hit && want) fbRef_.idx[row + '@' + want] = 'tc|' + ref;   // queued now: a later call in this same check sees it too
+  return hit ? hit.slice(3) : ref;
+}
 /* The people on each live deal: Deal contacts (the newest row per home and address wins; Role "Remove" drops it), the sellers
    (Sellers tab "Emails"), and the buyer's agent on the accepted offer. Returns one to-do per new thread from the last day that has
    any of them in From, To or Cc. A shared address (one title desk on two deals) goes to the deal whose street number the thread names;
@@ -377,7 +400,8 @@ function watch_() {
   if (Object.keys(live).length && (wk ? [12] : [8, 12, 16]).indexOf(hour) >= 0) todo_('tc', 'All live deals', 'Deadline check', 'deadlines:' + day + ':' + hour, seen);
   if (Utilities.formatDate(new Date(), tz, 'u') === '2' && hour >= 13) todo_('research', 'All', 'Weekly marketing research scan (researcher.md, Research cadence)', 'research:' + day, seen);   // Chris, Dec 1, 2026: monthly is too slow
   // 5. Chris's notes on TC drafts, sellers' questions, marketing changes, sellers' upgrades, settlement statements
-  get('TC feedback').slice(1).forEach((r, i) => { if (r[0] && /change it/i.test(r[3])) todo_('tc', r[1], 'Your note: ' + r[3], 'fb:' + (i + 2) + ':' + r[0], seen); });
+  const fbTz = (ss.getSpreadsheetTimeZone && ss.getSpreadsheetTimeZone()) || tz;   // the zone the Sheet shows its times in (Pacific)
+  get('TC feedback').slice(1).forEach((r, i) => { if (r[0] && /change it/i.test(r[3])) todo_('tc', r[1], 'Your note: ' + r[3], fbRef_(i + 2, r[0], seen, fbTz), seen); });
   get('Seller questions').slice(1).forEach((r, i) => { if (r[4] && /^(new|held)?$/i.test(String(r[8] || '').split(' ')[0])) todo_('seller-question', r[2], r[4], 'q:' + (i + 2), seen); });
   get('Marketing changes').slice(1).forEach((r, i) => { if (r[3] && /^(requested|new)?$/i.test(String(r[4] || ''))) todo_('marketing', r[1], r[2] + ': ' + r[3], 'mc:' + (i + 2), seen); });
   get('Marketing changes').slice(1).forEach((r, i) => { if (r[3] && /^approved$/i.test(String(r[4] || '').trim())) todo_('marketing', r[1], 'Approved: ' + r[2] + ': ' + r[3], 'mca:' + (i + 2), seen); });   // Chris's OK starts the job right away

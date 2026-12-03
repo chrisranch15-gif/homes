@@ -122,14 +122,14 @@ const DeskState = (function () {
     };
   }
   function mailbox(raw, sheet, from) {   // an engine-shaped function for Durable.signIn({ mailbox }): same operation IDs, same answers
-    const find = async op => { const v = await getValues(raw, sheet, MB + '!B1:B'); if (v === null) throw new Error('the Save requests tab is gone');   // never "not there" on a failed read: that would send it twice
+    const find = async (op, status) => { const v = await getValues(raw, sheet, MB + '!B1:B'); if (v === null) { if (status) return 0; throw new Error('the Save requests tab is gone'); }   // a failed read is never "not sent yet" (that would send it twice)
       for (let i = v.length - 1; i >= 1; i--) if (String((v[i] || [])[0]) === op) return i + 1; return 0; };
     const result = async row => { const v = await getValues(raw, sheet, MB + '!E' + row + ':E' + row), c = v && v[0] && v[0][0];
       if (!c) return null; try { return JSON.parse(String(c)); } catch (e) { return null; } };
     const waiting = { ok: false, busy: true, reason: 'Waiting for the engine to pick it up.' };
     return async function (body) {
       const op = String(body.op || ''); if (!op) return { ok: false, reason: 'no operation id' };
-      const row = await find(op);   // a network failure throws: Durable keeps the change and sends the same operation again
+      const row = await find(op, body.action === 'status');   // a network failure throws: Durable keeps the change and sends the same operation again
       if (body.action === 'status') { if (!row) return { ok: true, known: false }; const res = await result(row); return res && res.ok ? { ok: true, known: true, receipt: res.receipt } : { ok: false, known: true }; }
       if (body.action !== 'save') return { ok: false, reason: 'only saves go through the Sheet' };
       if (!row) {   // sent once per operation; a repeat (two tabs at once) is answered with the same receipt by the engine
@@ -189,7 +189,6 @@ const DeskState = (function () {
       // 1. a Desk save still on its way: never a second one behind it
       const q = mineIn(), live = q.filter(x => x.state === 'pending' || x.state === 'claimed' || x.state === 'sending');
       if (live.length) {   // waiting on its answer; if the record is held by a stopped save, say so (the change stays here and goes later)
-        if (live[0].op && !me.op && me.sent) { me.op = live[0].op; persist(o.body()); }   // only for this Desk's own sent content, never over an op it knows
         state = 'sending';
         if (me.listing && me.id) { const r0 = (await o.read('deskState', { listing: me.listing }))[0]; if (r0 && r0.held) { state = 'held'; why = r0.reason || ''; o.notify({ kind: 'held' }); } }
         return;
@@ -227,7 +226,7 @@ const DeskState = (function () {
       await conflictWith(rec, text); state = state === 'paused' ? state : 'synced';
     }
     async function send(step, text) {
-      if (partsOf(text) > CELLS) { state = 'paused'; why = 'the Desk is too big to save to the Sheet (' + text.length + ' characters)'; o.notify({ kind: 'toobig' }); return; }
+      if (partsOf(text) > CELLS) { state = 'paused'; why = 'the Desk is too big to save to the Sheet (it needs ' + partsOf(text) + ' of the ' + CELLS + ' cells a Desk state may use)'; o.notify({ kind: 'toobig' }); return; }
       me.sent = h(text); persist(text); state = 'sending';
       try {
         const r = await o.save({ steps: [step], label: LABEL });
@@ -240,8 +239,7 @@ const DeskState = (function () {
         if (e && e.conflict) { me.sent = null; persist(o.body()); again = true; return; }   // not saved: handled on the next pass (backup first, then the newer version)
         state = e && e.queued ? 'sending' : 'paused'; why = (e && e.message) || 'not saved';   // kept: Durable sends the same operation again
         if (state === 'paused' && !(e && e.held)) { me.sent = null; persist(o.body()); o.notify({ kind: 'refused', why }); }   // turned down (e.g. what the mailbox may change): said plainly, never retried on its own
-        const kept = mineIn().find(x => x.op && (x.state === 'pending' || x.state === 'claimed' || x.state === 'sending'));
-        if (kept) { me.op = kept.op; persist(o.body()); }   // so its own receipt can be asked for later, even after a reload
+        if (e && e.queued && e.op) { me.op = e.op; persist(o.body()); }   // this Desk's own operation (never another tab's): its receipt can be asked for later, even after a reload
       }
     }
     function sync() {   // one pass at a time; a change made during a pass is picked up by the pass right after it (never dropped)

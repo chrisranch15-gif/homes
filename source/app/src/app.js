@@ -119,14 +119,16 @@ function trim(d) {
 async function save() {
   if (!dirty) return;
   dirty = false;
-  const auto = !deskSync && save.auto; save.auto = false; if (!deskSync && !auto) deskEdited = true;   // a change Chris made before the Desk state sync started
+  if (!deskSync && !save.auto) deskEdited = true;   // a change made before the Desk state sync started (not the starter copy being kept)
   const body = JSON.stringify(trim(DB));
   try { localStorage.setItem('lc.state', body); } catch (e) { if (!save.full) { save.full = 1; toast('This device is out of space, so your latest Desk changes aren’t kept on it. Free up some space and keep this page open until they save.'); } }
   if (deskSync) { deskSync.persist(body); deskSyncSoon(); }   // the one Desk state record in the Sheet (src/deskstate.js)
-  if (!caps.db || saving) { if (saving) dirty = true; return; }
+  if (!caps.db || saving) { if (saving) dirty = true; return; }   // save.auto stays for the write that follows
+  save.auto = false;
   saving = true; rev = Date.now();   // rev only tells this Desk's own echo apart; it never decides what is newer
-  // starter: the starter copy, or work on it not yet chosen as the Desk (lc.desk.fresh); another device that opens it still asks first
-  let starter = auto; try { starter = starter || localStorage.getItem('lc.desk.fresh') != null; } catch (e) {}
+  // starter: still exactly the starter copy this device began with (lc.desk.fresh holds its fingerprint until the Desk has a record);
+  // another device that opens it treats it as a starter too, and asks before it is saved as the Desk. Real work is never labelled.
+  let starter = false; try { starter = localStorage.getItem('lc.desk.fresh') === deskHash(body); } catch (e) {}
   try { await caps.db.doc('concierge/state').set({ json: body, rev: rev, starter }); markDbAck(body); save.fails = 0; }
   catch (e) {
     // Never drop a failed save quietly (Dec 2, 2026): keep it dirty, retry with a growing wait, and say so once.
@@ -208,6 +210,7 @@ function deskNotice(n) {
     corrupt: 'The saved Desk state in the Sheet is damaged, so I kept this device’s copy open and didn’t load it.',
     toobig: 'This Desk has grown too big to save to the Sheet, so your changes are kept on this device. It needs trimming before it can reach your other devices.',
     refused: 'Your latest Desk change wasn’t saved to the Sheet (' + (n.why || 'turned down') + '). It’s kept on this device; nothing is retried until you look.',
+    badcopy: 'A copy of the Desk saved on another device couldn’t be opened here, so I kept this one as it was.',
     held: 'Your latest Desk changes are kept on this device for now: an earlier save to this listing stopped part way and is waiting for a look. Nothing was overwritten, and I’ll send yours once that’s cleared.',
     missing: 'The saved Desk state was removed from the Sheet, so I’m keeping this device’s copy and not saving over it until you look.',
     unlinked: 'This Desk isn’t linked to a listing in the Sheet yet (' + (n.why || '') + '), so changes stay on this device.' }[n.kind];
@@ -244,7 +247,7 @@ async function connect() {
         if (!snap.exists) { dirty = true; save.auto = true; scheduleSave(); return; }   // the starter copy, kept: not Chris's change
         const d = snap.data();
         if (snap.metadata.hasPendingWrites || d.rev === rev) return;
-        if (deskSync && deskSync.status().id) return;   // the Sheet's Desk state record is in use: it is the one copy now; this storage only mirrors it for viewers
+        if (deskSync && (deskSync.status().id || d.starter)) return;   // the Sheet's Desk state record is in use (the one copy now), or a starter copy over a running sync: ignored
         let parsed = null; try { parsed = JSON.parse(d.json); } catch (e) {} if (!parsed || parsed.v !== 3) return;
         const here = JSON.stringify(trim(DB)); if (d.json === here) { markDbAck(here); return; }
         // Another device's newer copy (Dec 3, 2026): opened as before when nothing here is unsaved; otherwise what this Desk has is
@@ -252,7 +255,8 @@ async function connect() {
         const clean = !saving && (dbAck !== null ? here === dbAck : deskStartClean());
         const k = clean ? null : (typeof DeskState !== 'undefined' ? DeskState.keepBackup(localStorage, here) : null);
         if (!clean && !k) { deskNotice({ kind: 'nobackup' }); return; }
-        rev = d.rev; boot(parsed); deskFresh = !!d.starter; const now = JSON.stringify(trim(DB));
+        const was = { DB, E }; try { boot(parsed); } catch (e) { DB = was.DB; E = was.E; render(); deskNotice({ kind: 'badcopy' }); return; }   // never half swapped
+        rev = d.rev; deskFresh = !!d.starter; const now = JSON.stringify(trim(DB));
         try { localStorage.setItem('lc.state', now); if (d.starter) localStorage.setItem('lc.desk.fresh', deskHash(now)); else localStorage.removeItem('lc.desk.fresh'); } catch (e) {} markDbAck(now); render();
         // a copy saved elsewhere, not unsaved work: the Desk state sync starts from it (a starter copy stays one: Chris is asked before it is saved as the Desk)
         if (!deskSync) { deskBootBody = now; deskBootText = null; deskCleanStart = true; deskEdited = false; }
@@ -1614,7 +1618,8 @@ if (SITE) {
     if (SITE.openHouse) l.openHouses.unshift({ id: 'OH-PUB', label: SITE.openHouse, status: 'scheduled', guests: 0, qr: 0, notes: [] });
     l.exceptions = []; } catch (e) {}
   dirty = false; save = async () => {}; scheduleSave = () => {};
-} else { const here = loadLocal(); try { deskBootText = localStorage.getItem('lc.state'); } catch (e) {} deskFresh = !here; boot(here); deskBootBody = JSON.stringify(trim(DB)); }
+} else { const here = loadLocal(); try { deskBootText = localStorage.getItem('lc.state'); } catch (e) {} deskFresh = !here; boot(here); deskBootBody = JSON.stringify(trim(DB));
+  if (deskFresh) try { localStorage.setItem('lc.desk.fresh', deskHash(deskBootBody)); } catch (e) {} }   // the starter copy's fingerprint, until the Desk has a record
 render();
 if (SITE && SITE.api) fetch(SITE.api + '?api=layout&page=' + encodeURIComponent(SITE.page)).then(r => r.json()).then(d => { if (d && d.ok && (d.order.length || d.hidden.length || d.featured.length)) { applyLayout(d); render(); } }).catch(() => {});
 if (SITE && SITE.api) fetch(SITE.api + '?api=status&page=' + encodeURIComponent(SITE.page)).then(r => r.json()).then(d => { if (!d || !d.label) return; ui.liveStatus = d; render(); }).catch(() => {});

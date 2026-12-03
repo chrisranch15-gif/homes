@@ -305,7 +305,7 @@ const Durable = (function () {
     const it = await keep('engine', { req }, req.label || (req.steps || []).map(s => s.entity || tabOf(s.range || s.append + '!A1')).join(', '));
     const o = await outcome(it, await workFor(it.id));
     if (o.how === 'saved') return { ok: true, saved: true, receipt: o.res.receipt, records: o.res.records, latest: o.res.latest };
-    throw fail(o.how, o.res, !!get(it.id), 'engine');
+    throw Object.assign(fail(o.how, o.res, !!get(it.id), 'engine'), { op: it.op });   // #7: the caller knows which operation was its own
   }
   /** Old-style Sheets writes. Through the engine when this copy has it; else the connector, at most once on its own. */
   async function call(server, name, input) {

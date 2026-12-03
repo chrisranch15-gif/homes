@@ -1580,7 +1580,7 @@ function offerSeenMatch_(saw, r) { let o; try { o = JSON.parse(saw); } catch (e)
   if (!['b', 'p', 'w'].every(f => f in o && String(o[f]).trim())) return false;   // buyers, price and when it came in are never blank
   const all = [['b', 2], ['a', 3], ['p', 5], ['w', 0], ['f', 6], ['e', 7], ['c', 8], ['d', 13], ['i', 14], ['m', 12], ['s', 15], ['t', 16]];
   return all.every(([f, c]) => f in o && txt(o[f]) === txt(r[c])); }   // every reviewed term must be listed (an empty one as ""): an omitted term is never a wildcard (review, Dec 2)
-function offerTerms_(r) { const num = v => { const n = Number(String(v == null ? '' : v).replace(/[^\d.]/g, '')); return isFinite(n) ? String(n) : txt(v); }, txt = v => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+function offerTerms_(r) { const num = v => v == null || v === '' ? '' : typeof v === 'number' ? 'n:' + String(v) : 't:' + txt(v), txt = v => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
   return [txt(r[2]), num(r[5]), offerWhen_(r[0]), txt(r[6]), num(r[7]), num(r[8]), offerDay_(r[13]), txt(r[14]), txt(r[12]), txt(r[3]), txt(r[15]), txt(r[16])].join('\u0001'); }   // every term Chris reviews (the same ones the Office and the Desk show him and write in Seen)
 function termsPrint_(s) { let h1 = 5381, h2 = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = (h1 * 33) ^ c; h2 = (h2 * 31) ^ c; h1 |= 0; h2 |= 0; }
   return ('0000000' + (h1 >>> 0).toString(16)).slice(-8) + ('0000000' + (h2 >>> 0).toString(16)).slice(-8); }

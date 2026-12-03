@@ -576,5 +576,12 @@ const tlWhat = w => (w.E.get({ api: 'seller', code: F.CODE }).timeline || []).ma
   t(k1 !== k2, 'an earnest-money change smaller than a dollar is a new offer revision'); t(w.E.call('offerKey_', r2) !== w.E.call('offerKey_', r3), 'a 3% vs 2.75% seller credit is a new offer revision'); }
 { const w = world(); w.E.call('ripple_'); setOffer('Accepted')(w); evidence('Paperwork checked', { seen: JSON.stringify({ b: offerRow(w)[2], p: offerRow(w)[5], w: offerRow(w)[0] }) })(w); evidence('Independent audit')(w); pass15(w);
   t(!/pending/i.test(st(w).listing), 'paperwork evidence that lists only buyers, price and time does not bind (' + st(w).listing + ')'); }
+// Round 3 review, finding 2: amounts keep their type and units; blank, zero, signs and text never collapse into one value
+{ const w = world(), base = offerRow(w).slice(), k = r => w.E.call('offerKey_', r), v = (col, x) => { const r = base.slice(); r[col] = x; return k(r); };
+  t(v(7, '') !== v(7, 0), 'a blank earnest money and 0 are different revisions');
+  t(v(8, '$5,000') !== v(8, '5000 credit') && v(8, '$5,000') !== v(8, 5000), 'a seller credit written as text with a unit is not the same as another wording or a bare number');
+  t(v(8, '-5000') !== v(8, '5000'), 'a sign is kept');
+  t(v(8, '3%') !== v(8, '3'), 'a percent and a bare 3 are different');
+  t(v(7, 'TBD') !== v(7, ''), 'malformed text is kept, never read as blank'); }
 console.log((fail ? 'FAIL' : 'PASS') + ': deal stage moves only on positive evidence (' + pass + ' checks' + (fail ? ', ' + fail + ' failed' : '') + ')');
 process.exit(fail ? 1 : 0);

@@ -24,31 +24,39 @@ for J in "$HOMES"/source/marketing/pieces/*.json; do K=$(basename "$J" .json); M
 for J in "$HOMES"/source/marketing/social/*-*.json; do B=$(basename "$J" .json); K=${B%%-*}; EV=${B#*-}; M="$HOMES/marketing/$K/social-$EV.json"
   if [ ! -f "$M" ] || [ "$J" -nt "$M" ] || [ "$HOMES/source/marketing/social.py" -nt "$M" ]; then python3 "$HOMES/source/marketing/social.py" "$K" "$EV" all; fi; done
 # Every caption and slide passes the copy checker (source/checks/copy_rules.json) before it can ship
+(cd "$HOMES" && python3 source/checks/private_paths.py) || { echo "NOT SHIPPING: a private page is in the public repo"; exit 1; }
 python3 "$HOMES/source/checks/copy_check.py" --social
+python3 "$HOMES/source/checks/test_copy_rules.py" >/dev/null || { echo "NOT SHIPPING: copy rule fixtures failed"; exit 1; }
 # Answer pages: every page file (and the builder's test) must pass its checks
 for J in "$HOMES"/source/answers/*.json "$HOMES"/source/answers/tests/fixture.json; do if [ -f "$J" ]; then python3 "$HOMES/source/answers/build_answers.py" --check "$J" >/dev/null; fi; done
 node "$HOMES/source/apps-script/test_party_mail.js" >/dev/null || { echo "NOT SHIPPING: engine mail test failed"; exit 1; }
 node "$HOMES/source/app/test_durable.js" >/dev/null || { echo "NOT SHIPPING: saving test failed"; exit 1; }
+node "$HOMES/source/apps-script/test_save_path.js" >/dev/null || { echo "NOT SHIPPING: save path test failed"; exit 1; }
 node "$HOMES/source/app/test_deskstate.js" >/dev/null || { echo "NOT SHIPPING: Desk state test failed"; exit 1; }
+node "$HOMES/source/checks/test_office_logic.js" || { echo "NOT SHIPPING: Office logic test failed"; exit 1; }
+python3 "$HOMES/source/checks/test_print_pieces.py" || { echo "NOT SHIPPING: a printed sheet has no brokerage disclosure"; exit 1; }
+python3 "$HOMES/source/checks/test_ship_order.py" || { echo "NOT SHIPPING: ship.sh would change the repos before its checks"; exit 1; }
+python3 "$HOMES/source/checks/test_social_made.py" >/dev/null || { echo "NOT SHIPPING: social set times test failed"; exit 1; }
+python3 "$HOMES/source/checks/golden_listing.py" >/dev/null 2>&1 || { echo "NOT SHIPPING: Golden Listing Test failed (python3 source/checks/golden_listing.py)"; exit 1; }
 python3 "$HOMES/source/marketing/build_assets.py"
 SRC=$(mktemp); python3 "$HOMES/source/office/inject_sites.py" "$HOMES/source/office/index.html" "$HOMES/source/office/sites.json" "$SRC"
+# Every page is built into a staging folder first; nothing shipped is touched until every check below passes
+STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT; mkdir -p "$STAGE/homes-office" "$STAGE/office/desk" "$STAGE/hub"
 
 # Office: public copies never hold Chris's addresses
-sed 's/__MY_EMAILS__/[]/' "$SRC" > "$HOMES/office/index.html"
-cp "$HOMES/office/index.html" "$OFFICE/index.html"
-cp "$HOMES/source/office/thumb.jpg" "$HOMES/office/thumb.jpg"; cp "$HOMES/source/office/thumb.jpg" "$OFFICE/thumb.jpg"; cp "$HOMES/source/office/thumb.jpg" /home/claude/hub/thumb.jpg 2>/dev/null || true
+sed 's/__MY_EMAILS__/[]/' "$SRC" > "$STAGE/homes-office/index.html"
 # Private claude.ai copy keeps the CALENDARS line it already has (never committed)
 if [ -f /home/claude/hub/index.html ]; then
   LINE=$(grep -m1 -E '^(const|let) CALENDARS = ' /home/claude/hub/index.html | sed 's/^const /let /' || true)
   if [ -n "$LINE" ] && [ "$LINE" != 'let CALENDARS = [];' ]; then
-    python3 - "$LINE" "$SRC" <<'EOF'
+    python3 - "$LINE" "$SRC" "$STAGE/hub/index.html" <<'EOF'
 import sys
 import re
 s = open(sys.argv[2]).read()
 line = re.match(r"let CALENDARS = .*?;", sys.argv[1]).group(0)
 s = s.replace("let CALENDARS = __MY_EMAILS__;", line, 1)
 assert '__MY_EMAILS__' not in s
-open('/home/claude/hub/index.html', 'w').write(s)
+open(sys.argv[3], 'w').write(s)
 EOF
   else echo "Note: private Office copy needs Chris's CALENDARS line; left unchanged."; fi
 fi
@@ -62,15 +70,25 @@ cd /home/claude/app
 node -e "const LC=require('./src/engine.js');const T=require('./src/tests.js');const r=T.run(LC);const f=r.filter(x=>!x.pass);console.log((r.length-f.length)+'/'+r.length+' tests');if(f.length){console.log(f);process.exit(1)}"
 python3 build.py "$DESK_URL" >/dev/null
 ln -sfn "$OFFICE/desk/photos" photos; ln -sfn "$OFFICE/desk/thumbs" thumbs
-python3 build_office.py "$OFFICE"
+mkdir -p "$OFFICE/desk/photos" "$OFFICE/desk/thumbs"; ln -sfn "$OFFICE/desk/photos" "$STAGE/office/desk/photos"; ln -sfn "$OFFICE/desk/thumbs" "$STAGE/office/desk/thumbs"
+python3 build_office.py "$STAGE/office"   # the Desk's index.html lands in staging; new photos and thumbnails go straight to the office repo (only ever added)
 
 # Every built page must parse: a broken script means a blank Office or Desk (caught Nov 30, 2026)
-for f in /home/claude/hub/index.html "$OFFICE/index.html" /home/claude/app/index.html "$HOMES/office/index.html"; do
+for f in "$STAGE/hub/index.html" /home/claude/app/index.html "$STAGE/homes-office/index.html" "$STAGE/office/desk/index.html"; do
   [ -f "$f" ] || continue
   python3 -c "import re,sys;h=open(sys.argv[1]).read();open('/tmp/_ship.js','w').write(chr(10).join(re.findall(r'<script(?: type=.module.)?>([\s\S]*?)</script>',h)))" "$f"
   node --check /tmp/_ship.js || { echo "SCRIPT ERROR in $f: not shipping"; exit 1; }
 done
 node -e "new Function(require('fs').readFileSync('$HOMES/source/apps-script/Code.gs','utf8'))" || { echo "SCRIPT ERROR in Code.gs"; exit 1; }
 # Open the built Office and Desk in a real browser: a page that errors or comes up blank never ships
-python3 "$HOMES/source/checks/open_check.py" /home/claude/hub/index.html /home/claude/app/index.html "$HOMES/office/index.html" || { echo "NOT SHIPPING: a page did not open"; exit 1; }
+OPEN=(/home/claude/app/index.html "$STAGE/homes-office/index.html"); [ -f "$STAGE/hub/index.html" ] && OPEN+=("$STAGE/hub/index.html")
+python3 "$HOMES/source/checks/open_check.py" "${OPEN[@]}" || { echo "NOT SHIPPING: a page did not open (the Office and Desk pages were not changed)"; exit 1; }
+
+# Every check passed: now, and only now, put the built pages in place
+cp "$STAGE/homes-office/index.html" "$HOMES/office/index.html"
+cp "$STAGE/homes-office/index.html" "$OFFICE/index.html"
+cp "$STAGE/office/desk/index.html" "$OFFICE/desk/index.html"
+[ -f "$STAGE/hub/index.html" ] && cp "$STAGE/hub/index.html" /home/claude/hub/index.html
+cp "$HOMES/source/office/thumb.jpg" "$HOMES/office/thumb.jpg"; cp "$HOMES/source/office/thumb.jpg" "$OFFICE/thumb.jpg"; cp "$HOMES/source/office/thumb.jpg" /home/claude/hub/thumb.jpg 2>/dev/null || true
+rm -rf "$STAGE"
 echo "Built. Publish both artifacts WITH thumbnails (Office: marketing/thumbs/site-*.jpg and guide-*.jpg; Desk: marketing/thumbs/<listing>*). Now: commit + push homes and office; publish /home/claude/hub/index.html → Office artifact ba66a063-8ba8-459c-8002-fc0ce149443d and /home/claude/app/index.html → Desk artifact 6a12fcfd-7e65-4e8d-8acd-573532aab862."

@@ -1,33 +1,203 @@
-// Tests for src/deskstate.js: the Desk's state reaches every device through the Sheet, and a newer save is never overwritten.
+// Tests for src/deskstate.js v2 (Dec 3, 2026): one Desk state record per listing, saved only through the one save path
+// (src/durable.js -> saveRun_ in the REAL Code.gs on a practice Sheet). Each "device" has its own storage and its own Durable;
+// two "tabs" share one device's storage. Named for the homes#7 findings (verdict 7341812388 @ 8512589). Run: node source/app/test_deskstate.js
+'use strict';
+const { loadEngine, Book } = require('../practice/gas_sim'), F = require('../practice/fixture');
+let pass = 0, failN = 0; const ok = (c, m) => { if (c) pass++; else { failN++; console.error('FAIL:', m); } };
+global.setInterval = () => 0; global.setTimeout = () => 0;   // no stray timers: every pass is driven by the test, one device at a time
+
+const KEY = 'practice-office-key-0001', DESK = 'https://claude.ai/artifact/practice-desk-0001';
+function memStore(failBackups) {
+  const m = {}; return { m, get length() { return Object.keys(m).length; }, key: i => Object.keys(m)[i] || null, getItem: k => (k in m ? m[k] : null),
+    setItem: (k, v) => { if (failBackups && k.indexOf('lc.desk.backup.') === 0) throw new Error('QuotaExceededError'); m[k] = String(v); }, removeItem: k => { delete m[k]; } };
+}
+function locks() { let q = Promise.resolve(); return { request: (n, fn) => { const r = q.then(() => fn()); q = r.catch(() => {}); return r; } }; }
+let current = null;
+function use(dev) { current = dev; global.localStorage = dev.store; Object.defineProperty(global, 'navigator', { value: { locks: dev.locks, clipboard: { writeText() {} } }, configurable: true, writable: true }); }
+const freshModule = p => { delete require.cache[require.resolve(p)]; return require(p); };
+
+function world(opts) {
+  opts = opts || {};
+  const b = new Book('P', F.data()), E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY, OWNER_AGENT: 'chris', SAVE_PATH: 'on' } });
+  let n = 0; const op = () => 'op' + (++n).toString(36) + Math.random().toString(36).slice(2, 10);
+  const post = body => E.post(Object.assign({ type: 'save', key: KEY }, body));
+  const listing = post({ action: 'save', op: op(), steps: [{ entity: 'listing', changes: { address: '4242 Practice Ln E', status: 'Active', desk: DESK + '#desk' } }] }).receipt.records[0].id;
+  const other = post({ action: 'save', op: op(), steps: [{ entity: 'listing', changes: { address: '77 Other Home Rd', status: 'Active', desk: 'https://claude.ai/artifact/another-desk' } }] }).receipt.records[0].id;
+  const records = () => post({ action: 'read', entity: 'deskState' }).records;
+  const tool = async (server, name, input) => { const r = E.post({ type: 'office', key: KEY, op: 'tool', server, name, input }); if (!r.ok) throw new Error(r.reason); return r.result; };
+  if (opts.mailbox) { const t = b.insertSheet('Save requests'); t.appendRow(['When', 'Op', 'From', 'Request', 'Result']); }
+  return { b, E, op, post, listing, other, records, tool };
+}
 const DS = require('./src/deskstate.js');
-const fail = m => { console.error('FAIL:', m); process.exit(1); };
-function fakeSheet() { let grid = []; return {
-  grid: () => grid,
-  call: async (s, t, i) => { if (t === 'get_values') return { values: grid.map(r => r.slice()) }; if (t === 'update_values') { grid = i.values.map(r => r.map(String)); while (grid.length && !grid[grid.length - 1].some(x => x)) grid.pop(); return { updatedCells: 1 }; } throw new Error(t); } }; }
-const mem = () => { const m = {}; return { setItem: (k, v) => { m[k] = v; }, getItem: k => m[k] || null, keys: () => Object.keys(m) }; };
+const state = (n, extra) => JSON.stringify(Object.assign({ v: 3, note: n }, extra || {}));
+// one Desk, open in one tab of one device. text = its state as the Desk holds it in memory.
+async function desk(w, opts) {
+  opts = opts || {};
+  const dev = opts.device || { store: memStore(opts.failBackups), locks: locks(), down: false, loseAnswer: false };
+  use(dev);
+  const D = freshModule('./src/durable.js'), notes = [];
+  const engine = async body => { if (dev.down) throw new Error('offline'); const r = w.post(body); if (dev.loseAnswer && body.action === 'save') { dev.loseAnswer = false; throw new Error('timeout after the server answered'); } return r; };
+  const raw = async (s, name, input) => { if (dev.down) throw new Error('offline'); return w.tool(s, name, input); };
+  D.start(raw, () => {}, () => true, () => !dev.down, 'desk');
+  const mb = opts.mailbox ? DS.mailbox(raw, 'P', 'desk') : null;
+  await D.signIn(opts.mailbox ? { principal: 'claude.ai', mailbox: mb } : { principal: 'chris:office', secret: KEY, engine });
+  const t = { dev, D, notes, text: opts.text !== undefined ? opts.text : dev.store.getItem('lc.state') };
+  const fresh = t.text == null; if (fresh) t.text = state('seed');
+  const read = opts.mailbox ? DS.sheetReader(raw, 'P') : DS.engineReader(engine);
+  let hide = 0;
+  t.ds = DS.create({ read: async (e, l) => { if (dev.down) throw new Error('offline'); if (e === 'deskState' && hide > 0) { hide--; return []; } return read(e, l); },
+    save: req => D.save(req), waiting: () => D.waiting(), forget: id => D.forget(id), deskUrl: opts.deskUrl || DESK, fresh, body: () => t.text,
+    adopt: s => { t.text = s; dev.store.setItem('lc.state', s); }, notify: x => notes.push(x), store: dev.store });
+  t.hideOnce = () => { hide = 1; };
+  t.edit = async s => { use(dev); t.text = s; dev.store.setItem('lc.state', s); t.ds.persist(s); };   // what the Desk's save() does
+  t.sync = async () => { use(dev); await t.ds.sync(); };
+  t.flush = async () => { use(dev); await D.flush(true); };
+  t.kept = () => { use(dev); return D.waiting().filter(x => x.label === 'Desk state'); };
+  return t;
+}
+const bodyOf = r => r && r.fields.body;
+
 (async () => {
-  const sh = fakeSheet(), a = DS.create({ call: sh.call, sheet: 'S', key: 'L-1', store: mem() }), b = DS.create({ call: sh.call, sheet: 'S', key: 'L-1', store: mem() });
-  if ((await a.load()).json !== null) fail('empty Sheet loads nothing');
-  if (!(await a.save('{"v":3,"n":1}', 100)).ok) fail('first save works');
-  const got = await b.load(); if (got.json !== '{"v":3,"n":1}' || got.rev !== 100) fail('the other device loads it');
-  const big = '{"v":3,"x":"' + 'y'.repeat(120000) + '"}';
-  if (!(await b.save(big, 200)).ok) fail('a large state saves in pieces');
-  if ((await DS.create({ call: sh.call, sheet: 'S', key: 'L-1' }).load()).json !== big) fail('pieces join back exactly');
-  const store = mem(), stale = DS.create({ call: sh.call, sheet: 'S', key: 'L-1', store });
-  // stale device: loaded at rev 100 view? simulate it knowing rev 100 by loading before b saved again
-  const s2 = DS.create({ call: sh.call, sheet: 'S', key: 'L-1', store }); await s2.load();   // knows 200
-  await b.save('{"v":3,"n":3}', 300);                                                     // b saves newer
-  const r = await s2.save('{"v":3,"n":"mine"}', 250);
-  if (!r.conflict || r.remote.json !== '{"v":3,"n":3}') fail('a stale device gets the newer state instead of overwriting it');
-  if (!store.keys().some(k => /^lc\.state\.backup\./.test(k))) fail("the stale device's own state is kept as a backup");
-  if ((await b.load()).json !== '{"v":3,"n":3}') fail('the newer save is untouched');
-  if (!(await s2.save('{"v":3,"n":4}', 400)).ok) fail('after loading the newer state, the device saves normally');
-  if (sh.grid().filter(x => x[0] === 'L-1').length !== 1) fail('old pieces are cleared when the state shrinks');
-  // A device that already holds the newest state by another route (the claude.ai copies sync each other) is not a conflict.
-  const c = DS.create({ call: sh.call, sheet: 'S', key: 'L-1', store: mem() });   // knows nothing from the Sheet
-  if (!(await c.save('{"v":3,"n":5}', 500, 400)).ok) fail('holding revision 400 already means saving 500 is not a conflict');
-  // A formula-looking piece is stored safely.
-  const f = DS.create({ call: sh.call, sheet: 'S', key: 'L-1', store: mem() }); await f.load();
-  if (!(await f.save('=1+1', 600)).ok || (await f.load()).json !== '=1+1') fail('text starting with = round-trips as text');
-  console.log('PASS: Desk state syncs through the Sheet in pieces, verified, and never overwrites a newer save');
-})();
+  // ================= the right deal: the Desk finds its listing by its own address, and there is one Desk state per listing =================
+  { const w = world(), A = await desk(w, { text: state('A1') });
+    await A.sync();
+    const r = w.records();
+    ok(r.length === 1 && bodyOf(r[0]) === state('A1') && r[0].links.listing === w.listing && r[0].revision === 1, 'the first save makes ONE Desk state record, linked to the listing whose Desk link is this Desk');
+    ok(/^K-[0-9a-f]{20}$/.test(r[0].id) && A.ds.status().listing === w.listing && A.ds.status().id === r[0].id, 'it carries a server-made K- ID; the Desk remembers its listing and record');
+    ok(!r.some(x => x.links.listing === w.other), 'nothing is written for the other listing');
+    const s = w.E.post({ type: 'save', key: KEY, action: 'read', entity: 'deskState', links: { listing: w.other } });
+    ok(s.ok && s.records.length === 0, 'a read can ask for one listing’s Desk state only');
+    const U = await desk(w, { text: state('U'), deskUrl: 'https://claude.ai/artifact/not-linked' }); await U.sync();
+    ok(U.ds.status().state === 'unlinked' && U.notes.some(n => n.kind === 'unlinked') && w.records().length === 1, 'a Desk no listing points to stays on its device and says so; nothing is saved');
+    w.post({ action: 'save', op: w.op(), steps: [{ entity: 'listing', changes: { address: '4242 Practice Ln E Unit B', desk: DESK } }] });
+    const U2 = await desk(w, { text: state('U2') }); await U2.sync();
+    ok(U2.ds.status().state === 'unlinked' && /two listings/.test(U2.ds.status().why) && w.records().length === 1, 'two listings pointing to one Desk: neither is guessed, nothing is saved');
+  }
+  // ================= the engine keeps one Desk state per listing, whoever asks =================
+  { const w = world(), mk = (body, l) => w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.listing, body }, links: l === undefined ? { listing: w.listing } : l }] });
+    const a = mk(state('first')), b = mk(state('second'));
+    ok(a.ok && b.ok === false && b.conflict && b.current[0].id === a.receipt.records[0].id && bodyOf(b.current[0]) === state('first'), 'a second create for the same listing is a conflict that returns the first record; nothing is written');
+    ok(w.records().length === 1, 'still one Desk state record');
+    ok(/needs its listing link/.test(mk(state('x'), {}).reason), 'a Desk state with no listing link is refused');
+    const K = a.receipt.records[0].id;
+    ok(/keeps the listing/.test(w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', id: K, base: 1, changes: { body: state('y') }, links: { listing: w.other } }] }).reason), 'a Desk state can’t be moved to another listing');
+    const two = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.other, body: '1' }, links: { listing: w.other } }, { entity: 'deskState', changes: { listing: w.other, body: '2' }, links: { listing: w.other } }] });
+    ok(/two new records/.test(two.reason) && w.records().length === 1, 'two creates for one listing in one save are refused');
+  }
+  // ================= two devices: one opens the other's state; each change lands on the revision it came from =================
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    const B = await desk(w);   // a new device: nothing of its own yet
+    await B.sync();
+    ok(B.text === state('A1') && w.records().length === 1 && w.records()[0].revision === 1, 'a new device opens the saved Desk (no second record, no new revision)');
+    ok(!B.notes.some(n => n.kind === 'restore') && !Object.keys(B.dev.store.m).some(k => k.indexOf('lc.desk.backup.') === 0), 'nothing to back up on a new device');
+    await B.edit(state('B2')); await B.sync();
+    ok(w.records()[0].revision === 2 && bodyOf(w.records()[0]) === state('B2'), 'B’s change saves as revision 2');
+    await A.sync();
+    ok(A.text === state('B2') && A.notes.some(n => n.kind === 'loaded'), 'A (nothing unsaved) opens B’s newer Desk on its next look');
+    await A.edit(state('A3')); await A.sync();
+    ok(w.records()[0].revision === 3 && bodyOf(w.records()[0]) === state('A3'), 'and A’s next change goes on top as revision 3');
+    const j = w.b.getSheetByName('Saves').rows.slice(1).filter(r => /deskState/.test(String(r[7])));
+    ok(j.length === 3 && j.every(r => r[6] === 'committed'), 'three saves, three committed receipts in the journal');
+  }
+  // ================= two devices, both changed: the later one never overwrites; backed up, confirmed, then offered back =================
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    const B = await desk(w); await B.sync();
+    await A.edit(state('A2')); await A.sync();
+    await B.edit(state('B-offline-work')); await B.sync();
+    ok(bodyOf(w.records()[0]) === state('A2') && w.records()[0].revision === 2, 'B’s change made on revision 1 does not overwrite A’s revision 2');
+    const n = B.notes.find(x => x.kind === 'restore');
+    ok(n && B.dev.store.getItem(n.key) === state('B-offline-work'), 'B’s own state is backed up on B and read back before anything is replaced');
+    ok(B.text === state('A2'), 'then B opens the newer version');
+    ok(B.kept().length === 0, 'the turned-down save is cleared from B’s queue once its content is safe in the backup (no second “needs a look”)');
+    ok(B.ds.restore(n.key) && B.text === state('B-offline-work'), 'Restore mine puts B’s state back on the Desk');
+    await B.sync();
+    ok(bodyOf(w.records()[0]) === state('B-offline-work') && w.records()[0].revision === 3, 'and saves it on top of the newer version (revision 3), by Chris’s choice');
+    await A.sync();
+    ok(A.text === state('B-offline-work'), 'A then opens it');
+  }
+  // ================= a conflict when the backup can't be stored: nothing is replaced =================
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    const B = await desk(w, { failBackups: true }); await B.sync();
+    await A.edit(state('A2')); await A.sync();
+    await B.edit(state('B-precious')); await B.sync();
+    ok(B.text === state('B-precious') && B.notes.some(x => x.kind === 'nobackup') && B.ds.status().state === 'paused', 'B can’t store a backup: its state stays open, the newer one is not loaded, and Chris is told');
+    ok(bodyOf(w.records()[0]) === state('A2'), 'and nothing is overwritten on the server');
+  }
+  // ================= a stale tab: two tabs of one device; the older one never overwrites the newer =================
+  { const w = world(), T1 = await desk(w, { text: state('v1') }); await T1.sync();
+    const T2 = await desk(w, { device: T1.dev });   // opened from this device's copy at revision 1
+    await T1.edit(state('T1-new')); await T1.sync();
+    ok(w.records()[0].revision === 2, 'tab 1 saves revision 2');
+    await T2.edit(state('T2-stale-edit')); await T2.sync();   // tab 2 still holds revision 1's content in memory
+    ok(bodyOf(w.records()[0]) === state('T1-new') && w.records()[0].revision === 2, 'tab 2’s edit, made on revision 1, does not overwrite tab 1’s revision 2');
+    const n = T2.notes.find(x => x.kind === 'restore');
+    ok(n && T1.dev.store.getItem(n.key) === state('T2-stale-edit') && T2.text === state('T1-new'), 'tab 2 backs up its edit, opens revision 2 and offers its edit back');
+    const T3 = await desk(w, { device: T1.dev }); await T3.sync();   // a tab opened now: from what this device last wrote
+    ok(T3.text === state('T1-new') && w.records().length === 1, 'a tab opened later opens the newest; still one record');
+  }
+  // ================= offline, then online =================
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    A.dev.down = true;
+    await A.edit(state('A-offline-1')); await A.sync(); await A.edit(state('A-offline-2')); await A.sync();
+    ok(A.ds.status().state === 'offline' && A.kept().length === 0 && A.dev.store.getItem('lc.state') === state('A-offline-2'), 'offline: changes stay on the device; nothing piles up in the queue');
+    A.dev.down = false; await A.sync();
+    ok(bodyOf(w.records()[0]) === state('A-offline-2') && w.records()[0].revision === 2, 'online: the latest state saves once, as revision 2');
+    // the answer is lost after the server saved it: the same operation goes again, never a second save
+    A.dev.loseAnswer = true; await A.edit(state('A-lost-answer')); await A.sync();
+    ok(A.kept().length === 1 && A.ds.status().state === 'sending', 'a save whose answer was lost is kept, and the Desk waits for it');
+    await A.edit(state('A-while-waiting')); await A.sync();
+    ok(A.kept().length === 1, 'a change made meanwhile does not queue a second Desk save');
+    await A.flush(); await A.sync();
+    const r = w.records()[0];
+    ok(r.revision === 4 && bodyOf(r) === state('A-while-waiting'), 'once the first is confirmed (same operation, applied once), the newer state saves on top: revision 4');
+    const j = w.b.getSheetByName('Saves').rows.slice(1).filter(x => /deskState/.test(String(x[7])));
+    ok(j.length === 4, 'four saves in the journal, none applied twice');
+    ok(A.notes.every(x => x.kind !== 'restore'), 'no false conflict with its own save');
+    // reload after an unconfirmed save: the device remembers what it sent
+    A.dev.loseAnswer = true; await A.edit(state('A-before-reload')); await A.sync();
+    const A2 = await desk(w, { device: A.dev }); await A2.flush(); await A2.sync();
+    ok(bodyOf(w.records()[0]) === state('A-before-reload') && A2.ds.status().base === w.records()[0].revision && A2.notes.every(x => x.kind !== 'restore'), 'after a reload the landed save is recognised as its own (no conflict, no backup)');
+  }
+  // ================= two devices create at once: one record, the second device's state backed up and offered =================
+  { const w = world(), A = await desk(w, { text: state('A-first') }), B = await desk(w, { text: state('B-first') });
+    B.hideOnce();   // B looked before A's record existed
+    await A.sync(); await B.sync();
+    const r = w.records();
+    ok(r.length === 1 && bodyOf(r[0]) === state('A-first'), 'two devices creating at once still leave ONE Desk state record');
+    const n = B.notes.find(x => x.kind === 'restore');
+    ok(n && B.dev.store.getItem(n.key) === state('B-first') && B.text === state('A-first'), 'the second device backs up its state, opens the first, and offers its own back');
+  }
+  // ================= a damaged record is never opened =================
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    const t = w.b.getSheetByName('Desk state'); t.rows[1][3] = '~{"v":3,"note":"tampered"}';
+    const B = await desk(w, { text: state('B-own') }); await B.sync();
+    ok(B.text === state('B-own') && B.notes.some(x => x.kind === 'corrupt') && B.ds.status().state === 'paused', 'a Desk state whose checksum doesn’t match is not opened; the device keeps its own and says so');
+  }
+  // ================= the claude.ai copy: the Sheet, read with the same checks, saved through the mailbox =================
+  { const w = world();
+    const raw = async (s, n, i) => w.tool(s, n, i);
+    ok(!(await DS.hasMailbox(raw, 'P')), 'no "Save requests" tab yet (before cutover step 7): no mailbox, so nothing is sent that way');
+    const w2 = world({ mailbox: true }), raw2 = async (s, n, i) => w2.tool(s, n, i);
+    ok(await DS.hasMailbox(raw2, 'P'), 'with the tab, the mailbox is used');
+    const big = state('C1', { pad: 'é😀'.repeat(30000) + '=SUM(A1)' });   // > one cell; emoji on the boundaries; a formula-looking slice
+    const C = await desk(w2, { text: big, mailbox: true }); await C.sync();
+    ok(C.kept().length === 1 && w2.records().length === 0, 'the save waits in the mailbox until the engine drains it (kept, shown as not saved yet)');
+    const reqRow = w2.b.getSheetByName('Save requests').rows[1];
+    ok(reqRow.length > 5 && reqRow.slice(5).every(c => String(c).charAt(0) === '~'), 'a long request continues in the next cells, each starting with "~" (never read as a formula)');
+    w2.E.call('saveDrain_'); await C.flush(); await C.sync();
+    const r = w2.records();
+    ok(r.length === 1 && bodyOf(r[0]) === big && C.kept().length === 0 && C.ds.status().id === r[0].id, 'drained once: one record with the whole state; the Desk is confirmed');
+    const fromSheet = await DS.sheetReader(raw2, 'P')('deskState', { listing: w2.listing });
+    ok(fromSheet.length === 1 && fromSheet[0].fields.body === big && fromSheet[0].revision === 1, 'the claude.ai read gets the same state, checksum checked');
+    const A = await desk(w2); await A.sync(); await A.edit(state('A-engine')); await A.sync();
+    await C.edit(state('C-stale')); await C.sync(); w2.E.call('saveDrain_'); await C.flush(); await C.sync();
+    ok(bodyOf(w2.records()[0]) === state('A-engine'), 'a stale mailbox save is turned down by the engine; nothing is overwritten');
+    const n = C.notes.find(x => x.kind === 'restore');
+    ok(n && C.dev.store.getItem(n.key) === state('C-stale') && C.text === state('A-engine'), 'the claude.ai copy backs up its state, opens the newer one and offers its own back');
+    w2.b.getSheetByName('Desk state').rows[1][1] = 3;   // a part count that says more than is there
+    const bad = await DS.sheetReader(raw2, 'P')('deskState');
+    ok(bad[0].corrupt && bad[0].fields.body === undefined, 'a damaged row read through the Sheet is reported, never returned as a shorter state');
+  }
+  console.log(pass + '/' + (pass + failN) + ' Desk state checks passed');
+  if (failN) process.exit(1);
+})().catch(e => { console.error(e); process.exit(1); });

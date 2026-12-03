@@ -35,7 +35,10 @@ rest = [s for s in have if s not in placed and s not in plans and s not in skip]
 if rest: groups.append(['More from the shoot', rest])
 total = sum(len(ss) for _, ss in groups) + len(plans)
 
-hero = cfg.get('hero') or L.get('hero')
+# The opening photo (Chris, Dec 3, 2026): the front exterior by default, first on the page and first in the full-screen viewer.
+# preview.hero is Chris's override when he picks a different opening photo.
+front = next((ss[0] for t, ss in groups if ss and any(w in t.lower() for w in ('front', 'outside', 'exterior'))), None)
+hero = cfg.get('hero') or front or L.get('hero')
 trio = cfg.get('trio') or [s for _, s in L.get('features', [])][:3]
 shot = datetime.date.fromisoformat(L['photo_day']).strftime('%A, %B %-d') if L.get('photo_day') else ''
 credit = L.get('credit') or 'Anthony Jones / Rainier Real Estate Photography'
@@ -73,7 +76,7 @@ h1{{font:400 clamp(44px,8vw,96px)/1.02 var(--serif);margin:0;letter-spacing:-.01
 .wrap{{max-width:1180px;margin:0 auto;padding:0 clamp(20px,5vw,56px)}}
 .letter{{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:clamp(28px,6vw,90px);padding:clamp(64px,11vw,130px) 0 clamp(48px,8vw,90px);align-items:start}}
 .letter h2{{font:400 clamp(30px,4vw,46px)/1.15 var(--serif);margin:0}}.letter h2 em{{color:var(--brass)}}
-.letter .body p{{margin:0 0 16px;font-size:17px;color:#2b2925}}.sig{{margin-top:26px;font:italic 400 26px/1 var(--serif);color:var(--night)}}.sig small{{display:block;font:500 11px/1.6 var(--sans);letter-spacing:.2em;text-transform:uppercase;color:var(--muted);margin-top:10px;font-style:normal}}
+.letter .body p{{margin:0 0 16px;font-size:17px;color:#2b2925}}.sig{{margin-top:22px}}.sig img{{display:block;width:190px;height:auto;margin:0 0 6px -6px}}.sig small{{display:block;font:500 11px/1.6 var(--sans);letter-spacing:.2em;text-transform:uppercase;color:var(--muted);margin-top:10px;font-style:normal}}
 .stats{{display:flex;gap:clamp(22px,5vw,60px);border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:22px 0;margin-bottom:clamp(48px,8vw,90px)}}
 .stats div{{font:400 clamp(28px,4vw,40px)/1 var(--serif)}}.stats span{{display:block;font:500 11px/1.4 var(--sans);letter-spacing:.2em;text-transform:uppercase;color:var(--muted);margin-top:10px}}
 .trio{{display:grid;grid-template-columns:1.4fr 1fr;grid-template-rows:1fr 1fr;gap:10px;height:min(78vw,720px);margin-bottom:clamp(70px,11vw,130px)}}
@@ -102,15 +105,15 @@ footer{{background:var(--night);color:#8f887d;font-size:12px;padding:0 0 110px}}
 @media (max-width:760px){{.letter{{grid-template-columns:1fr}}.trio{{grid-template-columns:1fr;grid-template-rows:1.3fr 1fr 1fr;height:150vw}}.trio figure:first-child{{grid-row:auto}}.steps{{grid-template-columns:1fr}}.pgrid{{grid-template-columns:1fr}}.cue{{display:none}}}}
 @media (prefers-reduced-motion:reduce){{.hero img{{animation:none}}.reveal{{opacity:1;transform:none}}}}
 </style></head><body>
-<header class="hero"><img src="{B}{hero}.webp" alt="{e(L["address"])}" fetchpriority="high">
+<header class="hero" data-open="{hero}" style="cursor:zoom-in"><img src="{B}{hero}.webp" alt="{e(L["address"])}" fetchpriority="high">
 <div class="top"><span>The Ranch Real Estate Group</span><span>Private preview</span></div>
-<div class="cap"><p class="eyebrow" id="hi">Your sneak peek</p><h1>{e(L["address"].split(" #")[0])},<br><em>photographed.</em></h1><p>{e(L.get("community") or L["city"])} · {e(L["city"])}, {e(L["state"])}</p></div>
+<div class="cap"><p class="eyebrow" id="hi">Your sneak peek</p><h1>{e(L["address"].split(" #")[0])},<br><em>photographed.</em></h1><p>{(e(L["community"]) + " · ") if L.get("community") else ""}{e(L["city"])}, {e(L["state"])}</p></div>
 <a class="cue" href="#letter">Scroll ↓</a></header>
 <main>
 <div class="wrap">
 <section class="letter reveal" id="letter"><h2>We have your photos. <em>They look amazing.</em></h2>
-<div class="body">{"".join(f"<p>{e(p)}</p>" for p in note)}<div class="sig">Chris<small>Chris Ranch · The Ranch Real Estate Group</small></div></div></section>
-<div class="stats reveal"><div>{total}<span>Photos</span></div><div>{len(groups)}<span>Rooms &amp; views</span></div><div>{len(plans) or "—"}<span>Floor plans</span></div></div>
+<div class="body">{"".join(f"<p>{e(p)}</p>" for p in note)}<div class="sig"><img src="/brand/chris-ranch-signature-v2.png" alt="Chris" width="190" height="63"><small>Chris Ranch · The Ranch Real Estate Group</small></div></div></section>
+<div class="stats reveal"><div>{total}<span>Photos</span></div><div>{len(groups)}<span>Rooms &amp; views</span></div>{f"<div>{len(plans)}<span>Floor plans</span></div>" if plans else ""}</div>
 <div class="trio reveal">{"".join(f"<figure data-s=\"{s}\">{img(s, sizes='(min-width:900px) 60vw, 100vw', alt='')}<button class=\"fav\" aria-label=\"Favorite\" data-s=\"{s}\">♡</button></figure>" for s in trio)}</div>
 {sections}{plan_html}
 </div>
@@ -123,12 +126,12 @@ footer{{background:var(--night);color:#8f887d;font-size:12px;padding:0 0 110px}}
   var K='fav-{key}',favs=[];try{{favs=JSON.parse(localStorage.getItem(K)||'[]')}}catch(e){{}}
   var who=decodeURIComponent((location.hash.match(/for=([^&]+)/)||[])[1]||'').replace(/[<>]/g,'');
   if(who)document.getElementById('hi').textContent=who+', here’s your sneak peek';
-  var all=[].slice.call(document.querySelectorAll('figure[data-s]')),order=[],seen={{}};all.forEach(function(f){{if(!seen[f.dataset.s]){{seen[f.dataset.s]=1;order.push(f.dataset.s)}}}});
+  var all=[].slice.call(document.querySelectorAll('figure[data-s]')),order=['{hero}'],seen={{'{hero}':1}};all.forEach(function(f){{if(!seen[f.dataset.s]){{seen[f.dataset.s]=1;order.push(f.dataset.s)}}}});
   function num(s){{return order.indexOf(s)+1}}
   function paint(){{document.querySelectorAll('.fav').forEach(function(b){{var on=favs.indexOf(b.dataset.s)>=0;b.classList.toggle('on',on);b.textContent=on?'♥':'♡'}});
     try{{localStorage.setItem(K,JSON.stringify(favs))}}catch(e){{}}}}
   document.addEventListener('click',function(ev){{var b=ev.target.closest('.fav');if(b){{ev.stopPropagation();var i=favs.indexOf(b.dataset.s);i<0?favs.push(b.dataset.s):favs.splice(i,1);paint();return}}
-    var f=ev.target.closest('figure[data-s]');if(f)open(order.indexOf(f.dataset.s))}});
+    var f=ev.target.closest('figure[data-s]');if(f)open(order.indexOf(f.dataset.s));else if(ev.target.closest('header.hero')&&!ev.target.closest('a'))open(0)}});
   var lb=document.getElementById('lb'),li=lb.querySelector('img'),cur=0;
   function open(i){{cur=(i+order.length)%order.length;li.src='{B}'+order[cur]+'.webp';lb.querySelector('.c').textContent='Photo '+(cur+1)+' of '+order.length;lb.classList.add('on');document.body.style.overflow='hidden'}}
   function shut(){{lb.classList.remove('on');document.body.style.overflow=''}}

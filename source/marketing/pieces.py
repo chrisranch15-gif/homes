@@ -382,7 +382,8 @@ def welcome_url(d): return SITE + 'welcome' + ('' if d['key'] == '19917' else '?
 def short_url(d): return 'homes.ranchpnw.com/' + d['key']
 
 def foot(L, d, extra=''):
-    return f'<p class="fine" style="margin-top:auto">{esc(d["address"])} · {AGENT["name"]}, {AGENT["team"]} · {AGENT["phone"]}{extra}</p>'
+    # every printed sheet names the brokerage (CLAUDE.md rule 7; papercut 2026-12-02, tested by source/checks/test_print_pieces.py)
+    return f'<p class="fine" style="margin-top:auto">{esc(d["address"])} · {AGENT["name"]}, {AGENT["team"]} · {AGENT["brokerage"]} · {AGENT["phone"]}{extra}</p>'
 
 def sign_page(L, d, title, sub, img=None, eyebrow=''):
     """Letter-size sign: photo on top, one big line, one small line."""

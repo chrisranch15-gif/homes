@@ -14,8 +14,8 @@ Build sessions with Chris follow this same playbook. Also follow `locked-rules.m
 3. Every bug fixed gets a test that fails before the fix and passes after. The list of tests only grows.
 4. The gate, every code ship: `bash source/office/ship.sh` (all Desk tests, the social copy check, the answer-page checks, and the Office and Desk
    opened in a real browser). Any failure: stop, don't commit or push, don't publish. Other pages a change touches (a listing, a guide, an answer
-   page): run `source/checks/open_check.py` on them too. Known gap: ship.sh writes the built Office before its last checks run, so a failed gate
-   leaves changed files in the working copy; discard them (`git checkout -- office/`) before anything else. Fixing that is on the engineer's list.
+   page): run `source/checks/open_check.py` on them too. ship.sh builds into a staging folder and puts the Office and Desk pages in place only after
+   every check passes (fixed Dec 2, 2026); rebuilt marketing assets may still change on a failed gate, so check `git status` before anything else.
 5. Big changes (the engine, anything that writes to the Sheet or sends or drafts, the portals, or more than ~100 lines): an independent review by
    a reviewer that didn't write it, which accounts for everything the change removes (rule 24). Fix what it confirms, then ship.
 6. Nothing hard-coded to Chris (names, phone, team, voice come from the profile; rule 18). Nothing private in a public repo.

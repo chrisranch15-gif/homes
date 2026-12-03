@@ -1,43 +1,177 @@
 /* ============================================================
-   ONE DESK, EVERY DEVICE (Dec 2, 2026). The Desk's working state used to live in two places that never met: the claude.ai Desk saved
-   to that artifact's own storage, and office.ranchpnw.com/desk only to the browser it was used in. Now every copy also keeps it in
-   Chris's Sheet (tab "Desk state <listing>", one row per piece of up to 45,000 characters), so a change made on the phone is there on
-   the laptop, in either copy.
-   Safe by design: before writing, the Sheet's revision is read. If another device saved something newer since this one last loaded,
-   nothing is overwritten: the newer version is loaded here, and what this device had is kept as a local backup (never thrown away).
+   ONE DESK, EVERY DEVICE, v2 (Dec 3, 2026). Chris: "a Desk that opens the right deal without duplicate branches".
+   The Desk's working state is ONE record in the Sheet, saved only through the one save path (source/design/save-path.md,
+   src/durable.js, saveRun_ in Code.gs). This file never writes the Sheet itself and never decides what is "newer".
+
+   - The right deal: the Desk finds its listing by its own address (the Listings row whose Desk link is this Desk), never by a street
+     name. Exactly one match, or the Desk keeps working on this device and says why. Its state is the one Desk state record (K-…) linked
+     to that listing; the engine refuses a second one (a device that creates it second gets the first back as the newer version).
+   - No branches: each open Desk remembers the server revision its state came from (base) and the content it last knew was saved (ack).
+     A save states that base, so a stale tab or another device's older copy can never overwrite a newer save: the engine answers with a
+     conflict and writes nothing. Revisions come only from the server.
+   - On a conflict: what this Desk had is backed up on this device and read back to confirm it was stored; only then is the newer version
+     loaded, and Chris is offered "Restore mine". If the backup can't be stored, nothing is replaced.
+   - Offline: changes stay on the device (lc.state). A save that didn't get an answer stays in Durable's queue and is resent with the same
+     operation ID; no second save is queued behind it, so one device never holds more than one Desk save.
+   - Routes: the engine (office.ranchpnw.com/desk, verified office key) when the save path is on; otherwise the "Save requests" mailbox
+     (the claude.ai copy; the engine drains it under the same lock and journal) once that tab exists; otherwise none, and the Desk stays
+     as it was before (this device, plus the artifact's own storage in claude.ai).
    ============================================================ */
 const DeskState = (function () {
-  const PART = 45000, ROWS = 80;
-  function create(o) {   // o: { call(server, tool, input), sheet, key, store? }
-    const tab = "'Desk state " + o.key + "'", st = o.store || (typeof localStorage !== 'undefined' ? localStorage : null);
-    let known = 0;   // the revision this device last loaded or saved
-    async function read() {
-      const r = await o.call('Google Sheets', 'get_values', { spreadsheetId: o.sheet, range: tab + '!A1:D' + (ROWS + 1) });
-      const rows = ((r && r.values) || []).slice(1).filter(x => x && x[0] === o.key && x[3] != null && x[3] !== '');
-      if (!rows.length) return { rev: 0, json: null };
-      const rev = Number(rows[0][1]) || 0;
-      if (rows.some(x => Number(x[1]) !== rev)) return { rev: rev, json: null, torn: true };   // a half-finished write: don't trust it
-      rows.sort((a, b) => Number(a[2]) - Number(b[2]));
-      return { rev: rev, json: rows.map(x => String(x[3]).replace(/^~/, '')).join('') };   // each piece is stored as "~" + text so the Sheet never reads it as a formula
-    }
-    async function load() { const s = await read(); if (s.json) known = s.rev; return s; }
-    async function save(body, rev, have) {   // have: the newest revision this device already holds by another route (the artifact's own sync)
-      const cur = await read();
-      if (cur.rev > Math.max(known, have || 0) && cur.json) {   // someone else saved after this device loaded: theirs is newer
-        try { if (st) st.setItem('lc.state.backup.' + Date.now(), body); } catch (e) {}
-        known = cur.rev; return { conflict: true, remote: cur };
-      }
-      const parts = []; for (let i = 0; i < body.length; i += PART) parts.push(body.slice(i, i + PART));
-      if (parts.length > ROWS) throw new Error('Desk state too large for the Sheet (' + body.length + ' characters)');
-      const values = [['Key', 'Rev', 'Part', 'Text']].concat(parts.map((p, i) => [o.key, String(rev), String(i), '~' + p]));
-      while (values.length < ROWS + 1) values.push(['', '', '', '']);   // clears pieces left from a longer earlier save
-      await o.call('Google Sheets', 'update_values', { spreadsheetId: o.sheet, range: tab + '!A1:D' + (ROWS + 1), values: values });
-      const back = await read();   // verified write: the Sheet must now hold exactly this revision and text
-      if (back.rev !== rev || back.json !== body) throw new Error('Desk state did not read back the same');
-      known = rev; return { ok: true };
-    }
-    return { load, save, known: () => known, tab: tab };
+  const META = 'lc.desk.sync', BACK = 'lc.desk.backup.', LABEL = 'Desk state', PART = 44000;
+  function h(str) {   // cyrb53: a quick content fingerprint (change detection only, never security)
+    let a = 0xdeadbeef, b = 0x41c6ce57; str = String(str);
+    for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
   }
-  return { create };
+  const normUrl = u => String(u || '').trim().split('#')[0].split('?')[0].replace(/\/+$/, '').toLowerCase();
+
+  // ---- reading records ----
+  function engineReader(post) {   // through the engine: the office key is checked there, and only this agent's records come back
+    return async (entity, links) => { const r = await post({ action: 'read', entity, links }); if (!r || r.ok !== true) throw new Error((r && r.reason) || 'read failed'); return r.records || []; };
+  }
+  async function sha22(s) {   // the engine's checksum: SHA-256, web-safe base64, first 22 characters
+    const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))); let b = ''; d.forEach(x => { b += String.fromCharCode(x); });
+    return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '').slice(0, 22);
+  }
+  async function bigBody(f) {   // the same checks the engine makes (saveBigGet_): every part present, none extra, checksum matches
+    const n = Number(f.parts); if (!(n >= 1 && n <= 4)) return { ok: false, reason: 'part count missing' };
+    const ps = []; for (let i = 1; i <= 4; i++) { const p = String(f['p' + i] == null ? '' : f['p' + i]); if (i <= n) { if (p.charAt(0) !== '~') return { ok: false, reason: 'part ' + i + ' missing' }; ps.push(p.slice(1)); } else if (p) return { ok: false, reason: 'extra part ' + i }; }
+    const body = ps.join(''); if ((await sha22(body)) !== String(f.checksum)) return { ok: false, reason: 'checksum does not match' };
+    return { ok: true, body };
+  }
+  const SHEET_TABS = { listing: { tab: 'Listings', fields: ['address', 'city', 'price', 'status', 'sellers', 'page', 'desk'] },
+    deskState: { tab: 'Desk state', fields: ['listing', 'parts', 'checksum', 'p1', 'p2', 'p3', 'p4'] } };
+  function sheetReader(raw, sheet) {   // the claude.ai copy (Sheets connector): the record columns read the way the engine reads them
+    return async (entity, links) => {
+      const spec = SHEET_TABS[entity]; let r;
+      try { r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: "'" + spec.tab + "'!A1:AZ" }); } catch (e) { if (/unable to parse range|not found/i.test(String(e && e.message || e))) return []; throw e; }
+      const v = (r && r.values) || []; if (!v.length) return [];
+      const head = v[0].map(String), c = { id: head.indexOf('Record ID'), rev: head.indexOf('Revision'), links: head.indexOf('Links') };
+      if (head.filter(x => x === 'Record ID').length !== 1 || c.rev !== c.id + 1 || c.links !== c.id + 4) return [];
+      const out = [];
+      for (const row of v.slice(1)) {
+        const id = String(row[c.id] || ''); if (!id) continue;
+        const o = { entity, id, revision: Number(row[c.rev]) || 0, fields: {}, links: {} };
+        spec.fields.forEach((f, i) => { o.fields[f] = row[i] == null ? '' : row[i]; });
+        try { o.links = row[c.links] ? JSON.parse(String(row[c.links])) : {}; } catch (e) { o.links = {}; o.badLinks = true; }
+        if (links && Object.keys(links).some(k => String(o.links[k] || '') !== String(links[k]))) continue;
+        if (entity === 'deskState') { const b = await bigBody(o.fields); ['p1', 'p2', 'p3', 'p4'].forEach(k => delete o.fields[k]); if (b.ok) o.fields.body = b.body; else o.corrupt = b.reason; }
+        out.push(o);
+      }
+      return out;
+    };
+  }
+  // ---- the mailbox: the claude.ai copy's way into the save path until it can reach the engine (saveDrain_ in Code.gs) ----
+  const MB = "'Save requests'";
+  async function hasMailbox(raw, sheet) {
+    try { const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: MB + '!A1:E1' }); const v = (r && r.values && r.values[0]) || []; return v.join('|') === 'When|Op|From|Request|Result'; } catch (e) { return false; }
+  }
+  function mailbox(raw, sheet, from) {   // an engine-shaped function for Durable.signIn({ mailbox }): same operation IDs, same answers
+    const find = async op => { const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: MB + '!B1:B' }); const v = (r && r.values) || [];
+      for (let i = v.length - 1; i >= 1; i--) if (String((v[i] || [])[0]) === op) return i + 1; return 0; };
+    const result = async row => { const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: MB + '!E' + row + ':E' + row }); const c = r && r.values && r.values[0] && r.values[0][0];
+      if (!c) return null; try { return JSON.parse(String(c)); } catch (e) { return null; } };
+    const waiting = { ok: false, busy: true, reason: 'Waiting for the engine to pick it up.' };
+    return async function (body) {
+      const op = String(body.op || ''); if (!op) return { ok: false, reason: 'no operation id' };
+      const row = await find(op);   // a network failure throws: Durable keeps the change and sends the same operation again
+      if (body.action === 'status') { if (!row) return { ok: true, known: false }; const res = await result(row); return res && res.ok ? { ok: true, known: true, receipt: res.receipt } : { ok: false, known: true }; }
+      if (body.action !== 'save') return { ok: false, reason: 'only saves go through the Sheet' };
+      if (!row) {   // sent once per operation; a repeat (two tabs at once) is answered with the same receipt by the engine
+        const req = '~' + JSON.stringify({ steps: body.steps, requires: body.requires || [], fence: body.fence || null }), cells = [];
+        for (let i = 0; i < req.length; i += PART) cells.push((i ? '~' : '') + req.slice(i, i + PART));
+        await raw('Google Sheets', 'append_values', { spreadsheetId: sheet, range: MB + '!A1', values: [[new Date().toISOString(), op, from, cells[0], ''].concat(cells.slice(1))] });
+        return waiting;
+      }
+      const res = await result(row); if (!res) return waiting;
+      if (res.ok && res.receipt) return { ok: true, receipt: res.receipt };
+      if (res.conflict) return { ok: false, conflict: true, current: [], reason: res.reason };
+      return { ok: false, reason: res.reason || 'Not saved.' };
+    };
+  }
+
+  /** create(o): o = { read(entity, links) -> records, save(req) -> Durable.save, waiting() -> Durable.waiting(), forget(id), open(item),
+        deskUrl, body() -> this Desk's state as text, adopt(text) -> load it into this Desk, store, notify({kind, ...}) } */
+  function create(o) {
+    const st = o.store || (typeof localStorage !== 'undefined' ? localStorage : null);
+    const get = k => { try { return st ? st.getItem(k) : null; } catch (e) { return null; } };
+    let meta = null; try { meta = JSON.parse(get(META) || 'null'); } catch (e) { meta = null; }
+    const local = get('lc.state'), first = o.body();
+    // What this open Desk's state descends from. Saved meta counts only when it describes the lc.state this Desk opened from.
+    const valid = meta && local != null && meta.hash === h(local);
+    const me = { listing: valid ? meta.listing : null, id: valid ? meta.id : null, base: valid ? meta.base : 0,
+      ack: valid ? (meta.ack === meta.hash ? h(first) : meta.ack) : (o.fresh ? h(first) : null), sent: valid ? meta.sent || null : null };
+    let state = 'starting', why = '', running = null, again = false;
+    function persist(text) {   // written with lc.state, so the two always describe the same content
+      try { if (st) st.setItem(META, JSON.stringify({ listing: me.listing, id: me.id, base: me.base, ack: me.ack, sent: me.sent, hash: h(text) })); } catch (e) {}
+    }
+    const mineIn = () => (o.waiting() || []).filter(x => x.label === LABEL);
+    async function listingId() {
+      if (me.listing) return me.listing;
+      const want = normUrl(o.deskUrl); if (!want || want.indexOf('http') !== 0) return null;
+      const hits = (await o.read('listing')).filter(r => normUrl(r.fields.desk) === want);
+      if (hits.length !== 1) { state = 'unlinked'; why = hits.length ? 'two listings point to this Desk' : 'no listing points to this Desk yet'; o.notify({ kind: 'unlinked', why }); return null; }
+      return (me.listing = hits[0].id);
+    }
+    function backup(text) {   // kept on this device and read back; true only if it is really there
+      if (!st) return null; const k = BACK + Date.now().toString(36);
+      try { st.setItem(k, text); return st.getItem(k) === text ? k : null; } catch (e) { return null; }
+    }
+    function adoptRemote(rec) { o.adopt(rec.fields.body); me.id = rec.id; me.base = rec.revision; me.ack = h(o.body()); me.sent = null; persist(o.body()); }
+    async function conflictWith(rec, text) {   // back up, confirm, then load the newer one and offer mine back
+      const k = backup(text);
+      if (!k) { state = 'paused'; why = 'couldn’t keep a backup on this device, so the newer version wasn’t loaded'; o.notify({ kind: 'nobackup' }); return false; }
+      adoptRemote(rec); o.notify({ kind: 'restore', key: k }); return true;
+    }
+    async function pass() {
+      // 1. a Desk save still on its way: never a second one behind it
+      const q = mineIn(), live = q.filter(x => x.state === 'pending' || x.state === 'claimed' || x.state === 'sending');
+      if (live.length) { state = 'sending'; return; }
+      const stuck = q.filter(x => x.state !== 'conflict');
+      if (stuck.length) { state = 'paused'; why = 'a Desk save needs a look'; return; }   // refused or sealed under another sign-in: Durable's bar shows it to Chris
+      const lid = await listingId(); if (!lid) return;
+      const recs = await o.read('deskState', { listing: lid });
+      if (recs.length > 1) { state = 'paused'; why = 'two Desk states for this listing'; o.notify({ kind: 'duplicate' }); return; }
+      const rec = recs[0] || null, text = o.body();
+      if (rec && rec.corrupt) { state = 'paused'; why = 'the saved Desk state is damaged (' + rec.corrupt + ')'; o.notify({ kind: 'corrupt' }); return; }
+      if (rec && me.sent && h(rec.fields.body) === me.sent) { me.id = rec.id; me.base = rec.revision; me.ack = me.sent; me.sent = null; persist(text); }   // our own save landed while we weren't looking
+      const clean = me.ack != null && h(text) === me.ack;
+      for (const c of q) {   // a Desk save the engine turned down because the Sheet had moved on (answered now, or in the background)
+        if (rec && rec.fields.body !== text && !clean) { if (!(await conflictWith(rec, text))) return; await o.forget(c.id); state = 'synced'; return; }
+        await o.forget(c.id);   // nothing of ours would be lost: the same content, or nothing unsaved here
+      }
+      if (!rec) { if (me.id) { state = 'paused'; why = 'the saved Desk state is missing'; o.notify({ kind: 'missing' }); return; } return send({ entity: 'deskState', changes: { listing: lid, body: text }, links: { listing: lid } }, text); }
+      if (rec.fields.body === text) { me.id = rec.id; me.base = rec.revision; me.ack = h(text); me.sent = null; persist(text); state = 'synced'; return; }
+      if (me.id === rec.id && rec.revision === me.base) { if (clean) { state = 'synced'; return; } return send({ entity: 'deskState', id: rec.id, base: rec.revision, changes: { body: text } }, text); }
+      if (clean) { adoptRemote(rec); o.notify({ kind: 'loaded' }); state = 'synced'; return; }   // nothing of ours unsaved: just open the newer one
+      await conflictWith(rec, text); state = state === 'paused' ? state : 'synced';
+    }
+    async function send(step, text) {
+      me.sent = h(text); persist(text); state = 'sending';
+      try {
+        const r = await o.save({ steps: [step], label: LABEL });
+        const k = (r.records || []).find(x => x.entity === 'deskState') || (r.receipt && (r.receipt.records || []).find(x => x.entity === 'deskState'));
+        if (k) { me.id = k.id; me.base = k.revision; me.ack = me.sent; me.sent = null; persist(o.body()); }
+        state = 'synced';
+      } catch (e) {
+        if (e && e.conflict) { again = true; return; }   // handled on the next pass (backup first, then the newer version)
+        state = e && e.queued ? 'sending' : 'paused'; why = (e && e.message) || 'not saved';   // kept: Durable sends the same operation again
+      }
+    }
+    function sync() {   // one pass at a time; a change made during a pass is picked up by the pass right after it (never dropped)
+      if (running) { again = true; return running; }
+      running = (async () => { do { again = false; try { await pass(); } catch (e) { state = 'offline'; why = (e && e.message) || ''; } } while (again && state !== 'paused'); })()
+        .finally(() => { running = null; });
+      return running;
+    }
+    function restore(key) {   // Chris chose "Restore mine": his backed-up state goes on top of the newer version (saved with its revision)
+      const text = get(key); if (!text) return false; o.adopt(text); persist(o.body()); sync(); return true;
+    }
+    function dropBackup(key) { try { if (st && String(key).indexOf(BACK) === 0) st.removeItem(key); } catch (e) {} }
+    return { sync, persist, restore, dropBackup, status: () => ({ state, why, listing: me.listing, id: me.id, base: me.base }), _me: me };
+  }
+  return { create, engineReader, sheetReader, mailbox, hasMailbox, LABEL, _h: h, _bigBody: bigBody };
 })();
 if (typeof module !== 'undefined') module.exports = DeskState;

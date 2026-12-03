@@ -1,0 +1,112 @@
+"""Desk state rehearsal (practice only): the real Desk built for office.ranchpnw.com/desk, open on two simulated devices (two browser
+profiles, each with its own storage) against the practice engine with the save path on. Nothing here touches Google or the live Sheet.
+  1. device A opens the Desk: it finds its listing by its own address and keeps ONE Desk state record (K-...) for it
+  2. device B opens the same Desk: it opens A's state (the right deal), and no second record or branch is made
+  3. B saves a change; A opens it on its next look
+  4. a stale tab on A changes the Desk after B saved: nothing is overwritten; A's change is backed up, the newer one is opened, and
+     "Restore mine" puts A's change back on top (Chris's choice)
+  5. B offline: its change stays on the device, then saves once when it is back online
+Run: python3 source/practice/rehearse_desk.py"""
+import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+HERE = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(os.path.dirname(HERE))
+PORT = 8771; KEY = 'practice-office-key-0123456789abcdef'; DESK = 'https://claude.ai/artifact/practice-desk-rehearsal'
+results = []
+def check(ok, what):
+    print(('ok   ' if ok else 'FAIL ') + what); results.append(bool(ok))
+
+def post(body):
+    req = urllib.request.Request('http://localhost:%d/engine' % PORT, data=json.dumps(body).encode(), headers={'Content-Type': 'text/plain'})
+    return json.loads(urllib.request.urlopen(req, timeout=10).read())
+
+def main():
+    from playwright.sync_api import sync_playwright
+    t = tempfile.mkdtemp(prefix='desk-rehearsal-'); state = os.path.join(t, 'sheet.json'); app = os.path.join(t, 'app')
+    shutil.copytree(os.path.join(R, 'source/app'), app, ignore=shutil.ignore_patterns('index.html', 'photos', 'thumbs'))
+    for d in ('photos', 'thumbs'): os.makedirs(os.path.join(app, d), exist_ok=True)
+    subprocess.run([sys.executable, 'build.py', DESK], cwd=app, check=True, capture_output=True)
+    subprocess.run([sys.executable, 'build_office.py', t], cwd=app, check=True, capture_output=True)   # -> t/desk/index.html
+    d = json.loads(subprocess.run(['node', '-e', "console.log(JSON.stringify(require('%s/fixture.js').data()))" % HERE], capture_output=True, text=True, check=True).stdout)
+    json.dump(d, open(state, 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'OWNER_AGENT': 'chris', 'SAVE_PATH': 'on'}, open(state + '.props', 'w'))
+    srv = subprocess.Popen(['node', os.path.join(HERE, 'server.js'), '--root', t, '--state', state, '--port', str(PORT)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for _ in range(60):
+        try: urllib.request.urlopen('http://localhost:%d/engine?api=ping' % PORT, timeout=2); break
+        except Exception: time.sleep(0.1)
+    try:
+        # the listing record whose Desk link is this Desk (in the live Sheet: the Listings row's Desk column, given its ID by the migration)
+        lid = post({'type': 'save', 'key': KEY, 'action': 'save', 'op': 'oprehearselisting01', 'steps': [{'entity': 'listing', 'changes': {'address': '4242 Practice Ln E', 'status': 'Active', 'desk': DESK + '#desk'}}]})['receipt']['records'][0]['id']
+        post({'type': 'save', 'key': KEY, 'action': 'save', 'op': 'oprehearselisting02', 'steps': [{'entity': 'listing', 'changes': {'address': '77 Other Home Rd', 'status': 'Active', 'desk': 'https://claude.ai/artifact/another-desk'}}]})
+        recs = lambda: post({'type': 'save', 'key': KEY, 'action': 'read', 'entity': 'deskState'})['records']
+        with sync_playwright() as p:
+            chrome = shutil.which('google-chrome') or shutil.which('chromium')
+            b = p.chromium.launch(**({'executable_path': chrome} if chrome else {}))
+            errs = []
+            def device():
+                ctx = b.new_context(viewport={'width': 390, 'height': 844})
+                ctx.add_init_script("try { localStorage.setItem('ranch.officeKey', %s); } catch (e) {}" % json.dumps(KEY))
+                return ctx
+            def open_desk(ctx):
+                pg = ctx.new_page(); pg.on('pageerror', lambda e: errs.append(str(e))); logs = []; pg.on('console', lambda m: logs.append(m.text))
+                pg.goto('http://localhost:%d/desk/' % PORT)
+                try: pg.wait_for_function('() => window.__desk && __desk.status() && __desk.status().state !== "starting"', timeout=20000)
+                except Exception:
+                    print('the Desk did not start its sync:', pg.url, pg.evaluate('() => [window.__desk && __desk.route(), window.__desk && __desk.status()]'), errs[:3], logs[-5:]); raise
+                settle(pg); return pg
+            def settle(pg):
+                pg.evaluate('async () => { for (let i = 0; i < 6; i++) { await __desk.sync(); if (__desk.status().state !== "sending") break; await __desk.flush(); } }')
+            def mark(pg, v):   # a change on the Desk, saved the way the Desk saves (save() -> the Desk state record), then synced now
+                pg.evaluate('async v => { await __desk.change(v); await __desk.sync(); }', v)
+                settle(pg)
+            seen = lambda pg: pg.evaluate('() => __desk.mark()')
+
+            print('\n1. Device A opens the Desk')
+            A = device(); pa = open_desk(A)
+            st = pa.evaluate('__desk.status()')
+            check(not errs and st['listing'] == lid, 'the Desk finds its own listing (by the Desk link, not by a street name): %s' % st['listing'])
+            mark(pa, 'A1'); r = recs()
+            check(len(r) == 1 and r[0]['links'].get('listing') == lid and json.loads(r[0]['fields']['body'])['settings']['practiceMark'] == 'A1', 'ONE Desk state record for that listing, holding A’s change (%s, revision %s)' % (r[0]['id'] if r else '-', r[0]['revision'] if r else '-'))
+
+            print('\n2. Device B opens the same Desk')
+            B = device(); pb = open_desk(B)
+            check(seen(pb) == 'A1' and len(recs()) == 1, 'B opens A’s Desk (the right deal), and there is still one record')
+            check(pb.evaluate('__desk.status().id') == recs()[0]['id'], 'B works on the same K- record')
+
+            print('\n3. B saves a change; A opens it')
+            mark(pb, 'B2'); pa.evaluate('() => __desk.sync()'); settle(pa)
+            check(seen(pa) == 'B2' and recs()[0]['revision'] == 3, 'A opens B’s change on its next look (revision %s)' % recs()[0]['revision'])
+
+            print('\n4. A stale tab')
+            pa2 = A.new_page(); pa2.on('pageerror', lambda e: errs.append(str(e))); pa2.goto('http://localhost:%d/desk/' % PORT)
+            pa2.wait_for_function('() => window.__desk && __desk.status() && __desk.status().state !== "starting"', timeout=20000); settle(pa2)
+            mark(pb, 'B3')   # B saves while A's second tab sits open with revision 3
+            pa2.evaluate('v => __desk.change(v)', 'A-stale'); settle(pa2)
+            body = json.loads(recs()[0]['fields']['body'])['settings']['practiceMark']
+            check(body == 'B3', 'the stale tab’s change does not overwrite B’s newer save (server holds %s)' % body)
+            check(seen(pa2) == 'B3' and pa2.locator('#deskbar').count() == 1, 'the tab opens the newer Desk and offers its own change back')
+            check(pa2.evaluate("() => Object.keys(localStorage).filter(k => k.indexOf('lc.desk.backup.') === 0).some(k => JSON.parse(localStorage.getItem(k)).settings.practiceMark === 'A-stale')"), 'its change is backed up on the device first')
+            pa2.locator('#deskbar [data-k="restore"]').click(); pa2.wait_for_timeout(300); settle(pa2)
+            body = json.loads(recs()[0]['fields']['body'])['settings']['practiceMark']
+            check(body == 'A-stale' and len(recs()) == 1, '“Restore mine” saves it on top, by Chris’s choice (server holds %s; one record)' % body)
+
+            print('\n5. B offline, then online')
+            B.set_offline(True)
+            pb.evaluate('v => __desk.change(v)', 'B-offline')
+            pb.evaluate('() => __desk.sync()'); pb.wait_for_timeout(300)
+            check(json.loads(recs()[0]['fields']['body'])['settings']['practiceMark'] == 'A-stale' and pb.evaluate("() => JSON.parse(localStorage.getItem('lc.state')).settings.practiceMark") == 'B-offline', 'offline: the change stays on B; the Sheet is untouched')
+            B.set_offline(False); settle(pb)
+            body = json.loads(recs()[0]['fields']['body'])['settings']['practiceMark']
+            check(body == 'A-stale' and seen(pb) == 'A-stale' and pb.locator('#deskbar').count() == 1, 'back online, B had a change made on an older revision: it is backed up, the newest is opened, and B is offered its own back')
+            pb.locator('#deskbar [data-k="restore"]').click(); pb.wait_for_timeout(300); settle(pb)
+            r = recs(); body = json.loads(r[0]['fields']['body'])['settings']['practiceMark']
+            check(body == 'B-offline' and len(r) == 1, 'restored and saved once (server holds %s, revision %s)' % (body, r[0]['revision']))
+            j = [x for x in json.load(open(state)).get('Saves', [])[1:] if 'deskState' in str(x[7])]
+            check(len(j) == r[0]['revision'] and all(x[6] == 'committed' for x in j), 'every revision has one committed receipt in the journal (%d)' % len(j))
+            check(not errs, 'no page errors' + ('' if not errs else ': ' + errs[0][:200]))
+            b.close()
+    finally:
+        srv.terminate()
+        shutil.rmtree(t, ignore_errors=True)
+    print('\n%d/%d checks passed' % (sum(results), len(results)))
+    sys.exit(0 if all(results) else 1)
+
+if __name__ == '__main__':
+    main()

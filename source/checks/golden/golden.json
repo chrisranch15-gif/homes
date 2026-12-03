@@ -1,0 +1,8 @@
+{"key": "golden-test", "address": "1234 Golden Test Ln", "city": "Testville", "state": "WA", "price": 725000, "beds": 3, "baths": "2.5", "sqft": 2150,
+ "mls": "", "status": "Coming soon", "credit": "", "hero": "golden-1",
+ "lede": "A bright three-bedroom with a covered patio and room to garden, five minutes from the trailhead.",
+ "features": [["Living room", "golden-1"], ["The kitchen", "golden-2"], ["Primary suite", "golden-3"], ["Covered patio", "golden-4"]],
+ "groups": [["Living", ["golden-1", "golden-5"]], ["Kitchen", ["golden-2"]], ["Bedrooms", ["golden-3", "golden-6"]], ["Outside", ["golden-4"]]],
+ "type": "SingleFamilyResidence",
+ "story": ["The main floor opens from the kitchen to the living room, with big windows on two sides.", "Upstairs, the primary suite has a walk-in closet and a double vanity.", "Out back, a covered patio looks over a level yard with raised beds."],
+ "details": [["Year built", "2004"], ["Lot", "0.18 acres"], ["Parking", "Two-car garage"]]}

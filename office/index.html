@@ -145,7 +145,7 @@ const KIT = [
   { ico: 'chart', t: 'Listing presentation', s: 'Seller slides: how you market and sell a home', links: [['Present', 'https://claude.ai/artifact/EeSHsjer6ZmdwBeXiqkh41'], ['Web version', 'https://homes.ranchpnw.com/sell']] },
   { ico: 'doc', t: 'Seller brochure', s: 'Print piece to leave behind at the appointment', links: [['Open to print', 'https://claude.ai/artifact/Lhphx7onzrptYRs3VVsihc']] },
   { ico: 'chart', t: 'Buyer presentation', s: 'The buyer consult: their top three, how we’re different, Unlisted, their Buyer Pass and how we win offers. One for you, one for Hannah.', links: [['Present (Chris)', 'https://claude.ai/artifact/ANSsZV3bvXC82Un5AvmKBP'], ['Hannah’s version', 'https://claude.ai/artifact/PzJ52pxGrTZCVpuPVNuV5p'], ['Sample buyer portal', 'https://homes.ranchpnw.com/buyers.html#demo']] },
-  { ico: 'globe', t: 'CMA & launch plan', s: 'The plan every seller gets. Show this example at a drop-off or a two-step appointment. Each seller’s own plan lives on their listing’s Desk.', links: [['Open the example', 'https://homes.ranchpnw.com/plan/sample-27a4f7d745.html']] },
+  { ico: 'globe', t: 'CMA & launch plan', s: 'The plan every seller gets. Each seller’s own plan is private. Ask Claude to make one before a drop-off or a two-step appointment.', links: [] },   // plans are private now (Dec 2, 2026): never a public link
   { ico: 'phone', t: 'For agents', s: 'Why agents join The Ranch Real Estate Group', links: [['Present', 'https://claude.ai/artifact/2tnLxKwbXZZkFd4Gz41SxZ']] },
   { ico: 'globe', t: 'For brokerages', s: 'Groundwork: the system as a product', links: [['Present', 'https://claude.ai/artifact/D8brh9kw3wY32NKdebFzqE']] }
 ];
@@ -626,7 +626,7 @@ async function sellerDatesSheet(a) {
       const ci = pre.findIndex(x => x.m === 'Closing day'), closed = ci >= 0 && f.get('done' + ci) && f.get('d' + ci);
       if (f.get('pend') || closed) { const sel = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Sellers!A1:H300' })).values || [], i = sel.findIndex((r, j) => j > 0 && sameHome(r[2], a));
         if (i > 0) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: closed ? 'Sellers!F' + (i + 1) + ':H' + (i + 1) : 'Sellers!F' + (i + 1), values: closed ? [['Closed', sel[i][6] || '', f.get('d' + ci)]] : [['Pending']] }); }
-      if (f.get('pend') || closed) runSocialNow(a, closed ? 'sold' : 'pending');
+      { const ev = socialAfterDates(n, f.get('pend'), closed); if (ev) { runSocialNow(a, ev); if (n) append('Hub done', [[nowStamp(), 'socnow:' + n + ':' + ev, 'asked for ' + ev + ' posts', '']]).then(() => loadSheet().then(render)).catch(() => {}); } }   // recorded like the button, so a second publish doesn't ask again
       close(); toast(closed ? 'Closed. Their portal now shows the thank-you view.' : 'Published. Their portal shows it the next time they open it.'); } catch (err) { b.disabled = false; b.textContent = 'Publish to the sellers’ portal'; toast('Didn’t publish: ' + (err.message || 'try again')); } };
 }
 // "This feels off" on a check-in: the same as Change it, but quiet (no toast, no reopening the sheet) and it throws if nothing was saved
@@ -1545,6 +1545,8 @@ function queueJob(job, address, why) {
 }
 function hasSocial(n, ev) { return SOCIAL.some(x => x.key === String(n) && x.event === ev) || doneIds().has('socnow:' + n + ':' + ev); }
 function runSocialNow(listing, moment) { queueJob('social', listing, moment); }
+// publishing the sellers' dates asks for the under-contract (or sold) posts only when that set isn't made or asked for yet (Dec 2, 2026)
+function socialAfterDates(n, pend, closed) { const ev = closed ? 'sold' : pend ? 'pending' : ''; return ev && !hasSocial(n, ev) ? ev : ''; }
 function runLaunchNow(listing, photos) { queueJob('launch', listing, photos ? 'Photos are in: the sellers\u2019 photo preview first' : 'Chris tapped Launch'); }
 const noFx = v => String(v || '').replace(/^[=+\-@]/, "'$&");   // a note that starts with - or = stays text in the Sheet
 // Wake the hourly check right now for something the engine also queues (it writes the To do row within 15 minutes, so nothing is lost

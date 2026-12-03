@@ -93,7 +93,7 @@ function applyOpenHouses(rows) {
     .filter(o => { const k = o.start || o.label; if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => (a.start || 0) - (b.start || 0));
   l.openHouses = sched.concat(l.openHouses.filter(o => o.status !== 'scheduled'));
 }
-let rev = 0, saving = false, dirty = false, remoteUnsub = null;
+let rev = 0, saving = false, dirty = false, remoteUnsub = null, dbAck = null;   // dbAck: the state last written to or loaded from the artifact's storage
 function boot(data) {
   DB = data || LC.seed();
   Object.values(DB.tenants).forEach(t => Object.values(t.listings).forEach(l => { l.runs = l.runs || []; }));
@@ -116,56 +116,89 @@ function trim(d) {
   }));
   return c;
 }
-// The Sheet copy of the Desk (deskstate.js): every device and both Desk copies meet there. Synced at most every 8 seconds.
-let deskSheet = null;
-function sheetSyncSoon(body, r) { sheetSyncSoon.body = body; sheetSyncSoon.r = r || Date.now(); clearTimeout(sheetSyncSoon.t); sheetSyncSoon.t = setTimeout(sheetSync, 8000); }
-async function sheetSync() {
-  const body = sheetSyncSoon.body; if (!deskSheet || !body || sheetSync.busy) return; sheetSync.busy = true;
-  const r = sheetSyncSoon.r || Date.now();   // the same revision the artifact copy was saved with, so the copies agree on what's newest
-  try {
-    const res = await deskSheet.save(body, r, rev);
-    if (res.conflict) { const d = JSON.parse(res.remote.json); rev = res.remote.rev; try { localStorage.setItem('lc.rev', String(rev)); } catch (e) {} boot(d); render();
-      toast('This Desk was updated on another device, so I loaded the newer version. What you had here is kept as a backup.'); }
-    else { rev = Math.max(rev, r); try { localStorage.setItem('lc.rev', String(r)); } catch (e) {} sheetSync.fails = 0; }
-  } catch (e) { sheetSync.fails = (sheetSync.fails || 0) + 1; setTimeout(() => sheetSyncSoon(sheetSyncSoon.body), Math.min(120000, 5000 * sheetSync.fails));
-    if (sheetSync.fails === 2) toast('Your latest Desk changes haven’t reached your other devices yet. They’re kept here and I’m retrying.'); }
-  sheetSync.busy = false;
-}
 async function save() {
   if (!dirty) return;
   dirty = false;
-  const body = JSON.stringify(trim(DB)), r = Date.now();
+  const body = JSON.stringify(trim(DB));
   try { localStorage.setItem('lc.state', body); } catch (e) {}
-  if (deskSheet) sheetSyncSoon(body, r);
+  if (deskSync) { deskSync.persist(body); deskSyncSoon(); }   // the one Desk state record in the Sheet (src/deskstate.js)
   if (!caps.db || saving) { if (saving) dirty = true; return; }
-  saving = true; rev = r;
-  try { await caps.db.doc('concierge/state').set({ json: body, rev: rev }); save.fails = 0; }
+  saving = true; rev = Date.now();   // rev only tells this Desk's own echo apart; it never decides what is newer
+  try { await caps.db.doc('concierge/state').set({ json: body, rev: rev }); dbAck = body; save.fails = 0; }
   catch (e) {
     // Never drop a failed save quietly (Dec 2, 2026): keep it dirty, retry with a growing wait, and say so once.
     // The local copy (lc.state) already holds it, so nothing is lost on this device in the meantime.
     save.fails = (save.fails || 0) + 1;
-    if (e && e.code === 'invalid_argument') { caps.db = null; toast('Your Desk is too large to save to your account. Changes stay on this device; I’ve flagged it to fix.'); }
+    if (e && e.code === 'invalid_argument') { caps.db = null; toast('Your Desk is too large to save to your account. Changes stay on this device.'); }
     else { dirty = true; setTimeout(scheduleSave, Math.min(60000, 2000 * save.fails)); if (save.fails === 2) toast('Your latest Desk changes haven’t reached your account yet. They’re kept on this device and I’m retrying.'); }
   }
   saving = false;
   if (dirty && !save.fails) scheduleSave();   // after a failure the backoff timer above retries
   syncDrafts();
 }
+/* ---------- one Desk, every device: the Desk state record in the Sheet, saved only through the one save path (src/deskstate.js) ---------- */
+let deskSync = null, deskSyncRoute = null, deskFresh = false;
+// for the practice rehearsal (source/practice/rehearse_desk.py): the same calls the Desk itself makes, nothing more
+window.__desk = { status: () => (deskSync ? deskSync.status() : null), route: () => deskSyncRoute, sync: () => (deskSync ? deskSync.sync() : null),
+  flush: () => (typeof Durable !== 'undefined' ? Durable.flush(true) : null), mark: () => (DB.settings || {}).practiceMark || null,
+  change: v => { DB.settings = DB.settings || {}; DB.settings.practiceMark = v; dirty = true; return save(); } };
+function deskSyncSoon() { clearTimeout(deskSyncSoon.t); deskSyncSoon.t = setTimeout(() => { if (deskSync) deskSync.sync(); }, 5000); }
+function startDeskSync(o) {
+  if (deskSync || typeof DeskState === 'undefined' || !o || (!o.engine && !o.mailbox)) return;
+  deskSyncRoute = o.engine ? 'engine' : 'mailbox';
+  deskSync = DeskState.create({
+    read: o.engine ? DeskState.engineReader(o.engine) : DeskState.sheetReader(rawCallTool, LIVE_SHEET),
+    save: req => Durable.save(req), waiting: () => Durable.waiting(), forget: id => Durable.forget(id),
+    deskUrl: ARTIFACT_URL, fresh: deskFresh, body: () => JSON.stringify(trim(DB)),
+    adopt: text => { const d = JSON.parse(text); if (!d || d.v !== 3) throw new Error('not a Desk state'); boot(d); try { localStorage.setItem('lc.state', JSON.stringify(trim(DB))); } catch (e) {} dirty = true; scheduleSave(); render(); },
+    notify: deskNotice });
+  deskSync.sync();
+  setInterval(() => deskSync.sync(), 60000);
+  try { window.addEventListener('online', () => deskSync.sync()); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') deskSync.sync(); }); } catch (e) {}
+}
+function deskNotice(n) {
+  const once = deskNotice.seen = deskNotice.seen || {};
+  if (n.kind === 'loaded') return toast('I opened the newer version of this Desk, saved on another device or tab.');
+  if (n.kind === 'restore') {
+    let el = document.getElementById('deskbar'); if (el) el.remove();
+    el = document.createElement('div'); el.id = 'deskbar'; el.setAttribute('role', 'alert');
+    el.setAttribute('style', 'position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + env(safe-area-inset-top));z-index:61;max-width:calc(100vw - 24px);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:10px 16px;border-radius:22px;background:#1E2327;color:#F7F5F1;font:500 14px Inter,system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25)');
+    const b = (a, t) => '<button type="button" data-k="' + a + '" style="all:unset;cursor:pointer;text-decoration:underline">' + t + '</button>';
+    el.innerHTML = '<span style="white-space:normal;max-width:520px">This Desk was changed somewhere else (another device or tab), so I opened that newer version. What you had here is backed up on this device.</span>' + b('restore', 'Restore mine') + b('keep', 'Keep the newer one');
+    el.addEventListener('click', e => { const a = e.target.dataset.k; if (!a) return;
+      if (a === 'restore') { if (deskSync.restore(n.key)) toast('Restored. Saving it on top of the newer version.'); else toast('I couldn’t find that backup on this device.'); }
+      if (a === 'keep') deskSync.dropBackup(n.key);
+      el.remove(); });
+    document.body.appendChild(el); return;
+  }
+  if (once[n.kind]) return; once[n.kind] = 1;
+  const say = { nobackup: 'This Desk changed on another device, but I couldn’t keep a backup of this one, so I left yours open and didn’t load theirs. Free up space on this device and reload.',
+    duplicate: 'There are two saved Desk states for this listing, so I’m keeping this one on this device until that’s sorted out.',
+    corrupt: 'The saved Desk state in the Sheet is damaged, so I kept this device’s copy open and didn’t load it.',
+    missing: 'The saved Desk state was removed from the Sheet, so I’m keeping this device’s copy and not saving over it until you look.',
+    unlinked: 'This Desk isn’t linked to a listing in the Sheet yet (' + (n.why || '') + '), so changes stay on this device.' }[n.kind];
+  if (say) toast(say);
+}
 function loadLocal() { try { const s = localStorage.getItem('lc.state'); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
 async function connect() {
   const got = await Promise.all(['user', 'sample', 'downloads', 'db', 'mcp'].map(n => claude.use(n).catch(() => null)));
   caps.user = got[0]; caps.sample = got[1]; caps.downloads = got[2]; caps.db = got[3]; caps.mcp = got[4];
-  if (typeof Durable !== 'undefined') Durable.start(rawCallTool, null, () => isStaff(), () => !!caps.mcp);   // only Chris's own saves are kept and retried; a seller or visitor viewing the Desk never sees the not-saved bar
-  // One Desk on every device: load the Sheet copy if it's newer than what this device has (deskstate.js).
-  if (caps.mcp && isStaff() && typeof DeskState !== 'undefined') {
-    deskSheet = DeskState.create({ call: rawCallTool, sheet: LIVE_SHEET, key: LID });
-    try { const s = await deskSheet.load(); let mine = 0; try { mine = Number(localStorage.getItem('lc.rev')) || 0; } catch (e) {}
-      if (s.json && s.rev > Math.max(mine, rev)) { const d = JSON.parse(s.json); if (d && d.v === 3) { try { const here = localStorage.getItem('lc.state'); if (here && here !== s.json) localStorage.setItem('lc.state.backup.' + Date.now(), here); } catch (e) {} rev = s.rev; try { localStorage.setItem('lc.rev', String(s.rev)); } catch (e) {} boot(d); render(); } }
-      else if (!s.json && !s.torn) { dirty = true; scheduleSave(); }   // first time: put this Desk in the Sheet
-    } catch (e) { }
+  if (typeof Durable !== 'undefined') {   // only Chris's own saves are kept and retried; a seller or visitor viewing the Desk never sees the not-saved bar
+    Durable.start(rawCallTool, null, () => isStaff(), () => !!caps.mcp, 'desk');
+    // signed in only as the person the engine (office.ranchpnw.com/desk) or claude.ai (its own sign-in) verified; see src/durable.js
+    // Signed in at once with a pending answer, so a change made while the engine's ping is on its way waits for it instead of being refused.
+    // The ping names a principal only when the save path is on; without one (off, or the ping failed) the office key's connector route is used.
+    // Without the engine, record saves (the Desk's state) go through the "Save requests" mailbox once that tab exists (cutover step 7).
+    const R = window.RANCH_SAVE, off = () => ({ principal: 'owner:office', secret: R.key, engine: null });
+    if (isStaff() && caps.mcp) {
+      const who = Promise.resolve(R ? R.principal().then(p => (p && p.principal ? { principal: p.principal, secret: R.key, engine: R.post } : off()), off) : { principal: 'claude.ai' })
+        .then(async o => { if (!o.engine && typeof DeskState !== 'undefined' && await DeskState.hasMailbox(rawCallTool, LIVE_SHEET)) o.mailbox = DeskState.mailbox(rawCallTool, LIVE_SHEET, 'desk'); return o; });
+      Durable.signIn(who).then(() => who).then(startDeskSync).catch(() => {});
+    }
   }
-  // office.ranchpnw.com/desk without the Sheet copy (not connected): say once, plainly, that changes stay on this device.
-  if (!caps.db && window.RANCH_ENGINE_CHECKS && !deskSheet) { try { if (!localStorage.getItem('ranch.deskLocalNote')) { localStorage.setItem('ranch.deskLocalNote', '1'); setTimeout(() => toast('Desk changes made here are saved on this device. Use the Desk in Claude to have them everywhere.'), 2500); } } catch (e) {} }
+  // office.ranchpnw.com/desk has no account storage yet: say so once, plainly, instead of letting it look saved everywhere.
+  // Once the Desk state record is in use (deskSyncRoute), changes reach every device and this note doesn't apply.
+  if (!caps.db && window.RANCH_ENGINE_CHECKS) setTimeout(() => { if (deskSyncRoute) return; try { if (!localStorage.getItem('ranch.deskLocalNote')) { localStorage.setItem('ranch.deskLocalNote', '1'); toast('Desk changes made here are saved on this device. Use the Desk in Claude to have them everywhere.'); } } catch (e) {} }, 2500);
   if (caps.db) {
     const timer = setTimeout(() => {}, 10000);
     remoteUnsub = caps.db.doc('concierge/state').onSnapshot(snap => {
@@ -173,8 +206,10 @@ async function connect() {
       if (!snap.exists) { dirty = true; scheduleSave(); return; }
       const d = snap.data();
       if (snap.metadata.hasPendingWrites || d.rev === rev) return;
-      if (d.rev && d.rev < rev) return;   // older than what this Desk already has (e.g. the Sheet copy was newer): never go backwards
-      try { rev = d.rev; const parsed = JSON.parse(d.json); if (parsed && parsed.v === 3) { boot(parsed); render(); } } catch (e) {}
+      if (deskSyncRoute) return;   // the Sheet's Desk state record is the one copy now; this storage only mirrors it for viewers
+      // never over a change this Desk hasn't saved yet (Dec 3, 2026): it would be lost without a trace
+      if (dirty || saving || (dbAck !== null && JSON.stringify(trim(DB)) !== dbAck)) return;
+      try { const parsed = JSON.parse(d.json); if (parsed && parsed.v === 3) { rev = d.rev; boot(parsed); dbAck = d.json; render(); } } catch (e) {}
     }, () => { clearTimeout(timer); });
   }
   render();
@@ -187,7 +222,7 @@ const DRIVE_FOLDER = '1qBHJvrWKuWVllv-gFdT-FKr5JJuLTmA1';
 const settings = () => (DB.settings = DB.settings || { gmail: 'off' });
 const conn = () => (DB.connections = DB.connections || {});
 function payloadOf(r) { let p = r && (r.payload !== undefined ? r.payload : r); if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) {} } if (p && p.content && Array.isArray(p.content)) { const t = p.content.find(c => c.type === 'text'); if (t) { try { p = JSON.parse(t.text); } catch (e) { p = t.text; } } } return p; }
-// Every Sheet write is confirmed or kept and retried (Durable, src/durable.js); everything else goes straight through.
+// Every Sheet write is confirmed, or kept for Chris and never sent twice on its own (Durable, src/durable.js); everything else goes straight through.
 function callTool(server, tool, input) { return typeof Durable !== 'undefined' ? Durable.call(server, tool, input) : rawCallTool(server, tool, input); }
 async function rawCallTool(server, tool, input) { if (!caps.mcp) throw { code: 'unavailable', message: 'Connections aren’t available in this view.' };
   if (server === 'Gmail' && !window.RANCH_ENGINE_CHECKS && (tool === 'create_draft' || tool === 'send_message')) {   // office.ranchpnw.com/desk: the engine checks instead
@@ -1531,7 +1566,7 @@ if (SITE) {
     if (SITE.openHouse) l.openHouses.unshift({ id: 'OH-PUB', label: SITE.openHouse, status: 'scheduled', guests: 0, qr: 0, notes: [] });
     l.exceptions = []; } catch (e) {}
   dirty = false; save = async () => {}; scheduleSave = () => {};
-} else boot(loadLocal());
+} else { const here = loadLocal(); deskFresh = !here; boot(here); }
 render();
 if (SITE && SITE.api) fetch(SITE.api + '?api=layout&page=' + encodeURIComponent(SITE.page)).then(r => r.json()).then(d => { if (d && d.ok && (d.order.length || d.hidden.length || d.featured.length)) { applyLayout(d); render(); } }).catch(() => {});
 if (SITE && SITE.api) fetch(SITE.api + '?api=status&page=' + encodeURIComponent(SITE.page)).then(r => r.json()).then(d => { if (!d || !d.label) return; ui.liveStatus = d; render(); }).catch(() => {});

@@ -114,7 +114,9 @@ and offers "Restore mine". The claude.ai copy reads the Sheet with the engine's 
 (`Durable.signIn({mailbox})`) only once the Save requests tab exists. Each Desk save is one part (one record per operation). A `held`
 record (read, or a save refused as held) keeps the change on the device and says so; nothing is sent over it until it is cleared. A
 save whose answer was lost is matched by its own receipt (`status`, as committed), never by today's record. Desk saves are spaced (at
-most one every 30 seconds) because each puts the whole state in the journal twice; see "Journal growth" below. The steps it follows:
+most one every 30 seconds) because each puts the whole state in the journal twice; a bounded journal for Desk state is proposed to #2
+(not built here). A first-ever Desk state is saved only when Chris taps "Save this as the Desk" on a Desk that started from nothing.
+The steps it follows:
 1. Load: `read {entity:'deskState'}` and find the record whose `links.listing` is the listing's ID. Keep its `revision` as `base`. If it is `corrupt`, keep the local state and show it. Never boot a damaged one.
 2. Save: `Durable.save({steps:[{entity:'deskState', id, base, changes:{body}}]})`. The first save has no `id`, plus `links:{listing}` and `changes:{listing, body}`.
    Each attempt is immutable (operation ID, body, base), and the drain after success comes from Durable's queue.

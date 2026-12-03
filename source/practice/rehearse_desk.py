@@ -7,6 +7,8 @@ profiles, each with its own storage) against the practice engine with the save p
   4. a stale tab on A changes the Desk after B saved: nothing is overwritten; A's change is backed up, the newer one is opened, and
      "Restore mine" puts A's change back on top (Chris's choice)
   5. B offline: its change stays on the device, then saves once when it is back online
+  6. A save whose answer was lost is replayed after another device saved something newer: the replay overwrites nothing, the Desk stays
+     on the newer revision, and A's unsent work is kept and offered back
 Run: python3 source/practice/rehearse_desk.py"""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(os.path.dirname(HERE))
@@ -65,7 +67,9 @@ def main():
             print('\n1. Device A opens the Desk')
             A = device(); pa = open_desk(A)
             check(len(recs()) == 0, 'a device starting from nothing does not make its starter data everyone’s Desk')
-            pa.evaluate('v => __desk.change(v)', 'A0'); pa.close(); pa = open_desk(A)   # A's own work on this device, opened again
+            pa.evaluate('v => __desk.change(v)', 'A0'); settle(pa)
+            check(len(recs()) == 0 and pa.locator('#deskfirst').count() == 1, 'with work on it, a new Desk says it has no saved copy yet and asks (nothing saved on its own)')
+            pa.close(); pa = open_desk(A)   # A's own work on this device, opened again
             st = pa.evaluate('__desk.status()')
             check(not errs and st['listing'] == lid, 'the Desk finds its own listing (by the Desk link, not by a street name): %s' % st['listing'])
             mark(pa, 'A1'); r = recs()
@@ -104,8 +108,27 @@ def main():
             pb.locator('#deskbar [data-k="restore"]').click(); pb.wait_for_timeout(300); settle(pb)
             r = recs(); body = json.loads(r[0]['fields']['body'])['settings']['practiceMark']
             check(body == 'B-offline' and len(r) == 1, 'restored and saved once (server holds %s, revision %s)' % (body, r[0]['revision']))
+            print('\n6. A replay of an older save, after a newer one from another device (A keeps its unsent work)')
+            lose = {'on': True}
+            def lossy(route):   # the engine saves A's change, but the answer never reaches A
+                body = route.request.post_data or ''
+                if lose['on'] and '"action":"save"' in body.replace(' ', ''):
+                    lose['on'] = False; route.fetch(); route.abort(); return
+                route.continue_()
+            A.route('**/engine', lossy)
+            pa.evaluate('() => __desk.sync()'); settle(pa)   # A catches up first
+            pa.evaluate('async v => { await __desk.change(v); await __desk.sync(); }', 'A-lost-answer'); pa.wait_for_timeout(300)
+            landed = recs()[0]['revision']
+            pa.evaluate('v => __desk.change(v)', 'A-unsent')
+            pb.evaluate('() => __desk.sync()'); settle(pb); mark(pb, 'B-newer'); newer = recs()[0]['revision']
+            A.unroute('**/engine'); settle(pa); pa.wait_for_timeout(300)
+            body = json.loads(recs()[0]['fields']['body'])['settings']['practiceMark']
+            check(newer == landed + 1 and body == 'B-newer' and recs()[0]['revision'] == newer, 'the replay of A’s older save (revision %s) overwrites nothing: B’s revision %s stands' % (landed, newer))
+            check(seen(pa) == 'B-newer' and pa.locator('#deskbar').count() == 1 and pa.evaluate("() => Object.keys(localStorage).filter(k => k.indexOf('lc.desk.backup.') === 0).some(k => JSON.parse(localStorage.getItem(k)).settings.practiceMark === 'A-unsent')"),
+                  'A shows the newest, keeps its unsent work as a backup and offers it back')
+            check(pa.evaluate('__desk.status().base') == newer, 'A is on revision %s, not the replayed one' % newer)
             j = [x for x in json.load(open(state)).get('Saves', [])[1:] if 'deskState' in str(x[7])]
-            check(len(j) == r[0]['revision'] and all(x[6] == 'committed' for x in j), 'every revision has one committed receipt in the journal (%d)' % len(j))
+            r = recs(); check(len(j) == r[0]['revision'] and all(x[6] == 'committed' for x in j), 'every revision has one committed receipt in the journal (%d receipts, revision %s)' % (len(j), r[0]['revision']))
             check(not errs, 'no page errors' + ('' if not errs else ': ' + errs[0][:200]))
             b.close()
     finally:

@@ -1956,7 +1956,8 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
     if (s.links !== undefined && (!s.links || typeof s.links !== 'object' || Array.isArray(s.links))) return { ok: false, reason: 'links must be an object' };
     const badL = Object.keys(s.links || {}).filter(k => !(spec.links || {})[k]); if (badL.length) return { ok: false, reason: 'unknown link: ' + badL.join(', ') };
     if (spec.onePer && !s.id && !String((s.links || {})[spec.onePer] || '')) return { ok: false, reason: 'a new ' + s.entity + ' record needs its ' + spec.onePer + ' link' };
-    if (spec.onePer && s.id && s.links && spec.onePer in s.links) return { ok: false, reason: 'a ' + s.entity + ' record keeps the ' + spec.onePer + ' it was made for' };
+    if (spec.onePer && s.id && ((s.links && spec.onePer in s.links) || spec.onePer in (s.changes || {}))) return { ok: false, reason: 'a ' + s.entity + ' record keeps the ' + spec.onePer + ' it was made for' };
+    if (spec.onePer && !s.id && spec.onePer in (s.changes || {}) && String(s.changes[spec.onePer]) !== String(s.links[spec.onePer])) return { ok: false, reason: 'a new ' + s.entity + ' record names the same ' + spec.onePer + ' in its fields and its link' };
     if (s.id) { if (ids[s.id]) return { ok: false, reason: 'one save names ' + s.id + ' twice; put all of its changes in one part. Nothing was saved.' }; ids[s.id] = 1; }
     recTabs[spec.tab] = 1;
   }
@@ -2010,6 +2011,9 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
       } else {
         if (spec.onePer) {   // one record per listing (#7): another device made it first, so its record comes back as the newer version
           const want = String(s.links[spec.onePer]), first = saveOnePer_(t, spec, P, want);
+          // a stopped create for this type whose row isn't in the tab yet might be for this listing: wait for it rather than make a second
+          const pend = Object.keys(held.ids).filter(x => x.indexOf(spec.prefix + '-') === 0 && !saveFind_(t.sh, t.c, x).length);
+          if (pend.length) return { ok: false, held: true, reason: held.ids[pend[0]] + '. Nothing was saved.' };
           if (first) { const hw = saveHeldWhy_(held, s.entity, first.id); if (hw) return { ok: false, held: true, reason: hw + '. Nothing was saved.' };
             current.push(saveView_(s.entity, saveAdopt_(P, log, s.entity, t, first))); continue; }
         }
@@ -2307,10 +2311,10 @@ function saveRecoverOne_(log, row, st) {
 // journal, and writes the result back on that row. Appending the same op twice is harmless: the second is answered with the same receipt.
 function saveDrain_() {
   const ss = book_(), sh = ss.getSheetByName('Save requests'); if (!sh) return 0;
-  const stamp = sh.getRange(1, SAVE_REQUEST_HEADERS.length + 1), last = Date.parse(String(stamp.getValue() || '').replace(/^Drained\s*/, ''));
-  if (!(last > Date.now() - 600000)) stamp.setValue('Drained ' + new Date().toISOString());   // the claude.ai Desk uses the mailbox only while this is recent (refreshed every 10 min at most)
-  if (sh.getLastRow() < 2) return 0;
   const props = PropertiesService.getScriptProperties(), owner = props.getProperty('OWNER_AGENT') || 'owner';
+  const stamp = sh.getRange(1, SAVE_REQUEST_HEADERS.length + 1), sm = /^Drained (\S+) agent=(.*)$/.exec(String(stamp.getValue() || '')), last = sm ? Date.parse(sm[1]) : NaN;
+  if (!(last > Date.now() - 600000) || !sm || sm[2] !== owner) stamp.setValue('Drained ' + new Date().toISOString() + ' agent=' + owner);   // the claude.ai Desk uses the mailbox only while this is recent (refreshed every 10 min at most), and reads only this agent's records
+  if (sh.getLastRow() < 2) return 0;
   const v = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(sh.getLastColumn(), SAVE_REQUEST_HEADERS.length)).getValues(); let n = 0;
   v.forEach((r, i) => {
     if (String(r[4] || '') || !String(r[1] || '')) return;
@@ -2318,7 +2322,8 @@ function saveDrain_() {
     const P = { id: owner + ':sheet-' + from, actor: 'sheet-' + from, agent: owner, by: 'Sheet edit access (unverified sender)', mailbox: true, entities: [] };
     // a long request (the Desk's state) continues in the cells after Result, each starting with "~" so no slice is read as a formula
     let req = null; try { req = JSON.parse([r[3]].concat(r.slice(SAVE_REQUEST_HEADERS.length)).map(x => String(x == null ? '' : x).replace(/^~/, '')).join('')); } catch (e) { req = null; }
-    let res; try { res = req ? saveRun_(P, Object.assign({}, req, { op: String(r[1]) })) : { ok: false, reason: 'request not understood' }; } catch (e) { res = { ok: false, unknown: true, reason: String(e.message || e).slice(0, 200) }; }
+    let res; try { res = req ? saveRun_(P, Object.assign({}, req, { op: String(r[1]) })) : { ok: false, reason: 'request not understood' }; }
+    catch (e) { const msg = String(e.message || e).slice(0, 200); res = e && e.saveStarted === false ? { ok: false, reason: msg + '. Nothing was saved.' } : { ok: false, unknown: true, reason: msg }; }   // refused before anything was written (too big): answered, not retried forever
     if (res.busy || res.unknown || res.held) return;   // left for the next pass (held: until the stopped save it waits on is finished or closed)
     sh.getRange(i + 2, 5).setValue(JSON.stringify(res.ok ? { ok: true, receipt: res.receipt } : { ok: false, conflict: !!res.conflict, reason: res.reason }).slice(0, SAVE_PART)); n++;
   });

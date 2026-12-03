@@ -27,6 +27,7 @@
    it is unreadable, and it opens again when the same person signs back in.
    ============================================================ */
 const Durable = (function () {
+  const MAILBOX = { listing: 1, deskState: 1 };   // the record types the engine accepts through the Save requests mailbox (SAVE_TYPES[...].mailbox)
   const PRE = 'ranch.outbox.v4.', LEASE = 120000, me = Math.random().toString(36).slice(2, 10);
   let raw = null, engine = null, mbox = null, onChange = null, enabled = () => true, connected = () => true, scope = '', who = null, aes = null, timer = null, cannotKeep = false, sealedAway = 0, seq = 0;
   const now = () => Date.now();
@@ -204,7 +205,7 @@ const Durable = (function () {
   async function step(it) {
     const body = await open(it); if (!body) return { how: 'unreadable' };
     if (it.kind === 'engine') {
-      if (!engine && !mbox) return { how: 'kept' };
+      if (!engine && !(mbox && (body.req.steps || []).every(s => MAILBOX[s.entity]))) return { how: 'kept' };   // the mailbox takes only mailbox record types; the rest wait for the engine
       if (it.rebase && it.rebase.length) { rebase(body.req.steps || [], it.rebase); it.rebase = []; await seal(it, body);
         if (!(await withLock(async () => { const cur = get(it.id); return cur && cur.owner === me && put(it); }))) return { how: 'kept' }; }
       return stepEngine(it, body);
@@ -290,7 +291,7 @@ const Durable = (function () {
       under the same lock and journal: signIn({ mailbox }); only record types marked mailbox go that way). req: { steps:[{entity,id?,base?,changes,links}], requires, fence, label } */
   async function save(req) {
     if (!who && signingIn) await signingIn.catch(() => {});
-    if (!engine && !mbox) throw new Error('Saving through the engine isn’t available in this copy yet.');
+    if (!engine && !(mbox && (req.steps || []).every(s => MAILBOX[s.entity]))) throw new Error('Saving through the engine isn’t available in this copy yet.');
     const it = await keep('engine', { req }, req.label || (req.steps || []).map(s => s.entity || tabOf(s.range || s.append + '!A1')).join(', '));
     const o = await outcome(it, await workFor(it.id));
     if (o.how === 'saved') return { ok: true, saved: true, receipt: o.res.receipt, records: o.res.records };

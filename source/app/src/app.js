@@ -164,7 +164,7 @@ function startDeskSync(o) {
   if (deskSync || typeof DeskState === 'undefined' || !o || (!o.engine && !o.mailbox)) return;
   deskSyncRoute = o.engine ? 'engine' : 'mailbox';
   deskSync = DeskState.create({
-    read: o.engine ? DeskState.engineReader(o.engine) : DeskState.sheetReader(rawCallTool, LIVE_SHEET),
+    read: o.engine ? DeskState.engineReader(o.engine) : DeskState.sheetReader(rawCallTool, LIVE_SHEET, o.agent),
     save: req => Durable.save(req), waiting: () => Durable.waiting(), forget: id => Durable.forget(id),
     status: op => Promise.resolve((o.engine || o.mailbox)({ action: 'status', op })),
     deskUrl: ARTIFACT_URL, fresh: deskFresh, body: () => JSON.stringify(trim(DB)),
@@ -173,6 +173,14 @@ function startDeskSync(o) {
   deskSync.sync();
   setInterval(() => deskSync.sync(), 60000);
   try { window.addEventListener('online', () => deskSync.sync()); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' || deskSyncSoon.t) { clearTimeout(deskSyncSoon.t); deskSyncSoon.t = null; deskSync.sync(); } }); } catch (e) {}
+}
+function deskFirstSave() {   // a Desk that started from nothing: its first save is Chris's choice, never automatic
+  if (deskFirstSave.later || document.getElementById('deskfirst')) return;
+  const el = document.createElement('div'); el.id = 'deskfirst'; el.setAttribute('role', 'alert');
+  el.setAttribute('style', 'position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + env(safe-area-inset-top));z-index:61;max-width:calc(100vw - 24px);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:10px 16px;border-radius:22px;background:#1E2327;color:#F7F5F1;font:500 14px Inter,system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25)');
+  el.innerHTML = '<span style="white-space:normal;max-width:520px">This Desk has no saved copy for this listing yet, so your changes are only on this device.</span><button type="button" data-k="save" style="all:unset;cursor:pointer;text-decoration:underline">Save this as the Desk</button><button type="button" data-k="later" style="all:unset;cursor:pointer;text-decoration:underline">Later</button>';
+  el.addEventListener('click', e => { const a = e.target.dataset.k; if (!a) return; if (a === 'save' && deskSync) deskSync.createNow(); if (a === 'later') deskFirstSave.later = 1; el.remove(); });
+  document.body.appendChild(el);
 }
 function deskNotice(n) {
   const once = deskNotice.seen = deskNotice.seen || {};
@@ -188,11 +196,13 @@ function deskNotice(n) {
       el.remove(); });
     document.body.appendChild(el); return;
   }
+  if (n.kind === 'firstsave') return deskFirstSave();
   if (n.kind === 'stuck') return toast('Your latest Desk changes haven’t reached your other devices yet. They’re kept on this device and I’m retrying.');
   if (once[n.kind]) return; once[n.kind] = 1;
   const say = { nobackup: 'This Desk changed on another device, but I couldn’t keep a backup of this one, so I left yours open and didn’t load theirs. Free up space on this device and reload.',
     duplicate: 'There are two saved Desk states for this listing, so I’m keeping this one on this device until that’s sorted out.',
     corrupt: 'The saved Desk state in the Sheet is damaged, so I kept this device’s copy open and didn’t load it.',
+    toobig: 'This Desk has grown too big to save to the Sheet, so your changes are kept on this device. It needs trimming before it can reach your other devices.',
     held: 'Your latest Desk changes are kept on this device for now: an earlier save to this listing stopped part way and is waiting for a look. Nothing was overwritten, and I’ll send yours once that’s cleared.',
     missing: 'The saved Desk state was removed from the Sheet, so I’m keeping this device’s copy and not saving over it until you look.',
     unlinked: 'This Desk isn’t linked to a listing in the Sheet yet (' + (n.why || '') + '), so changes stay on this device.' }[n.kind];
@@ -212,7 +222,8 @@ async function connect() {
     const R = window.RANCH_SAVE, off = () => ({ principal: 'owner:office', secret: R.key, engine: null });
     if (isStaff() && caps.mcp) {
       const who = Promise.resolve(R ? R.principal().then(p => (p && p.principal ? { principal: p.principal, secret: R.key, engine: R.post } : off()), off) : { principal: 'claude.ai' })
-        .then(async o => { if (!o.engine && typeof DeskState !== 'undefined' && await DeskState.hasMailbox(rawCallTool, LIVE_SHEET)) o.mailbox = DeskState.mailbox(rawCallTool, LIVE_SHEET, 'desk'); return o; });
+        .then(async o => { const mb = !o.engine && typeof DeskState !== 'undefined' ? await DeskState.hasMailbox(rawCallTool, LIVE_SHEET) : null;
+          if (mb) { o.mailbox = DeskState.mailbox(rawCallTool, LIVE_SHEET, 'desk'); o.agent = mb.agent; } return o; });
       Durable.signIn(who).then(() => who).then(o => firstSnap.then(() => startDeskSync(o))).catch(() => {});   // after the artifact's own copy has had its say
     }
   }
@@ -235,7 +246,7 @@ async function connect() {
         const clean = !saving && (dbAck !== null ? here === dbAck : deskStartClean());
         const k = clean ? null : (typeof DeskState !== 'undefined' ? DeskState.keepBackup(localStorage, here) : null);
         if (!clean && !k) { deskNotice({ kind: 'nobackup' }); return; }
-        rev = d.rev; boot(parsed); deskFresh = false; markDbAck(JSON.stringify(trim(DB))); render();
+        rev = d.rev; boot(parsed); deskFresh = false; const now = JSON.stringify(trim(DB)); try { localStorage.setItem('lc.state', now); } catch (e) {} markDbAck(now); render();
         if (k) deskNotice({ kind: 'restore', key: k });
       } finally { snapDone(); }
     }, () => { clearTimeout(timer); snapDone(); });

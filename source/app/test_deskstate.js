@@ -43,7 +43,7 @@ async function desk(w, opts) {
   await D.signIn(opts.mailbox ? { principal: 'claude.ai', mailbox: mb } : { principal: 'chris:office', secret: KEY, engine });
   const t = { dev, D, notes, text: opts.text !== undefined ? opts.text : dev.store.getItem('lc.state') };
   const fresh = t.text == null; if (fresh) t.text = state('seed');
-  const read = opts.mailbox ? DS.sheetReader(raw, 'P') : DS.engineReader(engine);
+  const read = opts.mailbox ? DS.sheetReader(raw, 'P', 'chris') : DS.engineReader(engine);
   let hide = 0;
   t.ds = DS.create({ read: async (e, l) => { if (dev.down) throw new Error('offline'); if (e === 'deskState' && hide > 0) { hide--; return []; }
       const r = await read(e, l); if (e === 'deskState' && t.duringRead) { const f = t.duringRead; t.duringRead = null; await f(); } return r; },
@@ -181,7 +181,7 @@ const bodyOf = r => r && r.fields.body;
     const w2 = world({ mailbox: true }), raw2 = async (s, n, i) => w2.tool(s, n, i);
     ok(!(await DS.hasMailbox(raw2, 'P')), 'the tab alone isn’t enough: until the engine has drained it, changes stay on the device (nothing looks connected that isn’t)');
     w2.E.call('saveDrain_');
-    ok(await DS.hasMailbox(raw2, 'P') && !(await DS.hasMailbox(raw2, 'P', Date.now() + 3 * 3600000)), 'once the engine drains it the mailbox is used, and a drain stamp hours old is not trusted');
+    ok((await DS.hasMailbox(raw2, 'P')).agent === 'chris' && !(await DS.hasMailbox(raw2, 'P', Date.now() + 3 * 3600000)), 'once the engine drains it the mailbox is used, and a drain stamp hours old is not trusted');
     const big = state('C1', { pad: 'é😀'.repeat(30000) + '=SUM(A1)' });   // > one cell; emoji on the boundaries; a formula-looking slice
     const C = await desk(w2, { text: big, mailbox: true }); await C.sync();
     ok(C.kept().length === 1 && w2.records().length === 0, 'the save waits in the mailbox until the engine drains it (kept, shown as not saved yet)');
@@ -190,7 +190,7 @@ const bodyOf = r => r && r.fields.body;
     w2.E.call('saveDrain_'); await C.flush(); await C.sync();
     const r = w2.records();
     ok(r.length === 1 && bodyOf(r[0]) === big && C.kept().length === 0 && C.ds.status().id === r[0].id, 'drained once: one record with the whole state; the Desk is confirmed');
-    const fromSheet = await DS.sheetReader(raw2, 'P')('deskState', { listing: w2.listing });
+    const fromSheet = await DS.sheetReader(raw2, 'P', 'chris')('deskState', { listing: w2.listing });
     ok(fromSheet.length === 1 && fromSheet[0].fields.body === big && fromSheet[0].revision === 1, 'the claude.ai read gets the same state, checksum checked');
     const A = await desk(w2); await A.sync(); await A.edit(state('A-engine')); await A.sync();
     await C.edit(state('C-stale')); await C.sync(); w2.E.call('saveDrain_'); await C.flush(); await C.sync();
@@ -198,7 +198,7 @@ const bodyOf = r => r && r.fields.body;
     const n = C.notes.find(x => x.kind === 'restore');
     ok(n && C.dev.store.getItem(n.key) === state('C-stale') && C.text === state('A-engine'), 'the claude.ai copy backs up its state, opens the newer one and offers its own back');
     w2.b.getSheetByName('Desk state').rows[1][1] = 3;   // a part count that says more than is there
-    const bad = await DS.sheetReader(raw2, 'P')('deskState');
+    const bad = await DS.sheetReader(raw2, 'P', 'chris')('deskState');
     ok(bad[0].corrupt && bad[0].fields.body === undefined, 'a damaged row read through the Sheet is reported, never returned as a shorter state');
   }
   // ================= a device that started from nothing never makes its starter data everyone's Desk =================
@@ -207,6 +207,10 @@ const bodyOf = r => r && r.fields.body;
     const A = await desk(w, { text: state('A-real') }); await A.sync();
     await F0.sync();
     ok(F0.text === state('A-real') && bodyOf(w.records()[0]) === state('A-real'), 'when a real Desk is saved, the new device opens it');
+    const w2 = world(), N = await desk(w2); await N.edit(state('new-work')); await N.sync();
+    ok(w2.records().length === 0 && N.ds.status().state === 'local' && N.notes.some(x => x.kind === 'firstsave'), 'a new Desk with work on it, and no saved copy anywhere: it says so and asks, instead of saving starter data on its own or looking synced');
+    await N.ds.createNow(); use(N.dev);
+    ok(w2.records().length === 1 && bodyOf(w2.records()[0]) === state('new-work'), '“Save this as the Desk” makes the record');
   }
   // ================= a change made while a pass waits on the network never loses its pairing with lc.state =================
   { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
@@ -262,6 +266,49 @@ const bodyOf = r => r && r.fields.body;
     ok(C.ds.status().state === 'held' && C.kept().length === 0 && C.notes.some(x => x.kind === 'held'), 'read through the Sheet, a held record is held too: nothing is sent and Chris is told');
     release(w, row); await C.sync(); w.E.call('saveDrain_'); await C.flush(); await C.sync();
     ok(bodyOf(w.records()[0]) === state('C-held') && C.kept().length === 0, 'once cleared it goes through the mailbox and lands');
+  }
+  // ================= a replay of an older commit never steps the Desk back (Codex, homes#2 7367570653) =================
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    const B = await desk(w); await B.sync();
+    A.dev.loseAnswer = true; await A.edit(state('A2')); await A.sync();   // lands as revision 2; A never heard back
+    const staleOp = A.kept()[0].op;
+    await A.edit(state('A2-plus-unsent'));                                 // more work on A, not sent yet
+    await B.sync(); await B.edit(state('B3-newer')); await B.sync();      // a newer committed edit on another device: revision 3
+    await A.flush(); await A.sync();                                       // A's old op is replayed: answered as committed (revision 2)
+    ok(bodyOf(w.records()[0]) === state('B3-newer') && w.records()[0].revision === 3, 'the replay of A’s older commit overwrites nothing: B’s revision 3 stands');
+    const n = A.notes.find(x => x.kind === 'restore');
+    ok(n && A.dev.store.getItem(n.key) === state('A2-plus-unsent') && A.text === state('B3-newer'), 'A’s unsent work is kept (backed up, read back) and offered back; A shows the newest');
+    ok(A.ds.status().base === 3, 'A’s Desk is on revision 3, not the replayed 2');
+    // the same old receipt arriving again later (a stale tab's note, a reload) changes nothing, and new unsent work goes on top
+    A.ds._me.op = staleOp; A.ds._me.sent = DS.hash(state('A2')); await A.edit(state('A4-unsent')); await A.sync();
+    ok(bodyOf(w.records()[0]) === state('A4-unsent') && w.records()[0].revision === 4 && A.notes.filter(x => x.kind === 'restore').length === 1, 'a late answer for revision 2 never takes the Desk back from 3: the unsent work saves on top as 4, no false conflict');
+  }
+  // ================= the claude.ai read: only this agent's records, and a stopped cell write holds its tab =================
+  { const w = world({ mailbox: true }); w.E.call('saveDrain_'); const A = await desk(w, { text: state('A1') }); await A.sync();
+    const raw = async (s2, n2, i2) => w.tool(s2, n2, i2), t = w.b.getSheetByName('Desk state'), row = t.rows[1].slice();
+    row[row.length - 5] = 'K-' + 'f'.repeat(20); row[row.length - 3] = 'pat'; t.appendRow(row);   // another agent's Desk state for the same listing
+    ok((await DS.sheetReader(raw, 'P', 'chris')('deskState', { listing: w.listing })).length === 1, 'another agent’s record in the same Sheet is never read as ours');
+    const sv = w.b.getSheetByName('Saves'); sv.appendRow(['op-cells', new Date(), 'chris', 'office', 'office key', 'save', 'needs a look', JSON.stringify({ op: 'op-cells', records: [], ranges: ["'Desk state'!A9:B9"] }), 'x', '', '~[]']);
+    const r = await DS.sheetReader(raw, 'P', 'chris')('deskState', { listing: w.listing });
+    ok(r.length === 1 && r[0].held, 'a stopped cell write to the tab holds every record in it, as the engine reads it');
+    let threw = false; try { await DS.sheetReader(raw, 'P', '')('listing'); } catch (e) { threw = true; } ok(threw, 'without knowing its agent the claude.ai read refuses to guess');
+  }
+  // ================= too big: said plainly, and the mailbox answers instead of retrying forever =================
+  { const w = world({ mailbox: true }); w.E.call('saveDrain_');
+    const A = await desk(w, { text: state('A', { pad: 'x'.repeat(4 * 45000) }) }); await A.sync();
+    ok(A.ds.status().state === 'paused' && A.notes.some(x => x.kind === 'toobig') && A.kept().length === 0, 'a Desk too big for the Sheet is kept on the device and said so; nothing is sent');
+    const sh = w.b.getSheetByName('Save requests'), big = '~' + JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: w.listing, body: 'y'.repeat(4 * 45000) }, links: { listing: w.listing } }] });
+    const cells = []; for (let i = 0; i < big.length; i += 44000) cells.push((i ? '~' : '') + big.slice(i, i + 44000));
+    sh.appendRow([new Date().toISOString(), 'opbigrequest01', 'desk', cells[0], ''].concat(cells.slice(1)));
+    w.E.call('saveDrain_'); const res = JSON.parse(sh.rows[sh.getLastRow() - 1][4] || 'null');
+    ok(res && res.ok === false && /too big/.test(res.reason), 'the drain answers a too-big request (refused, nothing saved) instead of leaving it for ever');
+  }
+  // ================= the mailbox takes only mailbox record types =================
+  { const w = world({ mailbox: true }); w.E.call('saveDrain_'); const C = await desk(w, { mailbox: true, text: state('C') }); use(C.dev);
+    let msg = ''; try { await C.D.save({ steps: [{ entity: 'offer', changes: { price: 1 } }] }); } catch (e) { msg = e.message; }
+    ok(/isn’t available/.test(msg) && !w.b.getSheetByName('Save requests').rows.slice(1).some(r => /offer/.test(String(r[3]))), 'an offer is never sent through the mailbox (it waits for the engine)');
+    const a = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.other, body: '{}' }, links: { listing: w.listing } }] });
+    ok(!a.ok && /same listing/.test(a.reason), 'a new Desk state names one listing in its field and its link');
   }
   console.log(pass + '/' + (pass + failN) + ' Desk state checks passed');
   if (failN) process.exit(1);

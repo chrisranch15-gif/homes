@@ -786,6 +786,91 @@ const CLIENT = { address: 'x', city: 'x', price: 1, status: 'Sold', sellers: 'x'
   req.appendRow(['12/3/2026', op(), 'desk', j.slice(0, 40), '', j.slice(40)]); w.E.call('saveDrain_');
   t(!JSON.parse(req.rows[2][4]).ok && /not understood/.test(JSON.parse(req.rows[2][4]).reason), 'a part without its "~" makes the request unreadable (refused, nothing saved)'); }
 
+// ---------- 19. round 6 (Codex 7370399017): the writer boundary, modelled on the practice Sheet's sharing (Google's own rules) ----------
+// ENGINE: the dedicated account the engine runs as and that owns the Sheet. CHRIS: the owner's own account, which every claude.ai
+// connector, artifact and background job acts as. All accounts and records are fictional.
+{ const ENGINE = 'engine@practice.invalid', CHRIS = 'chris@practice.invalid';
+  const bworld = (o) => { o = o || {}; const x = mworld(), w = x.w;
+    w.E.call('(() => Object.keys(SAVE_TYPES).forEach(e => saveCols_(saveTab_(SAVE_TYPES[e], true), SAVE_TYPES[e], true)))'); w.E.call('saveLog_'); mbox(w);   // every record tab, the journal and the mailbox exist (cutover step)
+    w.E.session.user = o.runsAs || ENGINE;
+    w.b.acl = { owner: o.owner || ENGINE, editors: o.editors || [CHRIS], viewers: o.viewers || [] };
+    w.E.call('(() => SAVE_GUARDED())').forEach(tab => { w.b.protections[tab] = { editors: [o.owner || ENGINE] }; });
+    w.E.props.SAVE_BOUNDARY = 'owner'; if (o.hold !== false) w.E.props.SAVE_OUTSIDE = 'hold';
+    x.row = () => w.rows('Listings').findIndex(r => r[0] === '12 Choice Ct') + 1; x.price = () => w.rows('Listings')[x.row() - 1][2];
+    x.direct = (who, tab, r, c, v) => { try { w.b.as(who, () => w.b.getSheetByName(tab).getRange(r, c).setValue(v)); return 'written'; } catch (e) { return String(e.message); } };
+    return x; };
+  { const x = bworld(), w = x.w, L = x.L, j0 = w.journal().length;
+    const s1 = w.save({ op: op(), steps: [{ entity: 'listing', id: L, base: 1, changes: { price: 601000 } }] });
+    t(s1.ok && x.price() === 601000, 'boundary set up (the engine’s account owns the Sheet; record tabs and journal protected for it alone): the engine saves');
+    const d1 = x.direct(CHRIS, 'Listings', x.row(), 3, 1), d2 = x.direct(CHRIS, 'Saves', 2, 7, 'committed'), d3 = x.direct(CHRIS, 'Desk state', 2, 1, 'x');
+    t(/protected/.test(d1) && /protected/.test(d2) && /protected/.test(d3) && x.price() === 601000 && w.journal().length === j0 + 1,
+      'a direct write as the owner’s own account (any claude.ai connector, artifact or job) to a business field, the journal or Desk state is refused by the Sheet itself; nothing changes');
+    const req = mbox(w), o1 = op(), o2 = op();
+    const a1 = w.b.as(CHRIS, () => { try { req.appendRow(['12/3/2026', o1, 'desk', JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: L, body: 'via the mailbox' }, links: { listing: L } }] }), '']);
+      req.appendRow(['12/3/2026', o2, 'desk', JSON.stringify({ steps: [{ entity: 'listing', id: L, base: 2, changes: { price: 1 } }] }), '']); return true; } catch (e) { return false; } });
+    w.E.call('saveDrain_'); const r1 = JSON.parse(req.rows[req.rows.length - 2][4]), r2 = JSON.parse(req.rows[req.rows.length - 1][4]);
+    t(a1 && r1.ok && w.read('deskState').records.some(r => r.fields.body === 'via the mailbox') && !r2.ok && x.price() === 601000,
+      'the mailbox is the one way in: the owner’s account can append a request, the engine drains it under its allowlist (Desk state saved, a price change refused)');
+    const stale = w.save({ op: op(), steps: [{ entity: 'listing', id: L, base: 1, changes: { price: 1 } }] });
+    t(stale.ok === false && stale.current && x.price() === 601000 && /protected/.test(x.direct(CHRIS, 'Listings', x.row(), 3, 1)),
+      'a stale client is refused on its revision through the engine, and can’t go around it by writing the Sheet directly'); }
+  { const x = bworld(), w = x.w, L = x.L;   // a hand edit by the one account that can still write: the engine's own, signed in by a person
+    t(x.direct(ENGINE, 'Listings', x.row(), 3, 777000) === 'written', 'setup: someone signs in as the engine’s account and changes a price by hand');
+    const rd = one(w, 'listing', L), sv = w.save({ op: op(), steps: [{ entity: 'listing', id: L, base: 1, changes: { status: 'Pending' } }] });
+    t(rd.held && sv.held && x.price() === 777000 && w.rows('Listings')[x.row() - 1][3] === 'Active', 'it is detected by the record’s hash and held: reads show it held, and a save on it is refused (nothing written)');
+    const op1 = (w.journal().find(r => /^outside-/.test(r[0]) && r[6] === 'needs a look') || [])[0];
+    t(!!op1 && w.E.call('saveSweep_') === 0, 'it is journaled once as waiting for a look (so a connector’s snapshot holds the view too); sweeping again adds nothing');
+    const rs = w.api(OFFICE, { action: 'resolve', op: op1, outcome: 'reconcile', records: [named(w, 'listing', L)] });
+    const after = one(w, 'listing', L), sv2 = w.save({ op: op(), steps: [{ entity: 'listing', id: L, base: after.revision, changes: { status: 'Pending' } }] });
+    t(rs.ok && after.revision === 2 && after.fields.price === 777000 && sv2.ok, 'the owner looks and reconciles it: kept as its own revision, then saves go on from there'); }
+  { const x = bworld(), w = x.w, L = x.L;   // the sweep (on a schedule at cutover) holds a hand edit before any save meets it
+    x.direct(ENGINE, 'Listings', x.row(), 3, 778000); const n = w.E.call('saveSweep_');
+    const h = w.E.call('saveHeld_', w.b.getSheetByName('Saves'), 'chris');
+    t(n === 1 && h.ids[L] && w.journal().some(r => /^outside-/.test(r[0]) && r[6] === 'needs a look'), 'the sweep holds a hand edit on its own: an open journal row names the record (what the connector’s snapshot reads)'); }
+  { const x = bworld(), w = x.w, L = x.L;   // the engine's own older job (ripple_) writes a status cell directly: its own revision, never held
+    const sh = w.b.getSheetByName('Listings'), r0 = x.row();
+    w.E.call('(f => saveEngineWrites_(f))', () => sh.getRange(r0, 4).setValue('Coming soon'));
+    const v = one(w, 'listing', L);
+    t(!v.held && v.revision === 2 && v.fields.status === 'Coming soon' && w.journal().some(r => r[3] === 'the engine (an older job)'), 'an older engine job’s direct write is recorded as the engine’s own revision, not held as a hand edit'); }
+  { const x = bworld(), w = x.w, L = x.L;   // code review: a hand edit holds only its record; the rest of the tab and the portals go on
+    const L2 = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '14 Choice Ct', price: 500000, status: 'Active' } }] }).receipt.records[0].id;
+    x.direct(ENGINE, 'Listings', x.row(), 3, 779000); w.E.call('saveSweep_');
+    const s2 = w.save({ op: op(), steps: [{ entity: 'listing', id: L2, base: 1, changes: { price: 501000 } }] });
+    t(s2.ok && one(w, 'listing', L).held && w.E.call('saveLegacyWhy_', ['Listings', 'Sellers']) === '', 'a hand edit holds only that record: another listing on the same tab saves, and the portals and old jobs keep running'); }
+  { const x = bworld(), w = x.w, L = x.L, sh = w.b.getSheetByName('Listings'), r0 = x.row();   // a hand edit while the older job runs is never taken for the job's
+    w.E.call('(f => saveEngineWrites_(f))', () => { sh.getRange(r0, 4).setValue('Coming soon'); w.b.as(ENGINE, () => sh.getRange(r0, 3).setValue(1)); });
+    const v = one(w, 'listing', L);
+    t(v.held && !w.journal().some(r => r[3] === 'the engine (an older job)') && w.journal().some(r => /^outside-/.test(r[0]) && r[6] === 'needs a look'), 'a change beyond what the older job writes (a price, made by hand while it ran) is held, not recorded as the engine’s'); }
+  { const x = bworld({ hold: false }), w = x.w, o = op();   // a save that committed still answers so after the boundary breaks
+    const a = w.save({ op: o, steps: [{ entity: 'listing', id: x.L, base: 1, changes: { price: 602000 } }] }); w.b.protections.Jobs.warningOnly = true; w.E.ctx.saveBoundaryMemo_ = null;
+    const b = w.save({ op: o, steps: [{ entity: 'listing', id: x.L, base: 1, changes: { price: 602000 } }] });
+    t(a.ok && b.ok && b.repeat, 'sending a committed save again after the boundary breaks still answers that it saved (never "nothing was saved")'); }
+  { const x = bworld(), w = x.w, sh = w.b.getSheetByName('Listings'), r0 = x.row();   // hold mode hashes values: a formula that recalculates must go first
+    sh._formula(r0, 6, '=HYPERLINK("https://example.test/p")', 'https://example.test/p'); const ok1 = !w.E.call('saveVerify_').problems.some(p => /formula/.test(p));
+    w.b.as(ENGINE, () => sh._formula(r0, 3, '=B' + r0 + '*2', 1)); const p2 = w.E.call('saveVerify_').problems;
+    t(ok1 && p2.some(p => /price holds a formula that can recalculate/.test(p)), 'saveVerify_ (hold mode) names a record field holding a formula that can recalculate (a fixed link is fine), so it is made a value before hold mode'); }
+  { const cases = [['the owner’s account owns the Sheet', { owner: CHRIS }], ['a protection that only warns', { tweak: w => { w.b.protections.Offers.warningOnly = true; } }],
+      ['the owner’s account listed on the journal’s protection', { tweak: w => { w.b.protections.Saves.editors.push(CHRIS); } }], ['a record tab left unprotected', { tweak: w => { delete w.b.protections['Desk state']; } }],
+      ['a protection open to the whole domain', { tweak: w => { w.b.protections.Listings.domain = true; } }], ['a protection with an unprotected range', { tweak: w => { w.b.protections.Sellers.unprotected = ['A2:A9']; } }]];
+    let allOk = true;
+    cases.forEach(([name, o]) => { const x = bworld(o), w = x.w; if (o.owner) w.b.protections = Object.fromEntries(Object.keys(w.b.protections).map(k => [k, { editors: [ENGINE] }])); if (o.tweak) o.tweak(w);
+      const req = mbox(w), o1 = op(); w.b.as(CHRIS, () => req.appendRow(['12/3/2026', o1, 'desk', JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: x.L, body: 'while closed' }, links: { listing: x.L } }] }), '']));
+      const recTabs = () => JSON.stringify(Object.fromEntries(w.E.call('(() => SAVE_GUARDED())').map(k => [k, w.rows(k)])));
+      const before = recTabs(); let r, dn; try { r = w.save({ op: op(), steps: [{ entity: 'listing', id: x.L, base: 1, changes: { price: 1 } }] }); dn = w.E.call('saveDrain_'); } catch (e) { r = { ok: false, reason: 'threw: ' + e.message }; dn = -1; }
+      const pending = req.rows.find(q => q[1] === o1), stamp = String(req.rows[0][5] || '');
+      if (r.ok || !/Saving is closed/.test(r.reason) || dn !== 0 || recTabs() !== before || String(pending[4] || '') || (!/^Not drained/.test(stamp) && !o.owner)) { allOk = false; console.log('  boundary case not refused: ' + name, JSON.stringify(r)); } });
+    t(allOk, 'the engine refuses to save (and to drain) unless the boundary is really there: owned by the owner’s account, warning-only, the owner’s account on a protection, an unprotected tab, domain editing, an unprotected range; no record or journal cell is written, the waiting request stays unanswered, and the mailbox says it wasn’t drained'); }
+  { const x = bworld({ hold: false }), w = x.w; w.b.protections.Offers.warningOnly = true;   // the reason is the owner's only
+    const o = w.save({ op: op(), steps: [{ entity: 'listing', id: x.L, base: 1, changes: { price: 2 } }] }), k = w.save({ op: op(), steps: [{ entity: 'job', changes: { kind: 'preview', listing: x.L } }] }, WORKER);
+    t(/Offers/.test(o.reason) && k.maint && !/Offers|account/.test(k.reason) && w.E.call('saveVerify_').problems.some(p => /writer boundary/.test(p)), 'a broken boundary: the owner is told why, a worker only sees maintenance, and saveVerify_ names it'); }
+  { const x = bworld({ owner: CHRIS, runsAs: CHRIS }), w = x.w;   // why protection alone isn't a boundary: the owner can always edit
+    w.b.protections = Object.fromEntries(Object.keys(w.b.protections).map(k => [k, { editors: [CHRIS] }]));
+    t(x.direct(CHRIS, 'Listings', x.row(), 3, 1) === 'written', 'protection alone, with the owner’s account owning the Sheet: its own direct write goes straight through (Google lets the owner edit any protected tab)'); }
+  { const x = bworld({ editors: [], viewers: [CHRIS] }), w = x.w;   // the stricter variant: the owner's account only views
+    t(/permission/.test(x.direct(CHRIS, 'Listings', x.row(), 3, 1)) && /permission/.test(x.direct(CHRIS, 'Save requests', 2, 1, 'x')) && /permission/.test(x.direct(CHRIS, 'To do', 1, 1, 'x')),
+      'view-only variant: the owner’s account can write nothing in the Sheet, not even the mailbox (so that variant needs its mailbox in a separate file)'); }
+}
+
 // ---------- 14. through the web app itself ----------
 { const w = world(), r = w.E.post({ type: 'save', key: OFFICE, action: 'save', op: op(), steps: [{ entity: 'listing', changes: { address: 'Via doPost Rd' } }] });
   t(r.ok && r.receipt.records[0].revision === 1, 'doPost routes type "save" to the save path');

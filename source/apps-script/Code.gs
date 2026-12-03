@@ -2009,10 +2009,11 @@ function saveEndpoint_(d) {
     if (action === 'whoami') return { ok: true, principal: P.id, agent: P.agent, actor: P.actor };
     if (action === 'read') return saveRead_(P, d);
     if (action === 'status') return saveStatus_(P, d.op);
+    if (action === 'proposals') return saveProposals_(P);
+    if (action === 'lease' || action === 'resolve' || action === 'decide') { const bw = saveBoundaryWhy_(); if (bw) return saveClosed_(P, bw, 'Nothing was changed.'); }
     if (action === 'lease') return saveLease_(P, d);
     if (action === 'save') return saveRun_(P, d);
     if (action === 'resolve') return saveResolve_(P, d);
-    if (action === 'proposals') return saveProposals_(P);
     if (action === 'decide') return saveDecide_(P, d);
     return { ok: false, reason: 'unknown action' };
   } catch (err) {
@@ -2059,9 +2060,9 @@ function saveRead_(P, d) {
 function saveReadIn_(P, d, held) {   // the caller holds the lock
   const spec = SAVE_TYPES[d.entity], sh = saveTab_(spec, false); if (!sh) return { ok: true, records: [] };
   const c = saveCols_(sh, spec, false); if (!c) return { ok: true, records: [] };   // reading never writes
-  const out = [], n = sh.getLastRow();
+  const out = [], n = sh.getLastRow(), hold = saveOutsideHold_();
   for (let r = 2; r <= n; r++) { const rec = saveRow_(sh, c, r, spec); if (!rec.id || rec.agent !== P.agent) continue; if (d.id && rec.id !== d.id) continue;
-    const h = saveHeldWhy_(held, d.entity, rec.id);
+    const h = saveHeldWhy_(held, d.entity, rec.id) || (rec.hash && hold && saveHash_(saveImage_(rec)) !== rec.hash ? SAVE_OUTSIDE_WHY : '');
     if (h && P.owner && d.inspect) { const v = saveView_(d.entity, rec); v.held = true; v.reason = h; v.contentHash = saveHash_(saveImage_(rec)); out.push(v); continue; }   // the owner looks before he closes it
     out.push(h ? { entity: d.entity, id: rec.id, held: true, reason: h } : saveView_(d.entity, rec)); }
   if (d.id && out.length > 1) return { ok: false, reason: 'that record is duplicated; fix it before saving' };
@@ -2115,6 +2116,7 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
     }
     // A new mailbox operation is checked against the list as it is now; one already journaled (a proposal waiting, or committed) keeps
     // answering from its journal row above, whatever the setting has become since.
+    { const bw = saveBoundaryWhy_(); if (bw) return saveClosed_(P, bw, 'Nothing was saved.'); }   // after the replay lookup: an operation that committed still answers so
     if (mbWhy) return { ok: false, reason: mbWhy + '. Nothing was saved.' };
     if (propose && d.fence) return { ok: false, reason: 'a change that waits for the owner\u2019s OK can\u2019t be part of a job\u2019s run. Nothing was saved.' };
     const held = saveHeld_(log, P.agent);
@@ -2132,7 +2134,7 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
       const t = saveCtxTab_(ctx, s.entity, false), hit = t ? saveFind_(t.sh, t.c, String(s.id)) : [];
       const rec = hit.length === 1 ? saveRow_(t.sh, t.c, hit[0], spec) : null;
       if (!rec || rec.agent !== P.agent) return { ok: false, reason: 'a record this depends on is missing or duplicated; nothing was saved' };
-      const adopted = saveAdopt_(P, log, s.entity, t, rec);
+      const adopted = saveAdopt_(P, log, s.entity, t, rec); if (adopted.outside) return { ok: false, held: true, reason: SAVE_OUTSIDE_WHY + '. Nothing was saved.' };
       if (adopted.revision !== Number(s.revision)) return { ok: false, conflict: true, current: [saveView_(s.entity, adopted)], reason: 'Something this depends on changed since you looked. Nothing was saved.' };
     }
     for (const s of steps) {
@@ -2144,7 +2146,7 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
         if (hit.length > 1) return { ok: false, reason: 'that record is duplicated; nothing was saved' };
         if (!hit.length) return { ok: false, reason: 'no such record' };
         rec = saveRow_(t.sh, t.c, hit[0], spec); if (rec.agent !== P.agent) return { ok: false, reason: 'no such record' };   // another agent's record is invisible
-        rec = saveAdopt_(P, log, s.entity, t, rec);
+        rec = saveAdopt_(P, log, s.entity, t, rec); if (rec.outside) return { ok: false, held: true, reason: SAVE_OUTSIDE_WHY + '. Nothing was saved.' };
         if (!s._server && Number(s.base) !== rec.revision) { current.push(saveView_(s.entity, rec)); continue; }
       } else {
         if (!ctx.used) ctx.used = saveIdsEverUsed_(log);
@@ -2250,6 +2252,7 @@ function saveHeld_(log, agent) {
     if (!SAVE_OPEN[j.state]) return;   // closed in the journal; recovery takes it off the list
     if (/^migrate/.test(j.kind)) { held.all = held.all || 'Saving is closed until the one-time ID migration finishes and checks out (' + op.split('.')[0] + ')'; return; }
     if (j.agent !== agent) return;
+    if (j.kind === 'outside') { ((j.receipt && j.receipt.records) || []).forEach(x => { held.ids[x.id] = SAVE_OUTSIDE_WHY + ' (' + op + ')'; }); return; }   // only that record: the rest of its tab reads and saves as usual
     const why = 'Waiting for a look: a save that stopped part way (' + op + ') still has this open', before = Object.keys(held.ids).length + Object.keys(held.tabs).length;
     (j.plan || []).forEach(p => { if (p.id) held.ids[p.id] = why; if (p.tab) held.tabs[p.tab] = why; if (p.e && SAVE_TYPES[p.e]) held.cellTabs[SAVE_TYPES[p.e].tab] = why;
       if (p.t === 'reconcile' && p.set) (p.set.records || []).forEach(x => { held.ids[x.id] = why; if (SAVE_TYPES[x.entity]) held.cellTabs[SAVE_TYPES[x.entity].tab] = why; }); });
@@ -2328,7 +2331,7 @@ function saveReconcileCheck_(agent, set, adopt) {   // '' when every record hold
     const r = saveRow_(t.sh, t.c, hit[0], spec), h = saveHash_(saveImage_(r));
     if (r.agent !== agent) bad.push(x.id + ' is missing or duplicated');
     else if (h !== String(x.hash)) bad.push(x.id + ' doesn\u2019t hold the content named');
-    else if (r.revision === Number(x.revision)) { if (adopt && r.hash !== h) saveAdopt_({ agent }, adopt, x.entity, t, r); }   // changed by hand: kept as its own revision
+    else if (r.revision === Number(x.revision)) { if (adopt && r.hash !== h) saveAdopt_({ agent }, adopt, x.entity, t, r, { accept: true }); }   // changed by hand: kept as its own revision
     else if (!(adopt && r.revision === Number(x.revision) + 1 && r.hash === h)) bad.push(x.id + ' is at revision ' + r.revision + ' now, not ' + x.revision); });
   (set.cells || []).forEach(x => { const p = x.part, now = saveCellNow_(p), w = Math.max.apply(null, p.after.map(r => r.length));
     if (!now || saveBlock_(now, p.after.length, w) !== saveBlock_(x.values, p.after.length, w)) bad.push(x.range + ' doesn\u2019t hold what was named'); });
@@ -2347,7 +2350,7 @@ function saveReconcile_(P, log, op, j, d) {
     (Array.isArray(d.records) ? d.records : []).forEach(x => { if (x && x.id) named[String(x.id)] = x; });
     (Array.isArray(d.cells) ? d.cells : []).forEach(x => { if (x && x.range) namedCells[String(x.range)] = x; });
     const gone = p => { const t = saveCtxTab_({ tabs: {} }, p.e, false); return p.created && (!t || !saveFind_(t.sh, t.c, p.id).length); };   // a record the save would have made, never made
-    j.plan.forEach(p => { if (p.t === 'adopt') want[p.id] = { e: p.e }; else if (p.t === 'rec') { if (!gone(p)) want[p.id] = p; } else if (p.t === 'range' || p.t === 'append') wantCells[saveCellName_(p)] = p; });
+    j.plan.forEach(p => { if (p.t === 'adopt' || p.t === 'outside') want[p.id] = { e: p.e }; else if (p.t === 'rec') { if (!gone(p)) want[p.id] = p; } else if (p.t === 'range' || p.t === 'append') wantCells[saveCellName_(p)] = p; });
     const inPlan = {}; j.plan.forEach(p => { if (p.id) inPlan[p.id] = 1; });
     ((j.receipt && j.receipt.records) || []).forEach(x => { if (x && x.id && SAVE_TYPES[x.entity] && !inPlan[x.id]) want[x.id] = { e: x.entity }; });   // and every record its receipt names
     Object.keys(want).forEach(id => { if (!named[id]) why.push(id + ' isn’t named'); else set.records.push({ entity: want[id].e, id, revision: Number(named[id].revision), hash: String(named[id].hash || '') }); });
@@ -2391,14 +2394,85 @@ function saveJournal_(log, op, P, kind, state, receipt, reqHash, plan) {
   return at;
 }
 // A record changed outside the save path (its hash no longer matches): recorded as its own revision first, so no stale save overwrites it.
-function saveAdopt_(P, log, entity, t, rec) {
+// With SAVE_OUTSIDE = 'hold' (see the writer boundary below) it is held for the owner instead, unless the caller accepts it (the owner's
+// reconcile, or the engine's own older jobs: how.actor names them).
+function saveAdopt_(P, log, entity, t, rec, how) {
   const now = saveHash_(saveImage_(rec)); if (rec.hash === now) return rec;
+  if (rec.hash && !how && saveOutsideHold_()) return saveHoldOutside_(log, entity, rec);
+  const actor = (how && how.actor) || 'outside the save path';   // how.accept alone: the owner's reconcile (labelled as before)
   const op = 'adopt-' + Utilities.getUuid().replace(/-/g, '').slice(0, 16), rev = rec.revision + 1;
-  const receipt = { op, kind: 'adopt', state: 'committed', records: [{ entity, id: rec.id, revision: rev, revId: rec.id + '@' + rev }], actor: 'outside the save path', agent: rec.agent, verifiedBy: 'hash', at: new Date().toISOString() };
-  const jrow = saveJournal_(log, op, { agent: rec.agent, actor: 'outside the save path', by: 'hash' }, 'adopt', 'intent', receipt, '', [{ t: 'adopt', e: entity, id: rec.id, base: rec.revision, rev, hash: now }]);
+  const receipt = { op, kind: 'adopt', state: 'committed', records: [{ entity, id: rec.id, revision: rev, revId: rec.id + '@' + rev }], actor, agent: rec.agent, verifiedBy: 'hash', at: new Date().toISOString() };
+  const jrow = saveJournal_(log, op, { agent: rec.agent, actor, by: 'hash' }, 'adopt', 'intent', receipt, '', [{ t: 'adopt', e: entity, id: rec.id, base: rec.revision, rev, hash: now }]);
   t.sh.getRange(rec.row, t.c.Revision, 1, 3).setValues([[rev, rec.agent, now]]);
-  saveLogState_(log, jrow, 'committed', receipt, rec.hash ? 'changed outside the save path' : 'first save-path hash');
+  saveLogState_(log, jrow, 'committed', receipt, how && how.actor ? 'written by ' + actor : rec.hash ? 'changed outside the save path' : 'first save-path hash');
   return Object.assign({}, rec, { revision: rev, hash: now });
+}
+/* ---- The writer boundary (save-path.md, "The writer boundary: a separate owner"). Practice; both settings are unset today. ----
+   SAVE_BOUNDARY = 'owner': the save path writes only while the Sheet is set up so that no other Google account can change a record tab
+   or the journal: the account this engine runs as owns the Sheet, and each of those tabs carries a sheet protection (not a warning, no
+   unprotected ranges, no domain editing) whose editors are that account alone. Google enforces it for every other account, including
+   the owner's own and every connector, artifact and job signed in as it. Checked before every save, decision, drain and sweep;
+   anything else: refused, nothing written. What it can't check: that the engine's account is used for nothing else.
+   SAVE_OUTSIDE = 'hold': a record whose saved hash doesn't match (changed by any hand but the engine's) is held for the owner, never
+   adopted on its own: the save that meets it is refused as held, the sweep journals it so readers outside the engine hold it too, and
+   the owner closes it with resolve (reconcile). The engine's own older jobs (ripple_) are bracketed so their writes aren't taken for one. */
+const SAVE_GUARDED = () => Object.keys(SAVE_TYPES).map(e => SAVE_TYPES[e].tab).concat(['Saves']);
+function saveOutsideHold_() { return PropertiesService.getScriptProperties().getProperty('SAVE_OUTSIDE') === 'hold'; }
+function saveClosed_(P, why, tail) {   // the owner sees why; anyone else sees maintenance (never the why)
+  return P && P.owner ? { ok: false, maint: true, reason: 'Saving is closed: ' + why + '. ' + tail } : SAVE_MAINT();
+}
+var saveBoundaryMemo_ = null;   // one execution's answer (a few seconds at most): the check reads every guarded tab's protection
+function saveBoundaryWhy_() {   // '' when the boundary is set up (or not asked for)
+  const want = String(PropertiesService.getScriptProperties().getProperty('SAVE_BOUNDARY') || '');
+  if (!want) return '';
+  if (saveBoundaryMemo_ && saveBoundaryMemo_.want === want && Date.now() - saveBoundaryMemo_.at < 20000) return saveBoundaryMemo_.why;
+  const why = saveBoundaryCheck_(want); saveBoundaryMemo_ = { want, why, at: Date.now() }; return why;
+}
+function saveBoundaryCheck_(want) {
+  if (want !== 'owner') return 'the writer boundary setting isn\u2019t understood';
+  const ss = book_(), low = x => String(x || '').toLowerCase(); let me = '', own = '';
+  try { me = low(Session.getEffectiveUser().getEmail()); } catch (e) { me = ''; }
+  try { const o = ss.getOwner && ss.getOwner(); own = o ? low(o.getEmail()) : ''; } catch (e) { own = ''; }
+  if (!me || own !== me) return 'the Sheet isn\u2019t owned by the engine\u2019s own account';
+  for (const tab of SAVE_GUARDED()) {
+    const sh = ss.getSheetByName(tab); if (!sh) return tab + ' isn\u2019t set up yet';
+    let ps = []; try { ps = sh.getProtections(SpreadsheetApp.ProtectionType.SHEET) || []; } catch (e) { return tab + '\u2019s protection can\u2019t be read'; }
+    const sole = p => { try { return !p.isWarningOnly() && !(p.canDomainEdit && p.canDomainEdit()) && !((p.getUnprotectedRanges && p.getUnprotectedRanges()) || []).length && p.getEditors().every(u => low(u.getEmail()) === me); } catch (e) { return false; } };
+    if (!ps.some(sole)) return tab + ' can be changed by another account';
+  }
+  return '';
+}
+function saveHoldOutside_(log, entity, rec, held) {   // journaled as a save waiting for a look (once): held for engine reads, saves and connector views
+  const already = !!saveHeldWhy_(held || saveHeld_(log, rec.agent), entity, rec.id);
+  if (!already) {
+    const op = 'outside-' + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+    const receipt = { op, kind: 'outside', state: 'needs a look', records: [{ entity, id: rec.id, revision: rec.revision }], actor: 'outside the engine', agent: rec.agent, verifiedBy: 'hash', at: new Date().toISOString() };
+    saveJournal_(log, op, { agent: rec.agent, actor: 'outside the engine', by: 'hash' }, 'outside', 'needs a look', receipt, '', [{ t: 'outside', e: entity, id: rec.id }]);
+    if (held) held.ids[rec.id] = SAVE_OUTSIDE_WHY;
+  }
+  return Object.assign({}, rec, { outside: true, already });
+}
+const SAVE_STABLE_FX = /^=HYPERLINK\("[^"]*"(\s*,\s*"[^"]*")?\)$/i;   // a link with fixed text never recalculates
+const SAVE_OUTSIDE_WHY = 'Waiting for a look: this record was changed outside the engine';
+function saveRecordsIn_(each) {   // every record row with an ID and a saved hash: each(entity, t, rec)
+  const ss = book_();
+  Object.keys(SAVE_TYPES).forEach(e => { const spec = SAVE_TYPES[e], sh = ss.getSheetByName(spec.tab), c = sh && saveCols_(sh, spec, false); if (!c) return;
+    for (let r = 2; r <= sh.getLastRow(); r++) { const rec = saveRow_(sh, c, r, spec); if (rec.id && rec.hash) each(e, { sh, c }, rec); } });
+}
+function saveSweepIn_() {   // the caller holds the lock: hold every record whose hash doesn't match (once each)
+  const log = saveLog_(), held = {}; let n = 0;
+  saveRecordsIn_((e, t, rec) => { if (saveHash_(saveImage_(rec)) === rec.hash) return; held[rec.agent] = held[rec.agent] || saveHeld_(log, rec.agent);
+    if (!saveHoldOutside_(log, e, rec, held[rec.agent]).already) n++; });
+  return n;
+}
+// The fields the engine's older job (ripple_) writes directly. Only a change confined to these, on a record that matched before it ran,
+// is recorded as the engine's own; anything else stays held for the owner (a hand edit made while it ran is never taken for its own).
+const SAVE_ENGINE_FIELDS = { listing: ['status'], seller: ['listed', 'status', 'photoDay', 'closedOn'] };
+function saveSweep_() {   // hold mode, on a schedule (a cutover step): what was changed by hand is held now, not only when a save meets it
+  if (!saveOn_() || !saveOutsideHold_()) return -1;
+  const bw = saveBoundaryWhy_(); if (bw) { console.warn('saveSweep_: not run, saving is closed: ' + bw); return -1; }
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return -1;
+  try { saveRecover_(); return saveSweepIn_(); } finally { lock.releaseLock(); }
 }
 function savePlanRange_(s, ctx) {   // the Office's old cell-range writes, through the same gate: operation id, compare-and-set, journal
   const ss = book_();
@@ -2589,6 +2663,9 @@ function saveDrainReq_(r) {
 }
 function saveDrain_() {
   if (!saveOn_()) return 0;
+  { const bw = saveBoundaryWhy_(); if (bw) { console.warn('saveDrain_: not drained, saving is closed: ' + bw);
+    try { const mb = book_().getSheetByName('Save requests'); if (mb) mb.getRange(1, SAVE_REQUEST_HEADERS.length + 1).setValue('Not drained ' + new Date().toISOString() + ': saving is closed (the owner can see why with saveVerify_)'); } catch (e) { }
+    return 0; } }
   const props = PropertiesService.getScriptProperties(), owner = props.getProperty('OWNER_AGENT') || 'owner';
   const sh = tab_('Save requests', SAVE_REQUEST_HEADERS);   // the Desk appends here, so the tab is made (once) when saving is on
   const v = sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(sh.getLastColumn(), SAVE_REQUEST_HEADERS.length)).getValues(); let n = 0, trouble = false;
@@ -2851,6 +2928,7 @@ function saveVerify_(fingerprint) {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(30000)) return { ok: false, problems: ['busy'] };
   try {
     const ss = book_(), problems = [], outside = [], open = saveOpenGet_();
+    { const bw = saveBoundaryWhy_(); if (bw) problems.push('writer boundary: ' + bw); }
     if (!open) problems.push('the list of open saves can’t be read'); else if (open.length) problems.push('open saves: ' + open.join(', ') + ' (after a restore, clear the Script property ' + SAVE_OPEN_PROP + ')');
     const log = ss.getSheetByName('Saves');
     if (log && log.getLastRow() > 1) { const ops = log.getRange(2, 1, log.getLastRow() - 1, 1).getValues(), seen = {};
@@ -2858,7 +2936,9 @@ function saveVerify_(fingerprint) {
         const j = saveLogRead_(log, i + 2); if (!j.signed) problems.push('journal row ' + (i + 2) + ' (' + op + ') doesn’t check out'); else if (SAVE_OPEN[j.state]) problems.push('journal row ' + (i + 2) + ' (' + op + ') is still open'); }); }
     saveMigrateVerify_(ss, {}).forEach(x => problems.push(x));
     Object.keys(SAVE_TYPES).forEach(e => { const spec = SAVE_TYPES[e], sh = ss.getSheetByName(spec.tab), c = sh && saveCols_(sh, spec, false); if (!c) return;
-      for (let r = 2; r <= sh.getLastRow(); r++) { const x = saveRow_(sh, c, r, spec); if (x.id && x.hash !== saveHash_(saveImage_(x))) outside.push(spec.tab + ' ' + x.id); } });
+      for (let r = 2; r <= sh.getLastRow(); r++) { const x = saveRow_(sh, c, r, spec); if (x.id && x.hash !== saveHash_(saveImage_(x))) outside.push(spec.tab + ' ' + x.id);
+        if (x.id && saveOutsideHold_()) { const f = sh.getRange(r, 1, 1, spec.fields.length).getFormulas()[0];   // hold mode hashes values: a formula that can recalculate would read as a hand edit
+          f.forEach((v, k) => { if (v && !SAVE_STABLE_FX.test(v)) problems.push(spec.tab + ' ' + x.id + ': ' + spec.fields[k] + ' holds a formula that can recalculate; make it a value before hold mode'); }); } } });
     if (fingerprint) { const now = saveFingerprint_();
       Object.keys(fingerprint).forEach(t => { if (!(t in now)) problems.push('tab ' + t + ' is missing'); else if (now[t] !== fingerprint[t]) problems.push('tab ' + t + ' is not as it was copied'); });
       Object.keys(now).forEach(t => { if (!(t in fingerprint)) problems.push('tab ' + t + ' was not in the copy'); }); }
@@ -2897,7 +2977,25 @@ function saveLegacyWhy_(tabs) {   // '' when an old reader or writer of these ta
   return '';
 }
 const SAVE_MAINT = () => ({ ok: false, maint: true, reason: 'Down for a few minutes of maintenance.' });   // what a client sees: never the why
-function saveRipple_() { if (saveMode_() === 'off' || (saveInGate_ && !saveLegacyWhy_(null))) ripple_(); }   // ripple_ writes record tabs: only when nothing anywhere is held
+function saveRipple_() {
+  if (saveMode_() === 'off') return ripple_();
+  if (!saveInGate_ || saveBoundaryWhy_()) return;   // a broken boundary: the engine writes nothing (not even adoptions)
+  if (saveOutsideHold_()) saveSweepIn_();   // what someone changed by hand is held first, so ripple_'s writes are never mistaken for theirs
+  if (saveLegacyWhy_(null)) return;
+  saveEngineWrites_(ripple_);
+}
+function saveEngineWrites_(fn) {   // the caller holds the lock (inside the gate): an older engine job's direct record writes, recorded as the engine's own
+  if (!saveOutsideHold_()) return fn();
+  const was = {}; saveRecordsIn_((e, t, rec) => { if (saveHash_(saveImage_(rec)) === rec.hash) was[e + '|' + rec.id] = saveImage_(rec).map(String); });
+  try { return fn(); } finally {
+    const log = saveLog_(), held = {};
+    saveRecordsIn_((e, t, rec) => { const img = saveImage_(rec); if (saveHash_(img) === rec.hash) return;
+      const before = was[e + '|' + rec.id], spec = SAVE_TYPES[e], ok = SAVE_ENGINE_FIELDS[e] || [];
+      const mine = before && img.map(String).every((v, k) => v === before[k] || ok.indexOf(spec.fields[k]) >= 0);
+      if (mine) saveAdopt_(null, log, e, t, rec, { actor: 'the engine (an older job)' });
+      else { held[rec.agent] = held[rec.agent] || saveHeld_(log, rec.agent); saveHoldOutside_(log, e, rec, held[rec.agent]); } });
+  }
+}   // ripple_ writes record tabs: only when nothing anywhere is held
 // The Office's two old record writes, through the save path while it is on: a listing's status, a seller's photo day.
 function saveLegacyRecord_(entity, match, changes, label) {
   const owner = PropertiesService.getScriptProperties().getProperty('OWNER_AGENT') || 'owner', P = { id: owner + ':office', actor: 'office', agent: owner, by: 'office key', owner: true };
@@ -2907,7 +3005,8 @@ function saveLegacyRecord_(entity, match, changes, label) {
   const hit = rows[rows.length - 1];   // as before: the last matching row (a relisted home's newer row)
   if (!hit.id) return { ok: false, reason: 'That row has no record ID yet; run the one-time ID migration first. Nothing was saved.' };
   if (hit.agent !== owner) return null;
-  const rec = saveAdopt_(P, saveLog_(), entity, { sh, c }, hit);
+  { const bw = saveBoundaryWhy_(); if (bw) return saveClosed_(P, bw, 'Nothing was saved.'); }
+  const rec = saveAdopt_(P, saveLog_(), entity, { sh, c }, hit); if (rec.outside) return { ok: false, held: true, reason: SAVE_OUTSIDE_WHY + '. Nothing was saved.' };
   const r = saveRun_(P, { op: 'office-' + Utilities.getUuid().replace(/-/g, '').slice(0, 20), steps: [{ entity, id: rec.id, base: rec.revision, changes }], label }, true);
   return r.ok ? { ok: true, row: rec.row, receipt: r.receipt } : { ok: false, held: !!r.held, reason: r.reason || 'Not saved.' };
 }

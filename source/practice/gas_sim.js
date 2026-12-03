@@ -56,12 +56,14 @@ class Sheet {
   _raw(r, c) { const row = this.rows[r - 1]; const v = row ? row[c - 1] : ''; return v === undefined || v === null ? '' : v; }
   _get(r, c) { const v = this._raw(r, c), k = r + ',' + c; return this.fx && typeof v === 'string' && v.startsWith('=') && k in this.fx ? this.fx[k] : v; }   // a formula reads as its value (tests set it with _formula)
   _formula(r, c, f, value) { this._set(r, c, f); (this.fx = this.fx || {})[r + ',' + c] = value; }
-  _set(r, c, v) { if (this.book.down) throw new Error('Service Spreadsheets failed while accessing document'); if (this.maxRows != null && r > this.maxRows) throw new Error('Those rows are out of bounds.'); if (this.fx && this._raw(r, c) !== v) delete this.fx[r + ',' + c]; while (this.rows.length < r) this.rows.push([]); const row = this.rows[r - 1]; while (row.length < c) row.push(''); row[c - 1] = v; }   // callers record the write (one per setValue / setValues / appendRow call)
-  getName() { return this.name; } setName(n) { delete this.book.sheets[this.name]; this.name = n; this.book.sheets[n] = this; return this; }
+  _set(r, c, v) { this.book._may(this.name); if (this.book.down) throw new Error('Service Spreadsheets failed while accessing document'); if (this.maxRows != null && r > this.maxRows) throw new Error('Those rows are out of bounds.'); if (this.fx && this._raw(r, c) !== v) delete this.fx[r + ',' + c]; while (this.rows.length < r) this.rows.push([]); const row = this.rows[r - 1]; while (row.length < c) row.push(''); row[c - 1] = v; }   // callers record the write (one per setValue / setValues / appendRow call)
+  getProtections(type) { const p = this.book.protections[this.name]; if (!p || type !== 'SHEET') return [];   // sheet protections only (range ones aren't modelled)
+    return [{ isWarningOnly: () => !!p.warningOnly, canDomainEdit: () => !!p.domain, getUnprotectedRanges: () => (p.unprotected || []).map(a => ({ getA1Notation: () => a })), getEditors: () => p.editors.map(e => ({ getEmail: () => e })) }]; }
+  getName() { return this.name; } setName(n) { this.book._may(this.name); delete this.book.sheets[this.name]; this.name = n; this.book.sheets[n] = this; return this; }
   getLastRow() { for (let i = this.rows.length; i > 0; i--) if ((this.rows[i - 1] || []).some(v => v !== '' && v !== null && v !== undefined)) return i; return 0; }
   getLastColumn() { return this.rows.reduce((m, r) => Math.max(m, r.length), 0); }
   getMaxRows() { return this.maxRows != null ? this.maxRows : Math.max(1000, this.rows.length); }   // a test sets maxRows to model a tab with no empty rows left
-  insertRowsAfter(r, n) { this.rows.splice(r, 0, ...Array.from({ length: n }, () => [])); if (this.maxRows != null) this.maxRows += n; this.book._touch(this.name, r); return this; }
+  insertRowsAfter(r, n) { this.book._may(this.name); this.rows.splice(r, 0, ...Array.from({ length: n }, () => [])); if (this.maxRows != null) this.maxRows += n; this.book._touch(this.name, r); return this; }
   getRange(a, b, c, d) {
     if (typeof a === 'string') { const m = /^([A-Z]+)(\d+)?(?::([A-Z]+)(\d+)?)?$/.exec(a); if (!m) throw new Error('A1 range not supported in practice: ' + a);
       const col = s => s.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0), r1 = Number(m[2] || 1);
@@ -71,29 +73,40 @@ class Sheet {
     return new Range(this, a, b, c, d); }
   getDataRange() { const lr = this.getLastRow(), lc = this.getLastColumn(); return new Range(this, 1, 1, Math.max(lr, 1), Math.max(lc, 1)); }
   appendRow(vals) { const r = this.getLastRow() + 1; if (this.maxRows != null && r > this.maxRows) this.maxRows = r; vals.forEach((v, i) => this._set(r, i + 1, coerce(v))); this.book._touch(this.name, r); return this; }
-  deleteRow(r) { this.rows.splice(r - 1, 1); this.book._touch(this.name, r); return this; }
-  insertRowAfter(r) { this.rows.splice(r, 0, []); if (this.maxRows != null) this.maxRows++; return this; }
+  deleteRow(r) { this.book._may(this.name); this.rows.splice(r - 1, 1); this.book._touch(this.name, r); return this; }
+  insertRowAfter(r) { this.book._may(this.name); this.rows.splice(r, 0, []); if (this.maxRows != null) this.maxRows++; return this; }
   setFrozenRows() { return this; } hideSheet() { return this; } activate() { return this; }
   sort() { return this; }
   getSheetId() { return this.name; }
 }
 class Book {
-  constructor(id, data) { this.id = id; this.sheets = {}; this.order = []; this.writes = 0; this.onWrite = null;
+  constructor(id, data) { this.id = id; this.sheets = {}; this.order = []; this.writes = 0; this.onWrite = null; this.acl = null; this.protections = {}; this.actor = null; this.session = null;
     Object.keys(data || {}).forEach(n => { this.sheets[n] = new Sheet(this, n, data[n].map(r => r.map(v => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v)) ? new Date(v) : v))); this.order.push(n); }); }
   _touch(name, row) { this.writes++; if (this.onWrite) this.onWrite(name, row); }
+  // Sharing, as Google Sheets enforces it (practice): acl { owner, editors:[...], viewers:[...] }; protections { tab: { editors, warningOnly } }.
+  // The owner can always edit, protected or not. An editor can't edit a protected tab unless it names them (a warning-only one doesn't stop
+  // anyone). A viewer can't edit anything. actor: who is writing now (null: the account the script runs as, session.user).
+  _may(name) {
+    const a = this.acl; if (!a) return; const u = this.actor || (this.session && this.session.user) || a.owner;
+    if (u === a.owner) return;
+    if ((a.editors || []).indexOf(u) < 0) throw new Error('You do not have permission to edit this spreadsheet.');
+    const p = this.protections[name]; if (p && !p.warningOnly && !p.domain && (p.editors || []).indexOf(u) < 0) throw new Error('You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove protection if you need to edit.');
+  }
+  as(user, fn) { const was = this.actor; this.actor = user; try { return fn(); } finally { this.actor = was; } }   // a write made by another account (a connector, a hand edit)
+  getOwner() { return this.acl ? { getEmail: () => this.acl.owner } : null; }
   getId() { return this.id; } getUrl() { return 'practice://sheet/' + this.id; } getName() { return 'Practice Sheet'; }
   getSheetByName(n) { return this.sheets[n] || null; }
   getRange(ref) {   // "'Tab name'!A1:J400" or "Tab!A1:E", as the Office asks for them
     const m = /^(?:'((?:[^']|'')+)'|([^!]+))!(.+)$/.exec(String(ref)); if (!m) throw new Error('Practice: range needs a tab name: ' + ref);
     const sh = this.getSheetByName((m[1] || m[2]).replace(/''/g, "'")); if (!sh) throw new Error('Unable to parse range: ' + ref); return sh.getRange(m[3]); }
   getSheets() { return this.order.map(n => this.sheets[n]).filter(Boolean); }
-  insertSheet(n) { const s = new Sheet(this, n, []); this.sheets[n] = s; this.order.push(n); this._touch(n, 0); return s; }
+  insertSheet(n) { this._may(null); const s = new Sheet(this, n, []); this.sheets[n] = s; this.order.push(n); this._touch(n, 0); return s; }
   toJSON() { const o = {}; this.order.forEach(n => { if (this.sheets[n]) o[n] = this.sheets[n].rows; }); return o; }
 }
 
 function makeServices(opts) {
   const log = opts.log || { mail: [], drafts: [], triggers: [], fetches: [], console: [] };
-  const props = Object.assign({}, opts.props || {}), cache = new Map(), books = opts.books;
+  const props = Object.assign({}, opts.props || {}), cache = new Map(), books = opts.books, session = opts.session || { user: 'agent@practice.invalid' };
   let uuid = 0;
   const Utilities = {
     formatDate: fmtDate, getUuid: () => crypto.randomUUID ? crypto.randomUUID() : 'uuid-' + (++uuid),
@@ -112,11 +125,11 @@ function makeServices(opts) {
   const services = {
     console: { log: (...a) => log.console.push(a.join(' ')), error: (...a) => log.console.push('ERROR ' + a.join(' ')), warn: (...a) => log.console.push(a.join(' ')) },
     Logger: { log: (...a) => log.console.push(a.join(' ')) },
-    Session: { getEffectiveUser: () => ({ getEmail: () => 'agent@practice.invalid' }), getActiveUser: () => ({ getEmail: () => 'agent@practice.invalid' }), getScriptTimeZone: () => TZ },
+    Session: { getEffectiveUser: () => ({ getEmail: () => session.user }), getActiveUser: () => ({ getEmail: () => session.user }), getScriptTimeZone: () => TZ },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, setProperties: o => { Object.assign(props, o); }, deleteProperty: k => { delete props[k]; }, getProperties: () => Object.assign({}, props) }) },
     CacheService: { getScriptCache: () => ({ get: k => { const e = cache.get(k); return e && e.exp > Date.now() ? e.v : null; }, put: (k, v, s) => cache.set(k, { v: String(v), exp: Date.now() + (s || 600) * 1000 }), remove: k => cache.delete(k), removeAll: ks => ks.forEach(k => cache.delete(k)) }) },
     LockService: { getScriptLock: Lock, getDocumentLock: Lock, getUserLock: Lock },
-    SpreadsheetApp: { openById: id => { if (!books[id]) throw new Error('Practice: no Sheet ' + id); return books[id]; }, create: () => { const id = 'practice-new-' + Object.keys(books).length; books[id] = new Book(id, {}); return books[id]; }, flush: () => { } },
+    SpreadsheetApp: { ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' }, openById: id => { if (!books[id]) throw new Error('Practice: no Sheet ' + id); return books[id]; }, create: () => { const id = 'practice-new-' + Object.keys(books).length; books[id] = new Book(id, {}); return books[id]; }, flush: () => { } },
     ContentService: { createTextOutput: t => ({ _text: t, setMimeType() { return this; }, getContent() { return this._text; } }), MimeType: { JSON: 'json', TEXT: 'text' } },
     HtmlService: { createHtmlOutput: h => ({ _html: h, getContent() { return this._html; }, setTitle() { return this; } }) },
     GmailApp: {
@@ -131,7 +144,7 @@ function makeServices(opts) {
     DriveApp: { getFileById: () => { throw new Error('Practice: no Drive'); } },
     Utilities
   };
-  return { services, props, cache, log, lock };
+  return { services, props, cache, log, lock, session };
 }
 
 // Load the real engine. extra: code appended after Code.gs (tests use it to reach internal functions).
@@ -139,14 +152,15 @@ function loadEngine(opts) {
   opts = opts || {};
   const codePath = opts.codePath || path.join(__dirname, '../apps-script/Code.gs');
   const books = opts.books || {};
-  const { services, props, cache, log, lock } = makeServices({ books, props: opts.props, lock: opts.lock });
+  const { services, props, cache, log, lock, session } = makeServices({ books, props: opts.props, lock: opts.lock, session: opts.session });
+  Object.keys(books).forEach(k => { if (books[k] && !books[k].session) books[k].session = session; });   // the engine writes as the account it runs as
   const ctx = vm.createContext(Object.assign({ Date, Math, JSON, Intl, Number, String, Object, Array, RegExp, Set, Map, Error, isNaN, parseFloat, parseInt, encodeURIComponent, decodeURIComponent, escape, unescape }, services));
   const src = fs.readFileSync(codePath, 'utf8') + '\n;this.__engine = { doGet: typeof doGet === "function" ? doGet : null, doPost: typeof doPost === "function" ? doPost : null, fn: (n) => eval(n) };';
   vm.runInContext(src, ctx, { filename: 'Code.gs' });
   const E = ctx.__engine;
   const call = (n, ...a) => E.fn(n)(...a);
   return {
-    ctx, props, cache, log, books, call, lock,
+    ctx, props, cache, log, books, call, lock, session,
     get: (params) => { const r = E.doGet({ parameter: params || {} }); return r && r._text !== undefined ? JSON.parse(r._text) : r && r._html; },
     post: (body) => { const r = E.doPost({ postData: { contents: JSON.stringify(body) } }); return JSON.parse(r._text); },
     resetEngineMemo: () => { try { E.fn('book_').ss = null; } catch (e) { } }

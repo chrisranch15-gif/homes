@@ -246,7 +246,7 @@ async function loadSheet() {
     return { values: out, held }; };
   const snap = typeof Durable !== 'undefined' ? await Durable.sheetSnapshot(rawTool, SHEET, read) : await read().then(g => g.held ? { held: g.held } : { ok: true, values: g.values });
   if (!snap.ok) { S.held = { view: snap.held || 'a save is open' }; if (!S.sheet) S.sheet = Object.fromEntries(Object.keys(tabs).map(k => [k, null])); }   // the whole earlier view, never part of a newer one
-  else { S.held = {}; S.sheet = snap.values; S.at = Date.now(); try { store('sheet', JSON.stringify({ at: S.at, out: snap.values })); } catch (e) { } }
+  else { S.held = {}; S.outside = Object.keys(snap.outside || {}).length; S.sheet = snap.values; S.at = Date.now(); try { store('sheet', JSON.stringify({ at: S.at, out: snap.values })); } catch (e) { } }
   if (S.officeMode && S.office && S.office.principal) { try { const r = await engineSave({ action: 'proposals' }); S.proposals = r && r.ok ? r.proposals : r && r.busy ? S.proposals : []; } catch (e) { S.proposals = []; } }   // never buttons that can only fail   // changes waiting for your OK (only the engine can apply them)
 }
 async function loadPosts() {
@@ -886,7 +886,7 @@ function render() {
   const d = new Date(), h = d.getHours();
   const hi = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   const n = S.sheet ? upNext() : [], ng = upGroups(n), ck = checks(), biz = business();
-  const hv = (S.held || {}).view, statusLine = hv ? (/couldn’t be checked/.test(hv) ? 'Unfinished saves couldn’t be checked, so nothing new is shown. Refresh in a minute.' : `A save didn’t finish or is landing now, so ${S.at ? 'everything shows as of ' + new Date(S.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'nothing is shown yet'}. Refresh in a minute.`) : !S.sheet ? 'Getting your day ready…' : ng.length === 0 ? 'Everything is running. You’re all caught up.' : `Everything is running. ${ng.length === 1 ? 'One thing needs' : (ng.length < 10 ? ['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][ng.length] : ng.length) + ' things need'} you.`;
+  const hv = (S.held || {}).view, statusLine = hv ? (/couldn’t be checked/.test(hv) ? 'Unfinished saves couldn’t be checked, so nothing new is shown. Refresh in a minute.' : `A save didn’t finish or is landing now, so ${S.at ? 'everything shows as of ' + new Date(S.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'nothing is shown yet'}. Refresh in a minute.`) : !S.sheet ? 'Getting your day ready…' : S.outside ? `${S.outside === 1 ? 'One record was' : S.outside + ' records were'} changed by hand outside your Office and ${S.outside === 1 ? 'waits' : 'wait'} for your look; ${S.outside === 1 ? 'it shows' : 'they show'} as changed.` : ng.length === 0 ? 'Everything is running. You’re all caught up.' : `Everything is running. ${ng.length === 1 ? 'One thing needs' : (ng.length < 10 ? ['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][ng.length] : ng.length) + ' things need'} you.`;
   $('#root').innerHTML = `<div class="wrap">
   <header class="top"><span class="brand"><span class="mark">The Office</span><span class="sub">Your whole business</span></span>
     <div style="display:flex;align-items:center;gap:10px">

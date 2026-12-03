@@ -375,6 +375,11 @@ const states = D => D.waiting().map(x => x.state).join(',');
       let n2 = 0; const ra2 = async () => { n2++; return { values: { ok: 1 } }; };
       const f = await D.sheetSnapshot(r2, 'P', ra2, 3, async () => { S2.b.getSheetByName('Saves').rows.find(x => x[0] === 'opsnapflight')[6] = 'committed'; });   // the save in flight lands while it waits
       ok(f.ok && n2 === 1, 'sheetSnapshot: a save in flight at the first check: it waits and tries again, and takes the view once the save has landed (not held for a normal save)'); }
+    { const S3 = engineWorld(), r3 = direct(S3.b); S3.E.props.SAVE_OUTSIDE = 'hold';   // round 6: a business field changed by hand, outside any journal row
+      const L3 = S3.b.getSheetByName('Listings'), i3 = L3.rows.map(r => r[0]).lastIndexOf('4242 Practice Ln E'); L3.rows[i3][2] = 1;
+      const ra3 = async () => ({ values: { price: L3.rows[i3][2] } });
+      const before = await D.sheetSnapshot(r3, 'P', ra3, 3, async () => {}); const n = S3.E.call('saveSweep_'), after = await D.sheetSnapshot(r3, 'P', ra3, 3, async () => {});
+      ok(before.ok && !Object.keys(before.outside).length && n === 1 && after.ok && Object.keys(after.outside).length === 1 && /outside-/.test(Object.values(after.outside)[0]), 'sheetSnapshot: a business field changed by hand has no journal row, so a view can\u2019t tell until the engine\u2019s sweep (hold mode) journals it; from then on the view flags that record as changed by hand (not current), without freezing the rest (the gap is the sweep interval)'); }
     const W6 = engineWorld(), g6 = await D.sheetHeld(direct(W6.b), 'P'); W6.b.getSheetByName('Saves').rows.pop();
     ok((await D.sheetHeld(direct(W6.b), 'P', g6.rows)).since['*'], 'sheetHeld: a journal that got shorter since: unknown (\'*\'), so the caller reads again'); }
 

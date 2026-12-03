@@ -31,9 +31,9 @@ the same save path and stable record IDs."
 | Only what changed is written | A record save writes the cells it changes and the record columns. Every other cell in the row, a formula included, is written back as it was (a formula stays a formula). An undone cell range puts its formulas back too. Old-style cell writes keep numbers as numbers and never run a formula or a leading "+" (stored as text). A tab with no empty rows left gets its rows added first. |
 | Today's readers keep working | `Record ID, Revision, Agent, Saved hash, Links` go in columns added to the **right** of each tab, after any data already there. Every reader that counts columns from the left reads the same cells as before. |
 
-Tests: `source/apps-script/test_save_path.js` (284 checks) runs the real `Code.gs` on a practice Sheet. It stops a four-tab transition
+Tests: `source/apps-script/test_save_path.js` (302 checks) runs the real `Code.gs` on a practice Sheet. It stops a four-tab transition
 after **each** of its 13 writes, and checks that the transition ends applied exactly once. It also stops recovery itself part way.
-`source/app/test_durable.js` (99 checks) drives the client against the same engine. `source/practice/rehearse_saves.py` (32 checks) runs it in the
+`source/app/test_durable.js` (100 checks) drives the client against the same engine. `source/practice/rehearse_saves.py` (32 checks) runs it in the
 real Office in a browser, on both read routes.
 
 ## The API
@@ -307,14 +307,164 @@ Two routes write the Sheet, and neither may skip the revision, agent (tenant) an
 
 What this is, plainly: a rule in the copy's own code, not a lock on the Sheet. A copy of the page made before this change, a hand edit, or
 another tool with edit access can still write the Sheet; those writes are adopted by hash as "outside the save path" revisions, never
-silently overwritten. Protecting the record columns (step 8 of the cutover) is what narrows that further. Every claude.ai copy is shipped
-with this gate before the migration (step 3) creates the Saves tab.
+silently overwritten. So it is a second line, not the boundary: the boundary is a separate owner (next section), and the save path
+stays off until it is in place. Every claude.ai copy is shipped with this gate before the migration (step 3) creates the Saves tab.
 
 Tested in `test_durable.js` (no Saves tab: writes as before; with it: a new change, a kept change sent again, and an update are each
 refused before anything is sent; can't tell: nothing written; the engine route is unaffected) and rehearsed in `rehearse_saves.py`
 (the claude.ai Office's write refused with no Sheets write made, then the engine route held and released). A mailbox request still
 goes after the cutover, and "Range not found" (an older engine's words for a missing tab) reads as no Saves tab, so shipping the Office
 before the engine can't blank its screens.
+
+## The writer boundary: a separate owner (round 6)
+
+The gate above is a rule in the page's own code. On its own it can't be the boundary: Google Sheets sees the engine and every
+claude.ai connector, artifact and background job as the same account (the Sheet's owner), so nothing on the server can tell them apart.
+**The save path stays off until the boundary below is in place.**
+
+### What Google enforces (the facts this rests on)
+
+From Google's documented sharing rules. They are modelled in the practice Sheet (`gas_sim.js`), and step B0 below checks them on a
+throwaway Sheet before anything live changes.
+
+- The owner of a spreadsheet can always edit every tab, protected or not. **Protecting ranges can't stop the owner's own account.**
+- An editor who isn't the owner can't edit a tab whose protection doesn't name them, unless the protection only warns.
+- A viewer can't edit anything.
+- An Apps Script web app set to "Execute as: me" runs as the account that deployed it. The engine writes as that account, whoever
+  calls it.
+
+So the only boundary Google enforces is a second account. The account that writes records must not be the account that Claude, the
+artifacts and the AI jobs sign in as.
+
+### The options, smallest first
+
+| Option | Stops the owner's account (and every connector) writing records? | What it costs |
+|---|---|---|
+| Protected ranges, Sheet owned by Chris | **No.** The owner bypasses protection (shown in the practice test) | nothing, and it doesn't work |
+| **A. Separate owner, Chris an editor.** A dedicated engine account owns the Sheet. The record tabs and the journal are protected for that account alone. Chris stays an editor of everything else | **Yes**, for the 7 record tabs and the journal | one new account, one ownership transfer, 8 protections, and the engine's record writes split from its mail work (below) |
+| B. Separate owner, Chris view-only, the mailbox in its own small file (the review's suggestion) | Yes, for every tab | A, plus every write Chris's account makes today to any tab (leads, to-dos, notes) moves behind the engine, and a second file |
+| A Sheet copy (engine-owned master, Chris-owned mirror) | Yes | A's account change, plus a sync job and a second copy to keep right |
+| A separate database | Yes | a rewrite of every reader and writer |
+
+**A is the smallest real boundary.** Use B instead if step B0 shows an editor can get round protection by any route. Either way the founder decision is the same.
+
+What A leaves outside the boundary, plainly:
+
+- The non-record tabs (Leads, To do, Hub done and the rest) stay editable by Chris's account, as today. They aren't save-path records.
+- The mailbox ("Save requests") stays an unprotected tab. It is the one way in for anything signed in as Chris: an appended request does
+  nothing until the engine drains it under its allowlist ("What the mailbox may change"). A forged Result cell changes nothing (the
+  journal is the record). Reads stay open to Chris's account, as today.
+
+### What the engine checks itself
+
+Two Script properties, both unset today (so nothing changes until the cutover):
+
+- `SAVE_BOUNDARY = owner`. Before every save, decision, drain and sweep, the engine checks the boundary is really there:
+  - the account it runs as owns the Sheet;
+  - every record tab and the journal exist;
+  - each carries a sheet protection that doesn't only warn, has no unprotected ranges and names that account as its only editor.
+
+  Otherwise it writes nothing (no record, adoption or journal cell). The owner is told why ("Saving is closed: …"); anyone else sees
+  maintenance. The mailbox is left undrained and says "Not drained", and `saveVerify_` lists the reason. An operation that already
+  committed still answers that it saved. Reads and status answers go on. It can't check that the engine's account is used for nothing
+  else. That part is the founder decision.
+- `SAVE_OUTSIDE = hold`. A record whose saved hash doesn't match was changed by some hand other than the engine's. With a separate
+  owner, the only account that can do that is the engine's own, signed in by a person. Such a record is **held**, never adopted on its
+  own:
+  - engine reads show that record as held, and a save on it is refused;
+  - `saveSweep_` (scheduled at cutover; hold mode needs it) journals it once as waiting for a look. Connector views
+    (`sheetSnapshot`) then flag it as "changed by hand outside the Office" (the Office's status line says so) rather than showing it
+    as current;
+  - only that record is held. The rest of its tab saves as usual, and the portals and old jobs keep running. A portal can show the
+    hand-edited value meanwhile; the hand edit was made by the engine's own account, the one hand the boundary still allows;
+  - Chris closes it with `resolve` (reconcile), which keeps the hand edit as its own revision.
+
+  The engine's own older job that writes record cells directly (`ripple_`) is bracketed. What was out of place is held first. After it
+  runs, a record that matched before and changed only in the fields that job writes (a listing's status; a seller's listed date,
+  status, photo day and closing date) is recorded as the engine's own revision. Anything else is held.
+
+  Hold mode compares values, so a record field holding a formula that can recalculate would read as a hand edit. `saveVerify_` (with
+  hold mode set) lists every such field. They are made plain values before hold mode is turned on (a fixed `HYPERLINK` is fine).
+
+A stale client can't get round revisions either way. Through the engine it gets a conflict. Writing the Sheet directly as Chris's
+account, Google refuses it.
+
+Tested in `test_save_path.js` (section 19) on the practice Sheet's sharing model, with fictional accounts and records:
+
+- With the boundary set up, a direct write as Chris's account to a business field, the journal or Desk state is refused by the Sheet
+  itself.
+- A mailbox append as that account lands. The engine drains it: Desk state is saved and a price change is refused.
+- A stale save is refused on its revision, and the stale client's direct write is refused by the Sheet.
+- A hand edit as the engine's account is detected and held (read, save, sweep), then reconciled, and saves go on.
+- The engine's own older job's write is recorded, not held. A price changed by hand while it ran is held.
+- A hand edit holds only its record: another listing on the same tab saves, and the portals keep running.
+- `saveVerify_` names a field holding a formula that can recalculate, and names a broken boundary. A worker sees only maintenance.
+- Sending a committed save again after the boundary breaks still answers that it saved.
+- The engine refuses to save or drain when the Sheet is owned by Chris's account, when a protection only warns, when Chris's account is
+  on a protection, when a record tab is unprotected, when a protection is open to the whole domain, or when it has an unprotected
+  range. In each case no record or journal cell is written, and a waiting mailbox request stays unanswered.
+- Protection alone with Chris as owner lets his direct write through.
+- In the view-only variant, Chris's account can write nothing, not even the mailbox.
+
+`test_durable.js` shows that a connector view can't see a hand edit until the sweep journals it. From then on the view flags that
+record. The gap is the sweep interval.
+
+### The founder decision (Chris's, in plain words)
+
+> Do you agree to create one new Google account that only the engine uses (never signed in to Claude, artifacts or any other app), and
+> to move ownership of the business Sheet to it?
+
+You would stay an editor and keep seeing everything. You could still edit the leads, to-dos and other working tabs. But listings,
+sellers, offers, buyer deals, documents, jobs, Desk state and the save journal could then only be changed through your Office, or by
+you signing in as the engine account by hand, which the engine flags and holds for you to look at. Claude, artifacts and AI jobs
+signed in as you could read everything and leave requests in the mailbox, but couldn't change those records.
+
+Two details come with it:
+
+- **What kind of account it is.** If your account is a Google Workspace account, ownership can usually only move within the same domain,
+  so the engine account would be a Workspace user there, which may cost a seat. A personal Gmail can move to another personal account.
+  B0 checks which applies.
+- **Who holds its password and 2-step verification.** You do. No other decision is needed for this: the mailbox option stays (b),
+  desk-only, the recommended practice setting.
+
+### Still to build before this cutover (not in this round)
+
+- The split. Drafts, inbox and calendar must keep running as Chris (they live in his mailbox), and record writes must run as the engine
+  account. So the same `Code.gs` is deployed twice:
+  - the records engine (a standalone project owned by the engine account) for `type:'save'`, drain, sweep, recovery and `ripple_`;
+  - Chris's existing deployment for everything else.
+
+  In Chris's deployment, the old record writes (`listingStatus`, `photoDay`, and #9's inbox clerk) call the records engine with a
+  writer key. The Office sends saves to the records engine's address.
+- Script locks and the open-saves list are per project. So Chris's deployment checks the journal itself (as `sheetSnapshot` does)
+  before an old reader runs, and never relies on its own lock to exclude a save.
+- The 15-minute `ripple_` trigger moves to the records engine. The trigger is created by the engine account.
+
+### Migration and rollback (each step needs Chris; nothing here has been done)
+
+- **B0.** On a throwaway Sheet with two test accounts (no business data), check:
+  - the owner bypasses protection;
+  - an editor is refused on a protected tab, by every route an editor has to change a file;
+  - a web app runs as its deployer;
+  - ownership transfer works for Chris's account type.
+
+  If any route lets an editor round protection, use option B.
+- **B1.** Chris creates the engine account and turns on 2-step verification. It is never connected to Claude or any app.
+- **B2.** Signed in as the engine account, create a standalone Apps Script project (not one bound to the Sheet), shared with no other account. Paste `Code.gs`, set its Script properties, including a new `SAVE_SECRET` that Chris types in himself.
+  Deploy it as a web app that executes as the engine account. `SAVE_PATH` stays off.
+- **B3.** Pause the screens. Take the fingerprint and a backup copy (cutover step 3), then run the migration.
+- **B4.** Chris shares the Sheet with the engine account as editor and transfers ownership, and the engine account accepts. The Sheet
+  keeps its ID, so every reader still finds it. The engine account turns off "Editors can change permissions and share" and protects the
+  7 record tabs and Saves for itself alone (not "show a warning"). Save requests stays unprotected.
+- **B5.** On the records engine, set `SAVE_BOUNDARY=owner` and `SAVE_OUTSIDE=hold`, then run `saveVerify_`. It must list no
+  writer-boundary problem and no recalculating formula in a record field. Then `SAVE_PATH=on`. Move the triggers (`saveDrain_`, `saveSweep_`, `saveRecover_`, `ripple_`). Ship the
+  Office pointing saves at the records engine (rule 19).
+- **Rollback.**
+  - Set `SAVE_PATH=off` on the records engine. The screens fall back to the old path, as today.
+  - Transfer ownership back to Chris (he accepts) and remove the protections.
+  - Delete the records engine's triggers and recreate them in Chris's project.
+
+  Nothing is copied or moved: it is the same file throughout, so going back loses no data.
 
 ## The one-time migration (`saveMigrate_`)
 
@@ -342,14 +492,14 @@ it (it can't be waved through with `resolve`). Turning saving on afterwards is s
    a ping that names no principal they behave exactly as today). Then pause the screens, run `saveFingerprint_()` and keep what it prints, then make a copy of the Sheet (File, Make a copy). Then a dry run
    of the migration on the live Sheet, read the report, then run it. Only new columns are added. *Live Sheet: needs Chris.*
 4. Ship the Office and its Desk (`ship.sh`, both repos and both artifacts, rule 19). They keep the old path while the ping names no
-   principal. Then Chris sets the Script property `SAVE_PATH` to `on`: from their next sign-in their writes go through the gate.
+   principal. Not before the writer boundary is in place (steps B0 to B5 above, after Chris's decision): Chris sets the Script property `SAVE_PATH` to `on`: from their next sign-in their writes go through the gate.
    *Turning it on needs Chris.* An older engine, or the switch off, keeps the old path, so the order of steps 2 and 4 can't break saving.
 5. Writer keys for each AI job (stored by Chris as secrets, never in chat or code). The playbooks then save through the endpoint.
 6. #7, #9 and #10 adopt the calls above on their branches, each with its own review.
 7. Chris picks what the mailbox may change ((a), (b) or (c) above; (b), the recommended practice setting, until he does). Schedule `saveDrain_` (and a nightly `saveRecover_`),
    which is a trigger change. *Needs Chris.* Then the claude.ai copies use the mailbox for desk state (and, per his choice, listings)
    until they can call the engine.
-8. When every writer has moved, protect the record columns in the Sheet so hand edits can't change IDs.
+8. Record tabs and the journal are already protected for the engine's account alone (B4); nothing more to protect here.
 
 **Rollback** at any step: set `SAVE_PATH` to `off` (or redeploy the previous engine version). The screens fall back on their own when the
 engine's ping has no principal. The added columns and the Saves tab are harmless to every existing reader. While the Saves tab exists
@@ -366,4 +516,6 @@ and names the tab.
 - Two saves at the same instant on the real Apps Script lock. Practice runs one at a time; the lock is simulated, including "busy".
 - Apps Script quotas and lock wait times under load. The journal is scanned per save, so at a few thousand rows it needs an index (CacheService).
 - Whether claude.ai artifacts can call the engine directly. Until then they use the mailbox, which needs the schedule in step 7.
+- Google's sharing rules as the boundary relies on them (step B0), on the real service. Practice models them; it can't prove them.
+- The split deployment (records engine and Chris's mail deployment) isn't built yet; see "Still to build before this cutover".
 - Web Locks are missing in some browsers. There, connector-path changes are retried only when Chris taps; save-path changes are safe anyway.

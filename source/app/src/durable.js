@@ -450,7 +450,7 @@ const Durable = (function () {
     const get = async range => { let r; try { r = await call('Google Sheets', 'get_values', { spreadsheetId: sheet, range }); } catch (e) { if (missing(e && e.message || e)) return null; throw new Error('the list of saves can’t be read'); }
       if (!r || typeof r !== 'object' || Array.isArray(r) || r.error || r.isError) { if (missing(JSON.stringify(r || '').slice(0, 400))) return null; throw new Error('the list of saves can’t be read'); }
       if (r.values === undefined) return []; if (!Array.isArray(r.values) || !r.values.every(Array.isArray)) throw new Error('the list of saves can’t be read'); return r.values; };
-    const out = { all: '', ids: {}, tabs: {}, recordTabs: {}, since: {}, rows: 0 }, v = await get("'Saves'!A1:G");
+    const out = { all: '', ids: {}, tabs: {}, recordTabs: {}, outside: {}, since: {}, rows: 0 }, v = await get("'Saves'!A1:G");
     const has = typeof since === 'number';
     if (v === null) { if (has && since > 0) out.since['*'] = 1; return out; }   // no journal: nothing is open (one that went away since: unknown)
     if (v.length && ['Op', 'When', 'Agent', 'Actor', 'Verified by', 'Kind', 'State'].some((h, i) => String(v[0][i] || '') !== h)) throw new Error('the list of saves has moved columns');
@@ -466,6 +466,7 @@ const Durable = (function () {
       if (has && i >= since) { if (!recs) out.since['*'] = 1; else { recs.forEach(x => { out.since[SAVE_TABS[x.entity] || '*'] = 1; }); ranges.forEach(x => { out.since[tabOfRange(x)] = 1; }); } }
       if (!open) return;
       if (/^migrate/.test(String(r[5] || ''))) { out.all = out.all || 'saving is closed until the ID migration checks out'; return; }
+      if (String(r[5] || '') === 'outside' && recs && recs.length && !ranges.length && recs.every(x => SAVE_TABS[x.entity])) { recs.forEach(x => { out.outside[x.id] = 'changed by hand outside the Office (' + op + ')'; }); return; }   // a hand edit the engine found: shown, flagged, never a save half done
       if (!recs || (!recs.length && !ranges.length) || recs.some(x => !SAVE_TABS[x.entity])) { out.all = out.all || why; return; }   // touched something unknown: fail closed
       recs.forEach(x => { out.ids[x.id] = why; out.recordTabs[SAVE_TABS[x.entity]] = why; });
       ranges.forEach(x => { const t = tabOfRange(x); if (t) out.tabs[t] = why; });
@@ -476,7 +477,7 @@ const Durable = (function () {
       readAll() reads every tab the view needs and answers { values, held } (held: a reason, when the engine refused a tab as held).
       Accepted only when the journal shows no open save before and after the read and gained no row in between (every save adds its
       row before any part lands), so no tab comes from a different moment than another. Otherwise it starts again from the top (up to
-      tries, default 3); when a save was open (most are, for a moment, while they land) it first waits (wait: ms, default 1500, or an
+      tries, default 3; outside: records the engine found changed by hand, which wait for the owner's look); when a save was open (most are, for a moment, while they land) it first waits (wait: ms, default 1500, or an
       async function). Answers { ok:true, values, rows } or { held: reason } (keep the whole earlier view; never a mix). */
   const heldAny = h => !!(h.all || Object.keys(h.ids).length || Object.keys(h.tabs).length);
   async function sheetSnapshot(rawCall, sheet, readAll, tries, wait) {
@@ -489,7 +490,7 @@ const Durable = (function () {
       const h1 = await check(); if (h1.failed) return { held: h1.failed }; if (heldAny(h1)) { last = why(h1); continue; }   // a save in flight: wait and try again
       const got = await readAll(); if (got && got.held) return { held: got.held };
       const h2 = await check(); if (h2.failed) return { held: h2.failed }; if (heldAny(h2)) { last = why(h2); continue; }
-      if (h2.rows === h1.rows) return { ok: true, values: got.values, rows: h2.rows };
+      if (h2.rows === h1.rows) return { ok: true, values: got.values, rows: h2.rows, outside: Object.assign({}, h1.outside, h2.outside) };
       last = 'saves are landing right now';   // a save started or finished during the read: read it all again
     }
     return { held: last };

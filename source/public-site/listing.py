@@ -14,6 +14,8 @@ def build(key):
     ph = lambda s, w='': f'photos/{key}/{s}{"-800" if w else ""}.webp'
     title_of = lambda s: P[s]['title'] if s in P else s
     A = AGENT; addr = L['address']; place = f"{L['city']}, {L['state']}"
+    hood = L.get('neighborhood')  # optional named neighborhood (e.g. Tehaleh) shown with the city in the hero, title and description
+    if hood: place = f"{hood}, {place}"
     price = '${:,.0f}'.format(L['price']); land = L.get('kind') == 'land'
     soon = not L.get('mls')  # not on NWMLS yet: private preview, noindex, no MLS number
     sq = L.get('sqft') if not L.get('sqft_note') else None  # sqft_note = sources disagree; stays hidden until confirmed
@@ -99,7 +101,7 @@ input,select,textarea{{font:inherit;font-size:16px;padding:12px 14px;border-radi
 </style></head><body>
 <header class="hero"><img src="photos/{key}/{L['hero']}.webp" alt="{E(addr)}, {E(place)}" fetchpriority="high">
 <div class="top"><div class="wrap"><span class="brand">{E(A['team'])}</span><a class="call" href="tel:{A['tel']}">{E(A['phone'])}</a></div></div>
-<div class="hc"><div class="wrap"><p class="eb">{E('Coming soon' if soon else L['status'])} · {E(L['city'])}</p><h1>{E(addr)}</h1><p class="place">{E(place)}</p>
+<div class="hc"><div class="wrap"><p class="eb">{E('Coming soon' if soon else L['status'])} · {E((hood + ' · ' if hood else '') + L['city'])}</p><h1>{E(addr)}</h1><p class="place">{E(place)}</p>
 <div class="row"><span class="price">{price}</span><span class="facts">{' · '.join(facts)}</span></div>
 <div class="ctas"><a class="btn gold" href="#tour">Request a tour</a><a class="btn line" href="#photos">See all {len(order)} photos</a></div></div></div></header>
 <main>

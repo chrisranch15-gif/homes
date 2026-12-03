@@ -22,12 +22,12 @@
   "held": [
    {
     "photo": "03-239-s-301st-st-003",
-    "why": "Aerial with a map pin",
+    "why": "Near-duplicate aerial with a map pin",
     "until": "Chris says it can show"
    },
    {
     "photo": "11-239-s-301st-st-011",
-    "why": "Personal item in frame (privacy)",
+    "why": "Personal item in frame; waiting on a virtual edit",
     "until": "Chris says it can show"
    }
   ],
@@ -66,7 +66,6 @@
     [
      "09-239-s-301st-st-009",
      "10-239-s-301st-st-010",
-     "11-239-s-301st-st-011",
      "12-239-s-301st-st-012"
     ]
    ],
@@ -85,7 +84,6 @@
      "02-239-s-301st-st-002",
      "07-239-s-301st-st-007",
      "04-239-s-301st-st-004",
-     "03-239-s-301st-st-003",
      "05-239-s-301st-st-005",
      "06-239-s-301st-st-006",
      "08-239-s-301st-st-008"

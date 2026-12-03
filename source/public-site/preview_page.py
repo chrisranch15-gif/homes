@@ -115,7 +115,7 @@ footer{{background:var(--night);color:#8f887d;font-size:12px;padding:0 0 110px}}
 <div class="wrap">
 <section class="letter reveal" id="letter"><h2>We have your photos. <em>They look amazing.</em></h2>
 <div class="body">{"".join(f"<p>{e(p)}</p>" for p in note)}<div class="sig">{e(A["first"])}<small>{e(A["name"])} · {e(A["team"])}</small></div></div></section>
-<div class="stats reveal"><div>{total}<span>Photos</span></div><div>{len(groups)}<span>Rooms &amp; views</span></div><div>{len(plans) or "—"}<span>Floor plans</span></div></div>
+<div class="stats reveal"><div>{total}<span>Photos</span></div><div>{len(groups)}<span>Rooms &amp; views</span></div>{f"<div>{len(plans)}<span>Floor plans</span></div>" if plans else ""}</div>
 <div class="trio reveal">{"".join(f"<figure data-s=\"{s}\">{img(s, sizes='(min-width:900px) 60vw, 100vw', alt='')}<button class=\"fav\" aria-label=\"Favorite\" data-s=\"{s}\">♡</button></figure>" for s in trio)}</div>
 {sections}{plan_html}
 </div>

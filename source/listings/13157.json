@@ -105,6 +105,14 @@
         "11-13157-175th-ave-e-011",
         "12-13157-175th-ave-e-012"
       ]
+    ],
+    [
+      "Floor plans",
+      [
+        "40-floor-plan-13157-both-floors",
+        "41-floor-plan-13157-main-floor",
+        "42-floor-plan-13157-upstairs"
+      ]
     ]
   ],
   "story": [
@@ -127,7 +135,7 @@
     ],
     [
       "Garage",
-      "2-car attached, 469 sq ft"
+      "2-car attached"
     ],
     [
       "Heating and cooling",

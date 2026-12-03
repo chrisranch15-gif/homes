@@ -253,6 +253,24 @@
    "title": "13157 175th Ave E 039",
    "w": 1200,
    "h": 800
+  },
+  {
+   "slug": "40-floor-plan-13157-both-floors",
+   "title": "Floor plan, both floors",
+   "w": 1200,
+   "h": 900
+  },
+  {
+   "slug": "41-floor-plan-13157-main-floor",
+   "title": "Floor plan, main floor",
+   "w": 1200,
+   "h": 900
+  },
+  {
+   "slug": "42-floor-plan-13157-upstairs",
+   "title": "Floor plan, upstairs",
+   "w": 1200,
+   "h": 900
   }
  ]
 }

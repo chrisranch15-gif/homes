@@ -25,14 +25,16 @@ for J in "$HOMES"/source/marketing/social/*-*.json; do B=$(basename "$J" .json);
   if [ ! -f "$M" ] || [ "$J" -nt "$M" ] || [ "$HOMES/source/marketing/social.py" -nt "$M" ]; then python3 "$HOMES/source/marketing/social.py" "$K" "$EV" all; fi; done
 # Every caption and slide passes the copy checker (source/checks/copy_rules.json) before it can ship
 (cd "$HOMES" && python3 source/checks/private_paths.py) || { echo "NOT SHIPPING: a private page is in the public repo"; exit 1; }
+python3 "$HOMES/source/checks/test_private_paths.py" || { echo "NOT SHIPPING: the private-pages rule's own tests failed"; exit 1; }
 python3 "$HOMES/source/checks/copy_check.py" --social
 python3 "$HOMES/source/checks/test_copy_rules.py" >/dev/null || { echo "NOT SHIPPING: copy rule fixtures failed"; exit 1; }
 # Answer pages: every page file (and the builder's test) must pass its checks
 for J in "$HOMES"/source/answers/*.json "$HOMES"/source/answers/tests/fixture.json; do if [ -f "$J" ]; then python3 "$HOMES/source/answers/build_answers.py" --check "$J" >/dev/null; fi; done
 node "$HOMES/source/apps-script/test_party_mail.js" >/dev/null || { echo "NOT SHIPPING: engine mail test failed"; exit 1; }
 node "$HOMES/source/checks/test_office_logic.js" || { echo "NOT SHIPPING: Office logic test failed"; exit 1; }
-# Photos are in Drive (Dec 3, 2026): the sellers' preview status, then the whole flow on practice data: two listings, two folders,
-# tap -> queued -> building -> ready, one job and one preview link per home, Blocked with a reason and Retry, after a reload at phone size
+# Photos are in Drive (Dec 3, 2026): the states and the opening photo, then the whole flow on practice data: two listings, the gallery and
+# the seller portal, tap -> ready for review -> Chris's approvals -> live / access on, one job, token and Sellers row per home, Blocked and
+# Retry, signed-out gallery, closed portal, the standard gallery template, both links in the Office and Desk after a reload at phone size
 node "$HOMES/source/checks/test_preview_status.js" || { echo "NOT SHIPPING: photo preview status test failed"; exit 1; }
 node "$HOMES/source/practice/preview_check.js" || { echo "NOT SHIPPING: the Photos-are-in-Drive release check failed (node source/practice/preview_check.js)"; exit 1; }
 python3 "$HOMES/source/checks/test_print_pieces.py" || { echo "NOT SHIPPING: a printed sheet has no brokerage disclosure"; exit 1; }

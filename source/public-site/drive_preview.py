@@ -1,27 +1,36 @@
 #!/usr/bin/env python3
-"""The sellers' private photo preview, built from a listing's Drive folder (Chris, Dec 3, 2026).
+"""The sellers' photo gallery, built from a listing's Drive folder (Chris, Dec 3, 2026).
 
     python3 source/public-site/drive_preview.py --listing source/listings/239.json --manifest job-manifest.json \
-        --files /tmp/preview-239/drive --out /tmp/preview-239/site [--key 239]
+        --files /tmp/gallery-239/drive --out /tmp/gallery-239/site [--key 239] [--token <from the job row>] [--origin https://homes.ranchpnw.com]
 
 --manifest  the job's Manifest cell from the "Preview jobs" tab (a JSON list: id, name, kind, size, modified, path).
 --files     where the builder saved exactly those files from Drive, each named by its Drive file id (any extension).
---out       an empty folder OUTSIDE this repository: index.html + photos/ go there, then get published as a PRIVATE
-            claude.ai artifact (listing-launch.md, "Photo preview from Drive"). The photos never enter the public repo.
+--out       an empty folder OUTSIDE this repository. It gets:
+              preview/<key>-<token>.html   the gallery as it will be live (unlisted, noindex, no sign-in), photos at /photos/<key>/
+              photos/<key>/                the shown photos and plans, sized like "Listing photos from Drive" (<slug>.jpg, .webp, -800.webp)
+                                           plus gallery.json (their index entries)
+              review.html, brand/          Chris's private review copy: the same page with relative paths, for a private claude.ai artifact
+              build.json                   what went in (the "What will be shared" summary reads it)
+            Nothing goes into the repository here. Only after Chris taps Publish gallery does gallery_publish.py copy preview/ and photos/
+            into it (listing-launch.md, "Photos are in Drive").
+--token     the gallery's token when the listing file has none yet (kept on the job row until publishing writes it to the listing).
+            The listing's preview_token always wins: a gallery's link never changes.
 
-Same design as the 239 preview (preview_page.render). Only the manifest's files are used: a file in --files that the
-manifest doesn't name is ignored, and a manifest file that's missing stops the build. Held-back photos (the listing's
-preview "held", waiting on Chris) are left out; with no floor plan, the floor-plan section is left out.
-Writes <out>/build.json: what went in, so the job row and Chris's review can say it plainly.
+Same design as the 13157 and 239 pages (preview_page.render). Only the manifest's files are used: a file in --files that the manifest
+doesn't name is ignored, and a manifest file that's missing stops the build. Held-back photos (the listing's preview "held", waiting on
+Chris) and skipped near-duplicates (preview "skip") are never sized or copied. With no floor plan, there is no floor-plan section or stat.
 """
-import argparse, json, os, re, shutil, subprocess, sys
+import argparse, json, os, re, secrets, shutil, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from preview_page import render, held_slugs
+from preview_page import render, held_slugs, opening
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+SIG = os.path.join(ROOT, 'brand', 'chris-ranch-signature-v2.png')
+FORWARD = 'Anyone who receives this link can open and forward it. No sign-in.'
 
 
-def slug(name):
+def slug(name):   # the same rule as source/photos/fetch.py, so a gallery photo and a listing photo share one name
     base = re.sub(r'\.[A-Za-z0-9]{2,5}$', '', name)
     return re.sub(r'[^a-z0-9]+', '-', base.lower()).strip('-') or 'photo'
 
@@ -45,12 +54,19 @@ def main():
     ap.add_argument('--files', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--key', default='')
+    ap.add_argument('--token', default='')
+    ap.add_argument('--origin', default='https://homes.ranchpnw.com')
     a = ap.parse_args()
     out = os.path.realpath(a.out)
     if out == ROOT or out.startswith(ROOT + os.sep):
-        fail('the gallery holds the sellers\' photos and never goes inside the public repository. Use a folder outside it.')
+        fail('the build folder must be outside the repository. Only an approved gallery goes in, through gallery_publish.py.')
     L = json.load(open(a.listing))
-    key = a.key or (re.match(r'\d+', L.get('address', '')) or [''])[0] or 'home'
+    key = a.key or L.get('key') or (re.match(r'\d+', L.get('address', '')) or [''])[0] or 'home'
+    if not re.fullmatch(r'[A-Za-z0-9]+', key):
+        fail('the listing key must be letters and numbers only')
+    token = L.get('preview_token') or a.token or secrets.token_hex(5)
+    if not re.fullmatch(r'[a-f0-9]{8,32}', token):
+        fail('the gallery token must be 8 to 32 lowercase hex characters')
     man = json.load(open(a.manifest))
     if not isinstance(man, list) or not man:
         fail('the manifest is empty')
@@ -73,22 +89,36 @@ def main():
     if not any(f['kind'] == 'photo' for _, f, _ in items):
         fail('no photos in the manifest')
 
-    held = held_slugs(L.get('preview', {}))
+    cfg = L.get('preview', {})
+    held = held_slugs(cfg)
     lost = sorted(held - {s for s, _, _ in items})
     if lost:                        # privacy fails closed: a held-back photo renamed in a new delivery must never slip through
         fail('held-back photo(s) ' + ', '.join(lost) + ' match no file in the folder. Check the names and update "held" in '
-             + os.path.basename(a.listing) + ' before the preview is built', 5)
+             + os.path.basename(a.listing) + ' before the gallery is built', 5)
+    skip = set(cfg.get('skip') or [])
     if os.path.exists(out) and os.listdir(out):
-        mine = {'index.html', 'photos', 'build.json'}
+        mine = {'preview', 'photos', 'review.html', 'brand', 'build.json'}
         if set(os.listdir(out)) - mine:
-            fail('--out already holds other files. Use a new, empty folder (only an earlier preview build is cleared)')
+            fail('--out already holds other files. Use a new, empty folder (only an earlier gallery build is cleared)')
         for n in os.listdir(out):   # a retry rebuilds the same gallery from scratch: nothing from an older folder survives
             pth = os.path.join(out, n)
             shutil.rmtree(pth) if os.path.isdir(pth) else os.remove(pth)
-    os.makedirs(os.path.join(out, 'photos'), exist_ok=True)
-    used = []
-    for s, f, src in items:
-        if s in held:
+    pdir = os.path.join(out, 'photos', key)
+    os.makedirs(pdir, exist_ok=True); os.makedirs(os.path.join(out, 'preview'), exist_ok=True)
+
+    # The page decides what it shows (groups, plans, skips); only those photos are sized. Held and skipped photos never are.
+    keep = [(s, f, src) for s, f, src in items if s not in held and s not in skip]
+    have = [s for s, _, _ in keep]
+    plans = [s for s, f, _ in keep if f['kind'] == 'plan']
+    pics = {s: 1 for s in have if s not in plans}
+    hero = opening(L, [[t, [s for s in ss if s in pics]] for t, ss in (cfg.get('groups') or L.get('groups') or [])], pics)   # = the page's opening photo
+    B = f'/photos/{key}/'
+    page, total, groups = render(L, key, have, plans, B, og=f'{a.origin}{B}{hero}.webp' if hero else '')
+    review, _, _ = render(L, key, have, plans, f'photos/{key}/', og='', brand='.')
+    shown = {s for _, ss in groups for s in ss} | set(plans)
+    index = []
+    for s, f, src in keep:
+        if s not in shown:
             continue
         if src.lower().endswith('.pdf'):
             if not shutil.which('pdftoppm'):
@@ -97,25 +127,25 @@ def main():
             subprocess.run(['pdftoppm', '-png', '-r', '110', '-singlefile', src, png[:-4]], check=True)
             src = png
         im = ImageOps.exif_transpose(Image.open(src)).convert('RGB')
-        for w, suffix in ((1600, ''), (800, '-800')):
-            x = im.copy(); x.thumbnail((w, w * 2))
-            x.save(os.path.join(out, 'photos', f'{s}{suffix}.webp'), 'WEBP', quality=82, method=4)
+        big = im.copy(); big.thumbnail((1600, 1600))
+        big.save(os.path.join(pdir, s + '.jpg'), quality=84, optimize=True, progressive=True)
+        big.save(os.path.join(pdir, s + '.webp'), quality=80)
+        small = im.copy(); small.thumbnail((800, 800)); small.save(os.path.join(pdir, s + '-800.webp'), quality=78)
         if src.endswith('.png') and os.path.dirname(src) == out:
             os.remove(src)
-        used.append((s, f))
-
-    have = [s for s, _ in used]
-    plans = [s for s, f in used if f['kind'] == 'plan']
-    page, total, groups = render(L, key, have, plans, 'photos/', og='')
-    open(os.path.join(out, 'index.html'), 'w').write(page)
-    shown = {s for _, ss in groups for s in ss} | set(plans)
-    for s, _ in used:               # a photo left off the page (skip) isn't published beside it either
-        if s not in shown:
-            for suffix in ('', '-800'):
-                os.remove(os.path.join(out, 'photos', f'{s}{suffix}.webp'))
-    rep = {'photos': sum(1 for s, f in used if f['kind'] == 'photo' and s in shown), 'plans': len(plans),
-           'held': sorted(s for s, f, _ in items if s in held), 'files': [f['id'] for s, f in used if s in shown],
-           'no_floor_plan': not plans, 'total_shown': total}
+        index.append({'slug': s, 'title': re.sub(r'^\d+-', '', os.path.splitext(f['name'])[0]), 'w': big.width, 'h': big.height, 'id': f['id'], 'kind': f['kind']})
+    page_path = os.path.join(out, 'preview', f'{key}-{token}.html')
+    open(page_path, 'w').write(page)
+    open(os.path.join(out, 'review.html'), 'w').write(review)
+    if os.path.exists(SIG):
+        os.makedirs(os.path.join(out, 'brand'), exist_ok=True); shutil.copy(SIG, os.path.join(out, 'brand'))
+    json.dump({'listing': key, 'credit': L.get('credit', ''), 'photos': [{k: x[k] for k in ('slug', 'title', 'w', 'h')} for x in index]},
+              open(os.path.join(pdir, 'gallery.json'), 'w'), indent=1)
+    order = [s for _, ss in groups for s in ss] + plans
+    rep = {'key': key, 'token': token, 'page': f'preview/{key}-{token}.html', 'live_url': f'{a.origin}/preview/{key}-{token}.html',
+           'photos': sum(1 for x in index if x['kind'] == 'photo'), 'plans': len(plans), 'total_shown': total,
+           'included': order, 'held': sorted(s for s, _, _ in items if s in held), 'skipped': sorted(s for s, _, _ in items if s in skip and s not in held),
+           'files': [x['id'] for x in index], 'no_floor_plan': not plans, 'hero': hero, 'forward': FORWARD}
     json.dump(rep, open(os.path.join(out, 'build.json'), 'w'), indent=1)
     print(json.dumps(rep))
 

@@ -19,5 +19,7 @@ for f in sorted(glob.glob(os.path.join(R, 'source/listings/*.json'))):
                 'shareTitle': f"Our home in {L.get('city', '')}"}
 src = os.path.join(R, 'source/public-site/sellers.template.html')
 out = open(src).read().replace('__API__', API).replace('__PREP__', open(os.path.join(R, 'source/content/prep.json')).read()).replace('__HOMES__', json.dumps(HOMES, ensure_ascii=False))
-open(os.path.join(R, 'sellers.html'), 'w').write(out)
+import sys   # --out DIR: build into another folder (the practice checks); the live sellers.html is rebuilt only when shipping
+OUT = sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else R
+open(os.path.join(OUT, 'sellers.html'), 'w').write(out)
 print('sellers.html for', ', '.join(HOMES))

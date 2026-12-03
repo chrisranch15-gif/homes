@@ -1,13 +1,20 @@
-/* ---------- Photos are in Drive: the sellers' private photo preview, one status everywhere (source/app/src/preview.js) ----------
+/* ---------- Photos are in Drive: the sellers' gallery and their portal, one status everywhere (source/app/src/preview.js) ----------
    Shared by the Office and the Desk (CLAUDE.md rule 19: the Office gets it injected by inject_sites.py, the Desk by build.py), so both
-   always say the same thing. It reads only the Sheet: the listing's Listings row ("Photos folder", "Floor plan required", "Preview"),
-   that home's one "Preview jobs" row (key preview|<home key>|<folder id>) and the engine's "Photo folders" row. Columns are read by
-   header. The job row is the one home for the state; nothing here keeps its own copy, and nothing here sends anything.
-   Engine side: source/apps-script/Code.gs (photosIn_, previewTick_). Builder: source/playbooks/listing-launch.md. */
+   always say the same thing. It reads only the Sheet: the listing's Listings row ("Photos folder", "Floor plan required", "Gallery"),
+   that home's one "Preview jobs" row (key preview|<home key>|<folder id>), the engine's "Photo folders" row, and the home's Sellers row
+   (slimmed: code, home, page, access, and whether the names and emails are there; never the emails themselves). Columns are read by
+   header. Each fact has one home: the gallery's state is the job row; its live link is the listing's Gallery cell (written only once
+   Live); the portal's access is the Sellers row. Nothing here keeps its own copy, and nothing here sends anything.
+   Engine side: source/apps-script/Code.gs (photosIn_, galleryApprove_, portalSellers_, portalAccess_, previewTick_).
+   Builder: source/playbooks/listing-launch.md ("Photos are in Drive"). */
 var PreviewKit = (function () {
   'use strict';
   // Same order as PREVIEW_HEADERS in Code.gs (source/checks/test_preview_status.js holds them equal)
-  var HEADERS = ['Key', 'Home', 'Folder', 'State', 'Reason', 'Queued', 'Updated', 'Tries', 'Photos', 'Floor plans', 'Other', 'Newest change', 'Manifest', 'Preview', 'Note', 'Floor plan required', 'Folder name'];
+  var HEADERS = ['Key', 'Home', 'Folder', 'State', 'Reason', 'Queued', 'Updated', 'Tries', 'Photos', 'Floor plans', 'Other', 'Newest change', 'Manifest', 'Review', 'Note', 'Floor plan required', 'Folder name', 'Gallery', 'Included', 'Approved', 'Portal', 'Portal reason', 'Access approved'];
+  var FORWARD = 'Anyone who receives this link can open and forward it. No sign-in.';
+  var PORTAL_NEEDS = 'Needs the sellers’ names and emails';   // = PORTAL_NEEDS in Code.gs
+  var PORTAL = 'https://homes.ranchpnw.com/sellers';
+  var EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/;
   function hk(s) { var m = String(s || '').toLowerCase().replace(/street/g, 'st').replace(/[^a-z0-9 ]/g, ' ').match(/^\s*(\d+)\s+(\S+)(?:\s+(\S+))?/); return m ? m.slice(1).filter(Boolean).join(' ') : ''; }   // = homeKey_ in Code.gs
   function folderId(s) { var t = String(s == null ? '' : s).trim(), m = /\/folders\/([A-Za-z0-9_-]{10,})/.exec(t) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(t) || /^([A-Za-z0-9_-]{10,})$/.exec(t); return m ? m[1] : ''; }   // = folderId_
   function yes(v) { return /^(yes|y|true|required)$/i.test(String(v == null ? '' : v).trim()); }
@@ -31,8 +38,43 @@ var PreviewKit = (function () {
     if (Number(plans)) p.push(plural(plans, 'floor plan')); else if (!required) p.push('No floor plan for this listing');
     return p.join(' · ');
   }
-  // Everything a screen needs for one listing. state: none | linked | queued | building | ready | blocked
-  function status(listRows, jobRows, folderRows, address, now) {
+  // The Sellers tab, slimmed for Chris's own screens (the Office and the Desk, never a seller or public view): the same rows in the same
+  // places, with Code, Home, Page, Access, Ready (the names and valid emails are there), and the sellers' names and Phone so Chris can
+  // reach them. Every column is found by its header, so one added later (Chris's "Phone") moves nothing. The emails never reach a screen
+  // or the browser's storage. No "Access" column yet = every portal open, as the engine reads it.
+  function sellerSlim(rows) {
+    var SLIM = ['Code', 'Home', 'Page', 'Access', 'Ready', 'Sellers', 'Phone'];
+    if (!rows || !rows.length) return [SLIM];
+    var h = rows[0].map(function (x) { return String(x == null ? '' : x).trim(); });
+    if (h.join('|') === SLIM.join('|')) return rows;
+    var at = function (n, d) { var i = h.indexOf(n); return i < 0 ? d : i; }, c = at('Code', 0), n = at('Sellers', 1), ho = at('Home', 2), pg = at('Page', 3), em = at('Emails', 8), ac = h.indexOf('Access'), ph = h.indexOf('Phone');
+    return [SLIM].concat(rows.slice(1).map(function (r) {
+      var mails = String(r[em] == null ? '' : r[em]).split(/[,;\s]+/).filter(Boolean);
+      return [String(r[c] || ''), String(r[ho] || ''), String(r[pg] || ''), ac < 0 ? 'On' : String(r[ac] || ''), String(r[n] || '').trim() && mails.length && mails.every(function (e) { return EMAIL.test(e); }) ? 'Yes' : '',
+        String(r[n] || '').trim(), ph < 0 ? '' : String(r[ph] == null ? '' : r[ph]).trim()];
+    }));
+  }
+  function sellerOf(sellerRows, address) { var k = hk(address); return table(sellerSlim(sellerRows)).filter(function (r) { return r.Home && hk(r.Home) === k; })[0] || null; }
+  function included(job) { try { var a = JSON.parse(String(job && job.Included || '[]')); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function shortName(s) { var m = /^(\d{1,3})-/.exec(s); return m ? m[1] : String(s).replace(/-/g, ' '); }
+
+  // The portal: Queued · Ready for review (code shown to Chris) · Access on · Blocked (reason + Retry)
+  function portal(job, seller, opts) {
+    var base = (opts && opts.portal) || PORTAL, p = { canAccess: false, canRetry: false, code: '', link: '', names: seller ? seller.Sellers || '' : '', phone: seller ? seller.Phone || '' : '',
+      tel: seller ? String(seller.Phone || '').replace(/[^\d+]/g, '').replace(/^1?(\d{10})$/, '+1$1') : '' };   // Chris's eyes only
+    if (seller && seller.Code && seller.Ready === 'Yes') {
+      p.code = seller.Code;
+      if (/^on$/i.test(seller.Access)) { p.state = 'on'; p.text = 'Access on'; p.link = base + '#code=' + encodeURIComponent(seller.Code); p.detail = job && job['Access approved'] ? 'Turned on by ' + job['Access approved'] : ''; }
+      else { p.state = 'ready'; p.text = 'Ready for review · code ' + seller.Code; p.detail = 'Closed to the sellers until you turn access on.'; p.canAccess = true; }
+      return p;
+    }
+    if (!job) { p.state = 'none'; p.text = 'Not prepared yet'; p.detail = 'Photos are in Drive prepares it with the gallery.'; return p; }
+    if (/^queued$/i.test(job.Portal) || (!job.Portal && /^queued$/i.test(job.State))) { p.state = 'queued'; p.text = 'Queued'; p.detail = 'Your engine prepares it within 15 minutes.'; return p; }
+    p.state = 'blocked'; p.reason = job['Portal reason'] || PORTAL_NEEDS; p.text = 'Blocked: ' + p.reason; p.canRetry = true; p.needsPeople = p.reason === PORTAL_NEEDS; return p;
+  }
+
+  // Everything a screen needs for one listing. Gallery state: none | linked | queued | building | ready | publishing | live | blocked
+  function status(listRows, jobRows, folderRows, address, now, sellerRows, opts) {
     var L = listing(listRows, address); if (!L) return null;
     now = now || Date.now();
     var fid = folderId(L['Photos folder']), required = yes(L['Floor plan required']), key = keyOf(L.Address, fid);
@@ -40,31 +82,59 @@ var PreviewKit = (function () {
     var f = fid ? table(folderRows).filter(function (r) { return hk(r.Home) === hk(L.Address) && r.Folder === fid; }).pop() || null : null;
     var st = job ? String(job.State || '').toLowerCase() : '';
     var o = { key: key, address: L.Address, folder: fid, folderRaw: String(L['Photos folder'] || ''), required: required, job: job,
-      folderName: (job && job['Folder name']) || (f && f.Name) || '', url: (job && job.Preview) || L.Preview || '', canTap: true, canRetry: false, suggest: '' };
+      folderName: (job && job['Folder name']) || (f && f.Name) || '', url: (job && job.Review) || '', review: (job && job.Review) || '',
+      galleryUrl: (job && job.Gallery) || L.Gallery || '', live: String(L.Gallery || ''), canTap: true, canRetry: false, canPublish: false, suggest: '' };
+    var c = job ? counts(job.Photos, job['Floor plans'], required) : '';
     if (st === 'queued') {
       o.state = 'queued'; o.text = 'Queued · next check ' + nextCheck(now);
-      o.detail = String(job.Manifest || '').trim() ? counts(job.Photos, job['Floor plans'], required) : 'Counting the photos in the folder';
-    } else if (st === 'building') { o.state = 'building'; o.text = 'Building'; o.detail = counts(job.Photos, job['Floor plans'], required); }
-    else if (st === 'ready' && o.url) { o.state = 'ready'; o.text = 'Ready for review'; o.detail = [counts(job.Photos, job['Floor plans'], required), job.Note].filter(Boolean).join(' · '); }
-    else if (st === 'blocked' || (st === 'ready' && !o.url)) { o.state = 'blocked'; o.reason = String(job.Reason || '') || 'The preview link is missing'; o.text = 'Blocked: ' + o.reason; o.canRetry = true; o.detail = job.Photos !== '' && job.Photos != null ? counts(job.Photos, job['Floor plans'], required) : ''; }
+      o.detail = String(job.Manifest || '').trim() ? c : 'Counting the photos in the folder';
+    } else if (st === 'building') { o.state = 'building'; o.text = 'Building'; o.detail = c; }
+    else if (st === 'ready' && o.review && o.galleryUrl) { o.state = 'ready'; o.text = 'Ready for review'; o.detail = [c, job.Note].filter(Boolean).join(' · '); o.canPublish = true; }
+    else if (st === 'publishing') { o.state = 'publishing'; o.text = 'Approved, publishing'; o.detail = [c, job.Approved ? 'Approved by ' + job.Approved : ''].filter(Boolean).join(' · '); }
+    else if (st === 'live' && o.live) { o.state = 'live'; o.text = 'Live'; o.detail = [c, job.Approved ? 'Approved by ' + job.Approved : ''].filter(Boolean).join(' · '); }
+    else if (st === 'blocked' || st === 'ready' || st === 'live') { o.state = 'blocked'; o.reason = String(job.Reason || '') || (st === 'live' ? 'The live link isn’t on the listing yet' : 'The review copy is missing'); o.text = 'Blocked: ' + o.reason; o.canRetry = true; o.detail = job.Photos !== '' && job.Photos != null ? c : ''; }
     else if (fid) { o.state = 'linked'; o.text = 'Folder linked'; o.detail = f ? (f.Name ? f.Name + ' · ' : '') + counts(f.Photos, f['Floor plans'], required) : 'Tap Photos are in Drive when the upload is done'; }
     else { o.state = 'none'; o.text = 'No Drive folder linked'; o.detail = 'Paste the photos folder link, then tap Photos are in Drive'; }
+    // What will be shared: shown with Ready for review (and kept while it publishes and once it's live)
+    var inc = included(job);
+    if (job && inc.length && /^(ready|publishing|live)$/.test(o.state)) {
+      var held = (String(job.Note || '').match(/^(\d+) held back/) || [])[1];
+      var pl = inc.filter(function (x) { return /floor-?plans?/.test(x); }).length;   // the gallery's own count: held-back and skipped photos aren't in it
+      o.share = { photos: inc.length - pl, plans: pl, list: inc, names: inc.map(shortName),
+        held: held ? plural(held, 'photo') + ' held back for your OK (not in the gallery)' : 'Nothing held back', warning: FORWARD, url: o.galleryUrl };
+    }
     // Drive has no "upload finished" event: the engine marks a folder that held still for two looks 15+ minutes apart. A suggestion only.
-    if (f && yes(f['Looks finished']) && o.state !== 'queued' && o.state !== 'building'
+    if (f && yes(f['Looks finished']) && o.state !== 'queued' && o.state !== 'building' && o.state !== 'publishing'
       && (!job || (o.state === 'blocked' && /changed since|no photos|not found/i.test(o.reason)) || (o.state !== 'blocked' && (Number(job.Photos) !== Number(f.Photos) || Number(job['Floor plans']) !== Number(f['Floor plans']))))) {
       var since = Number(f['Unchanged since (ms)']) || 0, mins = since ? Math.max(15, Math.round((now - since) / 60000)) : 15;
       o.suggest = 'Looks finished: ' + plural(f.Photos, 'photo') + ', no change in ' + mins + ' min. Tap ' + (o.state === 'blocked' ? 'Retry' : 'Photos are in Drive');
     }
+    o.portal = portal(job, sellerOf(sellerRows, L.Address), opts);
     return o;
   }
   // Where the engine can't be reached (claude.ai), the page queues the request on the same row the engine would: same key, Tries + 1,
-  // no manifest yet. The engine counts the folder on its next pass (every 15 minutes) and only then is it built.
+  // no manifest yet. The engine counts the folder and prepares the portal on its next pass (every 15 minutes); only then is it built.
   function request(listRows, jobRows, address, stamp) {
     var L = listing(listRows, address); if (!L) return null;
-    var fid = folderId(L['Photos folder']), key = keyOf(L.Address, fid), j = table(jobRows).filter(function (r) { return r.Key === key; }).pop();
-    var vals = [key, L.Address, fid, 'Queued', '', stamp, stamp, (Number(j && j.Tries) || 0) + 1, '', '', '', '', '', (j && j.Preview) || '', '', yes(L['Floor plan required']) ? 'Yes' : 'No', (j && j['Folder name']) || ''];
-    return { key: key, row: j ? j._row : 0, values: vals };
+    var fid = folderId(L['Photos folder']), key = keyOf(L.Address, fid), j = table(jobRows).filter(function (r) { return r.Key === key; }).pop() || {};
+    var o = { Key: key, Home: L.Address, Folder: fid, State: 'Queued', Queued: stamp, Updated: stamp, Tries: (Number(j.Tries) || 0) + 1, Review: j.Review || '',
+      'Floor plan required': yes(L['Floor plan required']) ? 'Yes' : 'No', 'Folder name': j['Folder name'] || '', Gallery: j.Gallery || '', Portal: 'Queued', 'Access approved': j['Access approved'] || '' };
+    return { key: key, row: j._row || 0, values: HEADERS.map(function (h) { return o[h] == null ? '' : o[h]; }) };
   }
-  return { HEADERS: HEADERS, hk: hk, folderId: folderId, table: table, listing: listing, keyOf: keyOf, nextCheck: nextCheck, status: status, request: request };
+  // Chris's "Publish gallery" where the engine can't be reached: the same cells the engine writes (galleryApprove_), on the same row
+  function approve(listRows, jobRows, address, by, stamp) {
+    var s = status(listRows, jobRows, [], address, Date.now()); if (!s) return { error: 'Listing not found' };
+    if (!s.job || !s.canPublish) return { error: 'The gallery isn’t ready for review, so there’s nothing to publish yet.' };
+    return { row: s.job._row, cells: { State: 'Publishing', Reason: '', Updated: stamp, Approved: (by || 'Office') + ' · ' + stamp } };
+  }
+  // Chris's "Enable seller access" where the engine can't be reached: the Sellers row's Access cell (raw rows, with their header)
+  function access(sellerRawRows, address) {
+    var raw = sellerRawRows || [], h = (raw[0] || []).map(function (x) { return String(x == null ? '' : x).trim(); }), s = sellerOf(raw, address);
+    if (!s || !s.Code || s.Ready !== 'Yes') return { error: 'The portal isn’t ready yet: it needs the sellers’ names and emails.' };
+    var col = h.indexOf('Access'); return { row: s._row, col: col < 0 ? h.length : col, header: col < 0, value: 'On' };
+  }
+  function col(i) { var t = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) t = String.fromCharCode(65 + (i - 1) % 26) + t; return t; }   // 0 -> A, 26 -> AA
+  return { HEADERS: HEADERS, FORWARD: FORWARD, PORTAL_NEEDS: PORTAL_NEEDS, hk: hk, folderId: folderId, table: table, listing: listing, keyOf: keyOf, nextCheck: nextCheck,
+    status: status, request: request, approve: approve, access: access, sellerSlim: sellerSlim, col: col };
 })();
 if (typeof module !== 'undefined') module.exports = PreviewKit;

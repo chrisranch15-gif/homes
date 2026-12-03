@@ -8,7 +8,20 @@ import html, datetime
 
 # The agent on the page comes from the listing's "agent" (rule 18: never hard-coded to one agent); these are the defaults.
 AGENT = {'first': 'Chris', 'name': 'Chris Ranch', 'team': 'The Ranch Real Estate Group', 'brokerage': 'Keller Williams Realty Puget Sound',
-         'phone': '(253) 335-5630', 'tel': '+12533355630'}
+         'phone': '(253) 335-5630', 'tel': '+12533355630',
+         'signature': '/brand/chris-ranch-signature-v2.png'}   # Chris's own signature: only on notes he approves as coming directly from him
+FRONT_WORDS = ('front', 'outside', 'exterior')
+
+
+def opening(L, groups, have):
+    """The opening photo (Chris, Dec 3, 2026): the front exterior by default (the first photo of the group titled Front, Outside or
+    Exterior): the hero, and photo 1 in the full-screen viewer. preview.hero in the listing file is Chris's override."""
+    cfg = L.get('preview', {})
+    if cfg.get('hero') in have: return cfg['hero']
+    front = next((ss[0] for t, ss in groups if ss and any(w in t.lower() for w in FRONT_WORDS)), None)
+    if front: return front
+    if L.get('hero') in have: return L['hero']
+    return next(iter(have), '')
 
 
 def held_slugs(cfg):
@@ -16,15 +29,18 @@ def held_slugs(cfg):
     return {(h.get('photo') if isinstance(h, dict) else h) for h in (cfg.get('held') or [])}
 
 
-def render(L, key, have, plans, B, og=''):
-    """have: every delivered slug in order (photos and floor plans); plans: the floor-plan slugs; B: where the images live.
+def render(L, key, have, plans, B, og='', brand=''):
+    """have: every delivered slug in order (photos and floor plans); plans: the floor-plan slugs; B: where the images live;
+    brand: put before the signature's path when the page isn't served from the site root (a private review copy).
     Returns (page html, number of photos shown, groups)."""
     cfg = L.get('preview', {})
     held = held_slugs(cfg)
     have = {s: 1 for s in have if s not in held}
     plans = [s for s in plans if s in have]
     og_tag = f'<meta property="og:image" content="{og}">' if og else ''
-    A = dict(AGENT, **(L.get('agent') or {}))
+    ag = L.get('agent') or {}
+    A = dict(AGENT, **ag)
+    if ag and 'signature' not in ag: A['signature'] = ''   # another agent's page never carries Chris's signature (rule 18)
     e = html.escape
 
     def img(slug, cls='', sizes='100vw', alt=''):
@@ -40,7 +56,7 @@ def render(L, key, have, plans, B, og=''):
     total = sum(len(ss) for _, ss in groups) + len(plans)
 
     order_ = [s for s in have if s not in plans]
-    hero = cfg.get('hero') if cfg.get('hero') in have else L.get('hero') if L.get('hero') in have else (order_[0] if order_ else '')
+    hero = opening(L, groups, {s: 1 for s in order_})
     trio = [s for s in (cfg.get('trio') or [s for _, s in L.get('features', [])][:3]) if s in have] or [s for s in order_ if s != hero][:3]
     shot = datetime.date.fromisoformat(L['photo_day']).strftime('%A, %B %-d') if L.get('photo_day') else ''
     credit = L.get('credit') or 'Anthony Jones / Rainier Real Estate Photography'
@@ -78,7 +94,7 @@ h1{{font:400 clamp(44px,8vw,96px)/1.02 var(--serif);margin:0;letter-spacing:-.01
 .wrap{{max-width:1180px;margin:0 auto;padding:0 clamp(20px,5vw,56px)}}
 .letter{{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:clamp(28px,6vw,90px);padding:clamp(64px,11vw,130px) 0 clamp(48px,8vw,90px);align-items:start}}
 .letter h2{{font:400 clamp(30px,4vw,46px)/1.15 var(--serif);margin:0}}.letter h2 em{{color:var(--brass)}}
-.letter .body p{{margin:0 0 16px;font-size:17px;color:#2b2925}}.sig{{margin-top:26px;font:italic 400 26px/1 var(--serif);color:var(--night)}}.sig small{{display:block;font:500 11px/1.6 var(--sans);letter-spacing:.2em;text-transform:uppercase;color:var(--muted);margin-top:10px;font-style:normal}}
+.letter .body p{{margin:0 0 16px;font-size:17px;color:#2b2925}}.sig{{margin-top:22px}}.sig img{{display:block;width:190px;height:auto;margin:0 0 6px -6px}}.sig small{{display:block;font:500 11px/1.6 var(--sans);letter-spacing:.2em;text-transform:uppercase;color:var(--muted);margin-top:10px;font-style:normal}}
 .stats{{display:flex;gap:clamp(22px,5vw,60px);border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:22px 0;margin-bottom:clamp(48px,8vw,90px)}}
 .stats div{{font:400 clamp(28px,4vw,40px)/1 var(--serif)}}.stats span{{display:block;font:500 11px/1.4 var(--sans);letter-spacing:.2em;text-transform:uppercase;color:var(--muted);margin-top:10px}}
 .trio{{display:grid;grid-template-columns:1.4fr 1fr;grid-template-rows:1fr 1fr;gap:10px;height:min(78vw,720px);margin-bottom:clamp(70px,11vw,130px)}}
@@ -107,14 +123,14 @@ footer{{background:var(--night);color:#8f887d;font-size:12px;padding:0 0 110px}}
 @media (max-width:760px){{.letter{{grid-template-columns:1fr}}.trio{{grid-template-columns:1fr;grid-template-rows:1.3fr 1fr 1fr;height:150vw}}.trio figure:first-child{{grid-row:auto}}.steps{{grid-template-columns:1fr}}.pgrid{{grid-template-columns:1fr}}.cue{{display:none}}}}
 @media (prefers-reduced-motion:reduce){{.hero img{{animation:none}}.reveal{{opacity:1;transform:none}}}}
 </style></head><body>
-<header class="hero"><img src="{B}{hero}.webp" alt="{e(L["address"])}" fetchpriority="high">
+<header class="hero" data-open="{hero}" style="cursor:zoom-in"><img src="{B}{hero}.webp" alt="{e(L["address"])}" fetchpriority="high">
 <div class="top"><span>{e(A["team"])}</span><span>Private preview</span></div>
 <div class="cap"><p class="eyebrow" id="hi">Your sneak peek</p><h1>{e(L["address"].split(" #")[0])},<br><em>photographed.</em></h1><p>{(e(L["community"]) + " · ") if L.get("community") else ""}{e(L["city"])}, {e(L["state"])}</p></div>
 <a class="cue" href="#letter">Scroll ↓</a></header>
 <main>
 <div class="wrap">
 <section class="letter reveal" id="letter"><h2>We have your photos. <em>They look amazing.</em></h2>
-<div class="body">{"".join(f"<p>{e(p)}</p>" for p in note)}<div class="sig">{e(A["first"])}<small>{e(A["name"])} · {e(A["team"])}</small></div></div></section>
+<div class="body">{"".join(f"<p>{e(p)}</p>" for p in note)}<div class="sig">{f'<img src="{e(brand + A["signature"])}" alt="{e(A["first"])}" width="190" height="63">' if A.get("signature") else f'<span style="font:italic 400 26px/1 var(--serif)">{e(A["first"])}</span>'}<small>{e(A["name"])} · {e(A["team"])}</small></div></div></section>
 <div class="stats reveal"><div>{total}<span>Photos</span></div><div>{len(groups)}<span>Rooms &amp; views</span></div>{f"<div>{len(plans)}<span>Floor plans</span></div>" if plans else ""}</div>
 <div class="trio reveal">{"".join(f"<figure data-s=\"{s}\">{img(s, sizes='(min-width:900px) 60vw, 100vw', alt='')}<button class=\"fav\" aria-label=\"Favorite\" data-s=\"{s}\">♡</button></figure>" for s in trio)}</div>
 {sections}{plan_html}
@@ -128,12 +144,12 @@ footer{{background:var(--night);color:#8f887d;font-size:12px;padding:0 0 110px}}
   var K='fav-{key}',favs=[];try{{favs=JSON.parse(localStorage.getItem(K)||'[]')}}catch(e){{}}
   var who=decodeURIComponent((location.hash.match(/for=([^&]+)/)||[])[1]||'').replace(/[<>]/g,'');
   if(who)document.getElementById('hi').textContent=who+', here’s your sneak peek';
-  var all=[].slice.call(document.querySelectorAll('figure[data-s]')),order=[],seen={{}};all.forEach(function(f){{if(!seen[f.dataset.s]){{seen[f.dataset.s]=1;order.push(f.dataset.s)}}}});
+  var all=[].slice.call(document.querySelectorAll('figure[data-s]')),order=['{hero}'],seen={{'{hero}':1}};all.forEach(function(f){{if(!seen[f.dataset.s]){{seen[f.dataset.s]=1;order.push(f.dataset.s)}}}});
   function num(s){{return order.indexOf(s)+1}}
   function paint(){{document.querySelectorAll('.fav').forEach(function(b){{var on=favs.indexOf(b.dataset.s)>=0;b.classList.toggle('on',on);b.textContent=on?'♥':'♡'}});
     try{{localStorage.setItem(K,JSON.stringify(favs))}}catch(e){{}}}}
   document.addEventListener('click',function(ev){{var b=ev.target.closest('.fav');if(b){{ev.stopPropagation();var i=favs.indexOf(b.dataset.s);i<0?favs.push(b.dataset.s):favs.splice(i,1);paint();return}}
-    var f=ev.target.closest('figure[data-s]');if(f)open(order.indexOf(f.dataset.s))}});
+    var f=ev.target.closest('figure[data-s]');if(f)open(order.indexOf(f.dataset.s));else if(ev.target.closest('header.hero')&&!ev.target.closest('a'))open(0)}});
   var lb=document.getElementById('lb'),li=lb.querySelector('img'),cur=0;
   function open(i){{cur=(i+order.length)%order.length;li.src='{B}'+order[cur]+'.webp';lb.querySelector('.c').textContent='Photo '+(cur+1)+' of '+order.length;lb.classList.add('on');document.body.style.overflow='hidden'}}
   function shut(){{lb.classList.remove('on');document.body.style.overflow=''}}

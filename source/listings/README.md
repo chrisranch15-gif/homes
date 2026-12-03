@@ -18,8 +18,13 @@ floor coverings, HOA dues and contact, remarks, showing instructions, condition.
 
 ## The sellers' photo preview (`preview`)
 
-`hero`, `trio` and `groups` (rooms in walk-through order) set up the private gallery the sellers see first
-(`source/public-site/drive_preview.py`, built from the listing's Drive folder; see listing-launch.md, "Photo preview from Drive").
+`trio` and `groups` (rooms in walk-through order) set up the sellers' gallery: an unlisted page anyone with the link can open and
+forward (`source/public-site/drive_preview.py`, built from the listing's Drive folder; see listing-launch.md, "Photo preview from Drive").
+- The opening photo (the hero and viewer photo 1) is the first photo of the group titled Front, Outside or Exterior; `preview.hero`
+  is Chris's override.
+- `preview_token`: the link's token (`preview/<key>-<token>.html`). Never regenerate it once the sellers have the link.
+- `gallery_approved`: `{"by": <who>, "on": "YYYY-MM-DD"}`, Chris's approval to publish, written by `gallery_publish.py`. Without it,
+  private_paths.py refuses the page.
 - `skip`: near-duplicates left out of the gallery.
 - `held`: photos held back **until Chris says they can show**, each `{"photo": <slug>, "why": <a few plain words>, "until": ...}`.
   Kept apart from `skip` on purpose: a held photo is left off every page (preview gallery, hero, trio, lightbox and the public listing

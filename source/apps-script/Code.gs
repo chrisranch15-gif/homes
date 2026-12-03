@@ -878,17 +878,22 @@ function codeOk_(kind, code, find) {
   if (n >= 30) return { limited: true };
   const hit = find(code); if (!hit) { if (!n) c.put(k + ':t', String(Date.now()), 600); c.put(k, String(n + 1), Math.max(1, 600 - Math.floor((Date.now() - Number(c.get(k + ':t') || Date.now())) / 1000))); }
   return { hit }; }
-function sellerAuth_(code) { return codeOk_('s', code, seller_).hit || null; }
+function sellerAuth_(code) { return codeOk_('s', code, sellerOpen_).hit || null; }   // the portal's own requests: only a portal Chris has opened
+function sellerOpen_(code) { const s = seller_(code); return s && s.access ? s : null; }
 function buyerAuth_(code) { return codeOk_('b', code, buyer_).hit || null; }
 function seller_(code) {
   code = String(code || '').trim().toUpperCase(); if (code.length < 6) return null;
-  const rows = tab_('Sellers', SELLER_HEADERS).getDataRange().getValues().slice(1);
-  const r = rows.filter(x => String(x[0]).toUpperCase() === code)[0];
-  return r ? { code: String(r[0]).toUpperCase(), names: r[1], home: r[2], page: String(r[3]), listed: r[4] ? new Date(r[4]).getTime() : null, status: r[5] || 'Active', photoDay: r[6] instanceof Date ? r[6].getTime() : (r[6] ? new Date(r[6]).getTime() || null : null) } : null;
+  const sh = tab_('Sellers', SELLER_HEADERS), c = sellerCols_(sh, false), all = sh.getDataRange().getValues(), rows = all.slice(1), g = (r, i) => i ? r[i - 1] : '';   // by header
+  const r = rows.filter(x => String(g(x, c.code) || '').trim().toUpperCase() === code)[0];
+  // access: the Sellers "Access" column (Chris's Enable seller access). Before that column exists every portal stays as it was (open).
+  const pd = r && g(r, c.photoDay), li = r && g(r, c.listed);
+  return r ? { code: code, names: g(r, c.names), home: g(r, c.home), page: String(g(r, c.page)), listed: li ? new Date(li).getTime() : null, status: g(r, c.status) || 'Active', photoDay: pd instanceof Date ? pd.getTime() : (pd ? new Date(pd).getTime() || null : null),
+    closedOn: g(r, c.closedOn), statement: String(g(r, c.statement) || ''), access: !c.access || /^on$/i.test(String(g(r, c.access) == null ? '' : g(r, c.access)).trim()) } : null;
 }
 function sellerView_(code) {
   const chk = codeOk_('s', code, seller_); if (chk.limited) return { ok: false, reason: 'Too many attempts. Try again in a few minutes.' };
   const sel = chk.hit; if (!sel) return { ok: false, reason: 'That code didn\u2019t match.' };
+  if (!sel.access) return { ok: false, reason: 'Your portal isn\u2019t open yet. I\u2019ll let you know as soon as it is.' };   // Access isn't On: no seller data at all
   const now = Date.now(), week = 7 * 864e5;
   const act = tab_('Activity', ACTIVITY_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[2]) === sel.page);
   const visits = act.filter(r => /^Visit/.test(r[1])), seen = {}, seen7 = {};
@@ -898,10 +903,9 @@ function sellerView_(code) {
   const leads = tab_('Leads', LEAD_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[6]) === sel.home && r[8] !== 'test');
   const count = label => leads.filter(r => r[1] === label).length;
   const pick = (name, headers, map) => tab_(name, headers).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home).map(map).sort((a, b) => b.at - a.at).slice(0, 25);
-  const srow = tab_('Sellers', SELLER_HEADERS).getDataRange().getValues().slice(1).filter(x => String(x[0]).toUpperCase() === sel.code)[0] || [], closedOn = srow[7];
-  const stmt = /^https:\/\/(drive|docs)\.google\.com\//.test(String(srow[9] || '')) ? String(srow[9]) : '';   // only a Google Drive link, only after closing
+  const closedOn = sel.closedOn, stmt = /^https:\/\/(drive|docs)\.google\.com\//.test(sel.statement) ? sel.statement : '';   // only a Google Drive link, only after closing
   return { ok: true, sellers: sel.names, home: sel.home, page: sel.page, listed: sel.listed, status: sel.status, closed: closedOn ? new Date(closedOn).getTime() : null, statement: closedOn ? stmt : '',
-    photoDay: sel.photoDay, prep: prepView_(sel.code), facts: factsView_(sel.code),
+    photoDay: sel.photoDay, prep: prepView_(sel.code), facts: factsView_(sel.code), gallery: galleryFor_(sel.home),
     metrics: { visitors: Object.keys(seen).length, visitors7: Object.keys(seen7).length, shared, scans, tours: count('Tour request'), following: count('Following the home'), questions: count('Question about the home') },
     updates: pick('Seller updates', UPDATE_HEADERS, r => ({ at: new Date(r[0]).getTime(), title: String(r[2]), text: String(r[3]), from: String(r[4]) })),
     marketing: sellerSteps_(tab_('Marketing', MARKETING_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[1]) === sel.home).map(r => ({ at: new Date(r[0]).getTime(), what: String(r[2]), reach: String(r[3]) }))
@@ -1357,6 +1361,9 @@ function officePost_(d) {
     if (d.op === 'photosFolder') return photosFolder_(d);   // link (or just check) a listing's Drive folder
     if (d.op === 'planRequired') return planRequired_(d);
     if (d.op === 'photosIn') return photosIn_(d.address, d.retry ? 'Chris tapped Retry' : '');   // "Photos are in Drive": one job per home and folder
+    if (d.op === 'galleryApprove') return galleryApprove_(d);   // Chris's "Publish gallery": recorded with who and when; the next job run publishes it
+    if (d.op === 'portalSellers') return portalSellers_(d);     // the sellers' names and emails, from Chris
+    if (d.op === 'portalAccess') return portalAccess_(d);       // Chris's "Enable seller access"
     if (d.op === 'ask') return ask_(d);                       // the Concierge: lookup first, cheapest model that fits, every call logged
     if (d.op === 'askReport') return askReport_();            // repeated questions worth turning into an answer, a button or a workflow
     if (d.op === 'ai') return { ok: true, result: officeAi_(d.prompt, d.opts) };
@@ -1375,7 +1382,7 @@ function officePost_(d) {
       return { ok: true, sellers: rows.map(r => { const sel = seller_(r[0]); return { code: sel.code, names: sel.names, home: sel.home, status: sel.status, photoDay: sel.photoDay, prep: prepView_(sel.code), facts: factsView_(sel.code, true) }; }) };
     }
     if (d.op === 'prepItem') {                               // Chris's own items for one seller: add, edit, remove
-      const sel = sellerAuth_(d.code); if (!sel) return { ok: false, reason: 'No seller with that code' };
+      const sel = seller_(d.code); if (!sel) return { ok: false, reason: 'No seller with that code' };   // Chris's own office: works before the portal is open too
       const text = clean_(d.text, 200);
       if (d.action === 'add') { if (!text) return { ok: false, reason: 'Empty item' }; prepSet_(sel.code, sel.home, 'c-' + Date.now().toString(36), { item: text, from: 'Chris' }); }
       else if (d.action === 'edit') { if (!text) return { ok: false, reason: 'Empty item' }; prepSet_(sel.code, sel.home, clean_(d.key, 40), { item: text }, 'Chris'); }
@@ -1754,20 +1761,26 @@ function neighbors_() {
   return out.length + ' neighbor notes ready';
 }
 
-/* ---------------- Photos are in Drive -> the sellers' private photo preview (Chris, Dec 3, 2026) ----------------
+/* ---------------- Photos are in Drive -> the sellers' gallery and their portal (Chris, Dec 3, 2026) ----------------
    Found on 239 S 301st St (Dec 2-3): the Office started the preview by itself when a Photo shoots row said ready, its "Start it again"
-   queued a second job, and nothing tied a Drive folder to a listing. Now:
-   - one home per fact: the listing's folder is the Listings "Photos folder" cell; "Floor plan required" (Yes/No) and "Preview" (the private
-     link) sit beside it. Columns are found by header, never by position, and added at the end when missing.
-   - one job per preview: a "Preview jobs" row keyed preview|<home key>|<folder id>. Chris's tap (or Retry) counts the folder, saves the
-     manifest on that row and re-queues THE SAME row and its one To do row; it never adds another. The builder (listing-launch.md,
-     "Photo preview from Drive") moves it Queued -> Building -> Ready or Blocked and keeps the private link on the row, so a retry
-     updates the same page. Nothing here sends anything, shares anything or changes Drive. Seller sharing stays Chris's own step.
+   queued a second job, and nothing tied a Drive folder to a listing. Now one tap prepares two outputs, each with its own state:
+   1. the GALLERY: a shareable, unlisted page (homes.ranchpnw.com/preview/<key>-<token>.html, no sign-in). The builder (listing-launch.md,
+      "Photos are in Drive") moves the job Queued -> Building -> Ready (a private review copy for Chris) -> Publishing (only after Chris
+      taps Publish gallery: galleryApprove_ records who and when) -> Live (the builder pushed it). Blocked carries a reason and Retry.
+   2. the PORTAL: the private seller portal (sellers.html). portalPrepare_ keeps ONE Sellers row per home with a strong code and
+      Access "Off"; the engine refuses portal data until Access is "On", which only Chris's Enable seller access tap sets (portalAccess_).
+   - one home per fact: the listing's folder is the Listings "Photos folder" cell; "Floor plan required" (Yes/No) and "Gallery" (the live
+     link, written only once it is Live) sit beside it. Columns are found by header, never by position, and added at the end when missing.
+   - one job per listing and folder: a "Preview jobs" row keyed preview|<home key>|<folder id>. Chris's tap (or Retry) counts the folder,
+     saves the manifest on that row and re-queues THE SAME row and its one To do row; it never adds another.
+   - Nothing here sends anything, drafts anything or changes Drive. Sending a link to the sellers is always Chris's own step.
    - Drive has no "upload finished" event: every 15 minutes the engine looks at each linked folder and, once nothing has changed for two
      passes at least 15 minutes apart (and the count reaches the photographer's delivery count when known), the Office suggests the tap. */
-const PREVIEW_HEADERS = ['Key', 'Home', 'Folder', 'State', 'Reason', 'Queued', 'Updated', 'Tries', 'Photos', 'Floor plans', 'Other', 'Newest change', 'Manifest', 'Preview', 'Note', 'Floor plan required', 'Folder name'];
+const PREVIEW_HEADERS = ['Key', 'Home', 'Folder', 'State', 'Reason', 'Queued', 'Updated', 'Tries', 'Photos', 'Floor plans', 'Other', 'Newest change', 'Manifest', 'Review', 'Note', 'Floor plan required', 'Folder name', 'Gallery', 'Included', 'Approved', 'Portal', 'Portal reason', 'Access approved'];
+// Review: Chris's private review copy. Gallery: the link it will have (and has, once Live). Included: what will be shared (JSON list of
+// photo names). Approved / Access approved: who tapped and when. Portal: Queued, Ready or Blocked (Access itself lives on the Sellers row).
 const PHOTO_FOLDER_HEADERS = ['Home', 'Folder', 'Name', 'Photos', 'Floor plans', 'Other', 'Newest change', 'Steady since', 'Checked', 'Delivered', 'Looks finished', 'Unchanged since (ms)'];
-const LISTING_PREVIEW_COLS = ['Photos folder', 'Floor plan required', 'Preview'];
+const LISTING_PREVIEW_COLS = ['Photos folder', 'Floor plan required', 'Gallery'];
 const PJ = {}; PREVIEW_HEADERS.forEach((h, i) => { PJ[h] = i; });
 const FLOOR_RX = /floor[\s_-]*plans?|(^|[^a-z0-9])(plans?|fp)([^a-z0-9]|$)/i;   // 'Floor plan 1.pdf', 'floorplans', 'Plans', '239_FP.jpg'; never 'hardwood-floor.jpg' or a 'Main Floor' folder
 function stamp_(d) { return Utilities.formatDate(d || new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'); }
@@ -1839,13 +1852,18 @@ function photosInLocked_(address, why, keepTries) {
       else if (need && !scan.plans) { state = 'Blocked'; reason = 'A floor plan is required for this listing, and none is in the folder'; } }
   }
   const now = stamp_(), tries = keepTries ? (Number(prev[PJ.Tries]) || 1) : (Number(prev[PJ.Tries]) || 0) + 1;
+  const portal = portalPrepare_(home, at.vals);   // the sellers' portal is prepared on the same tap: one Sellers row, Access Off
+  // A new build always needs a new review and a new approval: Included and Approved are cleared; the review link, the gallery link
+  // (its token never changes) and Chris's access approval stay.
   const vals = [key, home, fid, state, reason, txt_(now), txt_(now), tries, scan ? scan.photos : '', scan ? scan.plans : '', scan ? scan.other : '', scan && scan.newest ? txt_(stamp_(new Date(scan.newest))) : '',
-    manifest, prev[PJ.Preview] || '', state === 'Queued' ? '' : String(prev[PJ.Note] || ''), need ? 'Yes' : 'No', scan ? clean_(scan.name, 120) : String(prev[PJ['Folder name']] || '')];
+    manifest, prev[PJ.Review] || '', state === 'Queued' ? '' : String(prev[PJ.Note] || ''), need ? 'Yes' : 'No', scan ? clean_(scan.name, 120) : String(prev[PJ['Folder name']] || ''),
+    String(prev[PJ.Gallery] || ''), '', '', portal.state === 'On' ? 'Ready' : portal.state, portal.reason, String(prev[PJ['Access approved']] || '')];
   if (j.row) js.getRange(j.row, 1, 1, vals.length).setValues([vals]); else js.appendRow(vals);
   replaceOthers_(js, home, key);
   if (state === 'Queued') previewTodo_(key, home, why + ': ' + scan.photos + ' photo' + (scan.photos === 1 ? '' : 's') + (scan.plans ? ', ' + scan.plans + ' floor plan' + (scan.plans === 1 ? '' : 's') : ', no floor plan'), '');
   else previewTodo_(key, home, why, reason);
-  return { ok: true, key: key, state: state, reason: reason, photos: scan ? scan.photos : 0, plans: scan ? scan.plans : 0, other: scan ? scan.other : 0, folder: fid, name: scan ? scan.name : '', tries: tries, preview: String(prev[PJ.Preview] || '') };
+  return { ok: true, key: key, state: state, reason: reason, photos: scan ? scan.photos : 0, plans: scan ? scan.plans : 0, other: scan ? scan.other : 0, folder: fid, name: scan ? scan.name : '', tries: tries,
+    review: String(prev[PJ.Review] || ''), gallery: String(prev[PJ.Gallery] || ''), portal: portal.state, portalReason: portal.reason, code: portal.code || '' };
 }
 // Link (or check) a listing's Drive folder. save=false only checks it and names it, so Chris confirms the right folder before it's saved.
 function photosFolder_(d) {
@@ -1865,7 +1883,8 @@ function planRequired_(d) {
 // 2. one job row per key, even if two devices tapped at the same moment;
 // 3. each linked folder is looked at; "looks finished" is written for the Office (a suggestion only: the tap stays the trigger);
 // 4. a queued job whose folder changed since the tap is held ("the upload may still be going"), never built from half a folder;
-// 5. a Ready job's private link is copied to the listing's Preview cell (the builder writes it too; this keeps one answer everywhere).
+// 5. a Live job's gallery link is copied to the listing's Gallery cell, and only a Live one (the builder writes it too; this keeps one
+//    answer everywhere: the Office, the Desk and the sellers' Your photos card all read that one cell).
 function previewTick_(force) {
   const ss = book_(), js = ss.getSheetByName('Preview jobs'), ls = ss.getSheetByName('Listings'); if (!ls) return;
   const props = PropertiesService.getScriptProperties(), last = Number(props.getProperty('previewTick') || 0);
@@ -1874,7 +1893,7 @@ function previewTick_(force) {
     const v = js.getDataRange().getValues(), seenKey = {};
     const drop = [];
     for (let i = 1; i < v.length; i++) { const k = String(v[i][0] || ''); if (!k) continue;   // the first row per key stays; later duplicates go
-      if (seenKey[k]) { drop.push(i + 1); if (!v[seenKey[k] - 1][PJ.Preview] && v[i][PJ.Preview]) { v[seenKey[k] - 1][PJ.Preview] = v[i][PJ.Preview]; js.getRange(seenKey[k], PJ.Preview + 1).setValue(String(v[i][PJ.Preview])); } }   // keep the one private link
+      if (seenKey[k]) { drop.push(i + 1); ['Review', 'Gallery'].forEach(h => { if (!v[seenKey[k] - 1][PJ[h]] && v[i][PJ[h]]) { v[seenKey[k] - 1][PJ[h]] = v[i][PJ[h]]; js.getRange(seenKey[k], PJ[h] + 1).setValue(String(v[i][PJ[h]])); } }); }   // keep the one review link and the one gallery link
       else seenKey[k] = i + 1; }
     drop.reverse().forEach(r => js.deleteRow(r));
     js.getDataRange().getValues().forEach((r, i) => { if (i && /^queued$/i.test(String(r[PJ.State])) && !String(r[PJ.Manifest] || '').trim()) try { photosInLocked_(String(r[PJ.Home]), 'Photos are in Drive (from claude.ai)', true); } catch (e) { console.log('preview count: ' + e); } });
@@ -1898,7 +1917,107 @@ function previewTick_(force) {
         const why = 'The folder changed since your tap (' + jr[PJ.Photos] + ' photos then, ' + scan.photos + ' now). The upload may still be going';
         js.getRange(i + 1, PJ.State + 1, 1, 2).setValues([['Blocked', why]]); js.getRange(i + 1, PJ.Updated + 1).setValue(txt_(stamp_())); previewTodo_(String(jr[0]), String(jr[1]), 'Folder changed', why); } });
   });
-  if (js && cols['Preview']) js.getDataRange().getValues().forEach((jr, i) => { if (!i || !/^ready$/i.test(String(jr[PJ.State])) || !jr[PJ.Preview]) return;   // 5
+  if (js && cols['Gallery']) js.getDataRange().getValues().forEach((jr, i) => { if (!i || !/^live$/i.test(String(jr[PJ.State])) || !jr[PJ.Gallery] || !String(jr[PJ.Approved] || '').trim()) return;   // 5
     const li = live[homeKey_(jr[PJ.Home])]; if (li == null || folderId_(lv[li][cols['Photos folder'] - 1]) !== String(jr[PJ.Folder])) return;
-    if (String(lv[li][cols['Preview'] - 1] || '') !== String(jr[PJ.Preview])) ls.getRange(li + 1, cols['Preview']).setValue(String(jr[PJ.Preview])); });
+    if (String(lv[li][cols['Gallery'] - 1] || '') !== String(jr[PJ.Gallery])) ls.getRange(li + 1, cols['Gallery']).setValue(String(jr[PJ.Gallery])); });
+}
+
+/* ---------------- the two approvals, and the sellers' portal row ----------------
+   Publishing the gallery and opening the portal are each Chris's own tap, recorded on the job row with who and when. Sending either link
+   to the sellers is never done here: no email, no draft. */
+function locked_(fn) { const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return { ok: false, reason: 'Busy for a moment. Tap again.' }; try { return fn(); } finally { lock.releaseLock(); } }
+function currentJob_(address) {   // the listing and its one job row for the folder linked now
+  const ls = tab_('Listings', ['Address']), at = listingRow_(ls, address); if (!at.row) return { at };
+  const cols = listingCols_(ls, false), fid = cols['Photos folder'] ? folderId_(at.vals[cols['Photos folder'] - 1]) : '', key = previewKey_(at.vals[0], fid);
+  const js = book_().getSheetByName('Preview jobs'), j = js ? jobRow_(js, key) : { row: 0, vals: null };
+  return { at, ls, cols, key, js, j };
+}
+// "Publish gallery": only a gallery that is Ready for review, with its review copy and its future link on the row
+function galleryApprove_(d) {
+  return locked_(() => {
+    const c = currentJob_(d.address); if (!c.at.row) return { ok: false, reason: 'Listing not found' };
+    if (!c.j.row) return { ok: false, reason: 'No gallery for this listing yet. Tap Photos are in Drive first.' };
+    const v = c.j.vals; if (!/^ready$/i.test(String(v[PJ.State])) || !String(v[PJ.Review] || '').trim() || !String(v[PJ.Gallery] || '').trim())
+      return { ok: false, reason: 'The gallery isn\u2019t ready for review, so there\u2019s nothing to publish yet.' };
+    const who = clean_(d.by, 40) || 'Office', when = stamp_(), rec = who + ' \u00b7 ' + when;
+    c.js.getRange(c.j.row, PJ.State + 1, 1, 2).setValues([['Publishing', '']]); c.js.getRange(c.j.row, PJ.Updated + 1).setValue(txt_(when)); c.js.getRange(c.j.row, PJ.Approved + 1).setValue(rec);
+    previewTodo_(c.key, String(c.at.vals[0]), who + ' approved publishing the gallery', '');   // the next job run publishes it
+    return { ok: true, state: 'Publishing', approved: rec, gallery: String(v[PJ.Gallery]) };
+  });
+}
+const PORTAL_NEEDS = 'Needs the sellers\u2019 names and emails';
+const EMAIL_RX = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/;
+function sellerCols_(sh, add) {   // the Sellers columns by header. add=true writes "Access" at the end when it's missing, and keeps every
+  // portal that already exists open ("On"): those sellers already have their link. Every row added after that starts "Off".
+  // Columns are found by their header, so one Chris adds (a "Phone" after the known ones) moves nothing. A row with no code yet is
+  // not a portal: the backfill leaves it blank, and portalPrepare_ gives it a code with Access "Off".
+  const lc = Math.max(sh.getLastColumn(), 1), head = sh.getRange(1, 1, 1, lc).getValues()[0].map(h => String(h).trim()), at = n => head.indexOf(n) + 1;
+  const code = at('Code') || 1; let acc = at('Access');
+  if (!acc && add) { acc = lc + 1; sh.getRange(1, acc).setValue('Access').setFontWeight('bold');
+    const n = sh.getLastRow(); if (n > 1) sh.getRange(2, acc, n - 1, 1).setValues(sh.getRange(2, code, n - 1, 1).getValues().map(r => [String(r[0] || '').trim() ? 'On' : ''])); }
+  return { code: code, names: at('Sellers') || 2, home: at('Home') || 3, page: at('Page') || 4, listed: at('Listed') || 5, status: at('Status') || 6, photoDay: at('Photo day') || 7,
+    closedOn: at('Closed on') || 8, emails: at('Emails') || 9, statement: at('Settlement statement') || 10, phone: at('Phone'), access: acc };
+}
+function sellerRowOf_(sh, c, home) { const v = sh.getDataRange().getValues(), k = homeKey_(home); if (!k) return { row: 0, vals: null, all: v };
+  for (let i = 1; i < v.length; i++) if (v[i][c.home - 1] && homeKey_(v[i][c.home - 1]) === k) return { row: i + 1, vals: v[i], all: v };   // one row per home: the first one
+  return { row: 0, vals: null, all: v }; }
+function newCode_(names, all, col) {   // a strong random portal code: the sellers' initials, then 10 characters (about 50 bits), never one in use
+  const ch = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', ini = ((String(names || '').match(/\b[A-Z]/g) || ['S']).slice(0, 2).join('')), taken = {};
+  (all || []).forEach(r => { taken[String(r[col - 1] || '').toUpperCase()] = 1; });
+  for (let n = 0; n < 20; n++) { const hex = (Utilities.getUuid() + Utilities.getUuid()).replace(/[^0-9a-f]/gi, ''); let t = '';
+    for (let i = 0; i < 10; i++) t += ch[parseInt(hex.substr(i * 2, 2), 16) % ch.length];
+    if (!taken[ini + '-' + t]) return ini + '-' + t; }
+  throw new Error('Could not make a portal code');
+}
+// One Sellers row per home, never a second: a strong code if it has none, Access "Off" unless Chris already turned it on.
+// The sellers' names and emails come only from Chris (the Office); without them the portal waits, Blocked with that reason.
+function portalPrepare_(home, listVals) {
+  const sh = tab_('Sellers', SELLER_HEADERS), c = sellerCols_(sh, true), s = sellerRowOf_(sh, c, home);
+  if (!s.row) return { state: 'Blocked', reason: PORTAL_NEEDS, code: '' };
+  const names = String(s.vals[c.names - 1] || '').trim(), emails = String(s.vals[c.emails - 1] || '').split(/[,;\s]+/).filter(Boolean);
+  if (!names || !emails.length || !emails.every(e => EMAIL_RX.test(e))) return { state: 'Blocked', reason: PORTAL_NEEDS, code: String(s.vals[c.code - 1] || '') };
+  let code = String(s.vals[c.code - 1] || '').trim().toUpperCase();
+  if (!code) { code = newCode_(names, s.all, c.code); sh.getRange(s.row, c.code).setValue(code); }
+  let acc = String(s.vals[c.access - 1] || '').trim(); if (!/^(on|off)$/i.test(acc)) { acc = 'Off'; sh.getRange(s.row, c.access).setValue('Off'); }
+  if (listVals) { const ls = tab_('Listings', ['Address']), at = listingRow_(ls, home), head = ls.getRange(1, 1, 1, Math.max(ls.getLastColumn(), 1)).getValues()[0].map(h => String(h).trim()), pc = head.indexOf('Portal code');
+    if (at.row && pc >= 0 && String(at.vals[pc] || '').trim().toUpperCase() !== code) ls.getRange(at.row, pc + 1).setValue(code); }   // the Office's portal link reads it there
+  return { state: /^on$/i.test(acc) ? 'On' : 'Ready', reason: '', code: code };
+}
+function setPortalOnJob_(c, p) { if (c.j && c.j.row) c.js.getRange(c.j.row, PJ.Portal + 1, 1, 2).setValues([[p.state === 'On' ? 'Ready' : p.state, p.reason || '']]); }
+// Chris adds the sellers' names and emails in the Office (never from the repository): the one Sellers row is made or updated, Access Off.
+function portalSellers_(d) {
+  return locked_(() => {
+    const names = clean_(d.names, 120), emails = String(d.emails || '').split(/[,;\s]+/).map(e => e.trim().toLowerCase()).filter(Boolean);
+    if (!names) return { ok: false, reason: 'Add the sellers\u2019 names.' };
+    if (!emails.length || !emails.every(e => EMAIL_RX.test(e))) return { ok: false, reason: 'Check the email addresses (one or more, separated by commas).' };
+    const c = currentJob_(d.address); if (!c.at.row) return { ok: false, reason: 'Listing not found' };
+    const home = String(c.at.vals[0]), sh = tab_('Sellers', SELLER_HEADERS), sc = sellerCols_(sh, true), s = sellerRowOf_(sh, sc, home);
+    if (s.row) { sh.getRange(s.row, sc.names).setValue(names); sh.getRange(s.row, sc.emails).setValue(clean_(emails.join(', '), 300)); }
+    else { const page = String(c.at.vals[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/, '') || (home.match(/^\d+/) || [''])[0], row = [];
+      const put = (col, v) => { while (row.length < col) row.push(''); row[col - 1] = v; };
+      put(sc.code, ''); put(sc.names, names); put(sc.home, home); put(sc.page, page); put(sc.status, 'Preparing'); put(sc.emails, clean_(emails.join(', '), 300)); put(sc.access, 'Off');
+      sh.appendRow(row); }
+    const p = portalPrepare_(home, c.at.vals); setPortalOnJob_(c, p);
+    if (!String(c.at.vals[4] || '').trim()) c.ls.getRange(c.at.row, 5).setValue(names);   // Listings "Sellers", when it was blank
+    return { ok: true, state: p.state, code: p.code };
+  });
+}
+// "Enable seller access": only a portal that is ready (a code, the sellers' names and emails), and only Chris's tap
+function portalAccess_(d) {
+  return locked_(() => {
+    const c = currentJob_(d.address); if (!c.at.row) return { ok: false, reason: 'Listing not found' };
+    const home = String(c.at.vals[0]), sh = tab_('Sellers', SELLER_HEADERS), sc = sellerCols_(sh, true), p = portalPrepare_(home, c.at.vals);
+    if (p.state === 'Blocked') return { ok: false, reason: 'The portal isn\u2019t ready yet: it needs the sellers\u2019 names and emails.' };
+    const s = sellerRowOf_(sh, sc, home), who = clean_(d.by, 40) || 'Office', when = stamp_();
+    if (p.state !== 'On') sh.getRange(s.row, sc.access).setValue('On');
+    if (c.j && c.j.row) { setPortalOnJob_(c, { state: 'Ready' }); c.js.getRange(c.j.row, PJ['Access approved'] + 1).setValue(who + ' \u00b7 ' + when); }
+    return { ok: true, state: 'On', code: p.code, already: p.state === 'On' };
+  });
+}
+// The live gallery link the sellers' Your photos card shows: the listing's Gallery cell, written only once the gallery is Live
+function galleryFor_(home) {
+  const ls = book_().getSheetByName('Listings'); if (!ls) return '';
+  const head = ls.getRange(1, 1, 1, Math.max(ls.getLastColumn(), 1)).getValues()[0].map(h => String(h).trim()), gi = head.indexOf('Gallery'); if (gi < 0) return '';
+  const at = listingRow_(ls, home), u = at.vals ? String(at.vals[gi] || '').trim() : '';
+  return /^(https:\/\/|http:\/\/localhost[:\/])[^\s"'<>]+\/preview\/[A-Za-z0-9-]+\.html$/.test(u) ? u : '';
 }

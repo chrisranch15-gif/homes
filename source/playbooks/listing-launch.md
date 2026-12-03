@@ -72,48 +72,86 @@ If nothing needs doing, end with "Quiet."
 
 ## Photo preview from Drive (the **preview** job)
 
-Chris, Dec 3, 2026: one Drive folder per listing, one tap, one job, one private link. The engine did the counting when he tapped; this job
-builds the gallery. Nothing goes to the sellers: sharing the link with them stays Chris's own step. The photos stay private the whole way:
-never in this repository, never at a public link.
+Chris, Dec 3, 2026: one Drive folder per listing, one tap ("Photos are in Drive"), one job, **two outputs**:
+- **The gallery**: a shareable, unlisted page at `homes.ranchpnw.com/preview/<key>-<token>.html` (noindex, not in the sitemap, no
+  sign-in). It is made for the sellers to forward to family and friends, so anyone who receives the link can open and forward it.
+- **The seller portal**: private. One Sellers row per listing with a strong random code; it opens only once its **Access** is On.
 
-Where things live (columns are found by their header, never by position):
-- Listings: **Photos folder** (Drive folder id), **Floor plan required** (Yes/No), **Preview** (the private link, written at the end).
+The tap only *prepares* both. Each step after it is Chris's, separately: he reviews the private copy, **publishes the gallery** (one
+approval, recorded with his name and the time), **enables seller access** (another), and **sends the links** himself. Nothing goes to the
+sellers from this job, ever, and nothing about it runs on a schedule except the engine's counting.
+
+Automatic detection: Drive has no "upload finished" event. The engine polls the linked folder and *suggests* ("Photos look finished")
+when the count stops changing; Chris's tap stays the trigger.
+
+### The gallery template (Chris, Dec 3, 2026: the 239 gallery is the standard for every seller preview)
+- **The front exterior opens it**: the hero, and photo 1 in the full-screen viewer (tapping the hero opens the viewer at 1). The default
+  is the first photo of the group titled Front, Outside or Exterior; `preview.hero` in the listing file is Chris's override. Every other
+  photo keeps its order.
+- **Chris's signature image under the note** (`/brand/chris-ranch-signature-v2.png`, 190x63, alt "Chris"). It goes only on notes Chris
+  approves as coming directly from him; never on agent-voice or system copy, and another agent's page never carries it (rule 18).
+- **No floor plans, no floor-plan section and no floor-plan stat.** With plans, both show.
+- Held-back photos (`preview.held`) are nowhere in it: not the hero, trio, rooms or viewer. `photo_preview.py` and `drive_preview.py`
+  build it from the same code (`preview_page.py`), so a rebuild is the same page. Leave 13157's preview as it is (Chris: not rebuilt).
+
+### What's allowed in `preview/` (source/checks/private_paths.py; ship.sh and Checks refuse anything else)
+- Only `preview/<key>-<token>.html`, and only when `source/listings/<key>.json` has that `preview_token` **and** Chris's approval record
+  `"gallery_approved": {"by": ..., "on": "YYYY-MM-DD"}` (written by `gallery_publish.py` when the approved job publishes).
+- Never: `plan/` (launch plans and CMAs, always private), anything portal, CMA, deal, contract, settlement or seller-named, and no email
+  address in a gallery page.
+
+### Where things live (columns are found by their header, never by position)
+- Listings: **Photos folder** (Drive folder id), **Floor plan required** (Yes/No), **Gallery** (the live link, written only once Live:
+  the Office, the Desk and the sellers' "Your photos" card all read it there), **Portal code** (mirrors the Sellers code).
 - **Preview jobs**: one row per key `preview|<home key>|<folder id>`: Key, Home, Folder, State, Reason, Queued, Updated, Tries, Photos,
-  Floor plans, Other, Newest change, **Manifest** (JSON: id, name, kind photo/plan/other, size, modified, path), Preview, Note, Floor plan
-  required, Folder name. State is Queued, Building, Ready, Blocked or Replaced. Never add a row; only change the one that's there.
+  Floor plans, Other, Newest change, **Manifest**, **Review** (Chris's private review copy), Note, Floor plan required, Folder name,
+  **Gallery** (the link it will have), **Included** (the exact photos Chris reviews), **Approved** ("<who> · <when>"), **Portal**,
+  **Portal reason**, **Access approved**. State: Queued, Building, Ready (for review), Publishing (approved), Live, Blocked. Never add
+  a row; only change the one that's there. Retry and a second tap re-queue the same row and keep the same token and review copy.
+- **Sellers**: one row per home, found by Home. Code, Sellers, Home, Page, …, Emails, and **Access** (Off/On; the engine adds it after
+  whatever columns Chris has, such as Phone, and keeps portals that already had a code On). A row with no code yet is not a portal: the
+  engine gives it a code with Access Off. The sellers' names and emails come only from Chris, in the Office; without them the portal is
+  "Blocked: Needs the sellers' names and emails". Phone is for Chris's eyes in the Office and the Desk; never in a seller or public view.
 - To do: the job's one row, B "preview", E = the job key.
 
-Each run, for every To do row with B "preview" that's waiting:
+### Each run, for every To do row with B "preview" that's waiting
 1. **Take it.** Find its Preview jobs row by Key (= To do column E). Work it only if State is **Queued** and Manifest isn't empty (an empty
-   Manifest means the engine hasn't counted the folder yet: leave it, the engine does it within 15 minutes). Note Tries. Set State
-   "Building" and Updated to now.
-2. **Check the folder didn't change since the tap.** List the folder and its subfolders with the Drive connector (search_files with the
-   folder as parent, then each subfolder). If the number of files or the newest modified time differs from the Manifest: State "Blocked",
-   Reason "The folder changed since your tap (N files then, M now). The upload may still be going". Can't open it: Reason "Folder not
-   found, or I don't have access to it". Mark the To do row Done with that line and stop for this job.
-3. **Pull exactly the Manifest's photo and plan files** (kind "photo" or "plan"; never "other") with the Drive connector's
-   download_file_content, each saved as `<file id>.<ext>` in a new folder outside the repository (e.g. /tmp/preview-<key>/drive). Nothing else
-   from Drive, and nothing into the repository.
-4. **Build:** save the Manifest cell as manifest.json next to it and run
-   `python3 source/public-site/drive_preview.py --listing source/listings/<key>.json --manifest manifest.json --files <that folder> --out <a new folder outside the repo>`.
-   It builds the same design as the 239 preview, leaves out the listing's held-back photos (`preview.held` in the listing file: waiting on
-   Chris, separate from `skip`), leaves out the floor-plan section when there are none, and refuses a folder inside the repository or one
-   that holds other files. A held-back photo whose name matches no file in the folder stops the build (privacy fails closed): Blocked,
-   Reason "Build error: held-back photo ... matches no file", and never rename or drop a held entry to get past it; that is Chris's call. If the
-   listing has no facts file yet, make a minimal one (address, city, state, photo day, credit) first. Look at it on a phone before
-   publishing, like a senior designer. A build error: State "Blocked", Reason "Build error: <one plain line>".
-5. **Publish privately.** Publish the built folder (index.html, photos/) as a **private** claude.ai artifact. If the job row's Preview
-   already has a link, publish to **that same artifact** (its url), so a retry or a second tap updates the same page and never makes a
-   second one. Never share it, never make it public. A publish error: State "Blocked", Reason "Publish error: <one plain line>".
-6. **Finish.** Read the job row again. If Tries changed while you worked (Chris tapped again), only write the Preview link and leave it
-   Queued: the next run builds the new folder. Otherwise set State "Ready", Reason blank, Preview = the link, Note = "<n> held back for
-   your OK" when any were held (blank otherwise), Updated = now; write the same link into the listing's Preview cell; and mark the To do
-   row Done with one line: "<n> photos, <n> floor plans (or no floor plan), <n> held back".
+   Manifest means the engine hasn't counted the folder yet: leave it). Note Tries. Set State "Building" and Updated to now.
+2. **Check the folder didn't change since the tap.** List the folder and its subfolders with the Drive connector. If the number of files
+   or the newest modified time differs from the Manifest: State "Blocked", Reason "The folder changed since your tap (N files then, M
+   now). The upload may still be going". Can't open it: "Folder not found, or I don't have access to it". Mark the To do row Done with
+   that line and stop for this job.
+3. **Pull exactly the Manifest's photo and plan files** (never "other") into a new folder outside the repository. Nothing else from Drive.
+4. **Build** outside the repository: `python3 source/public-site/drive_preview.py --listing source/listings/<key>.json --manifest
+   manifest.json --files <that folder> --out <new folder> [--token <the token in the row's Gallery link>]`. It writes the gallery page,
+   the review copy (review.html), the photos and build.json (count, included, held back, the live link). It refuses a folder inside the
+   repository; a held-back photo that matches no file stops the build (privacy fails closed): never rename or drop a held entry to get
+   past it. A build error: State "Blocked", Reason "Build error: <one plain line>".
+5. **Publish the review copy privately**: review.html and its photos as a **private** claude.ai artifact; if the row's Review already
+   has a link, publish to that same artifact. Never share it.
+6. **Ready for review.** Read the row again. If Tries changed while you worked, write only Review and Gallery and leave it Queued.
+   Otherwise: State "Ready", Review, Gallery (the link it will have), Included (build.json's list), Note "<n> held back for your OK"
+   when any were held, Updated = now; mark the To do row Done ("Gallery ready for Chris's review: …"). Do **not** write the listing's
+   Gallery cell, push anything, or open the portal.
+7. **Publish, only when Chris approved.** For a row with State "Publishing" and Approved filled (Chris tapped Publish gallery twice in
+   the Office or the Desk): rebuild from the same folder, then `python3 source/public-site/gallery_publish.py --build <out> --listing
+   source/listings/<key>.json --by <who> --on <date> --reviewed '<the row's Included>'`. It refuses a token change, any held photo, and
+   anything that differs from what Chris reviewed. Commit the page, photos and listing file to main, run `private_paths.py`, and push only
+   if it passes. Then State "Live", the listing's **Gallery** cell = the live link, and the To do row Done ("Gallery live: <link>").
+   No approval on the row: Blocked "No approval on the row. Tap Publish gallery again".
 
-What Chris sees (the Office and the Desk read the job row through `source/app/src/preview.js`): "Queued · next check H:19", "Building",
-"Ready for review · open" (with "No floor plan for this listing" when there's none), or "Blocked: <reason> · Retry". Retry and a second
-tap re-queue the same row. A missing floor plan only blocks when the listing's "Floor plan required" is Yes.
+What Chris sees (the Office and the Desk read every state through `source/app/src/preview.js`): Gallery · Queued, Building, Ready for
+review (the review copy and "What will be shared"), Approved, publishing, Live (the live link), or Blocked: <reason> with Retry; and
+Seller portal · Queued, Blocked (with the names-and-emails form in the Office), Ready for review (the code), or Access on (the link with
+its code). The approval buttons show only when it's Ready for review, and each asks for a second tap.
 
-Never: send or draft anything to the sellers, change Drive sharing, put a seller photo in this repository, publish a second artifact for
-the same job, or build from a folder that isn't the one on the job row. The practice run of these steps is
-`source/practice/preview_worker.js`, checked by `source/practice/preview_check.js` (ship.sh runs it).
+"What will be shared" (Chris sees it before he publishes): the photo count and the list in order, what is held back, the exact sentence
+**"Anyone who receives this link can open and forward it. No sign-in."**, and the exact link.
+
+The forward note: the sellers' "Your photos" card says the gallery opens without a code so they can send it to family and friends. That is
+why it holds only photos Chris approved, and nothing private.
+
+Never: send or draft anything to the sellers, turn on seller access or publish a gallery without Chris's tap, change Drive sharing, put a
+photo in this repository before Chris approved it, publish a second artifact for the same job, or build from a folder that isn't the one
+on the job row. The practice run of these steps is `source/practice/preview_worker.js`, checked by `source/practice/preview_check.js`
+(ship.sh runs it).

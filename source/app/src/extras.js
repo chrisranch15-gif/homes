@@ -252,7 +252,15 @@ Object.assign(FORMS, { 'mch-redo': async f => { const row = +f.dataset.row, r = 
     deskFire('marketing · ' + (r[1] || '') + ' · ' + (r[2] || '') + ': Redo: ' + w); r[4] = 'Redo'; ui.mchNot = null; toast('Got it. I’m redoing it; it comes back here for your OK.'); render(); }
   catch (e) { if (b) b.disabled = false; toast('Not saved. Try again.'); } } });
 Object.assign(FORMS, { 'tc-ci': () => { }, 'tc-fix': async f => { const k = f.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k), t = f.elements.note.value.trim(); if (!r || !t) return;
-    ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Change it' }); ui.tcFix = null; render(); if (await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Change it', noFxJs(t)], 'Got it. Your TC is rewriting it; the new version comes back here.')) deskFire('tc · ' + r[1] + ' · Change it now: ' + t); } });   // no means not yet: the engine queues it, this wakes it now (Chris, Dec 1, 2026)
+    const b = f.querySelector('[type=submit]'); if (b) { b.disabled = true; b.textContent = 'Saving…'; }
+    // no means not yet: the engine queues it, the wake nudges it (Chris, Dec 1, 2026). Same steps and words as the Office (changeit.js, Dec 3, 2026)
+    ui.tcFixLocal = ui.tcFixLocal || {}; ui.tcFixLocal[k] = { since: Date.now() };
+    const l = await ChangeIt.save({ append: row => callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A1", values: [row] }), fire: () => deskFire('tc · ' + r[1] + ' · Change it now: ' + t),
+      read: () => callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A2:F" }).then(liveRows), write: (row, text) => callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!F" + row, values: [[text]] }) },
+      [liveNow(), r[1], k, 'Change it', noFxJs(t)], Date.now());
+    if (l.fb) ui.tcFb = l.fb; delete l.fb; if (l.failed) l.text = t; ui.tcFixLocal[k] = l; ui.tcFix = null;   // a note that didn't save comes back in the box
+    if (l.failed) { render(); return toast('Not saved. Try again.'); }
+    ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Change it' }); render(); toast(l.unconfirmed ? 'Sent, but it didn’t read back. Check the card.' : 'Saved. The card shows where it stands.'); liveLoad(true); } });
 Object.assign(FORMS, { 'tc-edit': f => { const b = f.querySelector('[type=submit]'); if (b) { b.disabled = true; b.textContent = 'Saving…'; } tcSaveDesk(f.dataset.k, f.subject.value, f.body.value); } });
 Object.assign(FORMS, {
   follow: async f => { const c = readContact(f); if (!c) return; if (!(await submitLead(f, 'follow', c))) return; const r = E.emit(LID, 'follow.created', { name: c.name, contact: c.email, consent: true, source: session.attribution || 'story' });
@@ -281,7 +289,9 @@ function deskJob(job, why) {
 }
 const noFxJs = v => String(v || '').replace(/^[=+\-@]/, "'$&");   // a note that starts with - or = stays text in the Sheet
 // Wake the hourly check now for something the engine also queues (its To do row comes within 15 minutes either way), so nothing runs twice
-function deskFire(what) { return callTool('Claude Code Remote', 'fire_trigger', { trigger_id: 'trig_01HavDAbqKXYeY9L2VnxYPoi', text: 'From the Desk, do this now: ' + what }).catch(() => { }); }
+// Resolves to what really happened ({ ok } or { ok: false, why }), never throws; office.ranchpnw.com/desk has no way to wake it ('office')
+function deskFire(what) { if (window.RANCH_ENGINE_CHECKS) return Promise.resolve({ ok: false, why: 'office' });
+  return callTool('Claude Code Remote', 'fire_trigger', { trigger_id: 'trig_01HavDAbqKXYeY9L2VnxYPoi', text: 'From the Desk, do this now: ' + what }).then(() => ({ ok: true }), e => ({ ok: false, why: (e && e.message) || 'no answer' })); }
 function deskSocRedo(set, note) {   // same as the Office: a Redo row in Marketing changes (listing-marketing.md JOB 2); the engine queues it, this wakes it now
   const when = new Date().toLocaleString('sv-SE', { timeZone: 'America/Los_Angeles' }).slice(0, 16);
   return callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1", values: [[when, set.address, 'Social posts · ' + set.event, noFxJs(note), 'Redo', '', 'Chris asked for a redo of the ' + set.event + ' posts']] })
@@ -312,18 +322,22 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Hub done'!B2:B3000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!A2:Q300' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC shadow'!A2:L2000" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A2:E2000" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A2:F" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K60' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null)
-    ]).then(r => { ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'To do'!A2:H" }).catch(() => null)
+    ]).then(r => { if (r[8]) ui.tcFb = liveRows(r[8]); if (r[13]) ui.todoRows = liveRows(r[13]); ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
   } catch (e) { ui.live = { at: Date.now(), error: (e && e.message) || 'Couldn’t reach the Sheet.' }; }
   ui.liveBusy = false; render();
 }
+// a Change it on screen that's still moving follows the Sheet every 2 minutes (not while something is being typed)
+setInterval(() => { if (typeof document === 'undefined' || document.visibilityState !== 'visible' || ui.liveBusy || !document.querySelector('[data-fixstate=saved],[data-fixstate=queued],[data-fixstate=doing]')) return;
+  const ae = document.activeElement; if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return; liveLoad(true); }, 120000);
 async function liveAppend(tab, row, done) {
   try { await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: tab + '!A1', values: [row] }); toast(done); liveLoad(true); return true; }
   catch (e) { toast('Not saved — ' + ((e && e.message) || 'the Sheet didn’t respond') + '.'); return false; }
@@ -524,8 +538,13 @@ function offerBlock() {
    draft link). Shown with the exact recipients and message; the agent taps Send twice or edits in Gmail. Nothing sends on its own. ---------- */
 const tcKey = r => [r[0], r[1], String(r[2] || '').slice(0, 60)].join(' · ');
 function tcDraftIdOf(r) { const m = /msg-a:(r-?\d+)/.exec(String(r[5] || '')); return /^gmail draft created/i.test(r[2] || '') && m ? m[1] : ''; }
+/* Change it: where Chris's correction stands, read from the Sheet (the To do row the engine queues), the same as the Office (changeit.js) */
+function tcFixDesk(k) { return typeof ChangeIt === 'undefined' ? null : ChangeIt.state(ui.tcFb || [], ui.todoRows || [], k, Date.now(), (ui.tcFixLocal || {})[k]); }
+function tcFixShownDesk(r) { return typeof ChangeIt !== 'undefined' && ChangeIt.visible(tcFixDesk(tcKey(r)), Date.now()); }
+function tcFixHtmlDesk(st) { const c = st.tone === 'ok' ? 'var(--ok)' : st.tone === 'bad' ? 'var(--warn)' : 'var(--accent)';
+  return `<div data-fixstate="${esc(st.key)}" style="margin-top:8px;padding:10px 14px;border-left:3px solid ${c};background:var(--paper2,rgba(128,120,108,.08))"><div class="small" style="color:${c}"><b>${esc(st.title)}</b></div><div class="small muted" style="margin-top:2px">${esc(st.text)}</div>${st.note ? `<div class="small muted" style="margin-top:4px">Your note: ${esc(st.note.length > 200 ? st.note.slice(0, 199) + '…' : st.note)}</div>` : ''}</div>`; }
 function tcWaiting() { const k = homeKeyJs(street()), calls = ui.tcCalls || {};
-  const rs = (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && (tcDraftIdOf(r) || tcIsCheckin(r) || (/^gmail draft created/i.test(r[2] || '') && Date.now() - (Date.parse(String(r[0]).replace(' ', 'T')) || 0) < 3 * 864e5)) && !calls[tcKey(r)] && !r[8]).reverse();
+  const rs = (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && (tcDraftIdOf(r) || tcIsCheckin(r) || (/^gmail draft created/i.test(r[2] || '') && Date.now() - (Date.parse(String(r[0]).replace(' ', 'T')) || 0) < 3 * 864e5)) && ((!calls[tcKey(r)] && !r[8]) || (tcFixShownDesk(r) && (!calls[tcKey(r)] || /^change it$/i.test(calls[tcKey(r)]))))).reverse();
   return rs.filter(tcIsDecision).concat(rs.filter(r => !tcIsCheckin(r)), rs.filter(r => tcIsCheckin(r) && !tcIsDecision(r))); }   // your calls first, then Gmail drafts, then check-ins
 /* Chris's Gmail signature and any quoted earlier email ride in the draft's HTML. Split them off so the text shown and edited is only his message,
    and so an edit never strips the signature (Gmail drops the photo when a draft's HTML is rewritten, so an edited draft is re-made with it). */
@@ -626,7 +645,12 @@ async function tcDraftFetch(id) { ui.tcDraft = ui.tcDraft || {}; if (ui.tcDraft[
 function tcBlock() {
   if (!isStaff() || !caps.mcp || !ui.live) return '';
   const rs = tcWaiting(); if (!rs.length) return '';
-  const fix = k => ui.tcFix === k ? `<form data-form="tc-fix" data-k="${esc(k)}" style="margin-top:8px"><div class="field"><label>What would you change, or say instead?</label><textarea name="note" rows="3"></textarea></div><div class="chips"><button class="btn" type="submit">Save</button><button class="chip" type="button" data-act="tc-fixx">Cancel</button></div><p class="small muted" style="margin-top:6px">Your TC reads this on its next run and drafts it your way from then on.</p></form>` : '';
+  const fixOf = r => { const st = tcFixDesk(tcKey(r)); return st && st.key !== 'notsaved' && ChangeIt.visible(st, Date.now()) ? st : null; }, sendN = rs.filter(r => !fixOf(r)).length;
+  const fixCard = (r, st) => { const k = tcKey(r), bad = st.key === 'failed' || st.key === 'unconfirmed';
+    return `<div style="padding:14px 0 6px;border-top:1px solid var(--line)"><div><b>Your change · ${esc(String(r[2]).replace(/^(check-in ready|decision for chris|gmail draft created):\s*/i, '').replace(/\s*\(.*$/, ''))}</b></div>${tcFixHtmlDesk(st)}
+      <div class="chips" style="margin:10px 0 0">${st.key !== 'ready' ? `<button class="chip" type="button" data-act="live-load">Check again</button>` : ''}${bad ? `<button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it again</button>` : ''}<button class="chip" type="button" data-act="tc-handled" data-k="${esc(k)}">Handled</button></div>${fixForm(k)}</div>`; };
+  const fixForm = k => ui.tcFix === k ? fix(k) : '';
+  const fix = k => ui.tcFix === k ? `<form data-form="tc-fix" data-k="${esc(k)}" style="margin-top:8px"><div class="field"><label>What would you change, or say instead?</label><textarea name="note" rows="3">${esc(((ui.tcFixLocal || {})[k] || {}).text || '')}</textarea></div><div class="chips"><button class="btn" type="submit">Save</button><button class="chip" type="button" data-act="tc-fixx">Cancel</button></div><p class="small muted" style="margin-top:6px">Your TC reads this on its next run and drafts it your way from then on.</p></form>` : '';
   const decCard = r => { const k = tcKey(r), c = tcCheckinOf(r), os = tcDecOpts(r).sort((a, b) => (b.rec ? 1 : 0) - (a.rec ? 1 : 0));
     return `<div style="padding:14px 0 6px;border-top:1px solid var(--line)"><div><b>Your call · ${esc(String(r[2]).replace(/^decision for chris:\s*/i, ''))}</b></div>${r[4] ? `<p class="small muted" style="margin:4px 0 0;white-space:pre-wrap">${esc(r[4])}</p>` : ''}
       <p class="small muted" style="margin:8px 0 0">Goes to ${esc(c.to || 'no one yet')}${c.cc ? ', CC ' + esc(c.cc) : ''}. Pick one to read the whole email, change anything, then send.</p>
@@ -642,6 +666,8 @@ function tcBlock() {
         <div class="field"><label>Message</label><textarea name="body" rows="10" style="min-height:220px">${esc(ed.body)}</textarea></div>
         <p class="small muted" style="margin:0 0 8px">Your Gmail signature is added when it sends.</p>
         <div class="chips">${tcCiLater(r) ? `<span class="chip" style="cursor:default">Goes out ${esc(tcCiLater(r))}</span>` : `<button class="chip" type="button" data-act="tc-ci-send" data-k="${esc(k)}">${ui.tcSure === k ? 'Tap again to send to ' + esc(tcEmails(ed.to).join(', ')) : 'Approve & send'}</button>`}${dec ? `<button class="chip" type="button" data-act="tc-decdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="chip" type="button" data-act="tc-skip" data-k="${esc(k)}">Skip</button><button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it</button></div></form>${fix(k)}</div>`; };
+  const card0 = r => { const st = fixOf(r); if (st) return fixCard(r, st); const ns = tcFixDesk(tcKey(r)), c = card(r);   // a Change it shows where it stands, right on the card
+    return ns && ns.key === 'notsaved' ? c.replace(/^(<div style="padding:14px 0 6px;border-top:1px solid var\(--line\)">)/, (m0, m1) => m1 + tcFixHtmlDesk(ns)) : c; };
   const card = r => { if (tcIsCheckin(r)) return ciCard(r);
     const id = tcDraftIdOf(r), d = (ui.tcDraft || {})[id], k = tcKey(r), link = esc(/^https:\/\/mail\.google\.com\//.test(String(r[5] || '')) ? r[5] : 'https://mail.google.com/mail/#drafts');
     const title = esc(String(r[2]).replace(/^gmail draft created:\s*/i, '').replace(/\s*\(.*$/, ''));
@@ -666,7 +692,7 @@ function tcBlock() {
         <div class="small" style="white-space:pre-wrap;margin-top:8px;line-height:1.5">${esc(tcBodyOf(d))}${tcExtra(d) ? `<span class="muted">\n\n+ ${esc(tcExtra(d))}</span>` : ''}</div>${files}</div>
         <div class="chips" style="margin:10px 0 0">${blank ? `<button class="chip" data-act="tc-edit" data-k="${esc(k)}">Fill in your decision first</button>` : `<button class="chip" data-act="tc-send" data-k="${esc(k)}">${ui.tcSure === k ? 'Tap again to send to ' + esc(to) + (f.length ? ' with ' + f.length + ' attachment' + (f.length > 1 ? 's' : '') : '') : 'Send'}</button><button class="chip" data-act="tc-edit" data-k="${esc(k)}">Edit here</button>`}<a class="chip" href="${link}" target="_blank" rel="noopener noreferrer">Edit in Gmail</a><button class="chip" data-act="tc-handled" data-k="${esc(k)}">Handled</button><button class="chip" data-act="tc-fix" data-k="${esc(k)}">Change it</button></div>${fix(k)}${blank ? '<p class="small muted" style="margin:6px 0 0">This one has a [Chris: …] spot for your decision. Fill it in, then Send appears.</p>' : ''}`; }
     return `<div style="padding:14px 0 6px;border-top:1px solid var(--line)"><div><b>${title}</b></div>${inner}</div>`; };
-  return `<div class="sharebar" id="tcdrafts"><div class="eyebrow">Ready to send · ${rs.length} email${rs.length > 1 ? 's' : ''} from your TC</div>${rs.map(card).join('')}
+  return `<div class="sharebar" id="tcdrafts"><div class="eyebrow">${sendN ? `Ready to send · ${sendN} email${sendN > 1 ? 's' : ''} from your TC` : 'Your changes for your TC'}</div>${rs.map(card0).join('')}
     <p class="small muted" style="margin-top:10px">Nothing goes out until you tap Send or Approve & send. Drafts are also in your Gmail drafts; check-ins live only here and in the Office.</p></div>`;
 }
 const tcExtra = d => { const p = tcParts(d); return [p.sig ? 'your signature' : '', p.quote ? 'the earlier email, quoted' : ''].filter(Boolean).join(' and '); };

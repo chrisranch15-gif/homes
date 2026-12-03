@@ -377,6 +377,42 @@ var LCTests = (function () {
     return { pass: cards.length >= 10 && !/water view|shiplap|beneath the deck/.test(txt) && bad.ok === false && good.ok && /24×22/.test(deck.body) && deck.sources.length === 2, detail: cards.length + ' cards, each traced to its fact sources; “water view” card refused' };
   });
 
+  /* Change it (Chris, Dec 3, 2026): the card says where a correction really stands, read from the Sheet (changeit.js) */
+  function CIx() { return typeof ChangeIt !== 'undefined' ? ChangeIt : require('./changeit.js'); }
+  function ciT(d, h, m) { return new Date(2026, 11, d, h, m).getTime(); }
+  var CI_K = '2026-12-03 09:10 · 100 Example Ln · Check-in ready: inspection reminder';
+  function ciFb(wake, call) { return [['2026-12-01 10:00', '100 Example Ln', 'other key', 'Sent', 'x'], ['2026-12-03 15:33', '100 Example Ln', CI_K, call || 'Change it', 'Use the new date', wake || '']]; }   // the note is Sheet row 3
+  function ciTodo(when, status, doneAt, note) { return [['2026-12-03 15:41', 'tc', '100 Example Ln', 'New email: x', 'tc|mailx:abc:2', 'Done', '', ''], [when, 'tc', '100 Example Ln', 'Your note: Change it', 'tc|fb:3:Thu Dec 03 2026 15:33:00 GMT-0800 (Pacific Standard Time)', status || '', doneAt || '', note || '']]; }
+  test('Change it', 'Saved: the note is on the Sheet, and the card says when it is picked up without promising a rewrite', function () {
+    var CI = CIx(), now = ciT(3, 15, 35), off = CI.state(ciFb('No wake from office.ranchpnw.com 2026-12-03 15:33; the 15-minute check picks it up'), [], CI_K, now), woke = CI.state(ciFb('Woke your TC 2026-12-03 15:33'), [], CI_K, now), bad = CI.state(ciFb('Wake failed 2026-12-03 15:33: no tool'), [], CI_K, now);
+    var ok = off.key === 'saved' && off.title === 'Saved 3:33 PM' && /15-minute check puts it in line \(by about 3:48 PM\)/.test(off.text) && woke.key === 'saved' && /asked to start/.test(woke.text) && /Couldn’t reach your TC/.test(bad.text) && ![off, woke, bad].some(function (s) { return /rewrit/i.test(s.title + s.text); }) && off.row === 3;
+    return { pass: ok, detail: off.title + ' · ' + off.text };
+  });
+  test('Change it', 'A failed save says “Not saved. Try again.”, never “rewriting”', function () {
+    var CI = CIx(), st = CI.state([], [], CI_K, ciT(3, 15, 34), { since: ciT(3, 15, 33), failed: 'the Sheet didn’t answer' });
+    return { pass: st.key === 'notsaved' && st.title === 'Not saved. Try again.' && !/rewrit/i.test(st.text) && CI.visible(st, ciT(3, 15, 34)), detail: st.title + ' ' + st.text };
+  });
+  test('Change it', 'Queued, doing and ready follow the engine’s To do row; ready shows what changed and when', function () {
+    var CI = CIx(), fb = ciFb(), q = CI.state(fb, ciTodo('2026-12-03 15:41'), CI_K, ciT(3, 15, 50)), d = CI.state(fb, ciTodo('2026-12-03 15:41', 'Doing'), CI_K, ciT(3, 16, 20)),
+      r = CI.state(fb, ciTodo('2026-12-03 15:41', 'Done', '12/3/2026 16:31:00', 'Moved the inspection date to Dec 9 in the check-in'), CI_K, ciT(3, 16, 40));
+    var ok = q.key === 'queued' && q.title === 'In line since 3:41 PM' && !/rewrit/i.test(q.text) && d.key === 'doing' && r.key === 'ready' && r.title === 'Ready 4:31 PM' && r.text === 'Moved the inspection date to Dec 9 in the check-in' && CI.visible(r, ciT(3, 16, 40)) && !CI.visible(r, ciT(4, 17, 0));
+    return { pass: ok, detail: [q.title, d.title, r.title + ': ' + r.text].join(' → ') };
+  });
+  test('Change it', 'Stopped or stuck says what is wrong in plain words', function () {
+    var CI = CIx(), fb = ciFb(), b = CI.state(fb, ciTodo('2026-12-03 15:41', 'Blocked', '', 'The contract PDF wouldn’t open'), CI_K, ciT(3, 16, 0)),
+      stuck = CI.state(fb, ciTodo('2026-12-03 15:41'), CI_K, ciT(3, 17, 50)), night = CI.state([['2026-12-03 19:20', 'a', CI_K, 'Change it', 'n']], [['2026-12-03 19:30', 'tc', 'a', 'w', 'tc|fb:2:x', '', '', '']], CI_K, ciT(4, 8, 45)),
+      lost = CI.state(fb, [], CI_K, ciT(3, 16, 25)), w = CI.state(fb, ciTodo('2026-12-03 15:41', 'Waiting on Chris: which date?'), CI_K, ciT(3, 16, 0));
+    var ok = b.key === 'failed' && /marked it Blocked\. The contract PDF/.test(b.text) && stuck.key === 'failed' && stuck.title === 'Stuck in line' && night.key === 'queued' && lost.key === 'failed' && lost.title === 'Not picked up' && w.key === 'failed';
+    return { pass: ok, detail: [b.text, stuck.title, 'overnight still ' + night.key, lost.title].join(' · ') };
+  });
+  test('Change it', 'After a reload the card comes back from the Sheet alone, the same as before', function () {
+    var CI = CIx(), fb = ciFb('Woke your TC 2026-12-03 15:33'), todo = ciTodo('2026-12-03 15:41', 'Doing'), now = ciT(3, 16, 0);
+    var before = CI.state(fb, todo, CI_K, now, { since: ciT(3, 15, 33), row: 3, wake: 'Woke your TC 2026-12-03 15:33' }), after = CI.state(JSON.parse(JSON.stringify(fb)), JSON.parse(JSON.stringify(todo)), CI_K, now);
+    var noCell = CI.state(ciFb(''), [], CI_K, ciT(3, 15, 40));   // the Wake cell didn't save: after a reload it claims nothing
+    var handled = CI.state(fb.concat([['2026-12-03 16:05', '100 Example Ln', CI_K, 'Handled', '']]), todo, CI_K, now), stale = CI.state(fb, [['2026-11-20 10:00', 'tc', 'a', 'w', 'tc|fb:3:old', 'Done', '', 'old']], CI_K, ciT(3, 15, 40));
+    return { pass: JSON.stringify(before) === JSON.stringify(after) && after.key === 'doing' && noCell.key === 'saved' && /^Not started yet/.test(noCell.text) && handled === null && stale.key === 'saved', detail: 'Reload: ' + after.title + ' · Handled clears it · an old To do row for a reused row number is ignored' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

@@ -14,7 +14,8 @@ def build(key):
     ph = lambda s, w='': f'photos/{key}/{s}{"-800" if w else ""}.webp'
     title_of = lambda s: P[s]['title'] if s in P else s
     A = AGENT; addr = L['address']; place = f"{L['city']}, {L['state']}"
-    price = '${:,.0f}'.format(L['price']); land = L.get('kind') == 'land'
+    priced = L.get('price') is not None  # a Coming soon page can go up before the price is set (shows 'Price coming soon')
+    price = '${:,.0f}'.format(L['price']) if priced else 'Price coming soon'; land = L.get('kind') == 'land'
     soon = not L.get('mls')  # not on NWMLS yet: private preview, noindex, no MLS number
     sq = L.get('sqft') if not L.get('sqft_note') else None  # sqft_note = sources disagree; stays hidden until confirmed
     facts = [f"{L['acres']} acres", L.get('parcels_note', '')] if land else [f"{L['beds']} bed", f"{L['baths']} bath", '{:,} sq ft'.format(sq) if sq else '']
@@ -29,7 +30,7 @@ def build(key):
     details = ''.join(f'<div><dt>{E(k)}</dt><dd>{E(v)}</dd></div>' for k, v in L.get('details', []))
     more = (f'<div class="story">{story}</div>' if story else '') + (f'<dl class="dets">{details}</dl>' if details else '')
     url = f"{A['origin']}/{key}"
-    desc = f"{addr}, {place}: {', '.join(facts)}, listed at {price}. {lede + ' ' if lede else ''}Presented by {A['name']}, {A['team']}."
+    desc = f"{addr}, {place}: {', '.join(facts)}{', listed at ' + price if priced else ''}. {lede + ' ' if lede else ''}Presented by {A['name']}, {A['team']}."
     order = [s for _, g in L['groups'] for s in g if s in P]
     gal = ''.join(f'<section class="g"><h3>{E(name)}</h3><div class="grid">' + ''.join(
         f'<button type="button" class="ph" data-i="{order.index(s)}" aria-label="Open photo: {E(title_of(s))}"><img loading="lazy" src="{ph(s, 1)}" alt="{E(title_of(s))}"></button>'

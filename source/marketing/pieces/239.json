@@ -1,0 +1,49 @@
+{
+ "key": "239",
+ "address": "239 S 301st St",
+ "city": "Federal Way",
+ "area": "Federal Way",
+ "price": null,
+ "beds": 4,
+ "baths": "1",
+ "sqft": 1320,
+ "status": "Preparing",
+ "hero": "photos/239/29-239-s-301st-st-029.jpg",
+ "interior": "photos/239/17-239-s-301st-st-017.jpg",
+ "tagline": "",
+ "pitch": "",
+ "rooms": [
+  {
+   "title": "The front",
+   "photo": "photos/239/29-239-s-301st-st-029.jpg",
+   "story": "",
+   "note": ""
+  },
+  {
+   "title": "Living room",
+   "photo": "photos/239/17-239-s-301st-st-017.jpg",
+   "story": "",
+   "note": ""
+  },
+  {
+   "title": "The kitchen",
+   "photo": "photos/239/13-239-s-301st-st-013.jpg",
+   "story": "",
+   "note": ""
+  },
+  {
+   "title": "The back deck and yard",
+   "photo": "photos/239/22-239-s-301st-st-022.jpg",
+   "story": "",
+   "note": ""
+  }
+ ],
+ "talkers": [],
+ "reasons": [],
+ "credit": "Anthony Jones / Rainier Real Estate Photography",
+ "look": "editorial",
+ "print": [],
+ "facts_line": "4 bedrooms · 1 bath · 1,320 sq ft",
+ "upgrades": [],
+ "_note": "Facts from King County public record (Dec 3, 2026), waiting for Chris to confirm. Price, pitch and words from Chris."
+}

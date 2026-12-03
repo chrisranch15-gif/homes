@@ -271,6 +271,48 @@
    "title": "Floor plan, upstairs",
    "w": 1200,
    "h": 900
+  },
+  {
+   "slug": "30-13157-sunset-from-primary-bedroom",
+   "title": "Sunset from the primary bedroom",
+   "w": 1200,
+   "h": 900
+  },
+  {
+   "slug": "50-tehaleh-park-pavilion-mount-rainier",
+   "title": "Park pavilion with a Mount Rainier view, Tehaleh",
+   "w": 900,
+   "h": 1200
+  },
+  {
+   "slug": "51-tehaleh-fire-pit-mount-rainier",
+   "title": "Fire pit with a Mount Rainier view, Tehaleh",
+   "w": 900,
+   "h": 1200
+  },
+  {
+   "slug": "52-tehaleh-sunset-discovery-park-trail",
+   "title": "Sunset over the Discovery Park trail",
+   "w": 900,
+   "h": 1200
+  },
+  {
+   "slug": "53-tehaleh-misty-forest-trail",
+   "title": "Misty forest trail, Tehaleh",
+   "w": 900,
+   "h": 1200
+  },
+  {
+   "slug": "54-tehaleh-community-garden-pergola",
+   "title": "Discovery Park community garden pergola",
+   "w": 900,
+   "h": 1200
+  },
+  {
+   "slug": "55-tehaleh-community-garden-sunset",
+   "title": "Discovery Park community garden at sunset",
+   "w": 900,
+   "h": 1200
   }
  ]
 }

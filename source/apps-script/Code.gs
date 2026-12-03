@@ -277,6 +277,7 @@ function syncShowings() {
   } finally { lock.releaseLock(); }
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
   try { watch_(); } catch (e) { console.log('watch: ' + e); }
+  try { beacon_(book_(), new Date()); } catch (e) { console.log('beacon: ' + e); }   // on its own: it updates even when watch_ fails
   try { titleWatch_(); } catch (e) { console.log('title: ' + e); }
   try { sendFollowerNotices_(); } catch (e) { console.log('notices: ' + e); }
   try { ohReminders_(); } catch (e) { console.log('oh reminders: ' + e); }
@@ -411,6 +412,43 @@ function watch_() {
   get('Home facts').slice(1).forEach(r => { if (r[0] && String(r[3] || '').trim()) todo_('marketing', r[1], 'Sellers saved upgrades', 'facts:' + homeKey_(r[1]) + ':' + String(r[3]).length, seen); });   // a new to-do only when the upgrades list itself changes
   get('Home facts').slice(1).forEach(r => { const ans = [r[7], r[8], r[9]].map(x => String(x || '').trim()).filter(Boolean), n = ans.length, st = ans.join(' '); if (r[0] && st && !/sold|closed/i.test(lstat[homeKey_(r[1])] || '')) todo_('marketing', r[1], 'Sellers shared their story: rewrite the page words with it', 'story:' + homeKey_(r[1]) + (n > 1 ? ':' + n : ''), seen); });   // again when another of the three answers is added (one answer keeps the old ref, so no burst)   // love, a day here, the neighborhood
   get('Sellers').slice(1).forEach(r => { if (r[0] && /closed/i.test(r[5]) && !r[9]) todo_('marketing', r[2], 'Find the settlement statement', 'settle:' + r[0], seen); });
+}
+/* The hourly task's first step reads only 'To do'!A1:H600 (rows 2-600) and ends "Quiet." when none of them is waiting. Work further down
+   would never wake a run. The engine keeps ONE beacon row inside that window (E "engine|beacon") and, every 15 minutes (right after
+   watch_, on its own so it still runs when watch_ fails), looks at every row past 600 with the rule the first step uses: F blank (not a
+   seller-question row in quiet hours), or F "Doing" with A more than 2 hours old. Quiet hours are judged 15 minutes ahead, when the
+   hourly step may read it (8 PM-8 AM Pacific). Any such row: the beacon's F is blank, so the first step wakes, and H names the rows
+   (dispatch.md reads the whole tab). None: F "Clear". Rows a run has already answered ("Waiting: ...", "Done", "Backed off ...") never
+   count, so nothing repeats once handled. The beacon is never a job, and it is written only when its F or H changes.
+   Its place: appended while the tab is under 600 rows. On a longer tab it can't be placed without moving rows, so it never is: it says
+   so once a day in Checks (where the Office shows it) until Chris writes the beacon row in by hand (source/proposals/queue-window.md).
+   Rows never move (no deletes, no inserts), so a run writing a row by its number is never thrown off. */
+const BEACON_REF = 'engine|beacon', WINDOW_ROWS = 600;
+function beacon_(ss, now) {
+  const sh = ss.getSheetByName('To do'); if (!sh) return null;
+  const rows = sh.getDataRange().getValues(), tz = 'America/Los_Angeles', h = Number(Utilities.formatDate(new Date(now.getTime() + 15 * 60000), tz, 'H')), night = h >= 20 || h < 8;
+  const cut = new Date(now.getTime() - 2 * 3600e3), cutText = Utilities.formatDate(cut, tz, 'yyyy-MM-dd HH:mm');
+  const old = a => a instanceof Date ? a.getTime() < cut.getTime() : /^\d{4}-\d\d-\d\d \d\d:\d\d/.test(String(a)) && String(a).slice(0, 16) < cutText;
+  const waiting = [], stuck = [];
+  rows.forEach((r, i) => { if (i < WINDOW_ROWS || r[4] === BEACON_REF) return; const f = String(r[5] || '').trim();
+    if (!f && r.some(x => String(x).trim() !== '') && !(r[1] === 'seller-question' && night)) waiting.push(i + 1);
+    else if (f === 'Doing' && old(r[0])) stuck.push(i + 1); });
+  const list = a => a.slice(0, 12).join(', ') + (a.length > 12 ? ' and ' + (a.length - 12) + ' more' : '');
+  const f = waiting.length || stuck.length ? '' : 'Clear';
+  const note = !f ? 'Past row ' + WINDOW_ROWS + ': ' + [waiting.length ? 'waiting rows ' + list(waiting) : '', stuck.length ? 'stuck on "Doing" over 2 hours: rows ' + list(stuck) : ''].filter(Boolean).join('; ') + '. Read the whole tab.'
+    : 'Nothing past row ' + WINDOW_ROWS + ' needs a run.';
+  let at = -1; for (let i = 1; i < Math.min(rows.length, WINDOW_ROWS); i++) if (rows[i][4] === BEACON_REF) { at = i + 1; break; }
+  const stamp = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm');
+  if (at < 0) {
+    if (rows.length < WINDOW_ROWS) { sh.appendRow([stamp, 'engine', 'All', 'Work past row ' + WINDOW_ROWS + ' (the engine keeps this row)', BEACON_REF, f, stamp, note]); return { placed: sh.getLastRow(), f: f, note: note }; }
+    const props = PropertiesService.getScriptProperties(), day = stamp.slice(0, 10);
+    if (props.getProperty('beaconWarned') !== day) { props.setProperty('beaconWarned', day);
+      tab_('Checks', ['When', 'Site', 'URL', 'Result', 'Detail']).appendRow([now, 'Engine', '', 'Needs you', 'The To do tab has ' + rows.length + ' rows, so the hourly check can miss work past row ' + WINDOW_ROWS + '. Add the beacon row by hand (source/proposals/queue-window.md). ' + note]); }
+    console.log('beacon: not placed; the To do tab has ' + rows.length + ' rows; ' + note); return { placed: 0, f: f, note: note };
+  }
+  const cur = rows[at - 1];
+  if (String(cur[5] || '') !== f || String(cur[7] || '') !== note) sh.getRange(at, 6, 1, 3).setValues([[f, stamp, note]]);
+  return { row: at, f: f, note: note };
 }
 // The Marketing tab is Chris's working log. Sellers see only these milestones, in seller words, once each, with no
 // notes, links or sourcing (Chris, Nov 30, 2026: "very back end... not something a seller should see"). Anything

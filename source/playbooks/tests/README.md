@@ -22,6 +22,7 @@ names, emails, phone numbers or deal numbers: use [seller], [agent], [amount].
 | `tc-no-notes-in-drafts.md` | tc | no bracket or note to Chris inside a draft; early closing is "let me check with the sellers" |
 | `tc-seller-updates.md` | tc | section 5: every milestone reaches the sellers in Chris's words; bad news and inspection reports go to Chris |
 | `tc-change-it-once.md` | tc, dispatch | one Change it note, one rewrite: the wake, the hourly run, or both at once |
+| `dispatch-beacon.md` | dispatch, engine | work past row 600 still wakes the hourly run; the beacon row is never a job |
 | `tc-deadline-reminders.md` | tc | section 4: never remind the other side of their deadlines; closing-date reminders to title, escrow and lender |
 | `inbox-clerk.md` | inbox clerk | unnamed PDFs caught, Chris's answers cleared, fraud never answered, reports never passed on |
 | `paperwork-initials.md` | paperwork | every page initialed; a change missing the other side's initials is not mutual yet |

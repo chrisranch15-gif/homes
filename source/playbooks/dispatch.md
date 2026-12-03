@@ -9,6 +9,10 @@ playbook, does every waiting row of that job, and then, if other rows are still 
 
 To do columns: A When | B Job | C Address | D Why | E Ref | F Status | G Done at | H Note.
 Status: blank = waiting · "Doing" = a shift has it · "Done" · "Waiting: <why>" · "Before the switch" (ignore).
+Read the WHOLE tab ('To do'!A:H, to its last row), never only the first 600 rows: the task's cheap first step reads only 'To do'!A1:H600.
+**The beacon** (B "engine", E "engine|beacon", one row inside the first 600): the engine keeps it, every 15 minutes, so work past row 600 still
+wakes the run. F blank means rows past 600 are waiting or stuck, and H names them; "Clear" means none. It is never a job: don't pick, set,
+mark or count it, and never mark it "Waiting: unknown job". Take the rows its H names like any other.
 
 ## Which job a row belongs to
 Column B, except:

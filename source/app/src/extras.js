@@ -638,7 +638,7 @@ async function tcCheckinSendDesk(k, how) { how = how || {}; const r = (ui.tcRows
   try {
     let res;
     if (window.RANCH_SEND) {   // the engine claims it, sends it once and writes the TC feedback "Sent" row itself
-      try { res = await window.RANCH_SEND({ row: k, mark, screen: 'Desk', msg, log: note, outsideThread: how.outside || undefined, decision: how.decision, claim: how.claim }); }
+      try { res = await window.RANCH_SEND({ row: k, mark, ver: ChangeIt.rowVer(r), screen: 'Desk', msg, log: note, outsideThread: how.outside || undefined, decision: how.decision, claim: how.claim }); }
       catch (e) { return await tcNoAnswerDesk(r, k, e); }   // the Sending guard stays on until the re-read is done
     } else { await callTool('Gmail', 'send_message', msg); res = { result: 'sent' }; }
     if (res.result === 'outside') { (ui.tcAsk = ui.tcAsk || {})[k] = { reason: res.reason + ' Change who it goes to, or send it as a new email.', confirm: res.confirm }; return; }

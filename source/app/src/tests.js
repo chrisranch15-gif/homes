@@ -462,6 +462,16 @@ var LCTests = (function () {
     return { pass: ok, detail: 'Unknown → ' + unsure.key + ' (claim row ' + unsure.claim + ') · then Sent → card ' + card.title + ' · another correction on the same email doesn’t count' };
   });
 
+  test('Change it', 'A send names the row as Chris saw it (its version): any change to the check-in, its draft or who it goes to is a new version; a claim stopped before Gmail sent it is open', function () {
+    var CI = CIx(), row = ['2026-12-03 16:31', '100 Example Ln', 'Check-in ready', '2026-12-03', 'Chris asked.\n\n(replaces: Change it fb:3, 12/3/2026 15:33:00)', 'Subject: x\n\nHi', 'To: a@example.invalid | Reply-to: 19a2b3c4d5e6f701'];
+    var v = CI.rowVer(row), alt = function (i, val) { var r = row.slice(); r[i] = val; return CI.rowVer(r); };
+    var crlf = row.slice(); crlf[5] = 'Subject: x\r\n\r\nHi  ';
+    var prep = CI.sendState([['12/3/2026 16:45:02', 'k', CI.sendId('k', 'why'), 'Office key · Office', 'Preparing']], 'k', 'why', 2);
+    var ok = /^v[0-9a-f]{16}\.\d+$/.test(v) && v === CI.rowVer(row.slice()) && alt(4, 'Chris asked.') !== v && alt(5, 'Subject: x\n\nHi!') !== v && alt(6, 'To: a@example.invalid | Reply-to: aa00bb11cc22dd33') !== v
+      && alt(0, '2026-12-03 16:32') === v && CI.rowVer(crlf) === v && prep.key === 'open';
+    return { pass: ok, detail: v + ' · a changed marker, draft or Reply-to is a new version · Preparing → ' + prep.key };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

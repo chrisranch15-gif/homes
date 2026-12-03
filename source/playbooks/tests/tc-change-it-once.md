@@ -78,3 +78,22 @@ and `python3 source/practice/rehearse_send_once.py` pass: two screens tapping Se
 failed Sent log and a reload never send again; a send nobody can confirm is never retried, Chris chooses "It went" or "Send it now";
 two distinct corrections answering one email each go once; recipients changed away from the thread are refused until he taps "Send as
 a new email"; in Claude (no claim possible) a Change it revision is review-only.
+How it knows (PR #12 review, round 6). The page names the exact revision (its "(replaces: …)" line, blank included, even when only one row
+has that key) and the row's version as Chris saw it (ChangeIt.rowVer: the check-in text, the draft and who it goes to). The engine checks
+both before the lock and again under it; a row that changed, or was replaced under the same key, is refused and nothing is claimed or sent.
+The claim has its own id and is read back before Gmail is touched; the engine then makes a Gmail draft of exactly that message (its people
+checked against the plan), records the draft on the claim, reads the claim back again, and sends the draft. A draft can go only once, and
+Gmail names the message it sent: that id is the proof on the claim. After a lost answer: a draft still in Drafts means it didn't go;
+otherwise only exactly one message in the claim's thread, from Chris, dated after the claim, with the same people, subject and words, and
+held by no other claim (and no other open claim of the same message) counts as sent. Anything else stays Unknown for Chris to settle.
+The TC feedback "Sent" receipt carries the claim id in column G and is read back, so a lost answer never writes it twice; the claim says
+"Sent (not logged yet)" until the receipt reads back, and the next pass settles it. `test_send_once.js` covers each of these cases.
+
+Scope (say so wherever this is described; do not advertise more):
+- Once-only covers the Office outside Claude and the office Desk, which send through the engine. A check-in sent from Claude (the
+  connector Desk or Office) does not go through the shared claim: it is not once-only, and a Change it revision there is review-only.
+- One agent's practice. The office key and the screen name on a claim ("Office key · Desk") say which screen asked, not which person:
+  they are not an individual's identity. Anyone holding the key acts as the agent.
+- The Sends tab holds whole messages (people, subject, words). It stays in the agent's own Sheet with the agent as the only editor: never
+  shared, never published, never copied into the repo. After 90 days the agent can clear a claim's words (To, CC, Subject, Body,
+  Snapshot, Log); never delete its rows, since a claim is named by its row.

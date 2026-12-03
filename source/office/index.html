@@ -580,7 +580,7 @@ async function tcCheckinSend(k, how) { how = how || {}; const r = ((S.sheet && S
   try {
     let res;
     if (S.officeMode) {   // the engine claims it, sends it once and writes the TC feedback "Sent" row itself
-      try { res = await engine({ op: 'sendCheckin', row: k, mark, screen: 'Office', msg, log: note, outsideThread: how.outside || undefined, decision: how.decision, claim: how.claim }); }
+      try { res = await engine({ op: 'sendCheckin', row: k, mark, ver: typeof ChangeIt !== 'undefined' ? ChangeIt.rowVer(r) : '', screen: 'Office', msg, log: note, outsideThread: how.outside || undefined, decision: how.decision, claim: how.claim }); }
       catch (e) { return await tcNoAnswer(r, k, e); }   // the Sending guard stays on until the re-read is done
     } else { await tool('Gmail', 'send_message', msg); res = { result: 'sent' }; }
     if (res.result === 'outside') { (S.tcAsk = S.tcAsk || {})[k] = { reason: res.reason + ' Change who it goes to, or send it as a new email.', confirm: res.confirm }; return tcSheet(r[1]); }

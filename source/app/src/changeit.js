@@ -129,7 +129,12 @@ var ChangeIt = (function () {
   // base: the Sheet row of sends[0] (1 when the header is included), so a decision names the claim the engine wrote.
   function sendState(sends, k, e, base) { var id = sendId(k, e), last = null;
     (sends || []).forEach(function (r, i) { if (String((r || [])[2] || '').trim() === id) last = { claim: i + (base || 1), at: when(r[0]), status: String(r[4] || '') }; });
-    if (last) last.key = /^sent/i.test(last.status) ? 'sent' : /^not sent/i.test(last.status) ? 'open' : 'unsure'; return last; }
+    if (last) last.key = /^sent/i.test(last.status) ? 'sent' : /^(not sent|preparing)/i.test(last.status) ? 'open' : 'unsure'; return last; }   // Preparing: it never reached Gmail's send
+  // The row as Chris saw it (its check-in text with the Change it line, its draft, who it goes to): the engine sends only while the Sheet
+  // still holds exactly this, so an approval never goes out for a row that changed or was replaced. Same as Code.gs sendVer_.
+  function rowVer(r) { r = r || []; var s = [r[4], r[5], r[6]].map(function (v) { return String(v == null ? '' : v).replace(/\r\n?/g, '\n').trim(); }).join('\u0001'), a = 0x811c9dc5, b = 0x9e3779b9;
+    for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193) >>> 0; b = Math.imul(b ^ c, 0x5bd1e995) >>> 0; b = (b ^ (b >>> 15)) >>> 0; }
+    return 'v' + ('0000000' + a.toString(16)).slice(-8) + ('0000000' + b.toString(16)).slice(-8) + '.' + s.length; }
   function sentFor(fb, n, at, fallback, sends) {
     for (var s = 0; s < (sends || []).length; s++) { var c = sends[s] || [], cm = /\(replaces: Change it fb:(\d+), (.*)\)\s*$/.exec(String(c[2] || '')), ct = cm ? when(cm[2]) : null;
       if (cm && /^sent/i.test(String(c[4] || '')) && +cm[1] === n && ct != null && at != null && Math.floor(ct / MIN) === Math.floor(at / MIN)) return when(c[0]) || fallback; }
@@ -163,6 +168,6 @@ var ChangeIt = (function () {
       });
     }, function (e) { local.failed = (e && e.message) || 'the Sheet didn’t answer'; return local; });
   }
-  return { ZONE: ZONE, when: when, clock: clock, stamp: stamp, working: working, workMinutes: workMinutes, latest: latest, job: job, wakeCell: wakeCell, state: state, visible: visible, save: save, repeat: repeat, markOf: markOf, sendId: sendId, sendState: sendState };
+  return { ZONE: ZONE, when: when, clock: clock, stamp: stamp, working: working, workMinutes: workMinutes, latest: latest, job: job, wakeCell: wakeCell, state: state, visible: visible, save: save, repeat: repeat, markOf: markOf, sendId: sendId, sendState: sendState, rowVer: rowVer };
 })();
 if (typeof module !== 'undefined') module.exports = ChangeIt;

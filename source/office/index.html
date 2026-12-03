@@ -580,7 +580,7 @@ function tcSheet(a) {
   dates.sort((p, q) => (p.done === q.done ? 0 : p.done ? -1 : 1) || (p.t || 9e15) - (q.t || 9e15));
   const card = r => { const k = shadowKey(r), fx = tcFix(k);   // a Change it shows where it stands, right on the card Chris tapped
     if (fx && fx.key !== 'notsaved' && tcFixShown(r, calls)) return tcFixCard(r, k, fx);
-    if (fx && fx.key === 'notsaved' && !calls[k]) return card0(r).replace(/^<div class="row" style="display:block">/, m => m + tcFixHtml(fx));
+    if (fx && fx.key === 'notsaved' && (!calls[k] || /^change it$/i.test(calls[k].call || ''))) return card0(r).replace(/^<div class="row" style="display:block">/, m => m + tcFixHtml(fx));
     return card0(r); };
   const card0 = r => { const k = shadowKey(r), urgent = /^urgent/i.test(r[2] || '');
     if (isDecision(r) && !(S.tcPick || {})[k]) return tcDecisionHtml(r, k);
@@ -639,7 +639,7 @@ async function tcChangeNow(k, note) { const r = ((S.sheet && S.sheet.shadow) || 
   const l = await tcChangeSave(k, r, note); if (l.failed) throw new Error(l.failed); loadSheet().then(() => { render(); tcSheetAgain(); }); }
 /* Change it (Chris, Dec 3, 2026): save the note, read it back, nudge the TC, and write down whether the nudge went (column F, "Wake").
    The card then shows where it really stands, read from the To do row the engine queues for it (ChangeIt in source/app/src/changeit.js). */
-async function tcChangeSave(k, r, note) { S.tcFixLocal = S.tcFixLocal || {}; S.tcFixLocal[k] = { since: Date.now(), saving: true }; tcSheetAgain();
+async function tcChangeSave(k, r, note) { S.tcFixLocal = S.tcFixLocal || {}; S.tcFixLocal[k] = { since: Date.now(), saving: true }; { const el = $('#sheet'); if (el && el.dataset.tc) tcSheet(el.dataset.tc); }   // the card shows Saving… (the box's own text is what's being saved)
   const l = await ChangeIt.save({ append: row => append('TC feedback', [row]), fire: () => fireNow('tc · ' + r[1] + ' · Change it now: ' + note),
     read: () => sheetRows("'TC feedback'!A1:F"), write: (row, text) => tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'TC feedback'!F" + row, values: [[text]] }) },
     [ChangeIt.stamp(Date.now()), r[1], k, 'Change it', noFx(note)], Date.now());   // stamped in the engine's zone, so it lines up with its To do row
@@ -660,7 +660,7 @@ async function tcCall(k, call, note) { const r = ((S.sheet && S.sheet.shadow) ||
   try { await append('TC feedback', [[nowStamp(), r[1], k, call, noFx(note || '')]]); if (S.tcFixLocal) delete S.tcFixLocal[k];
     toast(call === 'Skipped' ? 'Skipped. Your TC learns from that too.' : 'Saved. Your TC reads this on its next run.'); await loadSheet(); render(); tcSheet(r[1]); } catch (e) { toast('Not saved — try again.'); } }
 // redraw an open deal sheet that shows a Change it, so its status follows the Sheet (not while Chris is typing in it)
-function tcSheetAgain() { const el = $('#sheet'); if (!el || !el.dataset.tc || S.tcEdit || !(el.querySelector('[data-fixstate]') || Object.keys(S.tcFixLocal || {}).length)) return; const ae = document.activeElement;
+function tcSheetAgain() { const el = $('#sheet'); if (!el || !el.dataset.tc || S.tcEdit || !el.querySelector('[data-fixstate]')) return; const ae = document.activeElement;
   if ((ae && el.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) || [...el.querySelectorAll('input,textarea')].some(x => x.value !== x.defaultValue)) return;   // never over something being typed
   tcSheet(el.dataset.tc); }
 function business() {

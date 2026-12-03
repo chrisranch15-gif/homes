@@ -338,7 +338,7 @@ async function liveLoad(quiet) {
 // a Change it on screen that's still moving follows the Sheet every 2 minutes (not while something is being typed)
 // working hours only (the TC runs then), and never over something being typed
 setInterval(() => { if (typeof document === 'undefined' || document.visibilityState !== 'visible' || ui.liveBusy || ui.tcFix || ui.tcEdit || typeof ChangeIt === 'undefined' || !ChangeIt.working(Date.now()) || !document.querySelector('[data-fixstate=saved],[data-fixstate=queued],[data-fixstate=doing]')) return;
-  const ae = document.activeElement; if ((ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) || [...document.querySelectorAll('#app input, #app textarea')].some(x => x.value !== x.defaultValue)) return; liveLoad(true); }, 120000);
+  const ae = document.activeElement; if ((ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) || [...document.querySelectorAll('#app textarea, #tcdrafts input')].some(x => x.value !== x.defaultValue)) return; liveLoad(true); }, 120000);
 async function liveAppend(tab, row, done) {
   try { await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: tab + '!A1', values: [row] }); toast(done); liveLoad(true); return true; }
   catch (e) { toast('Not saved — ' + ((e && e.message) || 'the Sheet didn’t respond') + '.'); return false; }
@@ -835,11 +835,11 @@ Object.assign(A, {
       await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Handled', ('Picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and saved it to Gmail drafts from the Desk.\n\nAS SAVED:\nSubject: ' + ed.subject + '\n\n' + ed.body).slice(0, 45000)], 'Saved to your Gmail drafts.'); }
     catch (e) { el.disabled = false; el.textContent = 'Save to Gmail drafts'; toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); }
     render(); },
-  'tc-skip': async (el) => { const k = el.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Skipped' }); if (ui.tcCi) delete ui.tcCi[k]; render();
+  'tc-skip': async (el) => { const k = el.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Skipped' }); if (ui.tcFixLocal) delete ui.tcFixLocal[k]; if (ui.tcCi) delete ui.tcCi[k]; render();
     await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Skipped', 'Skipped on the Desk'], 'Skipped. Your TC learns from that too.'); },
   'tc-fix': (el) => { ui.tcFix = el.dataset.k; render(); },
   'tc-fixx': () => { ui.tcFix = null; render(); },
-  'tc-handled': async (el) => { const k = el.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Handled' }); render();
+  'tc-handled': async (el) => { const k = el.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Handled' }); if (ui.tcFixLocal) delete ui.tcFixLocal[k]; render();
     await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Handled', 'Marked on the Desk'], 'Cleared.'); },
   'offer-mail-close': (el) => { delete (ui.offerMail || {})[el.dataset.t]; render(); },
   'asset-copy': async (el) => { logDesign(activeLook(), el.dataset.t || '', 'copied link'); try { await navigator.clipboard.writeText(el.dataset.u); el.textContent = 'Copied'; } catch (e) { el.textContent = el.dataset.u; } },

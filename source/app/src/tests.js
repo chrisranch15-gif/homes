@@ -414,6 +414,13 @@ var LCTests = (function () {
     return { pass: JSON.stringify(before) === JSON.stringify(after) && after.key === 'doing' && noCell.key === 'saved' && /^Not started yet/.test(noCell.text) && handled === null && stale.key === 'saved', detail: 'Reload: ' + after.title + ' · Handled clears it · an old To do row for a reused row number is ignored' };
   });
 
+  test('Change it', 'The To do row is found whatever zone the engine or the viewer is in; working hours are exact', function () {
+    var CI = CIx(), at = CI.when('2026-12-03 15:33'), ny = CI.job([['2026-12-03 15:41', 'tc', 'a', 'w', 'tc|fb:3:Thu Dec 03 2026 18:33:00 GMT-0500 (Eastern Standard Time)', 'Doing', '', '']], 3, at),
+      txt = CI.job([['2026-12-03 15:41', 'tc', 'a', 'w', 'tc|fb:3:2026-12-03 15:33', '', '', '']], 3, at), other = CI.job([['2026-12-03 15:41', 'tc', 'a', 'w', 'tc|fb:3:Thu Dec 03 2026 11:00:00 GMT-0800 (Pacific Standard Time)', '', '', '']], 3, at);
+    var wm = CI.workMinutes(CI.when('2026-12-03 19:58'), CI.when('2026-12-04 08:30')), wm2 = CI.workMinutes(CI.when('2026-12-03 07:55'), CI.when('2026-12-03 08:10'));
+    return { pass: !!ny && ny.status === 'Doing' && !!txt && other === null && wm === 32 && wm2 === 10, detail: 'Eastern-time Ref matched · text Ref matched · another note’s row ignored · 7:58 PM to 8:30 AM = ' + wm + ' working minutes' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

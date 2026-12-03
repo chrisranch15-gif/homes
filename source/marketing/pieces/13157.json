@@ -1,0 +1,58 @@
+{
+  "key": "13157",
+  "address": "13157 175th Ave E #P2",
+  "city": "Bonney Lake",
+  "area": "Tehaleh",
+  "price": 465000,
+  "beds": 3,
+  "baths": "2.5",
+  "sqft": 1579,
+  "status": "Preparing",
+  "hero": "photos/13157/19-13157-175th-ave-e-019.jpg",
+  "interior": "photos/13157/21-13157-175th-ave-e-021.jpg",
+  "tagline": "",
+  "pitch": "A 2021 Tehaleh townhome built around an open kitchen, with three bedrooms and the laundry upstairs and a fenced patio at the front door.",
+  "rooms": [
+    {
+      "title": "The kitchen",
+      "photo": "photos/13157/19-13157-175th-ave-e-019.jpg",
+      "story": "",
+      "note": ""
+    },
+    {
+      "title": "Living room and kitchen",
+      "photo": "photos/13157/21-13157-175th-ave-e-021.jpg",
+      "story": "",
+      "note": ""
+    },
+    {
+      "title": "The primary bedroom",
+      "photo": "photos/13157/27-13157-175th-ave-e-027.jpg",
+      "story": "",
+      "note": ""
+    },
+    {
+      "title": "The front patio",
+      "photo": "photos/13157/02-13157-175th-ave-e-002.jpg",
+      "story": "",
+      "note": ""
+    }
+  ],
+  "talkers": [],
+  "reasons": [],
+  "credit": "Anthony Jones / Rainier Real Estate Photography",
+  "look": "editorial",
+  "print": [],
+  "facts_line": "3 bedrooms · 2.5 baths · 1,579 sq ft",
+  "upgrades": [
+    [
+      "Central A/C",
+      "2024"
+    ],
+    [
+      "Patio pavers",
+      ""
+    ]
+  ],
+  "_upgrades_note": "From the sellers' Home facts (portal, 12/1/2026). Paver year left off: sellers typed 2002, but the home was built in 2021; waiting on Chris to confirm."
+}

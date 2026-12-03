@@ -1241,10 +1241,24 @@ function checkRecipients_(list) {   // same check as the Office and the Desk: a 
     if (hard) throw new Error('Wrong address: ' + e + ' isn\u2019t in your email, but ' + hard + ' is. Use ' + hard + '.');
     if (soft && !cache.get('addrok:' + e)) { cache.put('addrok:' + e, '1', 600); throw new Error('Check the address: did you mean ' + soft + '? If ' + e + ' is right, tap again and it goes.'); } });
 }
+// the agent's own addresses (account + Gmail aliases, +tags ignored), looked up once per run
+let mine_ = null;
+function isMine_(from) {
+  const bare = e => String(e || '').toLowerCase().replace(/\+[^@]*@/, '@');
+  if (!mine_) { mine_ = {}; [Session.getEffectiveUser().getEmail()].concat(GmailApp.getAliases()).forEach(x => { mine_[bare(x)] = 1; }); }
+  const e = (String(from || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/i) || [''])[0];
+  return !!e && !!mine_[bare(e)];
+}
+// mineAt / theirsAt: when the agent last wrote in the thread, and when anyone else last did (drafts don't count). The Office
+// calls a thread answered only when mineAt is at or after theirsAt (Dec 3, 2026: "in:sent" alone marked threads answered
+// even after a new message came in, because only the last message was returned and its date was compared with itself).
 function threadOut_(t) {
   const ms = t.getMessages(), last = ms[ms.length - 1], first = ms[0], url = 'https://mail.google.com/mail/u/0/#all/' + t.getId();
   const mOut = m => ({ id: m.getId(), sender: m.getFrom(), subject: m.getSubject(), snippet: m.getPlainBody().replace(/\s+/g, ' ').slice(0, 400), date: m.getDate().toISOString(), viewUrl: url });
-  return { id: t.getId(), viewUrl: url, messageCount: ms.length, messages: [mOut(last)], first: mOut(first) };
+  let mineAt = 0, theirsAt = 0;
+  ms.forEach(m => { if (typeof m.isDraft === 'function' && m.isDraft()) return; const d = m.getDate().getTime(); if (isMine_(m.getFrom())) mineAt = Math.max(mineAt, d); else theirsAt = Math.max(theirsAt, d); });
+  const iso = n => (n ? new Date(n).toISOString() : '');
+  return { id: t.getId(), viewUrl: url, messageCount: ms.length, messages: [mOut(last)], first: mOut(first), mineAt: iso(mineAt), theirsAt: iso(theirsAt) };
 }
 function calOut_(c, ev) {
   const me = Session.getEffectiveUser().getEmail(), guests = ev.getGuestList(true).map(g => ({ email: g.getEmail(), responseStatus: ({ YES: 'accepted', NO: 'declined', MAYBE: 'tentative', INVITED: 'needsAction', OWNER: 'accepted' })[String(g.getGuestStatus())] || 'needsAction', self: g.getEmail() === me }));

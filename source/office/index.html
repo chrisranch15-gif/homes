@@ -283,6 +283,16 @@ function plainSort(t, ls, AUTO) {
   if (t.replied && out.kind !== 'auto') Object.assign(out, { urgency: 'fyi', why: 'You replied last' + (out.why ? ' · ' + out.why : '') });
   return out;
 }
+// A thread counts as answered only when the agent's own last message is at or after the newest message from anyone else
+// (Dec 3, 2026: being in "in:sent" at all used to mark it answered, so a new question after his reply dropped out of view).
+// sent: threads from the in:sent search. The engine gives mineAt/theirsAt; otherwise only messages from his addresses count.
+function markAnswered(th, sent, isMe) {
+  const mineAt = {}; sent.forEach(t => { let n = Date.parse(t.mineAt || '');
+    if (isNaN(n)) { const ds = (t.messages || []).filter(m => isMe(m.sender || '')).map(m => Date.parse(m.date)).filter(x => !isNaN(x)); n = ds.length ? Math.max(...ds) : NaN; }
+    if (!isNaN(n)) mineAt[t.id] = Math.max(n, mineAt[t.id] || 0); });
+  th.forEach(t => { if (t.replied || !(t.id in mineAt)) return; const got = Date.parse(t.theirsAt || t.date || ''); if (!isNaN(got) && mineAt[t.id] >= got) t.replied = true; });
+  return th;
+}
 async function loadInbox() {
   S.busy.inbox = true; render();
   try {
@@ -293,12 +303,11 @@ async function loadInbox() {
     const seen = {}, th = [];
     [p2, p1].forEach(p => ((p && p.threads) || []).forEach(t => { if (seen[t.id]) return; seen[t.id] = 1;
       const m = (t.messages || []).slice(-1)[0] || {}; if (!m.id) return;
-      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 1, url: t.viewUrl || m.viewUrl, replied: ME.test(m.sender || '') }); }));
+      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 1, url: t.viewUrl || m.viewUrl, theirsAt: t.theirsAt || '', replied: ME.test(m.sender || '') }); }));
     // threads Chris has answered since their last incoming message
     try {
       const sp = await tool('Gmail', 'search_threads', { query: 'in:sent newer_than:14d', pageSize: 50, view: 'THREAD_VIEW_SUMMARY' });
-      const sent = {}; ((sp && sp.threads) || []).forEach(t => { const ds = (t.messages || []).map(m => Date.parse(m.date)).filter(n => !isNaN(n)); sent[t.id] = ds.length ? Math.max(...ds) : Infinity; });
-      th.forEach(t => { if (t.id in sent) { const got = Date.parse(t.date); if (isNaN(got) || sent[t.id] >= got) t.replied = true; } });
+      markAnswered(th, (sp && sp.threads) || [], ME.test);
     } catch (e) { }
     th.sort((x, y) => (Date.parse(y.date) || 0) - (Date.parse(x.date) || 0));
     // in a back-and-forth, the last word that counts is the last one a person wrote (auto-replies and archive notices don't count)

@@ -8,7 +8,7 @@
 function makeMailbox(opts) {
   opts = opts || {};
   const me = String(opts.me || 'agent@practice.invalid').toLowerCase(), aliases = (opts.aliases || []).map(x => x.toLowerCase());
-  const mine = a => { const e = (String(a || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/i) || [''])[0].toLowerCase(); return e === me || aliases.indexOf(e) >= 0; };
+  const mine = a => { const e = (String(a || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/i) || [''])[0].toLowerCase().replace(/\+[^@]*@/, '@'); return e === me || aliases.indexOf(e) >= 0; };   // name+tag@ is the same mailbox, as in Gmail
   const log = { sent: [], drafts: [], deletedDrafts: [], calls: [] };
   const threads = [], byMsg = {}, drafts = {}, handles = {};
   let seq = 0;

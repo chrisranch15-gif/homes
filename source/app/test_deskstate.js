@@ -40,7 +40,7 @@ async function desk(w, opts) {
   const dev = opts.device || { store: memStore(opts.failBackups), locks: locks(), down: false, loseAnswer: false };
   use(dev);
   const D = freshModule('./src/durable.js'), notes = [];
-  const engine = async body => { if (dev.down) throw new Error('offline'); const r = w.post(body); if (dev.loseAnswer && body.action === 'save') { dev.loseAnswer = false; throw new Error('timeout after the server answered'); } return r; };
+  const engine = async body => { if (dev.down || (dev.saveDown && body.action === 'save')) throw new Error('offline'); const r = w.post(body); if (dev.loseAnswer && body.action === 'save') { dev.loseAnswer = false; throw new Error('timeout after the server answered'); } return r; };
   const raw = async (s, name, input) => { if (dev.down) throw new Error('offline'); return w.tool(s, name, input); };
   D.start(raw, () => {}, () => true, () => !dev.down, 'desk');
   const mb = opts.mailbox ? DS.mailbox(raw, 'P', 'desk') : null;
@@ -409,6 +409,75 @@ const bodyOf = r => r && r.fields.body;
       'a mailbox refusal is shown with its reason; the change stays on the device and nothing is overwritten');
     const rows = sh.getLastRow(); await C.sync(); await C.sync();
     ok(sh.getLastRow() === rows && !C.notes.some(x => x.kind === 'stuck'), 'and it isn’t sent again on its own, nor called “retrying”');
+  }
+  // ================= the Desk link moves (relink or duplicate): never saved to the old listing (Codex, homes#7 7369159584) =================
+  const lrec = (w, id) => w.post({ action: 'read', entity: 'listing', id }).records[0];
+  const setDesk = (w, id, url) => { const r = lrec(w, id); const x = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'listing', id, base: r.revision, changes: { desk: url } }] }); if (!x.ok) throw new Error('relink: ' + x.reason); };
+  const relink = (w, from, to) => { setDesk(w, from, ''); setDesk(w, to, DESK); };
+  const onL = (w, L) => w.records().filter(r => r.links.listing === L);
+  { // a warm tab: the link moves to a listing with no Desk state yet
+    const w = world(), A = await desk(w, { text: state('A1') }); await A.sync(); const K = w.records()[0];
+    relink(w, w.listing, w.other);
+    await A.edit(state('A-after-relink')); await A.sync();
+    ok(onL(w, w.listing).length === 1 && bodyOf(onL(w, w.listing)[0]) === state('A1') && onL(w, w.listing)[0].revision === K.revision, 'warm tab: nothing is written to the old listing after the link moved');
+    const n = A.notes.find(x => x.kind === 'relinked');
+    ok(n && n.from === w.listing && n.to === w.other && A.dev.store.getItem(n.key) === state('A-after-relink'), 'its state is backed up (read back) and Chris is told the link moved');
+    ok(onL(w, w.other).length === 0 && A.ds.status().state === 'local' && A.notes.some(x => x.kind === 'firstsave'), 'nothing is moved to the new listing on its own: Chris is asked');
+    await A.ds.createNow(); use(A.dev);
+    ok(onL(w, w.other).length === 1 && bodyOf(onL(w, w.other)[0]) === state('A-after-relink'), '“Save this as the Desk” saves it to the new listing, by his choice');
+  }
+  { // a Desk whose first save Chris chose (“Save this as the Desk”): that choice was for the old listing, not the new one
+    const w = world(), N = await desk(w); await N.edit(state('chosen')); await N.sync(); await N.ds.createNow(); use(N.dev);
+    ok(onL(w, w.listing).length === 1, 'saved as the Desk by Chris’s choice');
+    relink(w, w.listing, w.other); await N.edit(state('after')); await N.sync();
+    ok(onL(w, w.other).length === 0 && N.notes.filter(x => x.kind === 'firstsave').length >= 2, 'after the link moves, he is asked again for the new listing (an earlier choice never carries over)');
+  }
+  { // a reload with stored metadata; the new listing already has its Desk state
+    const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    const B = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.other, body: state('other-desk') }, links: { listing: w.other } }] }); ok(B.ok, 'the other listing has its own Desk state');
+    await A.edit(state('A-unsaved')); A.dev.saveDown = true; await A.sync(); A.dev.saveDown = false;   // A's change is queued, not yet sent
+    relink(w, w.listing, w.other);
+    const A2 = await desk(w, { device: A.dev }); await A2.flush(); await A2.sync();   // reload: the stored note still names the old listing
+    ok(bodyOf(onL(w, w.listing)[0]) === state('A1') && onL(w, w.listing)[0].revision === 1, 'reload + queued save: the queued save is refused at the engine and nothing reaches the old listing');
+    const n = A2.notes.find(x => x.kind === 'relinked');
+    ok(n && A2.dev.store.getItem(n.key) === state('A-unsaved') && A2.text === state('other-desk') && A2.ds.status().listing === w.other, 'the reloaded Desk backs up its work and opens the new listing’s Desk state');
+    ok(A2.kept().length === 0 && bodyOf(onL(w, w.other)[0]) === state('other-desk'), 'the refused save is cleared (its content is in the backup); the new listing’s state is untouched');
+  }
+  { // the claude.ai copy: a request waiting in the mailbox when the link doubles
+    const w = world({ mailbox: true }); w.E.call('saveDrain_'); const A = await desk(w, { text: state('A1') }); await A.sync();
+    const C = await desk(w, { mailbox: true }); await C.sync(); await C.edit(state('C-waiting')); await C.sync();
+    setDesk(w, w.other, DESK);   // now two listings point to this Desk
+    w.E.call('saveDrain_');
+    const sh = w.b.getSheetByName('Save requests'), res = JSON.parse(sh.rows[sh.getLastRow() - 1][4] || 'null');
+    ok(res && res.ok === false && /two listings point/.test(res.reason) && bodyOf(onL(w, w.listing)[0]) === state('A1'), 'the engine refuses the waiting request at the moment it runs (two listings point to this Desk); nothing is written');
+    await C.flush(); await C.sync();
+    ok(C.ds.status().state === 'unlinked' && C.notes.some(x => x.kind === 'relinked' && !x.to) && C.dev.store.getItem('lc.state') === state('C-waiting'), 'the Desk stops, keeps its work (and a backup), and says no single listing points to it');
+    const all = sh.rows.slice(1).map(r => String(r[3]));
+    ok(all.length && all.every(x => x.indexOf('"desk":"' + DESK + '"') > 0), 'every Desk request carries the Desk’s own address, for the engine to check');
+  }
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync(); const K = w.records()[0];
+    relink(w, w.listing, w.other);
+    const r = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', id: K.id, base: K.revision, changes: { body: state('stale tab') }, desk: DESK }] });
+    ok(!r.ok && r.relinked && /another listing/.test(r.reason) && w.records()[0].revision === K.revision, 'engine: a save on the current revision is still refused once the Desk link points elsewhere');
+    const c = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.listing, body: '{}' }, links: { listing: w.listing }, desk: DESK }] });
+    ok(!c.ok && c.relinked, 'engine: and so is a new Desk state for the old listing');
+  }
+  // ================= #2 round 5: the connector gate, and the engine's own operation IDs =================
+  { const w = world({ mailbox: true }); w.E.call('saveDrain_'); const A = await desk(w, { text: state('A1') }); await A.sync();
+    const C = await desk(w, { mailbox: true }); use(C.dev);
+    ok(C.D.route() === 'mailbox', 'the claude.ai Desk signs in as claude.ai (a connector copy) with the mailbox');
+    let msg = ''; try { await C.D.call('Google Sheets', 'update_values', { spreadsheetId: 'P', range: "'Listings'!A2:B2", values: [['x', 'y']] }); } catch (e) { msg = e.message; }
+    const rowsBefore = w.b.getSheetByName('Save requests').getLastRow();
+    ok(/only reads/.test(msg) && w.b.getSheetByName('Listings').rows[1][0] !== 'x', 'once the Saves journal exists, a direct Sheet write from the claude.ai copy is refused on the device');
+    await C.sync(); await C.edit(state('C2')); await C.sync();
+    ok(w.b.getSheetByName('Save requests').getLastRow() === rowsBefore + 1, 'while its Desk saves still go, through the mailbox only');
+    w.E.call('saveDrain_'); await C.flush(); await C.sync();
+    ok(bodyOf(w.records()[0]) === state('C2'), 'and land');
+    const ops = w.b.getSheetByName('Saves').rows.slice(1).map(r => String(r[0])).concat(w.b.getSheetByName('Save requests').rows.slice(1).map(r => String(r[1])));
+    ok(ops.every(o => !/^ok-/.test(o) && !/^\d+$/.test(o)), 'no Desk operation ID starts with ok- (the engine’s own) or is digits only');
+    const mb = DS.mailbox(async (s2, n2, i2) => w.tool(s2, n2, i2), 'P', 'desk'), n0 = w.b.getSheetByName('Save requests').getLastRow();
+    const r1 = await mb({ action: 'save', op: 'ok-' + 'a'.repeat(40), steps: [] }), r2 = await mb({ action: 'save', op: '12345678', steps: [] });
+    ok(!r1.ok && !r2.ok && w.b.getSheetByName('Save requests').getLastRow() === n0, 'the mailbox never sends an ok- or digits-only operation ID');
   }
   // ================= too big: said plainly, and the mailbox answers instead of retrying forever =================
   { const w = world({ mailbox: true }); w.E.call('saveDrain_');

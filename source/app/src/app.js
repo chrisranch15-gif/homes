@@ -191,12 +191,13 @@ function deskFirstSave() {   // a Desk that started from nothing: its first save
 function deskNotice(n) {
   const once = deskNotice.seen = deskNotice.seen || {};
   if (n.kind === 'loaded') return toast('I opened the newer version of this Desk, saved on another device or tab.');
+  if (n.kind === 'relinked') n = Object.assign({}, n, { kind: 'restore', text: n.to ? 'This Desk now points to a different listing in your Sheet, so I kept a copy of what was here on this device and didn’t move it over.' : 'No listing (or more than one) points to this Desk now, so I kept a copy of what was here on this device and stopped saving it to the Sheet.' });
   if (n.kind === 'restore') {
     let el = document.getElementById('deskbar'); if (el) el.remove();
     el = document.createElement('div'); el.id = 'deskbar'; el.setAttribute('role', 'alert');
     el.setAttribute('style', 'position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + env(safe-area-inset-top));z-index:61;max-width:calc(100vw - 24px);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:10px 16px;border-radius:22px;background:#1E2327;color:#F7F5F1;font:500 14px Inter,system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25)');
     const b = (a, t) => '<button type="button" data-k="' + a + '" style="all:unset;cursor:pointer;text-decoration:underline">' + t + '</button>';
-    el.innerHTML = '<span style="white-space:normal;max-width:520px">This Desk was changed somewhere else (another device or tab), so I opened that newer version. What you had here is backed up on this device.</span>' + b('restore', 'Restore mine') + b('keep', 'Keep the newer one (yours stays backed up)');
+    el.innerHTML = '<span style="white-space:normal;max-width:520px">' + esc(n.text || 'This Desk was changed somewhere else (another device or tab), so I opened that newer version. What you had here is backed up on this device.') + '</span>' + b('restore', 'Restore mine') + b('keep', 'Keep the newer one (yours stays backed up)');
     el.addEventListener('click', e => { const a = e.target.dataset.k; if (!a) return;
       if (a === 'restore') { if (restoreBackup(n.key)) toast('Restored. Saving it on top of the newer version.'); else toast('I couldn’t find that backup on this device.'); }
       el.remove(); });

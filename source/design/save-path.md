@@ -31,9 +31,9 @@ the same save path and stable record IDs."
 | Only what changed is written | A record save writes the cells it changes and the record columns. Every other cell in the row, a formula included, is written back as it was (a formula stays a formula). An undone cell range puts its formulas back too. Old-style cell writes keep numbers as numbers and never run a formula or a leading "+" (stored as text). A tab with no empty rows left gets its rows added first. |
 | Today's readers keep working | `Record ID, Revision, Agent, Saved hash, Links` go in columns added to the **right** of each tab, after any data already there. Every reader that counts columns from the left reads the same cells as before. |
 
-Tests: `source/apps-script/test_save_path.js` (275 checks) runs the real `Code.gs` on a practice Sheet. It stops a four-tab transition
+Tests: `source/apps-script/test_save_path.js` (284 checks) runs the real `Code.gs` on a practice Sheet. It stops a four-tab transition
 after **each** of its 13 writes, and checks that the transition ends applied exactly once. It also stops recovery itself part way.
-`source/app/test_durable.js` (79 checks) drives the client against the same engine. `source/practice/rehearse_saves.py` (30 checks) runs it in the
+`source/app/test_durable.js` (99 checks) drives the client against the same engine. `source/practice/rehearse_saves.py` (32 checks) runs it in the
 real Office in a browser, on both read routes.
 
 ## The API
@@ -119,7 +119,7 @@ something: address, city, price, status, sellers, page, portal code, listed date
 
 | Option (the Script property `SAVE_MAILBOX`) | Desk state | Listing |
 |---|---|---|
-| (b) `desk-only`: **the default**, and what an unset or unknown value means | add, change: listing and body; link: listing | nothing, not even read as a requirement |
+| (b) `desk-only`: the recommended practice setting (a recommendation for Chris, not a decision), and what an unset or unknown value means | add, change: listing and body; link: listing | nothing, not even read as a requirement |
 | (a) `hidden-fields` | the same | change only: the Desk link (the one listing field no client sees), and only to a claude.ai artifact link or empty. No adding, no links. |
 | (c) `proposals` | the same, applied at once (unless the same request has a listing part) | change only, any listing field, **kept as a proposal**: nothing applies until the owner approves it in the Office. No adding, no links, no job fence. At most 20 wait at once. A request with a listing part waits whole. |
 
@@ -128,15 +128,15 @@ something: address, city, price, status, sellers, page, portal code, listed date
 Some helpers (the claude.ai copy of your Desk, and AI jobs) can only reach your Sheet, not your engine. They leave their changes in the
 "Save requests" tab and the engine picks them up and saves them properly: a revision, a receipt, never over a newer change. Anyone who can
 edit your Sheet could type a request there, and the engine can't tell who did, so these requests get less trust than your Office password.
-You pick how much, with one setting. Until you pick, it is (b).
+You pick how much, with one setting. Until you pick, it is (b), the one we recommend for now; it is your call.
 
-What this setting does not do: anyone who can edit your Sheet can still change a cell by hand, and the claude.ai copy of your Office
-still writes its own Sheet changes straight through Claude's Sheets connector, the old way, until it can reach the engine. Those changes
-don't go through "Save requests", so this setting doesn't stop them; the engine notices each one by its hash and records it as a change
-"outside the save path" before anything else saves that record. The setting decides only what the engine itself will save for a request
-it can't verify.
+What this setting does not do: anyone who can edit your Sheet can still change a cell by hand. Those changes don't go through "Save
+requests", so this setting doesn't stop them; the engine notices each one by its hash and records it as a change "outside the save path"
+before anything else saves that record. The claude.ai copy of your Office wrote its changes straight into the Sheet the old way; once the
+save path is set up on your Sheet it only reads (see "Before cutover: both routes"). The setting decides only what the engine itself will
+save for a request it can't verify.
 
-- **(b) Desk only (today's setting).** Requests from the Sheet can save the Desk's own working notes for a listing and nothing else. No
+- **(b) Desk only (recommended for now, and what it is until you pick).** Requests from the Sheet can save the Desk's own working notes for a listing and nothing else. No
   listing, price, status, page, photo, portal code or launch plan can change this way. *Rollout:* safest. A listing change asked for
   this way is refused with a plain reason; make it in your Office (outside Claude, with your password), which saves it properly.
   Nothing else changes for you.
@@ -153,6 +153,19 @@ Tested in `test_save_path.js` (section 18): each option, every client-seen field
 a proposal on an older revision (conflict), a proposal edited in the Sheet (shown as not checking out, can only be declined), the cap,
 and the Desk's long-request format. The Office's Approve button is rehearsed in `rehearse_saves.py` (section 7).
 
+**Approving is one outcome, even when a write stops half way.** Approve saves the change as its own operation (its ID comes from the
+proposal's, so trying again finds the same one) and only then marks the proposal approved. If the engine stops between the two, the change
+has saved and the proposal still says "proposed". So before listing a proposal or acting on one, the engine looks for that operation
+first (`saveProposalSettle_`): if it committed, the proposal is marked approved with that receipt, and it is never listed again or
+declined (also when the proposal row was edited in the Sheet since: the engine's own approval is the proof). If it is still open (or
+needs a look), the proposal shows as "finishing", without Approve or Decline, and a decline is refused ("still being applied … Nothing
+was changed"). Only when no operation exists can it be approved or declined. Operation IDs that start with `ok-` are the engine's own
+(approvals): a `save` or a mailbox request using one is refused. An approve answers with the
+proposal's final receipt (which names the proposal and every record saved). Tested in `test_save_path.js` (section 18) with a change to
+Desk state and a listing in one request, stopped at each of its writes, then approved or declined from a fresh session: never half
+applied, never listed once applied, a decline refused once it applied, an edited proposal row settled, and a decision on another
+agent's row refused before anything is written.
+
 ## Reading through the connector (the claude.ai copies)
 
 The office copy reads every tab through the engine, which refuses a tab a stopped save still has open (`saveLegacy_`), so a half-done
@@ -168,11 +181,25 @@ Desk use the same code; #7's Desk reader can call it in place of its own `sheetH
 - `since` (the `rows` of an earlier call) also returns the tabs every row added since touched, whatever its state: a save that landed
   while the caller was reading (`'*'` when unknown, or when the journal got shorter).
 
-The Office (`loadSheet`) checks before reading and again after. A tab that is held (by a record or a range), or every tab when the check
-fails, keeps what it showed last (read whole earlier) or shows nothing; a tab a save touched while it was being read is read again (up to
-three times, then held). The status line says so, never "Everything is running". Through the engine, a tab the engine refuses as held is
-treated the same way. Rehearsed in `rehearse_saves.py` (sections 5 and 6): a held save on both routes, a fresh page during the hold, an
-unreadable journal, the release, and a save landing mid-read.
+**One coherent view, or the whole earlier one** (`Durable.sheetSnapshot(rawCall, sheet, readAll, tries, wait)`, used by the Office on both routes,
+and the call #7's Desk reader should use). The journal has no version number the connector could pin, so a view counts as current only
+when the journal shows **no open save before the read and none after it, and its row count didn't change** between the two checks: every
+save writes its intent row before any part lands and leaves its open state only after every part has landed, so no save could have been
+part way through, or landed, while those tabs were being read. Otherwise the whole read starts again from the top (a save landing
+between two tabs, or two saves landing one after another across several tabs), up to three times; when a save was open (every save is,
+for a moment, while it lands) it first waits a moment, so a normal save in flight doesn't hold the view. Still not clean, a save held open, an
+engine-held tab, or a journal that can't be read: the answer is `held`, and the Office keeps **its whole earlier view** (or shows nothing
+yet) and says so in the status line ("…everything shows as of <time>. Refresh in a minute."), never "Everything is running". No tab is
+ever shown from a newer generation than another. Through the engine the reads are refused while a save holds their tab, which counts as
+held the same way. Tested in `test_durable.js` (two successive saves across several tabs, three saves in a row, a hold open at the first
+check, a save in flight that lands while it waits, a hold that clears during the read) and rehearsed in `rehearse_saves.py` (sections 5
+and 6): a held save on both routes, a fresh page during the hold, an unreadable journal, the release, two saves landing across two tabs, a
+hold that opens after the first check and clears before the second (its mid-read status is never shown).
+
+Not covered: writes the engine makes outside the journal (`ripple_` and `freshen_` status cells, see the table below) don't open a journal
+row, so a read can't see them landing. They change single status cells, and the next save adopts them.
+
+`Durable.sheetHeld(rawCall, sheet, since)` stays exported for a caller that wants the record-level detail (which records and tabs are held).
 
 Why the journal and not the engine's list of open saves: the list is a Script property, which the connector can't read. It isn't needed
 here: every save writes its intent row before any part lands and marks it committed only after every part has landed, and recovery and
@@ -211,6 +238,13 @@ save whose answer was lost is matched by its own receipt (`status`, as committed
 most one every 30 seconds); the journal itself is bounded by #2. The claude.ai copy's direct connector reads hold no lock, so it reads
 the journal before and after the records and throws the read away if the journal changed in between (every save writes its intent row
 before any record part): it never shows a half-landed save (`test_deskstate.js` tries every ordering of a read against a real save).
+It uses `Durable.sheetHeld` with `since` rather than `sheetSnapshot`: the Desk reads one tab at a time, and its only cross-tab dependency
+(which listing this Desk belongs to) is checked again by the engine at the moment of every save, so it needs per-record held state
+(as `saveReadIn_` gives) rather than a whole-Sheet pause whenever any save anywhere is open.
+The listing is re-checked on every pass, never trusted from an earlier pass or a reload, and every Desk save carries the Desk's own
+address (`desk` on the step): the engine refuses it (`relinked`) unless exactly one of the agent's listings has that Desk link and it is
+the record's listing. When the link moves or doubles, the Desk backs up what it has, says so, opens the new listing's Desk state if it
+has one, and otherwise asks before saving anything there.
 The Desk sends only `deskState` through the mailbox. A first-ever Desk state is saved only when Chris taps "Save this as the Desk" on a Desk that started from nothing.
 The steps it follows:
 1. Load: `read {entity:'deskState'}` and find the record whose `links.listing` is the listing's ID. Keep its `revision` as `base`. If it is `corrupt`, keep the local state and show it. Never boot a damaged one.
@@ -271,7 +305,34 @@ and by reading through the old paths at every write of a stopped transition.
 | 15-minute watchers (`watch_`, `titleWatch_`, `draftLinks_`, …) | each gated on its own (the lock is held for one job at a time) | they read records and write To do, Marketing and drafts only |
 | `notifyFollowers` (run by hand) | gated | reads the listing's page |
 | Form receipts (`confirm_` naming the home) and lead forms | not gated | one address cell, or tabs that aren't records |
-| claude.ai copies over the Sheets connector | outside the engine. Writes: the Office's go straight to the Sheet the old way (at most once, never over a changed baseline; each is adopted as an "outside the save path" revision by the next save); the Desk's state goes through the mailbox (#7), within its list. Reads check the journal themselves (`Durable.sheetHeld`) | they can't reach the engine yet (see the mailbox, and "Reading through the connector") |
+| claude.ai copies over the Sheets connector | outside the engine. Before the save path is set up (no Saves tab): the Office's writes go straight to the Sheet the old way (at most once, never over a changed baseline; adopted as "outside the save path" revisions by the next save). Once the Sheet has a Saves tab: **read only**; every direct write is refused on the device before it is sent (see "Before cutover: both routes"). The Desk's state goes through the mailbox (#7), within its list. Reads use one coherent view (`Durable.sheetSnapshot`) | they can't reach the engine yet (see the mailbox, and "Reading through the connector") |
+
+## Before cutover: both routes
+
+Two routes write the Sheet, and neither may skip the revision, agent (tenant) and held-save checks once the save path is set up.
+
+1. **Through the engine** (the Office at office.ranchpnw.com and its Desk, AI jobs with writer keys, the mailbox). Every write goes
+   through `saveRun_` under the lock: the agent comes from the key, a stale revision is a conflict, a held record or tab waits. The old
+   `tool` writes (update/append values) are refused while `SAVE_PATH` is `on`, and the old buttons save through `saveRun_` (table above).
+   The mailbox is limited by its list ("What the mailbox may change").
+2. **Straight through Claude's Sheets connector** (the claude.ai copies of the Office and the Desk). The engine never sees these writes,
+   and the Sheet can't tell them apart from the engine's (both act as the Sheet's owner), so the engine can't check or stop them; it can
+   only notice them afterwards by hash. So this route is **read only once the Sheet has a Saves tab**: `durable.js` checks for the tab
+   before every direct write (new or kept from before) and refuses it on the device, with the reason shown and the change kept for Chris;
+   when it can't tell, nothing is written and the change waits. Before the Saves tab exists it writes the old way, as today. The
+   claude.ai copies keep reading (one coherent view) and send Desk state through the mailbox: a row appended to "Save requests" is the
+   one write that still goes, because the engine checks it (route 1) before anything is saved.
+
+What this is, plainly: a rule in the copy's own code, not a lock on the Sheet. A copy of the page made before this change, a hand edit, or
+another tool with edit access can still write the Sheet; those writes are adopted by hash as "outside the save path" revisions, never
+silently overwritten. Protecting the record columns (step 8 of the cutover) is what narrows that further. Every claude.ai copy is shipped
+with this gate before the migration (step 3) creates the Saves tab.
+
+Tested in `test_durable.js` (no Saves tab: writes as before; with it: a new change, a kept change sent again, and an update are each
+refused before anything is sent; can't tell: nothing written; the engine route is unaffected) and rehearsed in `rehearse_saves.py`
+(the claude.ai Office's write refused with no Sheets write made, then the engine route held and released). A mailbox request still
+goes after the cutover, and "Range not found" (an older engine's words for a missing tab) reads as no Saves tab, so shipping the Office
+before the engine can't blank its screens.
 
 ## The one-time migration (`saveMigrate_`)
 
@@ -295,20 +356,22 @@ it (it can't be waved through with `resolve`). Turning saving on afterwards is s
 1. Practice: done on this branch.
 2. Chris sets `SAVE_SECRET` (a long random value; never in chat or code). Deploy the engine with the save path, still off (`SAVE_PATH` unset). `type:'save'` refuses every call, the ping names no principal,
    and nothing else changes. *Needs Chris.*
-3. Pause the screens, run `saveFingerprint_()` and keep what it prints, then make a copy of the Sheet (File, Make a copy). Then a dry run
+3. First, the claude.ai copies must already carry the cutover gate (the ship in step 4 can come before this step: with no Saves tab and
+   a ping that names no principal they behave exactly as today). Then pause the screens, run `saveFingerprint_()` and keep what it prints, then make a copy of the Sheet (File, Make a copy). Then a dry run
    of the migration on the live Sheet, read the report, then run it. Only new columns are added. *Live Sheet: needs Chris.*
 4. Ship the Office and its Desk (`ship.sh`, both repos and both artifacts, rule 19). They keep the old path while the ping names no
    principal. Then Chris sets the Script property `SAVE_PATH` to `on`: from their next sign-in their writes go through the gate.
    *Turning it on needs Chris.* An older engine, or the switch off, keeps the old path, so the order of steps 2 and 4 can't break saving.
 5. Writer keys for each AI job (stored by Chris as secrets, never in chat or code). The playbooks then save through the endpoint.
 6. #7, #9 and #10 adopt the calls above on their branches, each with its own review.
-7. Chris picks what the mailbox may change ((a), (b) or (c) above; (b) until he does). Schedule `saveDrain_` (and a nightly `saveRecover_`),
+7. Chris picks what the mailbox may change ((a), (b) or (c) above; (b), the recommended practice setting, until he does). Schedule `saveDrain_` (and a nightly `saveRecover_`),
    which is a trigger change. *Needs Chris.* Then the claude.ai copies use the mailbox for desk state (and, per his choice, listings)
    until they can call the engine.
 8. When every writer has moved, protect the record columns in the Sheet so hand edits can't change IDs.
 
 **Rollback** at any step: set `SAVE_PATH` to `off` (or redeploy the previous engine version). The screens fall back on their own when the
-engine's ping has no principal. The added columns and the Saves tab are harmless to every existing reader.
+engine's ping has no principal. The added columns and the Saves tab are harmless to every existing reader. While the Saves tab exists
+the claude.ai copies stay read only; going back to the copy (below) removes the tab, and they write the old way again.
 
 **Going back to the copy (a verified restore).** Set `SAVE_PATH` to `off`. Copy every tab back from the copy made in step 3 (and delete
 tabs the copy doesn't have, such as Saves). Clear the Script property `SAVE_OPEN_OPS`. Run `saveVerify_(<the fingerprint from step 3>)`:

@@ -162,7 +162,21 @@ const Durable = (function () {
   // The engine's save path is on but this copy signed in without it (its ping failed): the engine refuses the old write before touching
   // anything. That is a definite "not saved", never "uncertain", so it doesn't hold later changes; reloading signs in with the save path.
   const pathRefusal = e => /go through the save path/.test(String(e && e.message || e));
+  // Cutover gate (save-path.md, "Before cutover: both routes"). A copy that writes straight through the Sheets connector (claude.ai)
+  // can't be checked by the engine (revision, agent, held saves), so once the save path has been set up on this Sheet (it has a Saves
+  // journal) it only reads: every change it would write, new or kept from before, is refused and stays on the device for Chris.
+  // Can't tell: kept and tried later (never written blind). The office copy's old route goes through the engine, which has its own gate.
+  const NO_TAB = /unable to parse range|range not found/i;   // the connector's and the engine's (older versions) words for "no such tab"
+  const mailboxRow = body => body && body.name === 'append_values' && /^'?Save requests'?!/.test(String(body.input && body.input.range || ''));   // the engine checks these itself
+  const CUTOVER = 'This copy only reads your Sheet now: changes are made in your Office outside Claude, where they are checked first. Nothing was saved.';
+  async function connectorGate(sheet) {
+    const no = x => NO_TAB.test(String(x));
+    try { const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: "'Saves'!A1:A1" });
+      if (!r || typeof r !== 'object' || Array.isArray(r) || r.error || r.isError) return no(JSON.stringify(r || '').slice(0, 400)) ? 'open' : 'unknown';
+      return 'closed'; } catch (e) { return no(e && e.message || e) ? 'open' : 'unknown'; }
+  }
   async function stepSheet(it, body) {
+    if (who && who.connector && !mailboxRow(body)) { const g = await connectorGate(it.sheet); if (g === 'closed') return { how: 'refused', reason: CUTOVER }; if (g !== 'open') return { how: 'kept' }; }
     try { return await stepSheet_(it, body); } catch (e) { if (pathRefusal(e)) return { how: 'refused', reason: String(e.message || e).slice(0, 300) }; throw e; }
   }
   async function stepSheet_(it, body) {
@@ -377,7 +391,7 @@ const Durable = (function () {
   async function signIn_(o) {
     o = o || {}; if (!o.principal) throw new Error('signIn needs the principal the server (or claude.ai) verified');
     aes = null; if (o.secret && typeof crypto !== 'undefined' && crypto.subtle && te) aes = await deriveKey(String(o.secret), String(o.principal));
-    engine = o.engine || null; mbox = engine ? null : (o.mailbox || null); who = { principal: String(o.principal) };   // mailbox: record saves only (save()); Sheets writes (call()) never go that way
+    engine = o.engine || null; mbox = engine ? null : (o.mailbox || null); who = { principal: String(o.principal), connector: o.connector !== undefined ? !!o.connector : String(o.principal) === 'claude.ai' };   // mailbox: record saves only (save()), never Sheets writes; connector: writes straight to the Sheet (read-only once the save path is set up)
     // a page that stopped while working a change: once its lease runs out, a claimed change was never sent (pending again);
     // a "sending" one goes again through the engine (safe), or to Chris if it went through the connector.
     await withLock(async () => { await importV3(); expire();
@@ -434,7 +448,7 @@ const Durable = (function () {
   const SAVE_TABS = { listing: 'Listings', seller: 'Sellers', offer: 'Offers', buyerDeal: 'Buyer deals', document: 'Documents', job: 'Jobs', deskState: 'Desk state' };
   const OPEN_SAVE = { intent: 1, undoing: 1, 'needs a look': 1 };
   async function sheetHeld(rawCall, sheet, since) {
-    const call = rawCall || raw, missing = x => /unable to parse range/i.test(String(x));   // only "no such tab"; any other error fails closed
+    const call = rawCall || raw, missing = x => NO_TAB.test(String(x));   // only "no such tab"; any other error fails closed
     const get = async range => { let r; try { r = await call('Google Sheets', 'get_values', { spreadsheetId: sheet, range }); } catch (e) { if (missing(e && e.message || e)) return null; throw new Error('the list of saves can’t be read'); }
       if (!r || typeof r !== 'object' || Array.isArray(r) || r.error || r.isError) { if (missing(JSON.stringify(r || '').slice(0, 400))) return null; throw new Error('the list of saves can’t be read'); }
       if (r.values === undefined) return []; if (!Array.isArray(r.values) || !r.values.every(Array.isArray)) throw new Error('the list of saves can’t be read'); return r.values; };
@@ -460,11 +474,33 @@ const Durable = (function () {
     });
     return out;
   }
+  /** sheetSnapshot(rawCall, sheet, readAll, tries, wait): one coherent view of several tabs, as of one committed point in the journal.
+      readAll() reads every tab the view needs and answers { values, held } (held: a reason, when the engine refused a tab as held).
+      Accepted only when the journal shows no open save before and after the read and gained no row in between (every save adds its
+      row before any part lands), so no tab comes from a different moment than another. Otherwise it starts again from the top (up to
+      tries, default 3); when a save was open (most are, for a moment, while they land) it first waits (wait: ms, default 1500, or an
+      async function). Answers { ok:true, values, rows } or { held: reason } (keep the whole earlier view; never a mix). */
+  const heldAny = h => !!(h.all || Object.keys(h.ids).length || Object.keys(h.tabs).length);
+  async function sheetSnapshot(rawCall, sheet, readAll, tries, wait) {
+    const check = async () => { try { return await sheetHeld(rawCall, sheet); } catch (e) { return { failed: 'unfinished saves couldn’t be checked' }; } };
+    const why = h => h.failed || h.all || Object.values(h.ids)[0] || Object.values(h.tabs)[0] || '';
+    const n = tries || 3, pause = typeof wait === 'function' ? wait : () => new Promise(r => setTimeout(r, wait == null ? 1500 : wait));
+    let last = '';
+    for (let t = 0; t < n; t++) {
+      if (t && last) await pause();
+      const h1 = await check(); if (h1.failed) return { held: h1.failed }; if (heldAny(h1)) { last = why(h1); continue; }   // a save in flight: wait and try again
+      const got = await readAll(); if (got && got.held) return { held: got.held };
+      const h2 = await check(); if (h2.failed) return { held: h2.failed }; if (heldAny(h2)) { last = why(h2); continue; }
+      if (h2.rows === h1.rows) return { ok: true, values: got.values, rows: h2.rows };
+      last = 'saves are landing right now';   // a save started or finished during the read: read it all again
+    }
+    return { held: last };
+  }
   /** start(rawCall, changed, isEnabled, isConnected, scopeName): wiring only. Nothing is sent or shown until signIn(). */
   function start(rawCall, changed, isEnabled, isConnected, scopeName) {
     raw = rawCall; onChange = changed || null; enabled = isEnabled || enabled; connected = isConnected || connected; scope = String(scopeName || '');
   }
-  return { start, signIn, signOut, call, save, flush, bar, forget, again, useMine, sheetHeld,
+  return { start, signIn, signOut, call, save, flush, bar, forget, again, useMine, sheetHeld, sheetSnapshot,
     waiting: () => (who ? safeList().filter(mine) : []), count: () => (who ? safeList().filter(x => mine(x) && x.state === 'pending').length : 0),
     principal: () => (who ? who.principal : null), route: () => (!who ? null : engine ? 'engine' : mbox ? 'mailbox' : 'sheet'), _norm: norm, _rowEq: rowEq, _open: open };
 })();

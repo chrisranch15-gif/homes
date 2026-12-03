@@ -15,6 +15,8 @@ profiles, each with its own storage) against the practice engine with the save p
      same state; held the same way, nothing is sent, and it lands through the mailbox once cleared
   9. a save lands while the claude.ai Desk is reading: the connector's read of the records is served from the moment the save is half
      landed (its journal row still says intent); the Desk throws that read away, reads again and opens only the committed state
+ 10. the Desk link moves to the other listing while both Desks are open: nothing more reaches the old listing; each Desk backs up what
+     it had, says the link moved, and asks before saving anything to the new listing
 All data is synthetic (a practice listing and made-up marks).
 Run: python3 source/practice/rehearse_desk.py"""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
@@ -47,7 +49,7 @@ def main():
     try:
         # the listing record whose Desk link is this Desk (in the live Sheet: the Listings row's Desk column, given its ID by the migration)
         lid = post({'type': 'save', 'key': KEY, 'action': 'save', 'op': 'oprehearselisting01', 'steps': [{'entity': 'listing', 'changes': {'address': '4242 Practice Ln E', 'status': 'Active', 'desk': DESK + '#desk'}}]})['receipt']['records'][0]['id']
-        post({'type': 'save', 'key': KEY, 'action': 'save', 'op': 'oprehearselisting02', 'steps': [{'entity': 'listing', 'changes': {'address': '77 Other Home Rd', 'status': 'Active', 'desk': 'https://claude.ai/artifact/another-desk'}}]})
+        other = post({'type': 'save', 'key': KEY, 'action': 'save', 'op': 'oprehearselisting02', 'steps': [{'entity': 'listing', 'changes': {'address': '77 Other Home Rd', 'status': 'Active', 'desk': 'https://claude.ai/artifact/another-desk'}}]})['receipt']['records'][0]['id']
         recs = lambda: post({'type': 'save', 'key': KEY, 'action': 'read', 'entity': 'deskState'})['records']
         with sync_playwright() as p:
             chrome = shutil.which('google-chrome') or shutil.which('chromium')
@@ -190,6 +192,19 @@ def main():
             check(m.get('savesReadsAfter', 0) >= 2, 'the journal changed under the read, so the Desk read again (%s journal reads after)' % m.get('savesReadsAfter'))
             check(seen(pc) == 'B-mid-save' and pc.evaluate('__desk.status().base') == recs()[0]['revision'] == r0['revision'] + 1, 'it opened only the committed state, with its own revision (%s)' % recs()[0]['revision'])
             check(pc.locator('#deskbar').count() == 0 and not pc.evaluate("() => Object.keys(localStorage).some(k => k.indexOf('lc.desk.backup.') === 0)"), 'no false conflict and no backup')
+            print('\n10. the Desk link moves to the other listing')
+            def set_desk(lid_, url):
+                r = post({'type': 'save', 'key': KEY, 'action': 'read', 'entity': 'listing', 'id': lid_})['records'][0]
+                return post({'type': 'save', 'key': KEY, 'action': 'save', 'op': 'oprehearserelink' + lid_[2:10] + str(len(url)), 'steps': [{'entity': 'listing', 'id': lid_, 'base': r['revision'], 'changes': {'desk': url}}]})['ok']
+            before = recs()[0]
+            check(set_desk(lid, '') and set_desk(other, DESK + '#desk'), 'the Desk link moves from the practice listing to the other one')
+            pa.evaluate('v => __desk.change(v)', 'A-after-relink'); settle(pa)
+            pc.evaluate('v => __desk.change(v)', 'C-after-relink'); settle(pc); practice('drain'); settle(pc)
+            now = [r for r in recs() if r['links'].get('listing') == lid]
+            check(len(now) == 1 and now[0]['revision'] == before['revision'] and not [r for r in recs() if r['links'].get('listing') == other], 'nothing more reaches the old listing, and nothing is moved to the new one on its own (revision stays %s)' % before['revision'])
+            for name, pg, mk in (('office Desk', pa, 'A-after-relink'), ('claude.ai Desk', pc, 'C-after-relink')):
+                check(pg.locator('#deskbar').count() == 1 and pg.locator('#deskfirst').count() == 1 and pg.evaluate("m => Object.keys(localStorage).filter(k => k.indexOf('lc.desk.backup.') === 0).some(k => (JSON.parse(localStorage.getItem(k)).settings || {}).practiceMark === m)", mk),
+                      'the %s backs up its work, says the link moved, and asks before saving to the new listing' % name)
             check(not errs, 'no page errors' + ('' if not errs else ': ' + errs[0][:200]))
             b.close()
     finally:

@@ -35,6 +35,10 @@ def build(key):
         f'<button type="button" class="ph" data-i="{order.index(s)}" aria-label="Open photo: {E(title_of(s))}"><img loading="lazy" src="{ph(s, 1)}" alt="{E(title_of(s))}"></button>'
         for s in g if s in P) + '</div></section>' for name, g in L['groups'])
     feats = ''.join(f'<li><button type="button" class="ft" data-i="{order.index(s) if s in order else 0}"><img loading="lazy" src="{ph(s, 1)}" alt=""><span>{E(t)}</span></button></li>' for t, s in L['features'])
+    G = L.get('guide')  # optional link to the town guide for this home's neighborhood (any listing, any agent)
+    guide = (f'<section class="s"><div class="wrap"><p class="eb">The neighborhood</p><h2 style="font-size:clamp(30px,4vw,44px);margin-top:10px">Get to know {E(G["name"])}</h2>'
+             f'<p style="max-width:640px;font-size:17px;line-height:1.65;margin:14px 0 0">{E(G.get("text", ""))}</p>'
+             f'<div class="ctas"><a class="btn dark" href="{E(G["url"])}">Explore the {E(G["name"])} guide</a></div></div></section>') if G else ''
     credit = f'<p class="credit">Photos: {E(L["credit"])}</p>' if L.get('credit') else ''
     cfg = json.dumps({'api': API, 'key': key, 'listing': addr, 'photos': [{'src': ph(s), 'alt': title_of(s)} for s in order]})
     ld = json.dumps({'@context': 'https://schema.org', '@type': L.get('type', 'SingleFamilyResidence'), 'name': addr, 'url': url,
@@ -101,7 +105,7 @@ input,select,textarea{{font:inherit;font-size:16px;padding:12px 14px;border-radi
 <main>
 <section class="s"><div class="wrap"><p class="eb">{E(L.get('eyebrow', 'The home'))}</p>{'<p class="lede">' + E(lede) + '</p>' if lede else ''}
 <div class="spec">{spec}</div>{more}
-<ul class="feats{" n4" if len(L["features"]) == 4 else ""}">{feats}</ul></div></section>
+<ul class="feats{" n4" if len(L["features"]) == 4 else ""}">{feats}</ul></div></section>{guide}
 <section class="s" id="photos"><div class="wrap"><p class="eb">Every photo</p><h2 style="font-size:clamp(30px,4vw,44px);margin-top:10px">Take the tour from here</h2>{gal}{credit}</div></section>
 <section class="s dark" id="tour"><div class="wrap"><p class="eb">See it in person</p><h2 style="font-size:clamp(30px,4vw,44px);margin-top:10px">Let's get you inside.</h2>
 <div class="tabs" role="tablist"><button type="button" class="tab" role="tab" aria-selected="true" data-t="tour">Request a tour</button><button type="button" class="tab" role="tab" aria-selected="false" data-t="question">Ask a question</button><button type="button" class="tab" role="tab" aria-selected="false" data-t="follow">Follow this home</button></div>

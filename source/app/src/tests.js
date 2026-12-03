@@ -377,6 +377,29 @@ var LCTests = (function () {
     return { pass: cards.length >= 10 && !/water view|shiplap|beneath the deck/.test(txt) && bad.ok === false && good.ok && /24×22/.test(deck.body) && deck.sources.length === 2, detail: cards.length + ' cards, each traced to its fact sources; “water view” card refused' };
   });
 
+  // Photos are in Drive (Dec 3, 2026): the Desk shows the sellers' gallery and portal exactly as the Office does, from the one job row
+  test('Photo preview', 'The Desk reads the preview state from its one job row, the same words as the Office', function () {
+    var PK = typeof PreviewKit !== 'undefined' ? PreviewKit : require('./preview.js');
+    var LH = ['Address', 'Status', 'Photos folder', 'Floor plan required', 'Gallery', 'Listing ID'], F = 'FIX19917folder00', A = '19917 145th St E', ID = 'L-DESK19917A', K = PK.keyOf(ID, F);
+    var list = [LH, [A, 'Preparing', 'https://drive.google.com/drive/folders/' + F, 'No', '', ID]];
+    var row = function (o) { o['Listing ID'] = ID; return [PK.HEADERS, PK.HEADERS.map(function (h) { return o[h] != null ? String(o[h]) : ''; })]; };
+    var at = new Date(2026, 11, 3, 9, 40).getTime(), st = function (j) { return PK.status(list, j, [], A, at); };
+    var q = st(row({ Key: K, Home: A, Folder: F, State: 'Queued', Photos: 5, Manifest: '[{}]' })), b = st(row({ Key: K, Home: A, Folder: F, State: 'Building' }));
+    var r = st(row({ Key: K, Home: A, Folder: F, State: 'Ready', Photos: 5, Review: 'https://claude.ai/artifact/z', Gallery: 'https://homes.ranchpnw.com/preview/19917-0123456789.html', Generation: 2, 'Private check': 'Passed · 2026-12-03 09:30 · gen 2' })), x = st(row({ Key: K, Home: A, Folder: F, State: 'Blocked', Reason: 'No photos in the folder yet' }));
+    var none = PK.status([LH, [A, 'Preparing', '', '', '', ID]], [PK.HEADERS], [], A, at);
+    return { pass: K === 'preview|L-DESK19917A|FIX19917folder00' && q.text === 'Queued · next check 10:19' && q.detail === '5 photos · No floor plan for this listing' && b.text === 'Building' && r.text === 'Ready for review' && r.review === 'https://claude.ai/artifact/z' && r.canPublish && r.gen === 2 && !r.live
+      && x.text === 'Blocked: No photos in the folder yet' && x.canRetry && none.state === 'none' && st([PK.HEADERS]).state === 'linked',
+      detail: [q.text, b.text, r.text, x.text, none.text].join(' | ') };
+  });
+  test('Photo preview', 'A second tap queues the same row again (never a second job), keeps the gallery link and starts a new generation', function () {
+    var PK = typeof PreviewKit !== 'undefined' ? PreviewKit : require('./preview.js');
+    var LH = ['Address', 'Status', 'Photos folder', 'Listing ID'], F = 'FIX19917folder00', A = '19917 145th St E', ID = 'L-DESK19917A', K = PK.keyOf(ID, F), list = [LH, [A, 'Preparing', F, ID]];
+    var jobs = [PK.HEADERS, PK.HEADERS.map(function (h) { return { Key: K, Home: A, Folder: F, State: 'Ready', Tries: '1', Review: 'https://claude.ai/artifact/z', Gallery: 'https://homes.ranchpnw.com/preview/19917-0123456789.html', 'Listing ID': ID, Generation: '2', Approved: 'Chris · x', 'Approved gen': '2' }[h] || ''; })];
+    var q = PK.request(list, jobs, A, '2026-12-03 09:40', ID), fresh = PK.request(list, [PK.HEADERS], A, 'x', ID), v = function (h) { return q.values[PK.HEADERS.indexOf(h)]; };
+    return { pass: q.row === 2 && v('Key') === K && v('State') === 'Queued' && v('Tries') === 2 && v('Generation') === 3 && v('Review') === '' && v('Approved') === '' && v('Approved gen') === '' && v('Gallery') === 'https://homes.ranchpnw.com/preview/19917-0123456789.html' && fresh.row === 0,
+      detail: 'row ' + q.row + ' · tries ' + v('Tries') + ' · gen ' + v('Generation') + ' · link kept' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

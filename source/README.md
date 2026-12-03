@@ -40,6 +40,26 @@ WebP images, minifies, and writes robots.txt / sitemap.xml / llms.txt.
 - Never put Chris's email in source; his direct line is approved for marketing. The Apps Script sends to whichever account runs it. Full rules: ../CLAUDE.md
 - See `GUIDES.md` for the town-guide plan and the daily interview routine.
 
+## Sellers' galleries and portals (Photos are in Drive)
+One tap prepares two outputs per listing (source/playbooks/listing-launch.md, "Photo preview from Drive"): a shareable gallery at the
+unlisted `preview/<key>-<token>.html` (no sign-in; it can be forwarded) and the private seller portal (one Sellers row, a strong code,
+opened only when its **Access** is On). Publishing the gallery, enabling access and sending the links are each Chris's separate approval.
+- Build: `source/public-site/drive_preview.py` (from the Drive folder, outside the repo) or `photo_preview.py <key> --out DIR` (from the
+  site's photos); both render with `preview_page.py`, the one template (the 239 gallery: front exterior first and viewer photo 1,
+  `preview.hero` overrides; signature under the note; no floor-plan section or stat without plans). Publish an approved build with
+  `gallery_publish.py`, which publishes only the exact photos Chris approved (each pinned to its Drive id and sha256) and writes
+  `preview_token` and `"gallery_approved": {"by", "on", "job", "gen"}` to the listing file. The job runs through the engine's fenced
+  worker ops (claim, beat, ready, pushing, live, fail: one lease and one generation per job), so an older worker never links or publishes.
+- `source/checks/private_paths.py` lets a `preview/` file ship only with that token and approval record; `plan/`, portals, CMAs, deal
+  documents and client folders never ship. Tests: `python3 source/checks/test_private_paths.py`, `node source/checks/test_preview_status.js`,
+  `node source/practice/preview_check.js` (the whole flow in the practice Sheet, signed-out browsers included),
+  `node source/practice/preview_race_check.js` (identity, stale workers, lost acknowledgements, pinned photos, the privacy gate).
+- Every screen reads the states from `source/app/src/preview.js` (the Office gets it injected; the Desk builds it in).
+
+## Brand assets
+- `brand/chris-ranch-signature-v2.png` (190x63, alt "Chris"): Chris's signature. Use it **only** under notes Chris approves as coming
+  directly from him (the sellers' gallery note). Never on agent-voice, system or other agents' copy (rule 18).
+
 ## The Office: private values
 `source/office/index.html` holds `__MY_EMAILS__`. The public copy (`office/index.html`) gets `[]`; only the private claude.ai copy gets Chris's addresses, filled in at publish time. Never commit them.
 

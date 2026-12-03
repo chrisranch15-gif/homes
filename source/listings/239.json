@@ -18,9 +18,18 @@
    "17-239-s-301st-st-017",
    "13-239-s-301st-st-013"
   ],
-  "skip": [
-   "03-239-s-301st-st-003",
-   "11-239-s-301st-st-011"
+  "skip": [],
+  "held": [
+   {
+    "photo": "03-239-s-301st-st-003",
+    "why": "Near-duplicate aerial with a map pin",
+    "until": "Chris says it can show"
+   },
+   {
+    "photo": "11-239-s-301st-st-011",
+    "why": "Personal item in frame; waiting on a virtual edit",
+    "until": "Chris says it can show"
+   }
   ],
   "groups": [
    [
@@ -82,5 +91,9 @@
    ]
   ]
  },
- "preview_token": "24df63c16d"
+ "preview_token": "24df63c16d",
+ "gallery_approved": {
+  "by": "Chris",
+  "on": "2026-12-03"
+ }
 }

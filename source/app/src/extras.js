@@ -313,11 +313,15 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!A2:Q300' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC shadow'!A2:L2000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A2:E2000" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K60' }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:AZ60' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null)
-    ]).then(r => { ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1:AZ400" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Photo folders'!A1:AZ200" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Sellers'!A1:Z300" }).catch(() => null)
+    ]).then(r => { ui.pjobRows = r[13] ? liveRows(r[13]) : ui.pjobRows; ui.pfRows = r[14] ? liveRows(r[14]) : ui.pfRows; if (r[15]) { const raw = liveRows(r[15]); ui.contacts = PreviewKit.contacts(raw);   /* names and phone: this page's memory only */
+      ui.sellerRows = PreviewKit.sellerSlim(raw); } /* slimmed: no names, phone or emails */ ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -362,6 +366,66 @@ function photoBlock() {
 /* ---------- pending: the deal at the top, the sellers right under it, listing-stage tools sink to the bottom ---------- */
 function whenMs(v) { const t = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t) || /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t); if (!m) return 0;   // sheet dates in either shape, read the same on every browser
   const [y, mo, d] = /\//.test(t) ? [m[3], m[1], m[2]] : [m[1], m[2], m[3]]; return new Date(+y, +mo - 1, +d, +(m[4] || 12), +(m[5] || 0)).getTime(); }
+/* ---------- Photos are in Drive: the sellers' gallery and portal, the same status and buttons as the Office (PreviewKit, preview.js) ---------- */
+function previewNow() { return typeof PreviewKit === 'undefined' || !ui.listRows ? null : PreviewKit.status(ui.listRows, ui.pjobRows || [], ui.pfRows || [], street(), Date.now(), ui.sellerRows || [], { agent: (T().agent || {}).name || '', contacts: ui.contacts || [] }); }
+function previewRef() { const st = previewNow() || {}; return { id: st.id || '', address: street(), gen: st.gen }; }
+function previewBlock() {
+  const st = previewNow(); if (!st || !isStaff()) return '';
+  const btn = (t, act, extra, ghost) => `<button class="${ghost ? 'chip' : 'btn'}" data-act="${act}"${extra || ''} ${ui.busy === 'preview' ? 'disabled' : ''}>${t}</button>`;
+  const sure = act => ui.pvSure && ui.pvSure.act === act && Date.now() - ui.pvSure.t < 15000;
+  const acts = st.state === 'ready' ? btn(sure('preview-publish') ? 'Tap again to publish' : 'Publish gallery', 'preview-publish') + btn('Photos are in Drive', 'preview-in', ' data-retry="1"', 1)
+    : st.state === 'blocked' ? (st.canRetry ? btn('Retry', 'preview-in', ' data-retry="1"') : '') : st.state === 'live' ? btn('Photos are in Drive', 'preview-in', ' data-retry="1"', 1)
+    : st.state === 'queued' || st.state === 'building' || st.state === 'publishing' || st.state === 'none' ? '' : btn('Photos are in Drive', 'preview-in');
+  const links = [st.review && /^(ready|publishing|live)$/.test(st.state) ? `<a class="pv-review" href="${esc(st.review)}" target="_blank" rel="noopener">review copy</a>` : '', st.live ? `<a class="pv-live" href="${esc(st.live)}" target="_blank" rel="noopener">live link</a>` : ''].filter(Boolean).join(' · ');
+  const sh = st.share, p = st.portal;
+  const share = sh ? `<div id="pvshare" style="margin-top:10px"><div class="t" style="font-size:15px">What will be shared</div>
+    <p class="small" style="margin:4px 0 0">${esc(sh.photos + ' photo' + (sh.photos === 1 ? '' : 's') + (sh.plans ? ' and ' + sh.plans + ' floor plan' + (sh.plans === 1 ? '' : 's') : ', no floor plan'))}: ${esc(sh.names.join(', '))}</p>
+    <p class="small muted" style="margin:4px 0 0">${esc(sh.held)}</p><p class="small" id="pvforward" style="margin:4px 0 0">${esc(sh.warning)}</p>
+    <p class="small muted" style="margin:4px 0 0;word-break:break-all">Link: <span id="pvurl">${esc(sh.url)}</span></p></div>` : '';
+  const pacts = p.canAccess ? btn(sure('preview-access') ? 'Tap again to turn it on' : 'Enable seller access', 'preview-access') : p.canRetry && !p.needsPeople ? btn('Retry', 'preview-in', ' data-retry="1"', 1) : '';
+  const portal = `<div id="pvportal" data-state="${esc(p.state)}" style="margin-top:12px"><div class="t" style="font-size:15px">Seller portal · ${esc(p.text)}</div>
+    ${p.detail ? `<p class="small muted" style="margin:4px 0 0">${esc(p.detail)}</p>` : ''}${p.needsPeople ? '<p class="small muted" style="margin:4px 0 0">Add the sellers’ names and emails on the listing in the Office.</p>' : ''}${p.names || p.phone ? `<p class="small" id="pvcontact" style="margin:4px 0 0">${esc(p.names)}${p.names && p.phone ? ' · ' : ''}${p.tel ? `<a class="pv-tel" href="tel:${esc(p.tel)}">${esc(p.phone)}</a>` : esc(p.phone)}</p>` : ''}
+    ${p.link ? `<p class="small" style="margin:4px 0 0"><a class="pv-portal" href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.link)}</a></p>` : ''}${pacts ? `<div class="chips" style="margin-top:8px">${pacts}</div>` : ''}</div>`;
+  const m = st.email;   // the sellers' photo-preview email, for Chris to review: never sent or drafted by the system (rule 1)
+  const mail = m ? `<div id="pvemail" data-open="${m.canOpen ? 1 : 0}" style="margin-top:12px"><div class="t" style="font-size:15px">Email to the sellers · for your review</div>
+    <p class="small muted" style="margin:4px 0 0">Subject: <span id="pvesub">${esc(m.subject)}</span></p>
+    <textarea id="pvebody" rows="9" style="width:100%;margin-top:6px;font:inherit;font-size:14px;line-height:1.45;padding:8px;border:1px solid var(--line);border-radius:8px">${esc(m.body)}</textarea>
+    <p class="small muted" style="margin:4px 0 0">${esc(m.note)}</p>${m.canOpen ? `<div class="chips" style="margin-top:8px">${btn('Open in my email', 'preview-mail')}</div>` : ''}</div>` : '';
+  return `<div class="sharebar" id="preview" data-state="${esc(st.state)}"><div class="eyebrow">Sellers’ photos and portal</div>
+    <div class="t" style="margin-top:6px">Gallery · ${esc(st.text)}${links ? ' · ' + links : ''}</div>
+    ${st.detail ? `<p class="small muted" style="margin:6px 0 0">${esc(st.detail)}</p>` : ''}${st.suggest ? `<p class="small" style="margin:6px 0 0">${esc(st.suggest)}</p>` : ''}
+    ${st.state === 'none' ? '<p class="small muted" style="margin:6px 0 0">Link the folder from the listing in the Office.</p>' : ''}
+    <div class="chips" style="margin-top:12px">${acts}</div>${share}${portal}${mail}<p class="small muted" style="margin-top:10px">Publishing the gallery and opening the portal each wait for your tap. Nothing goes to the sellers: you send the links yourself.</p></div>`;
+}
+async function previewSheet(range) { return liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range })); }
+async function previewIn(el, act) {   // the same taps as the Office: the engine when it can be reached (office.ranchpnw.com/desk), else the same cells written for it
+  act = act || 'preview-in';
+  if ((act === 'preview-publish' || act === 'preview-access') && !(ui.pvSure && ui.pvSure.act === act && Date.now() - ui.pvSure.t < 15000)) { ui.pvSure = { act, t: Date.now() }; return render(); }   // each approval takes a second tap
+  ui.pvSure = null; ui.busy = 'preview'; render();
+  const by = ((T().agent || {}).name || 'Office').split(' ')[0];   // who approved, from the agent's profile (rule 18)
+  try {
+    if (act === 'preview-publish') {
+      if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE(Object.assign({ op: 'galleryApprove', by }, previewRef())); if (!r || !r.ok) throw new Error((r && r.reason) || 'try again'); }
+      else { const q = PreviewKit.approve(ui.listRows || [], await previewSheet("'Preview jobs'!A1:AZ400"), street(), by, liveNow(), previewRef().gen, previewRef().id); if (q.error) throw new Error(q.error);
+        for (const h of Object.keys(q.cells)) await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!" + PreviewKit.col(PreviewKit.HEADERS.indexOf(h)) + q.row, values: [[q.cells[h]]] }); }
+      toast('Approved. The gallery goes live at the next check. Sending the link is up to you.');
+    } else if (act === 'preview-access') {
+      if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE(Object.assign({ op: 'portalAccess', by }, previewRef())); if (!r || !r.ok) throw new Error((r && r.reason) || 'try again'); }
+      else { const raw = await previewSheet("'Sellers'!A1:Z300"), q = PreviewKit.access(raw, ui.listRows || [], street(), previewRef().id); if (q.error) throw new Error(q.error);
+        if (q.header) await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Sellers'!" + PreviewKit.col(q.col) + '1', values: [['Access']] });
+        await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Sellers'!" + PreviewKit.col(q.col) + q.row, values: [['On']] }); }
+      toast('Their portal is open. Nothing was sent: share the link when you’re ready.');
+    } else if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE(Object.assign({ op: 'photosIn', retry: !!(el && el.dataset.retry) }, previewRef())); if (!r || !r.ok) throw new Error((r && r.reason) || 'try again'); toast(r.state === 'Queued' ? 'Queued: ' + r.photos + ' photos. The gallery builds at the next check.' : 'Blocked: ' + r.reason); }
+    else {
+      const fresh = liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1:AZ400" }).catch(e => { if (/unable to parse range|not found/i.test(String(e && e.message))) return { values: [PreviewKit.HEADERS] }; throw new Error('couldn’t read the photo jobs'); }));   // a failed read never saves: it would add a second row
+      const q = PreviewKit.request(ui.listRows || [], fresh.length ? fresh : [PreviewKit.HEADERS], street(), liveNow(), previewRef().id); if (!q) throw new Error('Listing not found'); if (q.error) throw new Error(q.error);
+      if (q.row) await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A" + q.row + ':' + PreviewKit.col(PreviewKit.HEADERS.length - 1) + q.row, values: [q.values] });
+      else await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1", values: [q.values] });
+      toast('Queued. Your engine counts the photos and prepares the portal within 15 minutes, then the gallery builds at the next check.');
+    }
+  } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); }
+  ui.busy = null; liveLoad(true);
+}
 function realStage() {   // one status per home: the same answer the Office shows (accepted offer, the Listings status), never the demo's own state
   const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(), st = r ? String(r[3] || '') : '';
   if (/sold|closed/i.test(st)) return 'Closed'; if (pendingDeal() || /pending|contract/i.test(st)) return 'Under contract'; if (/coming soon/i.test(st)) return 'Coming soon'; if (/active|live/i.test(st)) return 'Live';   // closed wins, like the Office and the engine
@@ -765,6 +829,10 @@ async function socialSync() {
   ui.busy = null; render();
 }
 Object.assign(A, {
+  'preview-in': el => previewIn(el),
+  'preview-publish': el => previewIn(el, 'preview-publish'),
+  'preview-access': el => previewIn(el, 'preview-access'),
+  'preview-mail': () => { const t = document.getElementById('pvebody'), s = document.getElementById('pvesub'); location.href = 'mailto:?subject=' + encodeURIComponent(s ? s.textContent : '') + '&body=' + encodeURIComponent(t ? t.value : ''); },   // Chris's own email, his recipients, his Send
   'social-sync': () => socialSync(),
   'live-load': () => liveLoad(),
   'share-listing': async () => { try { if (navigator.share) { await navigator.share({ title: '19917 145th St E · Tehaleh', text: SHARE_TEXT, url: PUBLIC_PAGE }); return; } } catch (e) { if (e && e.name === 'AbortError') return; } copy(PUBLIC_PAGE); },

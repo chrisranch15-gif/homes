@@ -10,4 +10,5 @@ sj = os.path.join(os.path.dirname(sys.argv[2]), 'social.json')
 s = s.replace('__SOCIAL__', json.dumps(json.load(open(sj)) if os.path.exists(sj) else []), 1)
 s = s.replace('/*__IMPROVE_UI__*/', open(os.path.join(os.path.dirname(sys.argv[2]), '..', 'app', 'src', 'improve.js')).read(), 1)
 s = s.replace('/*__SOCIAL_UI__*/', open(os.path.join(os.path.dirname(sys.argv[2]), '..', 'app', 'src', 'social.js')).read(), 1)
+s = s.replace('/*__PREVIEW_KIT__*/', open(os.path.join(os.path.dirname(sys.argv[2]), '..', 'app', 'src', 'preview.js')).read(), 1)   # the photo preview's one status, shared with the Desk
 open(sys.argv[3], 'w').write(s)

@@ -232,11 +232,12 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E", listraw: 'Listings!A1:AZ60', pjobs: "'Preview jobs'!A1:AZ400", pfolders: "'Photo folders'!A1:AZ200", sellers: "'Sellers'!A1:Z300" };
+  const RAW = { listraw: 1, pjobs: 1, pfolders: 1, sellers: 1 };   // read with their header row: the photo and portal columns are found by name (Sellers is slimmed: its emails never stay on this device)
   const out = {};
-  await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
+  await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = RAW[k] ? rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: tabs[k] })) : await sheetRows(tabs[k]); if (k === 'sellers') { S.contacts = PreviewKit.contacts(out[k]); out[k] = PreviewKit.sellerSlim(out[k]); } } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
-  try { store('sheet', JSON.stringify({ at: S.at, out })); } catch (e) { }
+  try { store('sheet', JSON.stringify({ at: S.at, out: pvKeepable(out) })); } catch (e) { }   // the copy kept on this device holds no sellers' names, phone or emails
 }
 async function loadPosts() {
   try {
@@ -800,9 +801,11 @@ function needs() {
   Object.keys(pv).forEach(k => { const r = pv[k]; if (ids.has('pv:' + k)) return;
     out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${r[1]}`, s: 'Their sneak-peek page and email are ready. Send it whenever you like; it’s in your drafts.',
       acts: `${r[3] ? `<a class="pill" href="${esc(r[3])}" target="_blank" rel="noopener">Open the email</a>` : ''}${r[4] ? `<a class="pill ghost" href="${esc(r[4])}" target="_blank" rel="noopener">See their page</a>` : ''}<button class="pill ghost" data-act="pvsent" data-k="${esc(k)}" data-t="${esc(r[1])}">I sent it</button>` }); });
+  // Photos are in: the sellers' private preview starts when Chris taps "Photos are in Drive" (Dec 3, 2026: the Office used to start it by
+  // itself here, and "Start it again" queued a second job). This card only says where it stands and offers the same tap as the listing.
   Object.values(shoots()).forEach(x => { const k = hk(x.address); const when = toDate(x.ready); if (!x.address || pv[k] || !/ready|deliver/i.test(x.status || '') || !when || Date.now() - when > 5 * 864e5) return;   // only fresh deliveries (last 5 days)
-    if (!ids.has('pvstart:' + k)) { markDone({ id: 'pvstart:' + k, subject: x.address }, 'started'); runLaunchNow(x.address, true); }   // start it the moment the Office sees the photos are in
-    out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${x.address}`, s: 'Making the sellers’ sneak-peek page and email now. It shows up here in a few minutes.', acts: `<button class="pill ghost" data-act="pvgo" data-a="${esc(x.address)}">Start it again</button>` }); });
+    const st = previewOf(x.address); if (!st) return;
+    out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${x.address}`, s: st.suggest || ('Gallery: ' + st.text + ' · Portal: ' + st.portal.text), acts: pvActs(st, x.address) }); });
   return out;
 }
 
@@ -883,7 +886,7 @@ function render() {
     ${!S.sheet ? '<div class="group"><div class="empty"><div class="skel"></div><div class="skel" style="width:40%"></div></div></div>' : needsHtml(n)}${whatChanged()}</section>
 
   <section aria-label="Listings" data-tone="list" id="listings"><div class="h2row"><h2>Listings</h2><span style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="linkbtn" data-act="refresh" ${S.busy.all ? 'disabled' : ''}>${S.busy.all ? 'Updating…' : (S.at ? 'Updated ' + new Date(S.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' · Refresh' : 'Refresh')}</button><button class="pill ghost launch" data-act="shoot">${I.cal}<span>Order photos</span></button><button class="pill launch" data-act="launch">${I.plus}<span>Launch a listing</span></button></span></div>
-    <div class="group">${listings().length ? '' : !S.sheet ? `<div class="empty">${S.officeMode && !store('officeKey') ? 'Sign in to see your listings.' : 'Loading your listings…'}</div>` : !S.sheet.listings ? '<div class="empty">Couldn’t load your listings. Tap Refresh.</div>' : '<div class="empty">No listings yet. Launch your first one.</div>'}${listings().map(l => `<button class="lrow" data-act="listing" data-a="${esc(l.address)}">${l.photo ? `<img class="thumb" src="${esc(localPhoto(l.photo))}" alt="" onerror="this.onerror=null;this.src='${esc(l.photo)}'">` : '<span class="thumb" aria-hidden="true"></span>'}<span class="body"><span class="t" style="display:block">${esc(l.address)}</span><span class="s" style="display:block">${esc([stageOf(l.address).label, l.city, money(l.price), l.listed && stageOf(l.address).key === 'live' ? 'Day ' + (Math.floor((Date.now() - l.listed) / 864e5) + 1) : l.page ? '' : 'needs a page', offersFor(l.address).find(offerAccepted) ? (r => 'Accepted · ' + offerWho(r) + ' ' + money(r[5]))(offersFor(l.address).find(offerAccepted)) : offersFor(l.address).length ? offersFor(l.address).length + ' offer' + (offersFor(l.address).length > 1 ? 's' : '') + ' · best ' + money(Math.max(...offersFor(l.address).map(r => +r[5] || 0))) : dealFor(l.address) ? 'Offer / deal email waiting' : '', (shootFor(l.address) || {}).status ? 'Photos: ' + shootFor(l.address).status.toLowerCase() : ''].filter(Boolean).join(' · '))}</span></span>${I.chev}</button>`).join('')}</div></section>
+    <div class="group">${listings().length ? '' : !S.sheet ? `<div class="empty">${S.officeMode && !store('officeKey') ? 'Sign in to see your listings.' : 'Loading your listings…'}</div>` : !S.sheet.listings ? '<div class="empty">Couldn’t load your listings. Tap Refresh.</div>' : '<div class="empty">No listings yet. Launch your first one.</div>'}${listings().map(l => `<button class="lrow" data-act="listing" data-a="${esc(l.address)}">${l.photo ? `<img class="thumb" src="${esc(localPhoto(l.photo))}" alt="" onerror="this.onerror=null;this.src='${esc(l.photo)}'">` : '<span class="thumb" aria-hidden="true"></span>'}<span class="body"><span class="t" style="display:block">${esc(l.address)}</span><span class="s" style="display:block">${esc([stageOf(l.address).label, l.city, money(l.price), l.listed && stageOf(l.address).key === 'live' ? 'Day ' + (Math.floor((Date.now() - l.listed) / 864e5) + 1) : l.page ? '' : 'needs a page', pvShort(l.address), offersFor(l.address).find(offerAccepted) ? (r => 'Accepted · ' + offerWho(r) + ' ' + money(r[5]))(offersFor(l.address).find(offerAccepted)) : offersFor(l.address).length ? offersFor(l.address).length + ' offer' + (offersFor(l.address).length > 1 ? 's' : '') + ' · best ' + money(Math.max(...offersFor(l.address).map(r => +r[5] || 0))) : dealFor(l.address) ? 'Offer / deal email waiting' : '', (shootFor(l.address) || {}).status ? 'Photos: ' + shootFor(l.address).status.toLowerCase() : ''].filter(Boolean).join(' · '))}</span></span>${I.chev}</button>`).join('')}</div></section>
 
 
   <section aria-label="Deals" data-tone="need" id="deals"><div class="h2row"><h2>Deals</h2><span class="note" style="margin:0">Shadow mode · nothing sends</span></div>
@@ -1175,6 +1178,133 @@ function stageOf(a) {
   if (l.page && /active|live|coming soon|for sale/i.test(st)) return { key: 'live', label: /coming soon/i.test(st) ? 'Coming soon' : 'Live', since: l.listed };
   return { key: 'ready', label: 'Getting ready' };
 }
+/* ---------- Photos are in Drive (Dec 3, 2026): one tap prepares two things for the sellers, each with its own state, read by PreviewKit
+   (source/app/src/preview.js, the same code the Desk runs): the GALLERY (shareable, unlisted, no sign-in; private review copy first) and
+   the PORTAL (private; one Sellers row with a code, Access Off). Publishing the gallery and turning on access are each Chris's own tap,
+   recorded with who and when. Sending either link to the sellers is always his own step: nothing here sends or drafts. ---------- */
+const pvBy = () => AGENT_NAME_OFFICE.split(' ')[0];   // who approved, on the job row (the agent's own name)
+// The sellers' names and phone, read fresh with the Sheet (through your engine and its key on office.ranchpnw.com) and held in this
+// page's memory only: never in the copy this device keeps, so a reload or sign-out leaves none behind.
+function pvKeepable(out) {   // what may stay on this device: the Sheet without the sellers' names (Listings "Sellers") or contact details
+  const strip = rows => (rows || null) && rows.map((r, i) => { if (!i && r[0] === 'Address') return r; const c = r.slice(); c[4] = ''; return c; });
+  return Object.assign({}, out, { listings: strip(out.listings), listraw: strip(out.listraw) });
+}
+function pvId(a) { const st = previewOf(a); return (st && st.id) || ''; }
+function previewOf(a) { const sh = S.sheet || {}; return typeof PreviewKit === 'undefined' || !sh.listraw ? null : PreviewKit.status(sh.listraw, sh.pjobs || [], sh.pfolders || [], a, Date.now(), sh.sellers || [], { agent: pvAgent(), contacts: S.contacts || [] }); }
+function pvAgent() { try { return SIG.name; } catch (e) { return ''; } }   // the agent's own name from the profile (rule 18); SIG loads later in the page
+function pvShort(a) { const st = previewOf(a); if (!st) return ''; const g = { queued: 'gallery queued', building: 'gallery building', ready: 'gallery ready for review', publishing: 'gallery publishing', live: 'gallery live', blocked: 'gallery blocked' }[st.state];
+  return g ? 'Photos: ' + g + (st.portal.state === 'on' ? ' · portal on' : st.portal.state === 'ready' ? ' · portal ready for review' : st.portal.state === 'blocked' ? ' · portal blocked' : '') : st.suggest ? 'Photos look finished' : ''; }
+function pvSure(a, act) { return S.pvSure && S.pvSure.a === a && S.pvSure.act === act && Date.now() - S.pvSure.t < 15000; }
+function pvActs(st, a) {
+  const go = (t, retry) => `<button class="pill${retry ? ' ghost' : ''}" type="button" data-act="pvin" data-a="${esc(a)}"${retry ? ' data-retry="1"' : ''}>${t}</button>`;
+  if (st.state === 'ready') return `<button class="pill" type="button" data-act="pvpub" data-a="${esc(a)}">${pvSure(a, 'pvpub') ? 'Tap again to publish' : 'Publish gallery'}</button>${go('Photos are in Drive', 1)}`;
+  if (st.state === 'blocked') return st.canRetry ? go('Retry', 1) : '';   // two listings match: nothing to tap until one is marked Removed
+  if (st.state === 'queued' || st.state === 'building' || st.state === 'publishing') return '';
+  if (st.state === 'live') return go('Photos are in Drive', 1);
+  if (st.state === 'none') return `<button class="pill ghost" type="button" data-act="listing" data-a="${esc(a)}">Link the folder</button>`;
+  return go('Photos are in Drive');
+}
+function pvEmailHtml(st, n) {   // the sellers' photo-preview email, for Chris to review: never sent or drafted by the system (rule 1)
+  const m = st.email; if (!m) return '';
+  return `<div class="row plain" id="pvemail" data-open="${m.canOpen ? 1 : 0}"><div class="body"><div class="t" style="font-size:15px">Email to the sellers · for your review</div>
+    <div class="s">Subject: <span id="pvesub">${esc(m.subject)}</span></div>
+    <textarea id="pvebody-${n}" class="pvebody" rows="9" style="width:100%;margin-top:6px;font:inherit;font-size:14px;line-height:1.45;padding:8px;border:1px solid var(--line);border-radius:8px">${esc(m.body)}</textarea>
+    <div class="s">${esc(m.note)}</div></div><div class="acts">${m.canOpen ? `<a class="pill" id="pvemailgo" href="#" data-act="pvmail" data-n="${esc(n)}">Open in my email</a>` : ''}</div></div>`;
+}
+function pvShareHtml(st) {   // "What will be shared": the count, the photos, what's held back, the forward warning, the exact link
+  const sh = st.share; if (!sh) return '';
+  return `<div class="row plain" id="pvshare"><div class="body"><div class="t" style="font-size:15px">What will be shared</div>
+    <div class="s">${esc(sh.photos + ' photo' + (sh.photos === 1 ? '' : 's') + (sh.plans ? ' and ' + sh.plans + ' floor plan' + (sh.plans === 1 ? '' : 's') : ', no floor plan'))}: ${esc(sh.names.join(', '))}</div>
+    <div class="s">${esc(sh.held)}</div>
+    <div class="s" style="color:var(--accent)" id="pvforward">${esc(sh.warning)}</div>
+    <div class="s">Link: <span id="pvurl" style="word-break:break-all">${esc(sh.url)}</span></div></div></div>`;
+}
+function pvPortalHtml(st, a, n) {
+  const p = st.portal, acts = p.canAccess ? `<button class="pill" type="button" data-act="pvaccess" data-a="${esc(a)}">${pvSure(a, 'pvaccess') ? 'Tap again to turn it on' : 'Enable seller access'}</button>` : p.canRetry && !p.needsPeople ? `<button class="pill ghost" type="button" data-act="pvin" data-a="${esc(a)}" data-retry="1">Retry</button>` : '';
+  const people = p.needsPeople ? `<form class="form" id="pvp-${n}" style="margin-top:8px" onsubmit="return false"><div class="field"><label for="pvpn-${n}">Sellers’ names</label><input id="pvpn-${n}" name="names" autocomplete="off" placeholder="e.g. Sam and Alex"></div>
+    <div class="field"><label for="pvpe-${n}">Their emails</label><input id="pvpe-${n}" name="emails" type="text" inputmode="email" autocomplete="off" placeholder="Separate two with a comma"></div>
+    <div class="acts"><button class="pill" type="button" data-act="pvpeople" data-a="${esc(a)}">Save and prepare the portal</button></div></form>` : '';
+  return `<div class="row plain" id="pvportal" data-state="${esc(p.state)}"><div class="body"><div class="t" style="font-size:15px">Seller portal · ${esc(p.text)}</div>${p.detail ? `<div class="s">${esc(p.detail)}</div>` : ''}${p.names || p.phone ? `<div class="s" id="pvcontact">${esc(p.names)}${p.names && p.phone ? ' · ' : ''}${p.tel ? `<a class="pv-tel" href="tel:${esc(p.tel)}">${esc(p.phone)}</a>` : esc(p.phone)}</div>` : ''}${p.link ? `<div class="s"><a class="pv-portal" href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.link)}</a></div>` : ''}</div><div class="acts">${acts}</div></div>${people}`;
+}
+function pvBlock(a) {
+  const st = previewOf(a); if (!st) return '';
+  const n = hk(a).replace(/\W+/g, '-'), chk = S.pvCheck && S.pvCheck.a === a ? S.pvCheck : null;
+  const links = [st.review && /^(ready|publishing|live)$/.test(st.state) ? `<a class="pv-review" href="${esc(st.review)}" target="_blank" rel="noopener">review copy</a>` : '', st.live ? `<a class="pv-live" href="${esc(st.live)}" target="_blank" rel="noopener">live link</a>` : ''].filter(Boolean).join(' · ');
+  const line = `<div class="row plain" id="pvstate" data-state="${esc(st.state)}"><div class="body"><div class="t" style="font-size:15px">Gallery · ${esc(st.text)}${links ? ' · ' + links : ''}</div>${st.detail ? `<div class="s">${esc(st.detail)}</div>` : ''}${st.suggest ? `<div class="s" style="color:var(--accent)">${esc(st.suggest)}</div>` : ''}</div><div class="acts">${pvActs(st, a)}</div></div>`;
+  const folder = `<form class="form" id="pvf-${n}" style="margin-top:8px" onsubmit="return false"><div class="field"><label for="pvfi-${n}">Drive folder with the photos</label><input id="pvfi-${n}" name="folder" value="${esc(chk ? chk.folder : st.folderRaw)}" placeholder="Paste the folder’s link from Drive" autocomplete="off"></div>
+    ${chk ? `<p class="s" style="margin:-4px 0 10px">${chk.ok ? `Found <b>${esc(chk.name)}</b>: ${esc(chk.counts)}. Is that the right folder?` : esc(chk.reason)}</p>` : st.folderName ? `<p class="s" style="margin:-4px 0 10px">Linked: ${esc(st.folderName)}</p>` : ''}
+    <div class="acts">${chk && chk.ok ? `<button class="pill" type="button" data-act="pvfolder" data-save="1" data-a="${esc(a)}">Yes, link it</button>` : `<button class="pill ghost" type="button" data-act="pvfolder" data-a="${esc(a)}">${st.folder ? 'Change folder' : 'Check the folder'}</button>`}
+    <label style="display:flex;align-items:center;gap:8px;font-size:14px;min-height:44px;cursor:pointer"><input type="checkbox" data-act="pvplan" data-a="${esc(a)}" ${st.required ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--accent)">Floor plan required</label></div></form>`;
+  return `<h4 class="mini" style="margin-top:16px">Sellers’ photos and portal</h4><div class="group">${line}${pvShareHtml(st)}${pvPortalHtml(st, a, n)}${pvEmailHtml(st, n)}</div>${folder}<p class="note" style="margin:6px 0 0">Publishing the gallery and opening the portal each wait for your tap. Nothing goes to the sellers: you send the links yourself.</p>`;
+}
+async function pvReload(a) { try { await loadSheet(); } catch (e) { } render(); if ($('#sheet') && a) deskView(a); }
+async function pvCell(a, name, value) {   // claude.ai (no engine key here): write one Listings cell by its header, the header too if it's new
+  const tab = 'Listings';
+  const all = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${tab}'!A1:AZ400` })), head = (all[0] || []).map(h => String(h || '').trim());
+  let c = head.indexOf(name), r = 0;
+  const L = PreviewKit.listing(all, a, pvId(a)); if (!L || L.ambiguous) throw new Error(L ? 'Two listings match this address. Mark the old one Removed.' : 'Listing not found'); r = L._row;
+  if (c < 0) { c = head.length; await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `'${tab}'!` + PreviewKit.col(c) + '1', values: [[name]] }); }
+  await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `'${tab}'!` + PreviewKit.col(c) + r, values: [[value]] });
+}
+async function pvJobCells(row, cells) { for (const h of Object.keys(cells)) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Preview jobs'!" + PreviewKit.col(PreviewKit.HEADERS.indexOf(h)) + row, values: [[cells[h]]] }); }
+async function pvAct(b) {
+  const a = b.dataset.a, act = b.dataset.act; b.disabled = true;
+  try {
+    if (act === 'pvfolder') {
+      const v = b.dataset.save && S.pvCheck && S.pvCheck.a === a ? S.pvCheck.folder : ($('#pvfi-' + hk(a).replace(/\W+/g, '-')) || {}).value || '';   // "Yes, link it" saves exactly the folder that was checked
+      if (!PreviewKit.folderId(v)) { S.pvCheck = { a, folder: v, ok: false, reason: 'That isn’t a Drive folder link. Open the folder in Drive and copy its link.' }; return deskView(a); }
+      if (S.officeMode) {
+        const r = await engine({ op: 'photosFolder', id: pvId(a), address: a, folder: v, save: !!b.dataset.save }).catch(err => ({ ok: false, reason: err.message }));
+        S.pvCheck = r.ok && !b.dataset.save ? { a, folder: v, ok: true, name: r.name, counts: [r.photos + ' photo' + (r.photos === 1 ? '' : 's'), r.plans ? r.plans + ' floor plan' + (r.plans === 1 ? '' : 's') : 'no floor plan'].join(', ') } : r.ok ? null : { a, folder: v, ok: false, reason: r.reason };
+        if (r.ok && b.dataset.save) { toast('Linked: ' + r.name + '. Tap Photos are in Drive when the upload is done.'); return pvReload(a); }
+        return deskView(a);
+      }
+      await pvCell(a, 'Photos folder', PreviewKit.folderId(v)); S.pvCheck = null;
+      toast('Saved. Your engine checks the folder and shows its name within 15 minutes.'); return pvReload(a);
+    }
+    if (act === 'pvplan') {
+      if (S.officeMode) { const r = await engine({ op: 'planRequired', id: pvId(a), address: a, value: b.checked ? 'Yes' : 'No' }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.'); } else await pvCell(a, 'Floor plan required', b.checked ? 'Yes' : 'No');
+      toast(b.checked ? 'A floor plan is required: the gallery waits for one.' : 'No floor plan needed: the gallery says so if there isn’t one.'); return pvReload(a);
+    }
+    if (act === 'pvin') {
+      if (S.officeMode) {
+        const r = await engine({ op: 'photosIn', id: pvId(a), address: a, retry: !!b.dataset.retry });
+        if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.');
+        if (r.state === 'Queued') { fireNow('preview · ' + a); toast(`Queued: ${r.photos} photo${r.photos === 1 ? '' : 's'}${r.plans ? ', ' + r.plans + ' floor plan' + (r.plans === 1 ? '' : 's') : ', no floor plan'}. The gallery builds at the next check.`); }
+        else toast('Blocked: ' + r.reason);
+        return pvReload(a);
+      }
+      const all = S.sheet || {}, fresh = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A1:AZ400" }).catch(e => { if (/unable to parse range|not found/i.test(String(e && e.message))) return { values: [PreviewKit.HEADERS] }; throw new Error('Couldn’t read the photo jobs. Try again.'); }));   // read fresh: one row per key, even from two devices. A failed read never saves (it would add a second row)
+      const q = PreviewKit.request(all.listraw || [], fresh.length ? fresh : [PreviewKit.HEADERS], a, nowStamp(), pvId(a)); if (!q) throw new Error('Listing not found'); if (q.error) throw new Error(q.error);
+      if (q.row) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A" + q.row + ':' + PreviewKit.col(PreviewKit.HEADERS.length - 1) + q.row, values: [q.values] });
+      else await append('Preview jobs', [q.values]);
+      toast('Queued. Your engine counts the photos and prepares the portal within 15 minutes, then the gallery builds at the next check.'); return pvReload(a);
+    }
+    if (act === 'pvpub' || act === 'pvaccess') {   // each an approval: a second tap within 15 seconds confirms it
+      if (!pvSure(a, act)) { S.pvSure = { a, act, t: Date.now() }; return deskView(a); }
+      S.pvSure = null;
+      if (act === 'pvpub') {
+        if (S.officeMode) { const r = await engine({ op: 'galleryApprove', id: pvId(a), address: a, by: pvBy(), gen: (previewOf(a) || {}).gen }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.'); }
+        else { const fresh = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A1:AZ400" })), q = PreviewKit.approve((S.sheet || {}).listraw || [], fresh, a, pvBy(), nowStamp(), (previewOf(a) || {}).gen, pvId(a));
+          if (q.error) throw new Error(q.error); await pvJobCells(q.row, q.cells); }
+        fireNow('publish gallery · ' + a); toast('Approved. The gallery goes live at the next check. Sending the link is up to you.'); return pvReload(a);
+      }
+      if (S.officeMode) { const r = await engine({ op: 'portalAccess', id: pvId(a), address: a, by: pvBy() }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.'); }
+      else { const q = PreviewKit.access(rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Sellers'!A1:Z300" })), (S.sheet || {}).listraw || [], a, pvId(a)); if (q.error) throw new Error(q.error);
+        if (q.header) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Sellers'!" + PreviewKit.col(q.col) + '1', values: [['Access']] });
+        await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Sellers'!" + PreviewKit.col(q.col) + q.row, values: [['On']] }); }
+      toast('Their portal is open. Nothing was sent: share the link when you’re ready.'); return pvReload(a);
+    }
+    if (act === 'pvpeople') {   // the sellers' names and emails: only from Chris, only into the Sheet (never the repository)
+      const n = hk(a).replace(/\W+/g, '-'), names = (($('#pvpn-' + n) || {}).value || '').trim(), emails = (($('#pvpe-' + n) || {}).value || '').trim();
+      if (!names || !/@/.test(emails)) throw new Error('Add their names and at least one email.');
+      if (!S.officeMode) throw new Error('Add them from your Office at office.ranchpnw.com: your engine makes their code there.');
+      const r = await engine({ op: 'portalSellers', id: pvId(a), address: a, names, emails }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.');
+      toast('Saved. Their portal is ready for your review, closed until you turn access on.'); return pvReload(a);
+    }
+  } catch (err) { toast('Not saved. ' + (err.message || 'Try again.')); }
+  finally { b.disabled = false; }
+}
 /* ---------- The Desk: one deal's room, for every listing. Opens from the Office; only the current stage is open. ---------- */
 // Open houses: one log tab, the last row for an id wins (Published or Canceled). Pages, portals and invite posts all read it.
 function ohKey(a) { const l = listings().find(x => hk(x.address) === hk(a)) || {}; return String(l.page || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/, '') || (String(a).match(/^\d+/) || [''])[0]; }
@@ -1251,7 +1381,7 @@ function deskView(a) {
       item(has(/title (opened|reviewed)/i), 'Open title', '', has(/title (opened|reviewed)/i) ? '' : btn('title', 'Open title')),
       item(has(/title reviewed/i), 'Review title', has(/title reviewed/i) ? 'Sellers see “Title reviewed”' : 'When the title report is in and looks clean', has(/title opened/i) && !has(/title reviewed/i) ? btn('titlerev', 'Mark reviewed') : ''),
       item(sk || has(/photo preview (ready|sent)/i), 'Photos', sk || has(/photo preview (ready|sent)/i) ? 'In' : sh && sh.appt ? 'Booked · ' + esc(shootAppt(sh)) : sh ? 'Ordered · waiting for Rainier to confirm' : '', sh && sh.appt && !doneIds().has('phototell:' + hk(a) + ':' + shootDate(sh)) ? btn('phototell', 'Tell the sellers') : !sh ? btn('shoot', 'Order photos') : ''),
-      item(has(/photo preview (ready|sent)/i), 'Sellers’ photo preview', sk ? '' : 'Made when the photos arrive', ''),
+      (st => item(has(/photo preview (ready|sent)/i) || (st && st.state === 'live'), 'Sellers’ gallery and portal', st ? esc('Gallery: ' + st.text + ' · Portal: ' + st.portal.text) : 'Made when the photos arrive', ''))(previewOf(a)),
       item(has(/launch ready for your review/i) || stg.key !== 'ready', 'Launch built for your review', '', btn('launch', 'Launch')),
       item(stg.key !== 'ready', 'Approve and go live', 'Send the MLS number when it’s live; everything goes public together', '')],
     live: [
@@ -1287,6 +1417,7 @@ function deskView(a) {
     ${mine.length ? `<h4 class="mini" style="margin-top:16px">Waiting on you</h4><div class="group">${mine.map(upCard).join('')}</div>` : ''}
     ${dates ? `<h4 class="mini" style="margin-top:16px">Next dates</h4>${dates}` : ''}
     ${stg.key === 'contract' || stg.key === 'closed' ? dcSection(a) : ''}
+    ${stg.key === 'ready' || (previewOf(a) || {}).folder ? pvBlock(a) : ''}
     <h4 class="mini" style="margin-top:16px">Checklist</h4>${stages}
     ${oh}
     <details style="margin-top:10px"><summary class="linkbtn">Social posts and marketing</summary><div class="group" style="margin-top:8px">${deskSocial(a, num, stg)}</div></details>
@@ -1547,7 +1678,7 @@ function hasSocial(n, ev) { return SOCIAL.some(x => x.key === String(n) && x.eve
 function runSocialNow(listing, moment) { queueJob('social', listing, moment); }
 // publishing the sellers' dates asks for the under-contract (or sold) posts only when that set isn't made or asked for yet (Dec 2, 2026)
 function socialAfterDates(n, pend, closed) { const ev = closed ? 'sold' : pend ? 'pending' : ''; return ev && !hasSocial(n, ev) ? ev : ''; }
-function runLaunchNow(listing, photos) { queueJob('launch', listing, photos ? 'Photos are in: the sellers\u2019 photo preview first' : 'Chris tapped Launch'); }
+function runLaunchNow(listing) { queueJob('launch', listing, 'Chris tapped Launch'); }   // the sellers' photo preview has its own tap now (Photos are in Drive)
 const noFx = v => String(v || '').replace(/^[=+\-@]/, "'$&");   // a note that starts with - or = stays text in the Sheet
 // Wake the hourly check right now for something the engine also queues (it writes the To do row within 15 minutes, so nothing is lost
 // if this can't reach it, as on office.ranchpnw.com). No To do row here, so the same job never runs twice.
@@ -1756,7 +1887,8 @@ document.addEventListener('click', async e => {
   else if (a === 'socopen') socSheet(b.dataset.k);
   else if (a === 'socnow') { const n = (String(b.dataset.a).match(/^\d{3,6}/) || [b.dataset.a])[0]; runSocialNow(b.dataset.a, b.dataset.m); append('Hub done', [[nowStamp(), 'socnow:' + n + ':' + b.dataset.m, 'asked for ' + b.dataset.m + ' posts', '']]).then(() => loadSheet().then(render)).catch(() => {}); toast('Making them now. They’ll show up here for your OK in a few minutes. Nothing posts until you approve.'); }
   else if (a === 'pvsent') { markDone({ id: 'pv:' + b.dataset.k, subject: b.dataset.t }, 'sent'); append('Marketing', [[nowStamp(), b.dataset.t, 'Photo preview sent', '', '']]).catch(() => { }); render(); toast('Nice. Marked sent.'); }
-  else if (a === 'pvgo') { runLaunchNow(b.dataset.a, true); toast('Started. It shows up here in a few minutes.'); }
+  else if (a === 'pvmail') { const t = $('#pvebody-' + b.dataset.n); b.href = 'mailto:?subject=' + encodeURIComponent($('#pvesub').textContent) + '&body=' + encodeURIComponent(t ? t.value : ''); }   // Chris's own email, his recipients, his Send
+  else if (a === 'pvin' || a === 'pvfolder' || a === 'pvplan' || a === 'pvpub' || a === 'pvaccess' || a === 'pvpeople') pvAct(b);
   else if (a === 'allup') { S.allUp = !S.allUp; render(); }
   else if (a === 'upkind') { S.upKind = S.upKind === b.dataset.k ? '' : b.dataset.k; render(); }
   else if (a === 'nlater') { markDone({ id: b.dataset.k + '@' + new Date().toLocaleDateString('en-CA'), subject: b.dataset.t }, 'later'); render(); toast('Back tomorrow morning.'); }
@@ -2062,6 +2194,7 @@ function unlockSheet(msg) {
 }
 
 /*__SOCIAL_UI__*/
+/*__PREVIEW_KIT__*/
 /*__IMPROVE_UI__*/
 function socSheet(key) { S.socKey = key; const set = SOCIAL.find(x => x.key === key) || {}, pk = PENDING_PACKS.find(x => x.key === key), card = (pk && pk.items.find(a => a.kind === 'Print' && (!a.look || a.look === pk.look))) || null;
   sheet(`<p class="date">Social · approve to schedule</p><h3>${esc(set.address || key)}</h3><p class="s" style="margin:-4px 0 6px">Each post as it will look. Edit a caption or time if you like, then Approve. Nothing posts until you do.</p>${card ? `<p class="s" style="margin:0 0 6px">For the neighbors: <a href="${esc(card.u)}" target="_blank" rel="noopener">${esc(card.t)}</a> (print-ready).</p>` : ''}<div id="socbody">${SocialUI.html(key)}</div><div class="acts"><button class="pill ghost" data-act="close">Close</button></div>`);

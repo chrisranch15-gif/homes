@@ -16,6 +16,7 @@ names, emails, phone numbers or deal numbers: use [seller], [agent], [amount].
 | `results.md` | results | scoring is per 1,000 reach; 3-post minimum before a pattern counts; never posts |
 | `story-check.md` | social-posts | the five-step story check: hook, life not specs, send prompt |
 | `listing-launch-sqft.md` | listing-launch | square feet: always the larger number when sources disagree |
+| `listing-launch-preview.md` | listing-launch (preview) | Photos are in Drive: one job, one private link, held-back photos, floor plans, Blocked + Retry |
 | `tc-appraisal.md` | tc | section 4, Appraisal: appraisal check-in on financed deals, and "Ask the TC" answers |
 | `listing-marketing-jobs.md` | listing-marketing | JOB 5–7: story words wait for Chris; page status and price go live as facts |
 | `tc-party-mail.md` | inbox clerk, engine | every email from or to anyone on a live deal is watched, even without the address |

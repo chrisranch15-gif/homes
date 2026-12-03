@@ -27,8 +27,9 @@
    it is unreadable, and it opens again when the same person signs back in.
    ============================================================ */
 const Durable = (function () {
+  const MAILBOX = { deskState: 1 };   // the only record type the Desk sends through the Save requests mailbox (the engine's mailbox allowlist: SAVE_MAILBOX_OPTIONS / saveMailboxRule_ in Code.gs; deskState under every option)
   const PRE = 'ranch.outbox.v4.', LEASE = 120000, me = Math.random().toString(36).slice(2, 10);
-  let raw = null, engine = null, onChange = null, enabled = () => true, connected = () => true, scope = '', who = null, aes = null, timer = null, cannotKeep = false, sealedAway = 0, seq = 0;
+  let raw = null, engine = null, mbox = null, onChange = null, enabled = () => true, connected = () => true, scope = '', who = null, aes = null, timer = null, cannotKeep = false, sealedAway = 0, seq = 0;
   const now = () => Date.now();
   const hasLocks = () => typeof navigator !== 'undefined' && !!(navigator.locks && navigator.locks.request);
   const isWrite = (server, name) => server === 'Google Sheets' && (name === 'append_values' || name === 'update_values');
@@ -146,7 +147,7 @@ const Durable = (function () {
   // ---- one pass at one claimed change. Returns { how, current?, receipt? } ----
   async function stepEngine(it, body) {
     let res;
-    try { res = await engine(Object.assign({ action: 'save', op: it.op }, body.req)); } catch (e) { return { how: 'kept' }; }   // network: same operation goes again later
+    try { res = await (engine || mbox)(Object.assign({ action: 'save', op: it.op }, body.req)); } catch (e) { return { how: 'kept' }; }   // network: same operation goes again later
     if (!res || typeof res !== 'object') return { how: 'kept' };
     if (res.ok === true && res.receipt && res.receipt.op === it.op) {
       let records = res.records;   // a replay (res.repeat) answers as committed then: only records still at that revision are shown; a newer one is read, never overwritten
@@ -228,7 +229,7 @@ const Durable = (function () {
   async function step(it) {
     const body = await open(it); if (!body) return { how: 'unreadable' };
     if (it.kind === 'engine') {
-      if (!engine) return { how: 'kept' };
+      if (!engine && !(mbox && (body.req.steps || []).every(s => MAILBOX[s.entity]))) return { how: 'kept' };   // the mailbox takes only mailbox record types; the rest wait for the engine
       if (it.rebase && it.rebase.length) { rebase(body.req.steps || [], it.rebase); it.rebase = []; await seal(it, body);
         if (!(await withLock(async () => { const cur = get(it.id); return cur && cur.owner === me && put(it); }))) return { how: 'kept' }; }
       return stepEngine(it, body);
@@ -306,18 +307,19 @@ const Durable = (function () {
     if (out[it.id]) return { how: out[it.id], res: out[it.id + ':res'] };
     if (done[it.id]) return { how: 'saved', res: done[it.id] };
     const now2 = get(it.id); if (now2) return { how: now2.state === 'pending' || now2.state === 'claimed' ? 'kept' : now2.state, res: { reason: now2.reason } };
-    if (it.kind === 'engine' && engine) { try { const st = await engine({ action: 'status', op: it.op }); if (st && st.ok && st.receipt) return { how: 'saved', res: { receipt: st.receipt } }; } catch (e) {} }
+    if (it.kind === 'engine' && (engine || mbox)) { try { const st = await (engine || mbox)({ action: 'status', op: it.op }); if (st && st.ok && st.receipt) return { how: 'saved', res: { receipt: st.receipt } }; } catch (e) {} }
     return { how: 'saved', res: {} };   // a change leaves this device only when it was saved (or Chris discarded it)
   }
   // ---- the two entry points ----
-  /** Record-addressed save through the engine. req: { steps:[{entity,id?,base?,changes,links}], requires, fence, label } */
+  /** Record-addressed save through the engine (or, in a copy that can only reach the Sheet, the "Save requests" mailbox the engine drains
+      under the same lock and journal: signIn({ mailbox }); only record types marked mailbox go that way). req: { steps:[{entity,id?,base?,changes,links}], requires, fence, label } */
   async function save(req) {
     if (!who && signingIn) await signingIn.catch(() => {});
-    if (!engine) throw new Error('Saving through the engine isn’t available in this copy yet.');
+    if (!engine && !(mbox && (req.steps || []).every(s => MAILBOX[s.entity]))) throw new Error('Saving through the engine isn’t available in this copy yet.');
     const it = await keep('engine', { req }, req.label || (req.steps || []).map(s => s.entity || tabOf(s.range || s.append + '!A1')).join(', '));
     const o = await outcome(it, await workFor(it.id));
     if (o.how === 'saved') return { ok: true, saved: true, receipt: o.res.receipt, records: o.res.records, latest: o.res.latest };
-    throw fail(o.how, o.res, !!get(it.id), 'engine');
+    throw Object.assign(fail(o.how, o.res, !!get(it.id), 'engine'), { op: it.op });   // #7: the caller knows which operation was its own
   }
   /** Old-style Sheets writes. Through the engine when this copy has it; else the connector, at most once on its own. */
   async function call(server, name, input) {
@@ -389,7 +391,7 @@ const Durable = (function () {
   async function signIn_(o) {
     o = o || {}; if (!o.principal) throw new Error('signIn needs the principal the server (or claude.ai) verified');
     aes = null; if (o.secret && typeof crypto !== 'undefined' && crypto.subtle && te) aes = await deriveKey(String(o.secret), String(o.principal));
-    engine = o.engine || null; who = { principal: String(o.principal), connector: o.connector !== undefined ? !!o.connector : String(o.principal) === 'claude.ai' };   // connector: writes straight to the Sheet (read-only once the save path is set up)
+    engine = o.engine || null; mbox = engine ? null : (o.mailbox || null); who = { principal: String(o.principal), connector: o.connector !== undefined ? !!o.connector : String(o.principal) === 'claude.ai' };   // mailbox: record saves only (save()), never Sheets writes; connector: writes straight to the Sheet (read-only once the save path is set up)
     // a page that stopped while working a change: once its lease runs out, a claimed change was never sent (pending again);
     // a "sending" one goes again through the engine (safe), or to Chris if it went through the connector.
     await withLock(async () => { await importV3(); expire();
@@ -400,7 +402,7 @@ const Durable = (function () {
     if (safeList().some(x => mine(x) && x.state === 'pending')) setTimeout(() => flush(), 1500);
     return { kept: safeList().filter(mine).length, unreadable: sealedAway };
   }
-  function signOut() { who = null; aes = null; engine = null; signingIn = null; if (timer) { clearInterval(timer); timer = null; } show(); }   // kept changes stay on the device, sealed
+  function signOut() { who = null; aes = null; engine = null; mbox = null; signingIn = null; if (timer) { clearInterval(timer); timer = null; } show(); }   // kept changes stay on the device, sealed
 
   // The bar: shows only while something is kept or needs a look. Never says "saved" unless the server or Sheet confirmed it. No pop-ups.
   function bar(n, c) {
@@ -500,6 +502,6 @@ const Durable = (function () {
   }
   return { start, signIn, signOut, call, save, flush, bar, forget, again, useMine, sheetHeld, sheetSnapshot,
     waiting: () => (who ? safeList().filter(mine) : []), count: () => (who ? safeList().filter(x => mine(x) && x.state === 'pending').length : 0),
-    principal: () => (who ? who.principal : null), _norm: norm, _rowEq: rowEq, _open: open };
+    principal: () => (who ? who.principal : null), route: () => (!who ? null : engine ? 'engine' : mbox ? 'mailbox' : 'sheet'), _norm: norm, _rowEq: rowEq, _open: open };
 })();
 if (typeof module !== 'undefined') module.exports = Durable;

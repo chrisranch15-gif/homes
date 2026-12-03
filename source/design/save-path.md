@@ -90,7 +90,7 @@ Record types (`SAVE_TYPES` in `Code.gs`):
 | `buyerDeal` | Buyer deals | `B-` | links `{listing, offer:'O-x@n'}` |
 | `document` | Documents | `D-` | an executed document. **Never changes once saved.** A correction is a new record. links `{listing, offer:'O-x@n', buyerDeal}` |
 | `job` | Jobs | `J-` | `generation`, `holder` and `lease until` are set by the server only |
-| `deskState` | Desk state | `K-` | `{listing, body}`. The body is split on code points (never half an emoji) into up to 4 cells of one row, written in one write with its part count and checksum. A read with a missing part, an extra part or a checksum mismatch reports `corrupt` and returns no body. |
+| `deskState` | Desk state | `K-` | `{listing, body}`. **One per listing:** a new one must link its listing, and a second create for that listing is a conflict that returns the first (so two devices never make two). It can't be moved to another listing. The body is split on code points (never half an emoji) into up to 4 cells of one row, written in one write with its part count and checksum. A read with a missing part, an extra part or a checksum mismatch reports `corrupt` and returns no body. |
 
 **ID scheme.** The prefix letter, a hyphen, then 20 lowercase hex characters taken from a server UUID (`L-3f9a0c…`). The server makes
 the ID, checks it against the tab and against every ID the journal has ever recorded, and never changes it. Editing a row or moving it
@@ -228,7 +228,25 @@ the engine's own check of the journal, where it decides what to recover.
 
 ## How #7, #9 and #10 call it (their owners adopt it on their branches)
 
-**#7 One Desk on every device (`claude/desk-state`).** Replace `deskstate.js`'s read/compare/write with:
+**#7 One Desk on every device (`claude/desk-state`).** Built on that branch (`src/deskstate.js` v2, `test_deskstate.js`, `source/practice/rehearse_desk.py`):
+the Desk finds its listing by the Listings row whose Desk link is this Desk (exactly one, never by street name), keeps the revision its
+state came from per open tab, sends at most one Desk save per device at a time, and on a conflict backs up, confirms, opens the newer one
+and offers "Restore mine". The claude.ai copy reads the Sheet with the engine's own part and checksum checks and saves through the mailbox
+(`Durable.signIn({mailbox})`) only once the Save requests tab exists. Each Desk save is one part (one record per operation). A `held`
+record (read, or a save refused as held) keeps the change on the device and says so; nothing is sent over it until it is cleared. A
+save whose answer was lost is matched by its own receipt (`status`, as committed), never by today's record. Desk saves are spaced (at
+most one every 30 seconds); the journal itself is bounded by #2. The claude.ai copy's direct connector reads hold no lock, so it reads
+the journal before and after the records and throws the read away if the journal changed in between (every save writes its intent row
+before any record part): it never shows a half-landed save (`test_deskstate.js` tries every ordering of a read against a real save).
+It uses `Durable.sheetHeld` with `since` rather than `sheetSnapshot`: the Desk reads one tab at a time, and its only cross-tab dependency
+(which listing this Desk belongs to) is checked again by the engine at the moment of every save, so it needs per-record held state
+(as `saveReadIn_` gives) rather than a whole-Sheet pause whenever any save anywhere is open.
+The listing is re-checked on every pass, never trusted from an earlier pass or a reload, and every Desk save carries the Desk's own
+address (`desk` on the step): the engine refuses it (`relinked`) unless exactly one of the agent's listings has that Desk link and it is
+the record's listing. When the link moves or doubles, the Desk backs up what it has, says so, opens the new listing's Desk state if it
+has one, and otherwise asks before saving anything there.
+The Desk sends only `deskState` through the mailbox. A first-ever Desk state is saved only when Chris taps "Save this as the Desk" on a Desk that started from nothing.
+The steps it follows:
 1. Load: `read {entity:'deskState'}` and find the record whose `links.listing` is the listing's ID. Keep its `revision` as `base`. If it is `corrupt`, keep the local state and show it. Never boot a damaged one.
 2. Save: `Durable.save({steps:[{entity:'deskState', id, base, changes:{body}}]})`. The first save has no `id`, plus `links:{listing}` and `changes:{listing, body}`.
    Each attempt is immutable (operation ID, body, base), and the drain after success comes from Durable's queue.

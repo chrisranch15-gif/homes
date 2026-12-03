@@ -32,6 +32,7 @@ for J in "$HOMES"/source/answers/*.json "$HOMES"/source/answers/tests/fixture.js
 node "$HOMES/source/apps-script/test_party_mail.js" >/dev/null || { echo "NOT SHIPPING: engine mail test failed"; exit 1; }
 node "$HOMES/source/app/test_durable.js" >/dev/null || { echo "NOT SHIPPING: saving test failed"; exit 1; }
 node "$HOMES/source/apps-script/test_save_path.js" >/dev/null || { echo "NOT SHIPPING: save path test failed"; exit 1; }
+node "$HOMES/source/app/test_deskstate.js" >/dev/null || { echo "NOT SHIPPING: Desk state test failed"; exit 1; }
 node "$HOMES/source/checks/test_office_logic.js" || { echo "NOT SHIPPING: Office logic test failed"; exit 1; }
 python3 "$HOMES/source/checks/test_print_pieces.py" || { echo "NOT SHIPPING: a printed sheet has no brokerage disclosure"; exit 1; }
 python3 "$HOMES/source/checks/test_ship_order.py" || { echo "NOT SHIPPING: ship.sh would change the repos before its checks"; exit 1; }
@@ -67,7 +68,8 @@ mkdir -p "$OFFICE/desk/marketing" && mkdir -p "$OFFICE/desk/marketing/thumbs" &&
 rm -rf /home/claude/app && mkdir -p /home/claude/app && cp -r "$HOMES/source/app/." /home/claude/app/
 cd /home/claude/app
 node -e "const LC=require('./src/engine.js');const T=require('./src/tests.js');const r=T.run(LC);const f=r.filter(x=>!x.pass);console.log((r.length-f.length)+'/'+r.length+' tests');if(f.length){console.log(f);process.exit(1)}"
-python3 build.py "$DESK_URL" >/dev/null
+DESK_PRACTICE= python3 build.py "$DESK_URL" >/dev/null
+! grep -q "window.__desk" index.html || { echo "NOT SHIPPING: the Desk was built with the practice rehearsal hook"; exit 1; }
 ln -sfn "$OFFICE/desk/photos" photos; ln -sfn "$OFFICE/desk/thumbs" thumbs
 mkdir -p "$OFFICE/desk/photos" "$OFFICE/desk/thumbs"; ln -sfn "$OFFICE/desk/photos" "$STAGE/office/desk/photos"; ln -sfn "$OFFICE/desk/thumbs" "$STAGE/office/desk/thumbs"
 python3 build_office.py "$STAGE/office"   # the Desk's index.html lands in staging; new photos and thumbnails go straight to the office repo (only ever added)

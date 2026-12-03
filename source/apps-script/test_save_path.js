@@ -232,7 +232,7 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
   w.E.call('saveDrain_'); t(!JSON.parse(req.rows[3][4]).ok && !w.read('offer').records.length, 'an offer can’t be saved through the mailbox (needs a verified key)');
   const w0 = w.b.writes; t(w.E.call('saveDrain_') === 0 && w.b.writes === w0 && /^Drained \S+ agent=chris$/.test(req.rows[0][5]), 'a second pass writes nothing (its stamp in F1, "Drained <time> agent=chris", is still fresh)');
   req.rows[0][5] = 'Drained 2026-12-01T00:00:00.000Z agent=chris'; w.E.call('saveDrain_'); t(req.rows[0][5] !== 'Drained 2026-12-01T00:00:00.000Z agent=chris', 'an old stamp is renewed by the next pass that finishes');
-  req.rows[0][5] = 'Drained 2026-12-01T00:00:00.000Z agent=chris'; req.appendRow(['12/3/2026', op(), 'desk', JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: 'x', body: 'y' } }] }), '']);
+  req.rows[0][5] = 'Drained 2026-12-01T00:00:00.000Z agent=chris'; req.appendRow(['12/3/2026', op(), 'desk', JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: 'x', body: 'y' }, links: { listing: 'x' } }] }), '']);
   w.E.lock.busy = true; w.E.call('saveDrain_'); w.E.lock.busy = false; t(req.rows[0][5] === 'Drained 2026-12-01T00:00:00.000Z agent=chris', 'a pass that couldn’t get through (busy) doesn’t renew the stamp'); }
 
 // ---------- 12. agents are separate ----------
@@ -298,7 +298,7 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
   t(row[6] === 'needs a look' && /after 3 tries/.test(row[9]), 'it is tried 3 times, then waits for Chris ("needs a look"), nothing more changed'); }
 { const w = world(), body = '=' + 'x'.repeat(50000) + "'tail";
   const L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'Plan Cells Rd' } }] }).receipt.records[0].id;
-  const r = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L, body } }] }), j = w.journal().slice(-1)[0];
+  const r = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L, body }, links: { listing: L } }] }), j = w.journal().slice(-1)[0];
   t(r.ok && j.slice(11).filter(v => v !== '' && v != null).every(v => String(v)[0] === '~'), 'every journal plan cell starts with "~" (a slice starting with = or \' is never a formula)');
   const jr = w.E.call('saveLogRead_', w.b.getSheetByName('Saves'), w.journal().length + 1);
   t(jr.signed && jr.plan[0].id === r.receipt.records[0].id && !jr.plan[0].after && jr.plan.some(p => p.t === 'digest') && j.slice(11).join('').length < 2000, 'once committed, the plan reads back compacted: IDs and revisions, a digest, no 50 KB images'); }
@@ -563,7 +563,7 @@ const handEdit = (x, tab, id, col, v) => { x.w.b.getSheetByName(tab).rows.find(r
   t(w.save(body, WORKER).reason === 'no such operation', 'and a replay is answered only to the principal that made it'); }
 // the journal stays small: a Desk save keeps only a check of what it replaced, and every committed plan is compacted
 { const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '5 Desk Rd' } }] }).receipt.records[0].id, big = 'x'.repeat(170000);
-  const k = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L, body: big } }] }).receipt.records[0].id;
+  const k = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L, body: big }, links: { listing: L } }] }).receipt.records[0].id;
   let intent = null; w.b.onWrite = name => { const lg = w.b.getSheetByName('Saves'); if (name === 'Saves' && !intent) { const jr = w.E.call('saveLogRead_', lg, lg.getLastRow()); if (jr.state === 'intent') intent = jr; } };
   const o = op(), body = { op: o, steps: [{ entity: 'deskState', id: k, base: 1, changes: { body: big + 'y' } }] }, r = w.save(body); w.b.onWrite = null;
   const size = w.journal().slice(-1)[0].slice(11).join('').length;
@@ -650,7 +650,7 @@ const handEdit = (x, tab, id, col, v) => { x.w.b.getSheetByName(tab).rows.find(r
   t(/isn’t named/.test(w.api(OFFICE, { action: 'resolve', op: o, outcome: 'reconcile', records: [] }).reason) && jstate(w, o) === 'needs a look', 'a held adoption can’t be reconciled without naming its record');
   t(w.api(OFFICE, { action: 'resolve', op: o, outcome: 'reconcile', records: [named(w, 'listing', L)] }).ok, 'named and checked, it closes'); }
 { const w = world(); w.E.call('saveMigrate_'); const L = w.read('listing').records[0].id;
-  const k = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L, body: 'x' } }] }).receipt.records[0].id; crashAfter(w, 1);
+  const k = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L, body: 'x' }, links: { listing: L } }] }).receipt.records[0].id; crashAfter(w, 1);
   try { w.E.call('saveRun_', P_OFFICE, { op: op(), steps: [{ entity: 'deskState', id: k, base: 1, changes: { body: 'y' } }] }); } catch (e) { } w.b.onWrite = null;
   w.b.getSheetByName('Desk state').rows[0][w.b.getSheetByName('Desk state').rows[0].indexOf('Revision')] = 'Rev'; for (let i = 0; i < 3; i++) w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'n' + i } }] });
   t(heldNow(w, k) && w.E.get({ api: 'seller', code: F.CODE }).ok && w.E.post({ type: 'office', key: OFFICE, op: 'prep' }).ok, 'a held Desk save doesn’t put the portals or the Office’s seller views into maintenance (they don’t read that tab)'); }
@@ -707,7 +707,8 @@ const CLIENT = { address: 'x', city: 'x', price: 1, status: 'Sold', sellers: 'x'
   const mx = ask(w, [{ entity: 'deskState', changes: { listing: L, body: 'with a proposal' }, links: { listing: L } }, { entity: 'listing', id: L, base: 3, changes: { status: 'Sold' } }]);
   t(mx.res === null && !w.read('deskState').records.some(r => r.fields.body === 'with a proposal'), '(c) a request with a listing part waits whole (its Desk part too)');
   t(w.api(OFFICE, { action: 'decide', op: mx.o, decision: 'approve' }).ok && w.read('deskState').records.some(r => r.fields.body === 'with a proposal') && one(w, 'listing', L).fields.status === 'Sold', '(c) approved whole');
-  const dsk = ask(w, [{ entity: 'deskState', changes: { listing: L, body: 'direct' }, links: { listing: L } }]); t(dsk.res && dsk.res.ok, '(c) a Desk-state-only request still applies directly');
+  const kd = w.read('deskState').records.find(r => r.fields.body === 'with a proposal');   // #7: one Desk state per listing, so this one changes it
+  const dsk = ask(w, [{ entity: 'deskState', id: kd.id, base: kd.revision, changes: { body: 'direct' } }]); t(dsk.res && dsk.res.ok, '(c) a Desk-state-only request still applies directly');
   t(!ask(w, [{ entity: 'listing', id: L, base: 4, changes: { price: 2 } }], 'desk', { fence: { job: 'J-00000000000000000000', generation: 1 } }).res.ok, '(c) a proposal can’t carry a job fence'); }
 { const { w, L } = mworld(); w.E.props.SAVE_MAILBOX = 'proposals';
   const ps = []; for (let i = 0; i < 20; i++) ps.push(ask(w, [{ entity: 'listing', id: L, base: 1, changes: { price: 700000 + i } }]));

@@ -1826,7 +1826,7 @@ const SAVE_TYPES = {
   job: { tab: 'Jobs', prefix: 'J', head: ['Kind', 'Listing', 'Generation', 'Holder', 'Lease until', 'State', 'Output'], fields: ['kind', 'listing', 'generation', 'holder', 'leaseUntil', 'state', 'output'],
     serverOnly: ['generation', 'holder', 'leaseUntil'], links: { listing: 'listing' } },
   deskState: { tab: 'Desk state', prefix: 'K', head: ['Listing', 'Parts', 'Checksum', 'Part 1', 'Part 2', 'Part 3', 'Part 4'], fields: ['listing', 'parts', 'checksum', 'p1', 'p2', 'p3', 'p4'],
-    big: true, links: { listing: 'listing' } }
+    big: true, links: { listing: 'listing' }, onePer: 'listing' }   // one Desk state per listing (#7): a second create returns the first as a conflict
 };
 /* ---- what the mailbox may change (Chris's choice; source/design/save-path.md, "What the mailbox may change") ----
    The mailbox's sender is unverified, so it gets an explicit list per record type: the actions (add a record, change one), the fields
@@ -1937,7 +1937,7 @@ function saveBigSplit_(body) {
   const cps = Array.from(String(body)), parts = []; let cur = '', len = 0;
   cps.forEach(ch => { if (len + ch.length > SAVE_PART - 1) { parts.push(cur); cur = ''; len = 0; } cur += ch; len += ch.length; });
   if (cur || !parts.length) parts.push(cur);
-  if (parts.length > SAVE_DESK_PARTS) throw new Error('too big to save (' + parts.length + ' parts; at most ' + SAVE_DESK_PARTS + ')');
+  if (parts.length > SAVE_DESK_PARTS) { const e = new Error('too big to save (' + parts.length + ' parts; at most ' + SAVE_DESK_PARTS + ')'); e.final = true; throw e; }   // final: the same request never fits (#7: the drain answers it)
   return parts;
 }
 function saveBigGet_(f) {
@@ -2060,8 +2060,10 @@ function saveReadIn_(P, d, held) {   // the caller holds the lock
   const spec = SAVE_TYPES[d.entity], sh = saveTab_(spec, false); if (!sh) return { ok: true, records: [] };
   const c = saveCols_(sh, spec, false); if (!c) return { ok: true, records: [] };   // reading never writes
   const out = [], n = sh.getLastRow();
+  const lk = d.links && typeof d.links === 'object' ? d.links : null;   // e.g. { listing: 'L-…' }: only the records linked to it (#7)
   for (let r = 2; r <= n; r++) { const rec = saveRow_(sh, c, r, spec); if (!rec.id || rec.agent !== P.agent) continue; if (d.id && rec.id !== d.id) continue;
     const h = saveHeldWhy_(held, d.entity, rec.id);
+    if (lk) { let L = {}; try { L = rec.links ? JSON.parse(rec.links) : {}; } catch (e) { L = {}; } if (Object.keys(lk).some(k => String(L[k] || '') !== String(lk[k]))) continue; }   // a held record is filtered by its row's links, never shown
     if (h && P.owner && d.inspect) { const v = saveView_(d.entity, rec); v.held = true; v.reason = h; v.contentHash = saveHash_(saveImage_(rec)); out.push(v); continue; }   // the owner looks before he closes it
     out.push(h ? { entity: d.entity, id: rec.id, held: true, reason: h } : saveView_(d.entity, rec)); }
   if (d.id && out.length > 1) return { ok: false, reason: 'that record is duplicated; fix it before saving' };
@@ -2088,13 +2090,20 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
     if (s.id && spec.immutable) return { ok: false, reason: spec.tab + ' records never change once saved; save a new one that links to it' };
     const bad = Object.keys(s.changes || {}).filter(k => (spec.big ? ['listing', 'body'] : spec.fields).indexOf(k) < 0 || (spec.serverOnly || []).indexOf(k) >= 0);
     if (bad.length && !s._server) return { ok: false, reason: 'unknown or server-only field: ' + bad.join(', ') };
+    if (s.links !== undefined && (!s.links || typeof s.links !== 'object' || Array.isArray(s.links))) return { ok: false, reason: 'links must be an object' };
     const badL = Object.keys(s.links || {}).filter(k => !(spec.links || {})[k]); if (badL.length) return { ok: false, reason: 'unknown link: ' + badL.join(', ') };
+    if (s.changes !== undefined && (!s.changes || typeof s.changes !== 'object' || Array.isArray(s.changes))) return { ok: false, reason: 'changes must be an object' };   // #7: refused, never thrown
+    if (spec.onePer && !s.id && !String((s.links || {})[spec.onePer] || '')) return { ok: false, reason: 'a new ' + s.entity + ' record needs its ' + spec.onePer + ' link' };
+    if (spec.onePer && s.id && ((s.links && spec.onePer in s.links) || spec.onePer in (s.changes || {}))) return { ok: false, reason: 'a ' + s.entity + ' record keeps the ' + spec.onePer + ' it was made for' };
+    if (spec.onePer && !s.id && spec.onePer in (s.changes || {}) && String(s.changes[spec.onePer]) !== String(s.links[spec.onePer])) return { ok: false, reason: 'a new ' + s.entity + ' record names the same ' + spec.onePer + ' in its fields and its link' };
     if (s.id) { if (ids[s.id]) return { ok: false, reason: 'one save names ' + s.id + ' twice; put all of its changes in one part. Nothing was saved.' }; ids[s.id] = 1; }
     recTabs[spec.tab] = 1;
   }
   for (const tab of Object.keys(cellTabs)) {
     if (recTabs[tab]) return { ok: false, reason: 'one save can\u2019t change ' + tab + ' both as records and by cell range. Nothing was saved.' };
   }
+  const oneKeys = steps.filter(s => !s.range && !s.append && SAVE_TYPES[s.entity].onePer && !s.id).map(s => s.entity + '|' + String(s.links[SAVE_TYPES[s.entity].onePer]));
+  if (oneKeys.some((k, i) => oneKeys.indexOf(k) !== i)) return { ok: false, reason: 'two new records for the same listing in one save' };
   const reqHash = saveDigest_(internal && d.reqKey ? d.reqKey : JSON.stringify({ steps, requires: d.requires || [], fence: d.fence || null })).slice(0, 22);
   const lock = LockService.getScriptLock(); if (!internal && !lock.tryLock(20000)) return { ok: false, busy: true, reason: 'Busy for a moment. Nothing was saved; send it again.' };
   let started = false;   // false until the journal row is being written: an error before that means nothing was saved
@@ -2145,8 +2154,18 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
         if (!hit.length) return { ok: false, reason: 'no such record' };
         rec = saveRow_(t.sh, t.c, hit[0], spec); if (rec.agent !== P.agent) return { ok: false, reason: 'no such record' };   // another agent's record is invisible
         rec = saveAdopt_(P, log, s.entity, t, rec);
+        if (s.desk !== undefined) { let L = {}; try { L = JSON.parse(rec.links || '{}'); } catch (e) { L = {}; } const dw = saveDeskLinkWhy_(P, ctx, s, String(L.listing || '')); if (dw) return dw; }   // #7, before anything else about it
         if (!s._server && Number(s.base) !== rec.revision) { current.push(saveView_(s.entity, rec)); continue; }
       } else {
+        if (s.desk !== undefined) { const dw = saveDeskLinkWhy_(P, ctx, s, String((s.links || {}).listing || '')); if (dw) return dw; }
+        if (spec.onePer) {   // one record per listing (#7): another device made it first, so its record comes back as the newer version
+          const want = String(s.links[spec.onePer]), first = saveOnePer_(t, spec, P, want);
+          // a stopped create for this type whose row isn't in the tab yet might be for this listing: wait for it rather than make a second
+          const pend = Object.keys(held.ids).filter(x => x.indexOf(spec.prefix + '-') === 0 && !saveFind_(t.sh, t.c, x).length);
+          if (pend.length) return { ok: false, held: true, reason: held.ids[pend[0]] + '. Nothing was saved.' };
+          if (first) { const hw = saveHeldWhy_(held, s.entity, first.id); if (hw) return { ok: false, held: true, reason: hw + '. Nothing was saved.' };
+            current.push(saveView_(s.entity, saveAdopt_(P, log, s.entity, t, first))); continue; }
+        }
         if (!ctx.used) ctx.used = saveIdsEverUsed_(log);
         id = saveNewId_(spec, x => ctx.used[x] || saveFind_(t.sh, t.c, x).length > 0); ctx.used[id] = 1;
       }
@@ -2194,6 +2213,32 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
     return { ok: true, receipt, records: saveViews_(P, receipt) };   // read back under the same lock: exactly what was just committed
   } catch (e) { if (e && typeof e === 'object' && e.saveStarted === undefined) e.saveStarted = started; throw e; }
   finally { if (!internal) lock.releaseLock(); }
+}
+// #7 (Codex 7369159584): a Desk saves its state only to the listing whose Desk link is that Desk, checked here, under the lock, at the
+// moment of the save: a save queued before the link moved (or doubled) is refused, never written to the old listing. s.desk: the Desk's
+// own address, sent with every Desk save. Answers null, or the refusal.
+function saveDeskUrl_(u) { return String(u || '').trim().split('#')[0].split('?')[0].replace(/\/+$/, '').toLowerCase(); }
+function saveDeskLinkWhy_(P, ctx, s, lid) {
+  if (s.entity !== 'deskState') return { ok: false, reason: 'only a Desk state names its Desk. Nothing was saved.' };
+  const want = saveDeskUrl_(s.desk), no = why => ({ ok: false, relinked: true, reason: why + '. Nothing was saved.' });
+  if (want.indexOf('http') !== 0) return no('this Desk has no address of its own');
+  const spec = SAVE_TYPES.listing, t = saveCtxTab_(ctx, 'listing', false); if (!t) return no('no listing points to this Desk');
+  const di = spec.fields.indexOf('desk'), n = t.sh.getLastRow(), hits = [], c = t.c;
+  const rows = n < 2 ? [] : t.sh.getRange(2, 1, n - 1, c.width).getValues();   // one read, under the lock
+  for (const v of rows) { const id = String(v[c['Record ID'] - 1] || ''); if (!id || String(v[c.Agent - 1]) !== P.agent) continue;
+    const hw = ctx.held && saveHeldWhy_(ctx.held, 'listing', id);
+    if (hw) return { ok: false, held: true, reason: hw + '. Nothing was saved.' };   // any listing held: which one the link names isn't settled yet; kept, tried later
+    if (saveDeskUrl_(v[di]) === want) hits.push(id); }
+  if (hits.length !== 1) return no(hits.length ? 'two listings point to this Desk' : 'no listing points to this Desk now');
+  if (hits[0] !== lid) return no('this Desk now points to another listing');
+  return null;
+}
+function saveOnePer_(t, spec, P, want) {   // the caller's existing record of this type for that listing, if any
+  const n = t.sh.getLastRow(); if (n < 2) return null;
+  for (let r = 2; r <= n; r++) { const rec = saveRow_(t.sh, t.c, r, spec); if (!rec.id || rec.agent !== P.agent) continue;
+    let L = {}; try { L = rec.links ? JSON.parse(rec.links) : {}; } catch (e) { L = {}; }
+    if (String(L[spec.onePer] || '') === want) return rec; }
+  return null;
 }
 function saveCtxTab_(ctx, entity, create) {
   if (ctx.tabs[entity] !== undefined && (ctx.tabs[entity] || !create)) return ctx.tabs[entity];
@@ -2597,7 +2642,7 @@ function saveDrain_() {
     const from = String(r[2] || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 30) || 'sheet';
     const P = { id: owner + ':sheet-' + from, actor: 'sheet-' + from, agent: owner, by: 'Sheet edit access (unverified sender)', mailbox: true, entities: [] };
     let req = null; try { req = JSON.parse(saveDrainReq_(r)); } catch (e) { req = null; }
-    let res; try { res = req ? saveRun_(P, Object.assign({}, req, { op: String(r[1]) })) : { ok: false, reason: 'request not understood' }; } catch (e) { res = { ok: false, unknown: true, reason: String(e.message || e).slice(0, 200) }; }
+    let res; try { res = req ? saveRun_(P, Object.assign({}, req, { op: String(r[1]) })) : { ok: false, reason: 'request not understood' }; } catch (e) { res = e && e.final && e.saveStarted === false ? { ok: false, reason: String(e.message || e).slice(0, 200) + '. Nothing was saved.' } : { ok: false, unknown: true, reason: String(e.message || e).slice(0, 200) }; }   // #7: a request that can never fit is answered, not retried forever
     if (res.busy || res.unknown) trouble = true;
     if (res.busy || res.unknown || res.held || res.proposed) return;   // left for the next pass (held: until the stopped save it waits on is finished or closed; proposed: until the owner decides)
     // agent: the agent this mailbox saves as (the Desk reads it here; see save-path.md)

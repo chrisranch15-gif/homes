@@ -249,5 +249,11 @@
   "url": "https://gotehaleh.com",
   "text": "Parks, trails, schools, coffee and everything else that makes Tehaleh home, in our neighborhood guide."
  },
- "neighborhood": "Tehaleh"
+ "neighborhood": "Tehaleh",
+ "financing_ask": {
+  "text": "For more information on the assumption process and other available financing, inquire here.",
+  "button": "Inquire here",
+  "title": "Assumption and financing details",
+  "sub": "Tell me how to reach you and I'll walk you through the 3.25% assumption and your other financing options."
+ }
 }

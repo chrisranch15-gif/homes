@@ -30,8 +30,9 @@ adapter = r'''<script>
     body.type = 'office'; body.key = key;
     return fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json(); })
-      .then(function (j) { if (!j.ok) { if (j.reason === 'locked') { try { localStorage.removeItem('ranch.officeKey'); } catch (e) {} location.replace('/?desk=1'); } throw { message: j.reason || 'Engine error' }; } return j; });
+      .then(function (j) { if (!j.ok) { if (j.reason === 'locked') { try { localStorage.removeItem('ranch.officeKey'); } catch (e) {} location.replace('/?desk=1'); } throw { message: j.reason || 'Engine error', answered: true }; } return j; });   // answered: the engine said no (a lost answer has no flag)
   }
+  window.RANCH_SEND = function (body) { body.op = 'sendCheckin'; return engine(body); };   // a TC check-in, once: the engine claims it before Gmail (Code.gs sendCheckin_)
   var mcp = { callTool: function (server, name, input) {
     if (/Metricool|Drive/.test(server)) return Promise.reject({ message: server + ' opens from claude.ai for now.' });
     return engine({ op: 'tool', server: server, name: name, input: input }).then(function (j) { return j.result; });

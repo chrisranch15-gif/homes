@@ -232,9 +232,9 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:F", todo: "'To do'!A1:H", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:F", sends: "Sends!A1:K", todo: "'To do'!A1:H", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
-  await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
+  await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; if (k !== 'sends') S.err.sheet = e.message || String(e); } }));   // no Sends tab until the engine's first send
   if (out.todo) out.todo = out.todo.filter(r => /^tc\|fb:/.test(r[4] || ''));   // only the Change it rows the cards read (the tab is long)
   S.sheet = out; S.at = Date.now();
   try { store('sheet', JSON.stringify({ at: S.at, out })); } catch (e) { }
@@ -533,25 +533,65 @@ function tcCheckinHtml(r, k) { const c = checkinParts(r), ed = (S.tcCi || {})[k]
     <div class="field" style="margin:0 0 8px"><label>Subject</label><input name="subject" value="${esc(ed.subject)}"></div>
     <div class="field" style="margin:0 0 6px"><label>Message</label><textarea name="body" rows="10" style="min-height:220px">${esc(ed.body)}</textarea></div>
     <p class="s" style="margin:0 0 8px">${S.officeMode ? 'Sends from your Gmail. Add your sign-off in the message.' : 'Your Gmail signature is added when it sends.'}</p>
-    <div class="acts">${ciLater(r) ? `<span class="tag" title="It can't be sent early">Goes out ${esc(ciLater(r))}</span>` : `<button class="pill" type="button" data-act="tccisend" data-k="${esc(k)}">${S.tcSure === k ? 'Tap again to send to ' + esc(emailsIn(ed.to).join(', ')) : 'Approve & send'}</button>`}${dec ? `<button class="pill ghost" type="button" data-act="tcdecdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="pill ghost" type="button" data-act="tccall" data-k="${esc(k)}" data-v="Skipped">Skip</button><button class="pill ghost" type="button" data-act="tcfix" data-k="${esc(k)}">Change it</button>${typeof ImproveUI !== 'undefined' ? ImproveUI.toneLink('Office', 'TC check-in · ' + (r[1] || ''), ed.body, '', { tc: k }) : ''}</div></form></div>`; }
-async function tcCheckinSend(k) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return; if (ciLater(r)) return toast('This one goes out ' + ciLater(r) + '.');
-  const c = checkinParts(r), ed = (S.tcCi || {})[k] || c, to = emailsIn(ed.to), cc = emailsIn(ed.cc);
-  if (!to.length) { S.tcSure = null; tcSheet(r[1]); return toast('Add who it goes to first.'); }
-  if (/\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { S.tcSure = null; tcSheet(r[1]); return toast('Fill in the [Chris: …] spot first.'); }
-  if ((S.tcSent || {})[k]) return toast('Already sent.');
+    <div class="acts">${tcSendActs(r, k, ed)}${dec ? `<button class="pill ghost" type="button" data-act="tcdecdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="pill ghost" type="button" data-act="tccall" data-k="${esc(k)}" data-v="Skipped">Skip</button><button class="pill ghost" type="button" data-act="tcfix" data-k="${esc(k)}">Change it</button>${typeof ImproveUI !== 'undefined' ? ImproveUI.toneLink('Office', 'TC check-in · ' + (r[1] || ''), ed.body, '', { tc: k }) : ''}</div></form></div>`; }
+// Did this check-in go? The engine's claim on the Sends tab is the one home for that (Code.gs sendCheckin_; ChangeIt.sendState).
+function tcClaim(r) { return typeof ChangeIt === 'undefined' ? null : ChangeIt.sendState((S.sheet && S.sheet.sends) || [], shadowKey(r), r[4], 2); }   // sheetRows drops the header: row 2 first
+// In Claude the page can't hold a send claim, so a Change it revision is sent from the Office on office.ranchpnw.com (Codex PR #12)
+function tcReviewOnly(r) { return !S.officeMode && typeof ChangeIt !== 'undefined' && !!ChangeIt.markOf(r[4]); }
+const tcSaid = ed => emailsIn(ed.to).concat(emailsIn(ed.cc)).map(x => x.toLowerCase()).sort().join(',');   // the people he named, as the engine compares them
+function tcSendActs(r, k, ed) { const cl = tcClaim(r), ask = (S.tcAsk || {})[k], line = t => `<span class="s" style="flex-basis:100%;margin:0 0 6px">${t}</span>`;
+  if (ciLater(r)) return `<span class="tag" title="It can't be sent early">Goes out ${esc(ciLater(r))}</span>`;
+  if (tcReviewOnly(r)) return line('Send this revision from your Office outside Claude, which makes sure it goes once.');
+  if (cl && cl.key === 'unsure') { const may = `This may already have gone out${cl.at ? ' at ' + esc(ChangeIt.clock(cl.at, Date.now())) : ''}: the answer from Gmail never came back. Look in your Sent mail.`;
+    if (!S.officeMode) return line(may + ' Then settle it in your Office outside Claude.');
+    return line(may) + `<button class="pill" type="button" data-act="tcciwent" data-k="${esc(k)}" data-claim="${esc(cl.claim)}">It went</button><button class="pill ghost" type="button" data-act="tccinow" data-k="${esc(k)}" data-claim="${esc(cl.claim)}">Not there: send it now</button>`; }
+  if (ask && ask.confirm === tcSaid(ed)) return line(esc(ask.reason)) + `<button class="pill" type="button" data-act="tccioutside" data-k="${esc(k)}">Send as a new email</button>`;
+  return `<button class="pill" type="button" data-act="tccisend" data-k="${esc(k)}">${S.tcSure === k ? 'Tap again to send to ' + esc(emailsIn(ed.to).join(', ')) : 'Approve & send'}</button>`; }
+// No answer from the engine: it may still be sending. Read the claim; never send again on our own; "Not sent" only when the engine said so.
+async function tcNoAnswer(r, k, e) {
+  await loadSheet().catch(() => { }); render(); const now = tcClaim(r);
+  if (now && now.key === 'sent') { (S.tcSent = S.tcSent || {})[k] = 1; if (S.tcCi) delete S.tcCi[k]; toast('It went.'); }
+  else if (now) toast('No answer back. It may have gone: look in your Sent mail, then choose below.');
+  else if (e && e.answered) toast('Not sent — ' + (e.message === 'unknown' ? 'your engine needs its update before it can send these' : e.message || 'try again'));
+  else { toast('No answer back yet. It may still be going out; this updates in a moment.'); setTimeout(async () => { await loadSheet().catch(() => { }); render(); const el = $('#sheet'), ae = document.activeElement; if (el && el.dataset.tc === r[1] && !(ae && el.contains(ae) && /^(INPUT|TEXTAREA)$/.test(ae.tagName))) tcSheet(r[1]); }, 20000); }   // not over something being typed
+  tcSheet(r[1]); }
+// how: { decision: 'went' | 'send', claim } after an unsure send, or { outside: <the recipients he confirmed> } for a new email outside the thread
+async function tcCheckinSend(k, how) { how = how || {}; const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return; if (ciLater(r)) return toast('This one goes out ' + ciLater(r) + '.');
+  const c = checkinParts(r), ed = (S.tcCi || {})[k] || c, to = emailsIn(ed.to), cc = emailsIn(ed.cc), cl = tcClaim(r), said = tcSaid(ed);
+  if (!how.decision && !to.length) { S.tcSure = null; tcSheet(r[1]); return toast('Add who it goes to first.'); }
+  if (!how.decision && /\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { S.tcSure = null; tcSheet(r[1]); return toast('Fill in the [Chris: …] spot first.'); }
+  if ((S.tcSent || {})[k] || (cl && cl.key === 'sent')) return toast('Already sent.');
   if ((S.tcSending || {})[k]) return toast('Sending…');   // a second tap while the first is still going out
-  if (S.tcSure !== k) { S.tcSure = k; return tcSheet(r[1]); }
-  S.tcSure = null; toast('Sending…');
-  if (!String(ed.body || '').trim()) { tcSheet(r[1]); return toast('The message is empty.'); }
-  (S.tcSending = S.tcSending || {})[k] = 1;
-  let went = false;
-  try { const msg = { to, subject: ed.subject, body: ed.body, htmlBody: textToHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc; if (replyIdOf(r)) msg.replyToMessageId = replyIdOf(r);   // a decision answers an email: keep it in that thread
-    await tool('Gmail', 'send_message', msg); went = true; (S.tcSent = S.tcSent || {})[k] = 1;   // sent once: a failed log write can't make it send again
-    const orig = 'To: ' + c.to + (c.cc ? ' | CC: ' + c.cc : '') + '\nSubject: ' + c.subject + '\n\n' + c.body, sent = 'To: ' + to.join(', ') + (cc.length ? ' | CC: ' + cc.join(', ') : '') + '\nSubject: ' + ed.subject + '\n\n' + ed.body.trim();
-    const mark = typeof ChangeIt !== 'undefined' ? ChangeIt.markOf(r[4]) : '';   // a Change it revision: its Sent row is stamped on the Sheet clock so every screen reads the same time
-    const logged = await append('TC feedback', [[mark ? ChangeIt.stamp(Date.now()) : nowStamp(), r[1], k, 'Sent', ((isDecision(r) ? 'Chris picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and sent it from the Office' : 'Chris approved and sent this check-in from the Office') + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 44000) + (mark ? '\n\nChange it: ' + mark : '')]]).then(() => true, () => false);
-    if (S.tcCi) delete S.tcCi[k]; toast(logged ? 'Sent.' : 'Sent. It didn’t log to the Sheet, so don’t send it again if it comes back.'); await loadSheet(); render(); tcSheet(r[1]);
-  } catch (e) { if (went) { render(); tcSheet(r[1]); } else { toast('Not sent — ' + (e.message || 'try again')); tcSheet(r[1]); } } finally { delete S.tcSending[k]; } }
+  if (tcReviewOnly(r)) { tcSheet(r[1]); return toast('Send this revision from your Office outside Claude.'); }
+  if (how.decision && !S.officeMode) { tcSheet(r[1]); return toast('Settle this one in your Office outside Claude.'); }
+  if (cl && cl.key === 'unsure' && !how.decision) { tcSheet(r[1]); return toast('This may already have gone out. Look in your Sent mail first.'); }
+  if (how.outside && how.outside !== said) { if (S.tcAsk) delete S.tcAsk[k]; tcSheet(r[1]); return toast('You changed who it goes to. Tap Approve & send again.'); }
+  if (!how.decision && !how.outside && S.tcSure !== k) { S.tcSure = k; return tcSheet(r[1]); }
+  S.tcSure = null;
+  if (!how.decision && !String(ed.body || '').trim()) { tcSheet(r[1]); return toast('The message is empty.'); }
+  const msg = { to, subject: ed.subject, body: ed.body, htmlBody: textToHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc; if (replyIdOf(r)) msg.replyToMessageId = replyIdOf(r);   // a decision answers an email: keep it in that thread
+  if (!S.officeMode && msg.replyToMessageId && said !== emailsIn(c.to).concat(emailsIn(c.cc)).map(x => x.toLowerCase()).sort().join(',')) {   // in Claude the thread's people can't be checked: changed recipients go as a new email, only if he says so
+    if (how.outside !== said) { (S.tcAsk = S.tcAsk || {})[k] = { reason: 'You changed who it goes to, so it goes as a new email outside the thread, to ' + to.concat(cc).join(', ') + '.', confirm: said }; return tcSheet(r[1]); }
+    delete msg.replyToMessageId; }
+  const orig = 'To: ' + c.to + (c.cc ? ' | CC: ' + c.cc : '') + '\nSubject: ' + c.subject + '\n\n' + c.body, sent = 'To: ' + to.join(', ') + (cc.length ? ' | CC: ' + cc.join(', ') : '') + '\nSubject: ' + ed.subject + '\n\n' + String(ed.body || '').trim();
+  const mark = typeof ChangeIt !== 'undefined' ? ChangeIt.markOf(r[4]) : '';
+  const note = ((isDecision(r) ? 'Chris picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and sent it from the Office' : 'Chris approved and sent this check-in from the Office') + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 44000) + (mark ? '\n\nChange it: ' + mark : '');
+  toast('Sending…'); (S.tcSending = S.tcSending || {})[k] = 1; let went = false;
+  try {
+    let res;
+    if (S.officeMode) {   // the engine claims it, sends it once and writes the TC feedback "Sent" row itself
+      try { res = await engine({ op: 'sendCheckin', row: k, mark, screen: 'Office', msg, log: note, outsideThread: how.outside || undefined, decision: how.decision, claim: how.claim }); }
+      catch (e) { return await tcNoAnswer(r, k, e); }   // the Sending guard stays on until the re-read is done
+    } else { await tool('Gmail', 'send_message', msg); res = { result: 'sent' }; }
+    if (res.result === 'outside') { (S.tcAsk = S.tcAsk || {})[k] = { reason: res.reason + ' Change who it goes to, or send it as a new email.', confirm: res.confirm }; return tcSheet(r[1]); }
+    if (res.result === 'refused') { toast('Not sent — ' + res.reason); await loadSheet().catch(() => { }); render(); return tcSheet(r[1]); }
+    if (res.result === 'unsure') { await loadSheet().catch(() => { }); render(); toast('It may have gone. Look in your Sent mail, then choose below.'); return tcSheet(r[1]); }
+    went = true; (S.tcSent = S.tcSent || {})[k] = 1; if (S.tcAsk) delete S.tcAsk[k]; if (S.tcCi) delete S.tcCi[k];   // sent once: nothing on this page sends it again
+    let logged = res.logged !== false;
+    if (!S.officeMode) logged = await append('TC feedback', [[mark ? ChangeIt.stamp(Date.now()) : nowStamp(), r[1], k, 'Sent', note]]).then(() => true, () => false);   // in Claude the page logs it (a Change it revision a Sheet-clock time)
+    toast(res.result === 'already' ? 'Already sent.' : logged ? 'Sent.' : 'Sent. It didn’t log to the Sheet' + (S.officeMode ? ', but it won’t go twice.' : ', so don’t send it again if it comes back.'));
+    await loadSheet().catch(() => { }); render(); tcSheet(r[1]);
+  } catch (e) { if (!went) toast('Not sent — ' + (e.message || 'try again')); tcSheet(r[1]); } finally { delete S.tcSending[k]; } }
 // a picked decision kept for later: saved as a Gmail draft in the same thread, and the pick is logged so the TC learns
 async function tcDecisionDraft(k, b) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return;
   const c = checkinParts(r), ed = (S.tcCi || {})[k] || c, to = emailsIn(ed.to), cc = emailsIn(ed.cc);
@@ -563,7 +603,7 @@ async function tcDecisionDraft(k, b) { const r = ((S.sheet && S.sheet.shadow) ||
     toast('Saved to your Gmail drafts.'); await loadSheet(); render(); tcSheet(r[1]); }
   catch (e) { b.disabled = false; b.textContent = 'Save to Gmail drafts'; toast('Not saved — ' + (e.message || 'try again')); } }
 function tcNeedsChris(r, calls) {   // only what Chris must act on: urgent items, Gmail drafts waiting to send, and fresh text drafts that haven't been overtaken by events
-  if (calls[shadowKey(r)] || r[8] || (S.tcSent || {})[shadowKey(r)] || (typeof ChangeIt !== 'undefined' && ChangeIt.repeat((S.sheet && S.sheet.shadow) || [], r))) return false;   // a repeat of a Change it revision: one to send
+  if (calls[shadowKey(r)] || r[8] || (S.tcSent || {})[shadowKey(r)] || (tcClaim(r) || {}).key === 'sent' || (typeof ChangeIt !== 'undefined' && ChangeIt.repeat((S.sheet && S.sheet.shadow) || [], r))) return false;   // a repeat of a Change it revision: one to send
   if (tcDraftId(r) || isCheckin(r)) return true;
   if (isDraftRow(r) && Date.now() - (toDate(r[0]) || 0) < 3 * 864e5) return true;   // a draft logged without its own link still shows, with a way to send it
   if (/^seller date:|^gmail draft created|^file organized/i.test(r[2] || '')) return false;
@@ -648,7 +688,7 @@ async function tcChangeSave(k, r, note) { S.tcFixLocal = S.tcFixLocal || {}; S.t
     read: () => sheetRows("'TC feedback'!A1:F"), write: (row, text) => tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'TC feedback'!F" + row, values: [[text]] }) },
     [ChangeIt.stamp(Date.now()), r[1], k, 'Change it', noFx(note)], Date.now());   // stamped in the engine's zone, so it lines up with its To do row
   if (l.fb && S.sheet) S.sheet.tcfb = l.fb; delete l.fb; if (l.failed) l.text = note; S.tcFixLocal[k] = l; return l; }   // a note that didn't save comes back in the box
-function tcFix(k) { return typeof ChangeIt === 'undefined' ? null : ChangeIt.state((S.sheet && S.sheet.tcfb) || [], (S.sheet && S.sheet.todo) || [], k, Date.now(), (S.tcFixLocal || {})[k]); }
+function tcFix(k) { return typeof ChangeIt === 'undefined' ? null : ChangeIt.state((S.sheet && S.sheet.tcfb) || [], (S.sheet && S.sheet.todo) || [], k, Date.now(), (S.tcFixLocal || {})[k], (S.sheet && S.sheet.sends) || []); }
 function tcFixShown(r, calls) { const k = shadowKey(r), c = (calls || tcCalls())[k];   // a later call (Handled, Sent, Skipped) clears it
   return typeof ChangeIt !== 'undefined' && (!c || /^change it$/i.test(c.call || '')) && ChangeIt.visible(tcFix(k), Date.now()); }
 function tcFixHtml(st) { const c = st.tone === 'ok' ? 'var(--good)' : st.tone === 'bad' ? 'var(--warn)' : 'var(--accent)';
@@ -1923,6 +1963,9 @@ document.addEventListener('click', async e => {
   else if (a === 'tcsavesend') { const f = b.closest('form'); if (!f) return; if (/\[\s*chris\b/i.test(f.subject.value + ' ' + f.body.value)) return toast('Fill in the [Chris …] spot first.');
     f.querySelectorAll('button').forEach(z => { z.disabled = true; }); b.textContent = 'Sending…'; tcSaveEdit(b.dataset.k, f.subject.value, f.body.value, true); }
   else if (a === 'tccisend') { b.disabled = true; tcCheckinSend(b.dataset.k); }
+  else if (a === 'tcciwent') { b.disabled = true; tcCheckinSend(b.dataset.k, { decision: 'went', claim: Number(b.dataset.claim) }); }
+  else if (a === 'tccinow') { b.disabled = true; tcCheckinSend(b.dataset.k, { decision: 'send', claim: Number(b.dataset.claim) }); }
+  else if (a === 'tccioutside') { b.disabled = true; tcCheckinSend(b.dataset.k, { outside: ((S.tcAsk || {})[b.dataset.k] || {}).confirm }); }
   else if (a === 'tcpick') { (S.tcPick = S.tcPick || {})[b.dataset.k] = b.dataset.v; if (S.tcCi) delete S.tcCi[b.dataset.k]; S.tcSure = null; const el = $('#sheet'); tcSheet(el && el.dataset.tc); }
   else if (a === 'tcunpick') { if (S.tcPick) delete S.tcPick[b.dataset.k]; if (S.tcCi) delete S.tcCi[b.dataset.k]; S.tcSure = null; const el = $('#sheet'); tcSheet(el && el.dataset.tc); }
   else if (a === 'tcdecdraft') { tcDecisionDraft(b.dataset.k, b); }
@@ -2082,9 +2125,9 @@ async function runProposal(i, j, kind, btn) {
 /* ---------- office mode: outside Claude, the same Hub talks to Chris's own Google engine ---------- */
 const ENGINE = 'https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_TPJ3DIXYYRiLP7RiNlBvv5HfQMxfy82jS88ihRab7Duu/exec';
 async function engine(body) {
-  const key = store('officeKey'); if (!key) throw new Error('locked');
+  const key = store('officeKey'); if (!key) { const e = new Error('locked'); e.answered = true; throw e; }   // nothing left the page
   const r = await fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'office', key }, body)) });
-  const j = await r.json(); if (!j.ok) { if (j.reason === 'locked') { store('officeKey', ''); } throw new Error(j.reason || 'Engine error'); } return j;
+  const j = await r.json(); if (!j.ok) { if (j.reason === 'locked') { store('officeKey', ''); } const e = new Error(j.reason || 'Engine error'); e.answered = true; throw e; } return j;   // answered: the engine said no (a lost answer has no flag)
 }
 const officeCaps = {
   mcp: { callTool: async (server, name, input) => { if (/Metricool/.test(server)) throw new Error('Metricool opens from its own app.'); return (await engine({ op: 'tool', server, name, input })).result; } },

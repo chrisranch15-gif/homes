@@ -449,6 +449,19 @@ var LCTests = (function () {
     return { pass: ok, detail: s.title + ': ' + s.text + ' · without his Sent call: ' + r.key + ' · another note’s Sent line: ' + wrongNote.key + ' · sent while Doing / with no To do row: ' + doing.key + ' / ' + none.key };
   });
 
+  test('Change it', 'The engine’s send claim (Sends tab) is the one home for “did it go”: sent, unsure (Chris decides) or open', function () {
+    var CI = CIx(), mark = '(replaces: Change it fb:3, 12/3/2026 15:33:00)', revE = 'Chris asked.\n\n' + mark, RK = '2026-12-03 16:31 · 100 Example Ln · Check-in ready: inspection reminder (revised per Chris)';
+    var id = CI.sendId(RK, revE), other = CI.sendId(RK, 'Chris asked.\n\n(replaces: Change it fb:7, 12/3/2026 16:00:00)'), plain = CI.sendId('k · plain', 'why');
+    var claim = function (when, ident, status) { return [when, RK, ident, 'Office key · Desk', status, 'x@example.invalid', '', 'Re: x', 'Hi', 't1', 'reply']; };
+    var sends = [claim('12/3/2026 16:44:10', other, 'Sent'), claim('12/3/2026 16:45:02', id, 'Unknown: timed out')];
+    var unsure = CI.sendState(sends, RK, revE, 2), none = CI.sendState(sends, 'k · plain', 'why', 2);
+    var after = sends.concat([claim('12/3/2026 16:50:00', id, 'Sent')]), sent = CI.sendState(after, RK, revE, 2), open = CI.sendState(sends.concat([claim('12/3/2026 16:49:00', id, 'Not sent (not in your Sent mail; you sent it again)')]), RK, revE, 2);
+    var todo = ciTodo('2026-12-03 15:41', 'Done', '12/3/2026 16:31:00', 'Revised per Chris: check-in with the new date'), card = CI.state(ciFb(), todo, CI_K, ciT(3, 16, 55), null, after), before = CI.state(ciFb(), todo, CI_K, ciT(3, 16, 55), null, sends);
+    var ok = id === RK + ' | ' + mark && other !== id && plain === 'k · plain' && unsure.key === 'unsure' && unsure.claim === 3 && none === null && sent.key === 'sent' && open.key === 'open'
+      && card.key === 'sent' && card.title === 'Sent 4:50 PM' && before.key === 'ready';
+    return { pass: ok, detail: 'Unknown → ' + unsure.key + ' (claim row ' + unsure.claim + ') · then Sent → card ' + card.title + ' · another correction on the same email doesn’t count' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

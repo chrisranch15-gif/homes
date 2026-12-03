@@ -327,8 +327,9 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'To do'!A2:H" }).catch(() => null)
-    ]).then(r => { if (r[8]) ui.tcFb = liveRows(r[8]); if (r[13]) ui.todoRows = liveRows(r[13]).filter(x => /^tc\|fb:/.test(x[4] || '')); ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'To do'!A2:H" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Sends!A2:K' }).catch(() => null)   // the engine's send claims (no tab until its first send)
+    ]).then(r => { if (r[14]) ui.sendRows = liveRows(r[14]); if (r[8]) ui.tcFb = liveRows(r[8]); if (r[13]) ui.todoRows = liveRows(r[13]).filter(x => /^tc\|fb:/.test(x[4] || '')); ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -540,12 +541,12 @@ function offerBlock() {
 const tcKey = r => [r[0], r[1], String(r[2] || '').slice(0, 60)].join(' · ');
 function tcDraftIdOf(r) { const m = /msg-a:(r-?\d+)/.exec(String(r[5] || '')); return /^gmail draft created/i.test(r[2] || '') && m ? m[1] : ''; }
 /* Change it: where Chris's correction stands, read from the Sheet (the To do row the engine queues), the same as the Office (changeit.js) */
-function tcFixDesk(k) { return typeof ChangeIt === 'undefined' ? null : ChangeIt.state(ui.tcFb || [], ui.todoRows || [], k, Date.now(), (ui.tcFixLocal || {})[k]); }
+function tcFixDesk(k) { return typeof ChangeIt === 'undefined' ? null : ChangeIt.state(ui.tcFb || [], ui.todoRows || [], k, Date.now(), (ui.tcFixLocal || {})[k], ui.sendRows || []); }
 function tcFixShownDesk(r) { return typeof ChangeIt !== 'undefined' && ChangeIt.visible(tcFixDesk(tcKey(r)), Date.now()); }
 function tcFixHtmlDesk(st) { const c = st.tone === 'ok' ? 'var(--ok)' : st.tone === 'bad' ? 'var(--warn)' : 'var(--accent)';
   return `<div data-fixstate="${esc(st.key)}" style="margin-top:8px;padding:10px 14px;border-left:3px solid ${c};background:var(--paper2,rgba(128,120,108,.08))"><div class="small" style="color:${c}"><b>${esc(st.title)}</b></div><div class="small muted" style="margin-top:2px">${esc(st.text)}</div>${st.note ? `<div class="small muted" style="margin-top:4px">Your note: ${esc(st.note.length > 200 ? st.note.slice(0, 199) + '…' : st.note)}</div>` : ''}</div>`; }
 function tcWaiting() { const k = homeKeyJs(street()), calls = ui.tcCalls || {};
-  const rs = (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && (tcDraftIdOf(r) || tcIsCheckin(r) || (/^gmail draft created/i.test(r[2] || '') && Date.now() - (Date.parse(String(r[0]).replace(' ', 'T')) || 0) < 3 * 864e5)) && !ChangeIt.repeat(ui.tcRows || [], r) && !(ui.tcSentNow || {})[tcKey(r)] && ((!calls[tcKey(r)] && !r[8]) || (tcFixShownDesk(r) && (!calls[tcKey(r)] || /^change it$/i.test(calls[tcKey(r)]))))).reverse();
+  const rs = (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && (tcDraftIdOf(r) || tcIsCheckin(r) || (/^gmail draft created/i.test(r[2] || '') && Date.now() - (Date.parse(String(r[0]).replace(' ', 'T')) || 0) < 3 * 864e5)) && !ChangeIt.repeat(ui.tcRows || [], r) && !(ui.tcSentNow || {})[tcKey(r)] && (tcClaimDesk(r) || {}).key !== 'sent' && ((!calls[tcKey(r)] && !r[8]) || (tcFixShownDesk(r) && (!calls[tcKey(r)] || /^change it$/i.test(calls[tcKey(r)]))))).reverse();
   return rs.filter(tcIsDecision).concat(rs.filter(r => !tcIsCheckin(r)), rs.filter(r => tcIsCheckin(r) && !tcIsDecision(r))); }   // your calls first, then Gmail drafts, then check-ins
 /* Chris's Gmail signature and any quoted earlier email ride in the draft's HTML. Split them off so the text shown and edited is only his message,
    and so an edit never strips the signature (Gmail drops the photo when a draft's HTML is rewritten, so an edited draft is re-made with it). */
@@ -590,24 +591,65 @@ async function tcRemakeDesk(before, subject, body) { const p = tcParts(before); 
   await tcRelinkDesk(before.id, made.viewUrl || ('https://mail.google.com/mail/#drafts?compose=' + made.id));
   await callTool('Gmail', 'delete_draft', { draftId: before.id }).catch(() => { });
   return made.id; }
-async function tcCheckinSendDesk(k) { const r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; if (tcCiLater(r)) return toast('This one goes out ' + tcCiLater(r) + '.');
-  const c = tcCheckinOf(r), ed = (ui.tcCi || {})[k] || c, to = tcEmails(ed.to), cc = tcEmails(ed.cc);
-  if (!to.length) { ui.tcSure = null; render(); return toast('Add who it goes to first.'); }
-  if (/\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { ui.tcSure = null; render(); return toast('Fill in the [Chris: …] spot first.'); }
-  if (!String(ed.body || '').trim()) { ui.tcSure = null; render(); return toast('The message is empty.'); }
-  if (/^sent$/i.test(String((ui.tcCalls || {})[k] || '')) || (ui.tcSentNow || {})[k]) return toast('Already sent.');
+// Did this check-in go? The engine's claim on the Sends tab is the one home for that (Code.gs sendCheckin_; ChangeIt.sendState).
+// On office.ranchpnw.com/desk the send goes through the engine (window.RANCH_SEND, build_office.py), which claims it before Gmail.
+// In Claude there is no claim yet, so a Change it revision is sent from the Office (Codex PR #12); other check-ins send as before.
+const tcClaimDesk = r => ChangeIt.sendState(ui.sendRows || [], tcKey(r), r[4], 2);
+const tcReviewOnlyDesk = r => !window.RANCH_SEND && !!ChangeIt.markOf(r[4]);
+const tcSaidDesk = ed => tcEmails(ed.to).concat(tcEmails(ed.cc)).map(x => x.toLowerCase()).sort().join(',');   // the people he named, as the engine compares them
+function tcSendActsDesk(r, k, ed) { const cl = tcClaimDesk(r), ask = (ui.tcAsk || {})[k], line = t => `<p class="note" style="margin:0 0 8px;flex-basis:100%">${t}</p>`;
+  if (tcCiLater(r)) return `<span class="chip" style="cursor:default">Goes out ${esc(tcCiLater(r))}</span>`;
+  if (tcReviewOnlyDesk(r)) return line('Send this revision from your Office outside Claude, which makes sure it goes once.');
+  if (cl && cl.key === 'unsure') { const may = `This may already have gone out${cl.at ? ' at ' + esc(ChangeIt.clock(cl.at, Date.now())) : ''}: the answer from Gmail never came back. Look in your Sent mail.`;
+    if (!window.RANCH_SEND) return line(may + ' Then settle it in your Office outside Claude.');
+    return line(may) + `<button class="chip" type="button" data-act="tc-ci-went" data-k="${esc(k)}" data-claim="${esc(cl.claim)}">It went</button><button class="chip" type="button" data-act="tc-ci-now" data-k="${esc(k)}" data-claim="${esc(cl.claim)}">Not there: send it now</button>`; }
+  if (ask && ask.confirm === tcSaidDesk(ed)) return line(esc(ask.reason)) + `<button class="chip" type="button" data-act="tc-ci-outside" data-k="${esc(k)}">Send as a new email</button>`;
+  return `<button class="chip" type="button" data-act="tc-ci-send" data-k="${esc(k)}">${ui.tcSure === k ? 'Tap again to send to ' + esc(tcEmails(ed.to).join(', ')) : 'Approve & send'}</button>`; }
+const tcRereadDesk = async () => { for (let i = 0; i < 100 && ui.liveBusy; i++) await new Promise(ok => setTimeout(ok, 100)); await liveLoad(true).catch(() => { }); };   // after a load already under way
+// No answer from the engine: it may still be sending. Read the claim; never send again on our own; "Not sent" only when the engine said so.
+async function tcNoAnswerDesk(r, k, e) {
+  await tcRereadDesk(); const now = tcClaimDesk(r);
+  if (now && now.key === 'sent') { (ui.tcSentNow = ui.tcSentNow || {})[k] = 1; if (ui.tcCi) delete ui.tcCi[k]; toast('It went.'); }
+  else if (now) toast('No answer back. It may have gone: look in your Sent mail, then choose below.');
+  else if (e && e.answered) toast('Not sent — ' + ((e && e.message) === 'unknown' ? 'your engine needs its update before it can send these' : (e && e.message) || 'try again') + '.');
+  else { toast('No answer back yet. It may still be going out; this updates in a moment.'); setTimeout(() => { tcRereadDesk(); }, 20000); } }
+// how: { decision: 'went' | 'send', claim } after an unsure send, or { outside: <the recipients he confirmed> } for a new email outside the thread
+async function tcCheckinSendDesk(k, how) { how = how || {}; const r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return; if (tcCiLater(r)) return toast('This one goes out ' + tcCiLater(r) + '.');
+  const c = tcCheckinOf(r), ed = (ui.tcCi || {})[k] || c, to = tcEmails(ed.to), cc = tcEmails(ed.cc), cl = tcClaimDesk(r), said = tcSaidDesk(ed);
+  if (!how.decision && !to.length) { ui.tcSure = null; render(); return toast('Add who it goes to first.'); }
+  if (!how.decision && /\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { ui.tcSure = null; render(); return toast('Fill in the [Chris: …] spot first.'); }
+  if (!how.decision && !String(ed.body || '').trim()) { ui.tcSure = null; render(); return toast('The message is empty.'); }
+  if (/^sent$/i.test(String((ui.tcCalls || {})[k] || '')) || (ui.tcSentNow || {})[k] || (cl && cl.key === 'sent')) return toast('Already sent.');
   if ((ui.tcSending || {})[k]) return toast('Sending…');   // a second tap while the first is still going out
-  if (ui.tcSure !== k) { ui.tcSure = k; return render(); }
-  ui.tcSure = null; toast('Sending…'); (ui.tcSending = ui.tcSending || {})[k] = 1;
-  try { const msg = { to, subject: ed.subject, body: ed.body, htmlBody: tcTextHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc; if (tcReplyId(r)) msg.replyToMessageId = tcReplyId(r);   // keep a decision's answer in the email's thread
-    await callTool('Gmail', 'send_message', msg); (ui.tcSentNow = ui.tcSentNow || {})[k] = 1;   // sent once: a failed log write can't make it send again
+  if (tcReviewOnlyDesk(r)) { render(); return toast('Send this revision from your Office outside Claude.'); }
+  if (how.decision && !window.RANCH_SEND) { render(); return toast('Settle this one in your Office outside Claude.'); }
+  if (cl && cl.key === 'unsure' && !how.decision) { render(); return toast('This may already have gone out. Look in your Sent mail first.'); }
+  if (how.outside && how.outside !== said) { if (ui.tcAsk) delete ui.tcAsk[k]; render(); return toast('You changed who it goes to. Tap Approve & send again.'); }
+  if (!how.decision && !how.outside && ui.tcSure !== k) { ui.tcSure = k; return render(); }
+  ui.tcSure = null;
+  const msg = { to, subject: ed.subject, body: ed.body, htmlBody: tcTextHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc; if (tcReplyId(r)) msg.replyToMessageId = tcReplyId(r);   // keep a decision's answer in the email's thread
+  if (!window.RANCH_SEND && msg.replyToMessageId && said !== tcEmails(c.to).concat(tcEmails(c.cc)).map(x => x.toLowerCase()).sort().join(',')) {   // in Claude the thread's people can't be checked: changed recipients go as a new email, only if he says so
+    if (how.outside !== said) { (ui.tcAsk = ui.tcAsk || {})[k] = { reason: 'You changed who it goes to, so it goes as a new email outside the thread, to ' + to.concat(cc).join(', ') + '.', confirm: said }; return render(); }
+    delete msg.replyToMessageId; }
+  const orig = 'To: ' + c.to + (c.cc ? ' | CC: ' + c.cc : '') + '\nSubject: ' + c.subject + '\n\n' + c.body, sent = 'To: ' + to.join(', ') + (cc.length ? ' | CC: ' + cc.join(', ') : '') + '\nSubject: ' + ed.subject + '\n\n' + String(ed.body || '').trim();
+  const mark = ChangeIt.markOf(r[4]);
+  const note = ((tcIsDecision(r) ? 'Picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and sent it from the Desk' : 'Approved and sent this check-in from the Desk') + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 44000) + (mark ? '\n\nChange it: ' + mark : '');
+  toast('Sending…'); (ui.tcSending = ui.tcSending || {})[k] = 1; let went = false;
+  try {
+    let res;
+    if (window.RANCH_SEND) {   // the engine claims it, sends it once and writes the TC feedback "Sent" row itself
+      try { res = await window.RANCH_SEND({ row: k, mark, screen: 'Desk', msg, log: note, outsideThread: how.outside || undefined, decision: how.decision, claim: how.claim }); }
+      catch (e) { return await tcNoAnswerDesk(r, k, e); }   // the Sending guard stays on until the re-read is done
+    } else { await callTool('Gmail', 'send_message', msg); res = { result: 'sent' }; }
+    if (res.result === 'outside') { (ui.tcAsk = ui.tcAsk || {})[k] = { reason: res.reason + ' Change who it goes to, or send it as a new email.', confirm: res.confirm }; return; }
+    if (res.result === 'refused') { toast('Not sent — ' + res.reason); return tcRereadDesk(); }
+    if (res.result === 'unsure') { await tcRereadDesk(); return toast('It may have gone. Look in your Sent mail, then choose below.'); }
+    went = true; (ui.tcSentNow = ui.tcSentNow || {})[k] = 1; if (ui.tcAsk) delete ui.tcAsk[k];   // sent once: nothing on this page sends it again
     ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Sent' }); if (ui.tcCi) delete ui.tcCi[k];
-    const orig = 'To: ' + c.to + (c.cc ? ' | CC: ' + c.cc : '') + '\nSubject: ' + c.subject + '\n\n' + c.body, sent = 'To: ' + to.join(', ') + (cc.length ? ' | CC: ' + cc.join(', ') : '') + '\nSubject: ' + ed.subject + '\n\n' + String(ed.body).trim();
-    const mark = ChangeIt.markOf(r[4]);   // a Change it revision: its Sent row is stamped on the Sheet clock so every screen reads the same time
-    const logged = await liveAppend("'TC feedback'", [mark ? ChangeIt.stamp(Date.now()) : liveNow(), r[1], k, 'Sent', ((tcIsDecision(r) ? 'Picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and sent it from the Desk' : 'Approved and sent this check-in from the Desk') + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 44000) + (mark ? '\n\nChange it: ' + mark : '')], 'Sent.');
+    if (window.RANCH_SEND) { toast(res.result === 'already' ? 'Already sent.' : res.logged === false ? 'Sent. It didn’t log to the Sheet, but it won’t go twice.' : 'Sent.'); return tcRereadDesk(); }
+    const logged = await liveAppend("'TC feedback'", [mark ? ChangeIt.stamp(Date.now()) : liveNow(), r[1], k, 'Sent', note], 'Sent.');   // in Claude the page logs it (a Change it revision a Sheet-clock time)
     if (!logged) toast('Sent. It didn’t log to the Sheet, so don’t send it again if it comes back.');
-  } catch (e) { toast('Not sent — ' + ((e && e.message) || 'try again') + '.'); } finally { delete ui.tcSending[k]; }
-  render(); }
+  } catch (e) { if (!went) toast('Not sent — ' + ((e && e.message) || 'try again') + '.'); } finally { delete ui.tcSending[k]; render(); } }
 /* Files on a Gmail draft, read from its RAW form (the regular view of a draft doesn't list attachments). null = couldn't read it. */
 function mimeFiles(raw) {
   let t; try { t = atob(String(raw || '').replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, '')); } catch (e) { return null; }
@@ -670,7 +712,7 @@ function tcBlock() {
         <div class="field"><label>Subject</label><input name="subject" value="${esc(ed.subject)}"></div>
         <div class="field"><label>Message</label><textarea name="body" rows="10" style="min-height:220px">${esc(ed.body)}</textarea></div>
         <p class="small muted" style="margin:0 0 8px">Your Gmail signature is added when it sends.</p>
-        <div class="chips">${tcCiLater(r) ? `<span class="chip" style="cursor:default">Goes out ${esc(tcCiLater(r))}</span>` : `<button class="chip" type="button" data-act="tc-ci-send" data-k="${esc(k)}">${ui.tcSure === k ? 'Tap again to send to ' + esc(tcEmails(ed.to).join(', ')) : 'Approve & send'}</button>`}${dec ? `<button class="chip" type="button" data-act="tc-decdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="chip" type="button" data-act="tc-skip" data-k="${esc(k)}">Skip</button><button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it</button></div></form>${fix(k)}</div>`; };
+        <div class="chips">${tcSendActsDesk(r, k, ed)}${dec ? `<button class="chip" type="button" data-act="tc-decdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="chip" type="button" data-act="tc-skip" data-k="${esc(k)}">Skip</button><button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it</button></div></form>${fix(k)}</div>`; };
   const card0 = r => { const st = fixOf(r); if (st) return fixCard(r, st); const ns = tcFixDesk(tcKey(r)), c = card(r);   // a Change it shows where it stands, right on the card
     return ns && ns.key === 'notsaved' ? c.replace(/^(<div style="padding:14px 0 6px;border-top:1px solid var\(--line\)">)/, (m0, m1) => m1 + tcFixHtmlDesk(ns)) : c; };
   const card = r => { if (tcIsCheckin(r)) return ciCard(r);
@@ -827,6 +869,9 @@ Object.assign(A, {
   'tc-savesend': (el) => { const f = el.closest('form'); if (!f) return; if (/\[\s*chris\b/i.test(f.subject.value + ' ' + f.body.value)) return toast('Fill in the [Chris …] spot first.');
     f.querySelectorAll('button').forEach(z => { z.disabled = true; }); el.textContent = 'Sending…'; tcSaveDesk(el.dataset.k, f.subject.value, f.body.value, true); },
   'tc-ci-send': (el) => { el.disabled = true; tcCheckinSendDesk(el.dataset.k); },
+  'tc-ci-went': (el) => { el.disabled = true; tcCheckinSendDesk(el.dataset.k, { decision: 'went', claim: Number(el.dataset.claim) }); },
+  'tc-ci-now': (el) => { el.disabled = true; tcCheckinSendDesk(el.dataset.k, { decision: 'send', claim: Number(el.dataset.claim) }); },
+  'tc-ci-outside': (el) => { el.disabled = true; tcCheckinSendDesk(el.dataset.k, { outside: ((ui.tcAsk || {})[el.dataset.k] || {}).confirm }); },
   'tc-pick': (el) => { (ui.tcPick = ui.tcPick || {})[el.dataset.k] = el.dataset.v; if (ui.tcCi) delete ui.tcCi[el.dataset.k]; ui.tcSure = null; render(); },
   'tc-unpick': (el) => { if (ui.tcPick) delete ui.tcPick[el.dataset.k]; if (ui.tcCi) delete ui.tcCi[el.dataset.k]; ui.tcSure = null; render(); },
   'tc-decdraft': async (el) => { const k = el.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k); if (!r) return;

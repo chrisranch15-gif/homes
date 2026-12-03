@@ -153,4 +153,4 @@ def main():
     bad = results.count(False)
     print('\nRESULT: %d checks, %d failed' % (len(results), bad)); sys.exit(1 if bad else 0)
 
-main()
+if __name__ == '__main__': main()

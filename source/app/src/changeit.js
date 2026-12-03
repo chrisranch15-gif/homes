@@ -82,7 +82,7 @@ var ChangeIt = (function () {
 
   // The card's state. local = what this screen knows that the Sheet can't: { since, failed } after an append that didn't save,
   // { since, unconfirmed } when it didn't read back, { since, row, wake } until the Wake cell is on the Sheet.
-  function state(fb, todo, k, now, local) {
+  function state(fb, todo, k, now, local, sends) {
     local = local || {};
     if (local.saving) return { key: 'saving', tone: 'wait', at: local.since, title: 'Saving…', text: 'Writing your note to the Sheet.' };
     if (local.failed) return { key: 'notsaved', tone: 'bad', at: local.since, title: 'Not saved. Try again.', text: 'Your note didn’t reach the Sheet (' + local.failed + '), so your TC doesn’t have it.' };
@@ -93,7 +93,7 @@ var ChangeIt = (function () {
     var at = f.at || local.since || now, j = job(todo, f.row, f.at), base = { row: f.row, at: at, note: f.note };
     var out = function (key, tone, title, text, more) { var o = { key: key, tone: tone, title: title, text: text }; for (var x in base) o[x] = base[x]; for (var y in (more || {})) o[y] = more[y]; return o; };
     var w = wakeKind(f.wake || (local.row === f.row ? local.wake || '' : ''));
-    var sent = sentFor(fb, f.row, f.at, (j && j.doneAt) || now);   // his Sent call ends it, whatever the To do row says (a run can stop before marking Done)
+    var sent = sentFor(fb, f.row, f.at, (j && j.doneAt) || now, sends);   // his Sent call ends it, whatever the To do row says (a run can stop before marking Done)
     if (sent) { var jd = j && /^done/i.test(j.status) ? j.note : ''; return out('sent', 'ok', 'Sent ' + clock(sent, now), 'You sent the revised version' + (jd ? ': ' + jd.replace(/^revised per chris:\s*/i, '') : '.'), { queuedAt: j && j.at, doneAt: sent, changed: jd }); }
     if (!j) {
       if (now - at > LOST_MIN * MIN) return out('failed', 'bad', 'Not picked up', 'Saved at ' + clock(at, now) + ', but the 15-minute check never put it in line. The engine’s check may be off; it needs a look.');
@@ -121,8 +121,19 @@ var ChangeIt = (function () {
   // hidden on both screens: Chris sees ONE revision to send whatever the runs did (tc.md "Once only"). rows: TC shadow in Sheet order.
   function revId(x) { var m = /\(replaces: Change it fb:(\d+), (.*)\)\s*$/.exec(String((x && x[4]) || '')); if (!m) return null; var t = when(m[2]); return m[1] + '|' + (t == null ? m[2] : Math.floor(t / 60000)); }
   // the note's line on a revision row's E ("" when it isn't a Change it revision): the screens copy it into their "Sent" call
-  function markOf(e) { var m = /\(replaces: Change it fb:\d+, .*\)\s*$/.exec(String(e || '')); return m ? m[0] : ''; }
-  function sentFor(fb, n, at, fallback) { for (var i = 0; i < (fb || []).length; i++) { var r = fb[i]; if (!/^sent$/i.test(String(r[3] || '').trim())) continue;
+  function markOf(e) { var m = /\(replaces: Change it fb:\d+, .*\)\s*$/.exec(String(e || '')); return m ? m[0].trim() : ''; }
+  // The engine's send claims (the Sends tab, Code.gs sendCheckin_: When, Key, Identity, Actor, Status, To, CC, Subject, Body, Thread, How):
+  // the one home for "did this check-in go". Identity = the row's key plus its replaces line, so two corrections answering one email differ.
+  function sendId(k, e) { var m = markOf(e); return (String(k || '') + (m ? ' | ' + m : '')).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 500); }   // as the engine stores it (clean_)
+  // the latest claim for a row: sent; unsure (Sending or Unknown: it may have gone, Chris decides); open (it didn't go); null (never tried).
+  // base: the Sheet row of sends[0] (1 when the header is included), so a decision names the claim the engine wrote.
+  function sendState(sends, k, e, base) { var id = sendId(k, e), last = null;
+    (sends || []).forEach(function (r, i) { if (String((r || [])[2] || '').trim() === id) last = { claim: i + (base || 1), at: when(r[0]), status: String(r[4] || '') }; });
+    if (last) last.key = /^sent/i.test(last.status) ? 'sent' : /^not sent/i.test(last.status) ? 'open' : 'unsure'; return last; }
+  function sentFor(fb, n, at, fallback, sends) {
+    for (var s = 0; s < (sends || []).length; s++) { var c = sends[s] || [], cm = /\(replaces: Change it fb:(\d+), (.*)\)\s*$/.exec(String(c[2] || '')), ct = cm ? when(cm[2]) : null;
+      if (cm && /^sent/i.test(String(c[4] || '')) && +cm[1] === n && ct != null && at != null && Math.floor(ct / MIN) === Math.floor(at / MIN)) return when(c[0]) || fallback; }
+    for (var i = 0; i < (fb || []).length; i++) { var r = fb[i]; if (!/^sent$/i.test(String(r[3] || '').trim())) continue;
       var m = /\(replaces: Change it fb:(\d+), (.*)\)\s*$/.exec(String(r[4] || '')), t = m ? when(m[2]) : null;
       if (m && +m[1] === n && t != null && at != null && Math.floor(t / MIN) === Math.floor(at / MIN)) return when(r[0]) || fallback; } return null; }
   function repeat(rows, r) { var k = revId(r); if (!k) return false;
@@ -152,6 +163,6 @@ var ChangeIt = (function () {
       });
     }, function (e) { local.failed = (e && e.message) || 'the Sheet didn’t answer'; return local; });
   }
-  return { ZONE: ZONE, when: when, clock: clock, stamp: stamp, working: working, workMinutes: workMinutes, latest: latest, job: job, wakeCell: wakeCell, state: state, visible: visible, save: save, repeat: repeat, markOf: markOf };
+  return { ZONE: ZONE, when: when, clock: clock, stamp: stamp, working: working, workMinutes: workMinutes, latest: latest, job: job, wakeCell: wakeCell, state: state, visible: visible, save: save, repeat: repeat, markOf: markOf, sendId: sendId, sendState: sendState };
 })();
 if (typeof module !== 'undefined') module.exports = ChangeIt;

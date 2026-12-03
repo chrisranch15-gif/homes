@@ -73,3 +73,8 @@ interleaving, Cases H to M included; the hourly check's first step on a live, a 
 `python3 source/practice/rehearse_changeit_send.py` taps Send on each screen against a pretend Gmail: nothing goes out or is drafted
 before his second tap; then exactly one message, a reply in the thread of the "Reply-to" message, with his edited words; extra taps and
 reloads send nothing more; both screens show "Sent" at the real time; a check-in with no "Reply-to" goes out as a new message, only on his tap.
+Sending once (engine `sendCheckin`, a claim on the Sends tab before Gmail; needs a deploy decision): `node source/apps-script/test_send_once.js`
+and `python3 source/practice/rehearse_send_once.py` pass: two screens tapping Send on one correction send one email; a lost answer, a
+failed Sent log and a reload never send again; a send nobody can confirm is never retried, Chris chooses "It went" or "Send it now";
+two distinct corrections answering one email each go once; recipients changed away from the thread are refused until he taps "Send as
+a new email"; in Claude (no claim possible) a Change it revision is review-only.

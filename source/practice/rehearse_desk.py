@@ -9,6 +9,13 @@ profiles, each with its own storage) against the practice engine with the save p
   5. B offline: its change stays on the device, then saves once when it is back online
   6. A save whose answer was lost is replayed after another device saved something newer: the replay overwrites nothing, the Desk stays
      on the newer revision, and A's unsent work is kept and offered back
+  7. office.ranchpnw.com/desk (the engine route): a save that stopped part way holds the Desk state; A's change stays on the device,
+     nothing is sent over it, and it lands once Chris closes the stopped save (with an outcome, checked by the engine)
+  8. the claude.ai Desk (its Sheets connector reads the Sheet directly; saves go through the "Save requests" mailbox): it opens the
+     same state; held the same way, nothing is sent, and it lands through the mailbox once cleared
+  9. a save lands while the claude.ai Desk is reading: the connector's read of the records is served from the moment the save is half
+     landed (its journal row still says intent); the Desk throws that read away, reads again and opens only the committed state
+All data is synthetic (a practice listing and made-up marks).
 Run: python3 source/practice/rehearse_desk.py"""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(os.path.dirname(HERE))
@@ -31,7 +38,8 @@ def main():
     subprocess.run([sys.executable, 'build.py', DESK], cwd=app, check=True, capture_output=True, env=dict(os.environ, DESK_PRACTICE='1'))   # with the rehearsal hook
     subprocess.run([sys.executable, 'build_office.py', t], cwd=app, check=True, capture_output=True)   # -> t/desk/index.html
     d = json.loads(subprocess.run(['node', '-e', "console.log(JSON.stringify(require('%s/fixture.js').data()))" % HERE], capture_output=True, text=True, check=True).stdout)
-    json.dump(d, open(state, 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'OWNER_AGENT': 'chris', 'SAVE_PATH': 'on'}, open(state + '.props', 'w'))
+    d['Save requests'] = [['When', 'Op', 'From', 'Request', 'Result']]   # cutover step 7: the claude.ai Desk's mailbox
+    json.dump(d, open(state, 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'OWNER_AGENT': 'chris', 'SAVE_PATH': 'on', 'SAVE_SECRET': 'practice-only-secret-not-for-live-use-0001'}, open(state + '.props', 'w'))
     srv = subprocess.Popen(['node', os.path.join(HERE, 'server.js'), '--root', t, '--state', state, '--port', str(PORT)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for _ in range(60):
         try: urllib.request.urlopen('http://localhost:%d/engine?api=ping' % PORT, timeout=2); break
@@ -129,6 +137,57 @@ def main():
             check(pa.evaluate('__desk.status().base') == newer, 'A is on revision %s, not the replayed one' % newer)
             j = [x for x in json.load(open(state)).get('Saves', [])[1:] if 'deskState' in str(x[7])]
             r = recs(); check(len(j) == r[0]['revision'] and all(x[6] == 'committed' for x in j), 'every revision has one committed receipt in the journal (%d receipts, revision %s)' % (len(j), r[0]['revision']))
+            def practice(what, body=None):
+                req = urllib.request.Request('http://localhost:%d/__practice/desk/%s' % (PORT, what), data=json.dumps(body or {}).encode(), headers={'Content-Type': 'text/plain'})
+                return json.loads(urllib.request.urlopen(req, timeout=20).read())
+            def release(h):   # Chris looks at the held record, then closes the stopped save with an outcome the engine carries out and checks
+                v = post({'type': 'save', 'key': KEY, 'action': 'read', 'entity': 'deskState', 'id': h['id'], 'inspect': True})['records'][0]
+                r = post({'type': 'save', 'key': KEY, 'action': 'resolve', 'op': h['op'], 'outcome': 'reconcile', 'records': [{'entity': 'deskState', 'id': h['id'], 'revision': v['revision'], 'hash': v['contentHash']}]})
+                return r.get('ok')
+            def hold():
+                r = recs()[0]; h = practice('hold', {'id': r['id'], 'revision': r['revision'] + 1}); h['id'] = r['id']; return h
+            journal = lambda: [x for x in json.load(open(state)).get('Saves', [])[1:] if 'deskState' in str(x[7])]
+            mailbox_rows = lambda: json.load(open(state)).get('Save requests', [])[1:]
+            body_now = lambda: json.loads(recs()[0]['fields']['body'])['settings']['practiceMark']
+
+            print('\n7. office.ranchpnw.com/desk (the engine route): a stopped save holds the Desk state')
+            pa.evaluate('() => __desk.sync()'); settle(pa)
+            check(pa.evaluate('__desk.route()') == 'engine', 'A saves through the engine (verified office key)')
+            before = recs()[0]; h = hold(); n_j = len(journal())
+            check(recs()[0].get('held') and 'fields' not in recs()[0], 'the engine reads the held Desk state as held, with nothing in it')
+            pa.evaluate('v => __desk.change(v)', 'A-while-held'); settle(pa)
+            check(pa.evaluate('__desk.status().state') == 'held' and pa.locator('.toast', has_text='stopped part way').count() >= 1, 'A says its change is kept on the device while the stopped save waits for a look')
+            check(len(journal()) == n_j and pa.evaluate("() => JSON.parse(localStorage.getItem('lc.state')).settings.practiceMark") == 'A-while-held', 'nothing was sent over the held record; the change is on the device')
+            check(release(h), 'Chris closes the stopped save (reconcile: the engine checks the record is exactly as he names it)')
+            pa.evaluate('() => __desk.sync()'); settle(pa)
+            check(body_now() == 'A-while-held' and recs()[0]['revision'] == before['revision'] + 1, 'cleared: A’s change lands once, on the revision it came from (revision %s)' % recs()[0]['revision'])
+
+            print('\n8. the claude.ai Desk (Sheets connector + mailbox)')
+            practice('drain')   # the engine has drained the mailbox recently (its stamp), so the claude.ai Desk may use it
+            C = b.new_context(viewport={'width': 390, 'height': 844})
+            C.add_init_script("""window.claude = { use: async n => n !== 'mcp' ? null : { callTool: async (server, tool, input) => {
+                if (server !== 'Google Sheets') throw new Error('not in this practice connector: ' + server);
+                const r = await (await fetch('/__practice/desk/sheets', { method: 'POST', body: JSON.stringify({ tool, input }) })).json();
+                if (r.error) throw new Error(r.error); return r; } } };""")
+            pc = C.new_page(); pc.on('pageerror', lambda e: errs.append(str(e))); pc.goto('http://localhost:%d/app/' % PORT)
+            pc.wait_for_function('() => window.__desk && __desk.status() && __desk.status().state !== "starting"', timeout=20000); settle(pc)
+            check(pc.evaluate('__desk.route()') == 'mailbox' and seen(pc) == 'A-while-held' and pc.evaluate('__desk.status().id') == recs()[0]['id'], 'the claude.ai Desk reads the Sheet itself and opens the same Desk state (the right deal)')
+            h = hold(); n_mb = len(mailbox_rows())
+            pc.evaluate('v => __desk.change(v)', 'C-while-held'); settle(pc)
+            check(pc.evaluate('__desk.status().state') == 'held' and pc.locator('.toast', has_text='stopped part way').count() >= 1, 'read through the connector, the record is held too, and the Desk says so')
+            check(len(mailbox_rows()) == n_mb, 'nothing was put in the mailbox over the held record')
+            check(release(h), 'Chris closes it')
+            pc.evaluate('() => __desk.sync()'); pc.wait_for_timeout(200); practice('drain'); settle(pc)
+            check(body_now() == 'C-while-held' and pc.evaluate('__desk.status().base') == recs()[0]['revision'] and pc.evaluate('__desk.status().state') == 'synced', 'cleared: it goes through the mailbox once and lands (revision %s)' % recs()[0]['revision'])
+
+            print('\n9. a save lands while the claude.ai Desk is reading')
+            r0 = recs()[0]; cur = json.loads(r0['fields']['body']); cur['settings']['practiceMark'] = 'B-mid-save'
+            practice('midsave', {'mark': 'B-mid-save', 'steps': [{'entity': 'deskState', 'id': r0['id'], 'base': r0['revision'], 'changes': {'body': json.dumps(cur)}}]})
+            pc.evaluate('() => __desk.sync()'); settle(pc); m = practice('midsave')
+            check(m.get('fired') and m.get('half') and m.get('ok'), 'the records read was answered from the moment the save was half landed (new state in the row, journal still at intent)')
+            check(m.get('savesReadsAfter', 0) >= 2, 'the journal changed under the read, so the Desk read again (%s journal reads after)' % m.get('savesReadsAfter'))
+            check(seen(pc) == 'B-mid-save' and pc.evaluate('__desk.status().base') == recs()[0]['revision'] == r0['revision'] + 1, 'it opened only the committed state, with its own revision (%s)' % recs()[0]['revision'])
+            check(pc.locator('#deskbar').count() == 0 and not pc.evaluate("() => Object.keys(localStorage).some(k => k.indexOf('lc.desk.backup.') === 0)"), 'no false conflict and no backup')
             check(not errs, 'no page errors' + ('' if not errs else ': ' + errs[0][:200]))
             b.close()
     finally:

@@ -49,8 +49,8 @@ const DeskState = (function () {
   // still open. A row whose receipt can't be read, or an open migration, holds everything (fail closed).
   const OPEN = { intent: 1, undoing: 1, 'needs a look': 1 };
   async function sheetHeld(raw, sheet) {
-    let r; try { r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: "'Saves'!A1:H" }); } catch (e) { if (/unable to parse range|not found/i.test(String(e && e.message || e))) return { all: '', ids: {}, tabs: {} }; throw e; }
-    const held = { all: '', ids: {}, tabs: {} };
+    let r; try { r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: "'Saves'!A1:H" }); } catch (e) { if (/unable to parse range|not found/i.test(String(e && e.message || e))) return { all: '', ids: {}, tabs: {}, sig: 'none' }; throw e; }
+    const held = { all: '', ids: {}, tabs: {}, sig: JSON.stringify((r && r.values) || []) };   // sig: the journal as read, to compare after the records
     ((r && r.values) || []).slice(1).forEach(row => {
       if (!OPEN[String(row[6] || '')]) return;
       const why = 'a save that stopped part way (' + String(row[0]) + ') still has it open';
@@ -63,10 +63,27 @@ const DeskState = (function () {
     });
     return held;
   }
+  // agent: the agent's name, or an async function answering it (null while no mailbox row has been answered yet). Once known, only that
+  // agent's records are read, as the engine reads them. Before that, the listing is still found only by an exact, single Desk link,
+  // and the Desk state only by that listing's ID (IDs are never shared between agents).
+  // Never a partial save: a connector read doesn't hold the engine's lock, so the journal is read before AND after the records. Every
+  // save writes its journal row (intent) before any record part and changes it again when committed, so a save that landed while the
+  // records were being read always shows as a change between the two journal reads; the read is then thrown away and done again
+  // (up to 3 times, then the Desk treats it like a dropped connection and tries again on its next pass). A save already open at the
+  // first read holds its records, as before.
   function sheetReader(raw, sheet, agent) {   // the claude.ai copy (Sheets connector): the record columns read the way the engine reads them
+    const once = readOnce(raw, sheet, agent);
     return async (entity, links) => {
-      if (!agent) throw new Error('the agent this Sheet saves as is unknown');   // only that agent's records, as the engine reads them
-      const held = await sheetHeld(raw, sheet);
+      for (let i = 0; i < 3; i++) {
+        const held = await sheetHeld(raw, sheet), out = await once(entity, links, held), after = await sheetHeld(raw, sheet);
+        if (after.sig === held.sig) return out;
+      }
+      throw new Error('A save was landing while the Desk read the Sheet; it reads again on its next pass.');
+    };
+  }
+  function readOnce(raw, sheet, agent) {
+    return async (entity, links, held) => {
+      const who = typeof agent === 'function' ? await agent() : agent;
       const spec = SHEET_TABS[entity], q = "'" + spec.tab + "'!"; let r;
       try { r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: q + 'A1:ZZZ1' }); } catch (e) { if (/unable to parse range|not found/i.test(String(e && e.message || e))) return []; throw e; }
       const width = (((r && r.values) || [])[0] || []).length; if (!width) return [];   // as wide as the tab is: the record columns sit at its right edge
@@ -76,7 +93,7 @@ const DeskState = (function () {
       if (head.filter(x => x === 'Record ID').length !== 1 || c.rev !== c.id + 1 || c.links !== c.id + 4) return [];
       const out = [];
       for (const row of v.slice(1)) {
-        const id = String(row[c.id] || ''); if (!id || String(row[c.agent] || '') !== agent) continue;
+        const id = String(row[c.id] || ''); if (!id || (who && String(row[c.agent] || '') !== who)) continue;
         const o = { entity, id, revision: Number(row[c.rev]) || 0, fields: {}, links: {} };
         spec.fields.forEach((f, i) => { o.fields[f] = row[i] == null ? '' : row[i]; });
         try { o.links = row[c.links] ? JSON.parse(String(row[c.links])) : {}; } catch (e) { o.links = {}; o.badLinks = true; }
@@ -92,11 +109,22 @@ const DeskState = (function () {
   const MB = "'Save requests'";
   // Used only while the engine is really draining it: saveDrain_ stamps "Drained <time>" in F1 on every run (Rule 2: nothing looks
   // connected when it isn't). Without a stamp from the last 2 hours, the Desk keeps changes on the device and says so.
-  // Answers the agent the drain saves as (from the stamp "Drained <time> agent=<agent>"), or null when the mailbox isn't usable.
+  // Usable only while the engine is really draining it: saveDrain_ (save path on) stamps "Drained <time>" in F1. Answers {} or null.
   async function hasMailbox(raw, sheet, now) {
     try { const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: MB + '!A1:F1' }); const v = (r && r.values && r.values[0]) || [];
-      const m = /^Drained (\S+) agent=([A-Za-z0-9_.-]+)$/.exec(String(v[5] || '')), at = m ? Date.parse(m[1]) : NaN;
-      return v.slice(0, 5).join('|') === 'When|Op|From|Request|Result' && at > (now || Date.now()) - 2 * 3600000 ? { agent: m[2] } : null; } catch (e) { return null; }
+      const m = /^Drained (\S+)$/.exec(String(v[5] || '')), at = m ? Date.parse(m[1]) : NaN;
+      return v.slice(0, 5).join('|') === 'When|Op|From|Request|Result' && at > (now || Date.now()) - 2 * 3600000 ? {} : null; } catch (e) { return null; }
+  }
+  // The agent the mailbox saves as: written by the engine into each answered row's Result ({ok, agent, …}). Null until one is answered.
+  function mailboxAgent(raw, sheet) {
+    let known = null;
+    return async () => {
+      if (known) return known;
+      const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: MB + '!E2:E' }), v = (r && r.values) || [];
+      for (let i = v.length - 1; i >= 0; i--) { let j = null; try { j = JSON.parse(String((v[i] || [])[0] || '')); } catch (e) { j = null; }
+        if (j && typeof j.agent === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(j.agent)) return (known = j.agent); }
+      return null;
+    };
   }
   function mailbox(raw, sheet, from) {   // an engine-shaped function for Durable.signIn({ mailbox }): same operation IDs, same answers
     const find = async op => { const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: MB + '!B1:B' }); const v = (r && r.values) || [];
@@ -238,6 +266,6 @@ const DeskState = (function () {
       all.sort().slice(0, Math.max(0, all.length - KEEP)).forEach(x => st.removeItem(x)); } catch (e) {}
     return k;
   }
-  return { create, engineReader, sheetReader, mailbox, hasMailbox, keepBackup, hash: h, LABEL, _bigBody: bigBody };
+  return { create, engineReader, sheetReader, mailbox, hasMailbox, mailboxAgent, keepBackup, hash: h, LABEL, _bigBody: bigBody };
 })();
 if (typeof module !== 'undefined') module.exports = DeskState;

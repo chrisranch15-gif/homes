@@ -18,13 +18,17 @@ const freshModule = p => { delete require.cache[require.resolve(p)]; return requ
 
 function world(opts) {
   opts = opts || {};
-  const b = new Book('P', F.data()), E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY, OWNER_AGENT: 'chris', SAVE_PATH: 'on' } });
+  const b = new Book('P', F.data()), E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY, OWNER_AGENT: 'chris', SAVE_PATH: 'on', SAVE_SECRET: 'practice-only-secret-not-for-live-use-0001' } });
   let n = 0; const op = () => 'op' + (++n).toString(36) + Math.random().toString(36).slice(2, 10);
   const post = body => E.post(Object.assign({ type: 'save', key: KEY }, body));
   const listing = post({ action: 'save', op: op(), steps: [{ entity: 'listing', changes: { address: '4242 Practice Ln E', status: 'Active', desk: DESK + '#desk' } }] }).receipt.records[0].id;
   const other = post({ action: 'save', op: op(), steps: [{ entity: 'listing', changes: { address: '77 Other Home Rd', status: 'Active', desk: 'https://claude.ai/artifact/another-desk' } }] }).receipt.records[0].id;
   const records = () => post({ action: 'read', entity: 'deskState' }).records;
-  const tool = async (server, name, input) => { const r = E.post({ type: 'office', key: KEY, op: 'tool', server, name, input }); if (!r.ok) throw new Error(r.reason); return r.result; };
+  // the Sheets connector the claude.ai copy uses: it reaches the Sheet itself, not through the engine
+  const tool = async (server, name, input) => {
+    if (name === 'get_values') { const v = b.getRange(input.range).getDisplayValues(); while (v.length && !v[v.length - 1].some(x => x !== '')) v.pop(); return { range: input.range, values: v }; }
+    if (name === 'append_values') { const sh = b.getSheetByName(String(input.range).split('!')[0].replace(/^'|'$/g, '')); input.values.forEach(r => sh.appendRow(r)); return { updates: { updatedRows: input.values.length } }; }
+    throw new Error('not in this practice connector: ' + name); };
   if (opts.mailbox) { const t = b.insertSheet('Save requests'); t.appendRow(['When', 'Op', 'From', 'Request', 'Result']); }
   return { b, E, op, post, listing, other, records, tool };
 }
@@ -181,7 +185,7 @@ const bodyOf = r => r && r.fields.body;
     const w2 = world({ mailbox: true }), raw2 = async (s, n, i) => w2.tool(s, n, i);
     ok(!(await DS.hasMailbox(raw2, 'P')), 'the tab alone isn’t enough: until the engine has drained it, changes stay on the device (nothing looks connected that isn’t)');
     w2.E.call('saveDrain_');
-    ok((await DS.hasMailbox(raw2, 'P')).agent === 'chris' && !(await DS.hasMailbox(raw2, 'P', Date.now() + 3 * 3600000)), 'once the engine drains it the mailbox is used, and a drain stamp hours old is not trusted');
+    ok((await DS.hasMailbox(raw2, 'P')) && !(await DS.hasMailbox(raw2, 'P', Date.now() + 3 * 3600000)), 'once the engine drains it the mailbox is used, and a drain stamp hours old is not trusted');
     const big = state('C1', { pad: 'é😀'.repeat(30000) + '=SUM(A1)' });   // > one cell; emoji on the boundaries; a formula-looking slice
     const C = await desk(w2, { text: big, mailbox: true }); await C.sync();
     ok(C.kept().length === 1 && w2.records().length === 0, 'the save waits in the mailbox until the engine drains it (kept, shown as not saved yet)');
@@ -231,8 +235,11 @@ const bodyOf = r => r && r.fields.body;
   { const w = world(); const r = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.listing, body: '{}' }, links: 5 }] });
     ok(r.ok === false && !r.unknown && /links must be an object/.test(r.reason), 'links that aren’t an object are refused with a reason'); }
   // ================= #2's rules (687a445): held records, replays as committed, one part per record =================
-  const holdRow = (w, K, rev) => { const t = w.b.getSheetByName('Saves'); t.appendRow(['op-stopped-' + rev, new Date(), 'chris', 'office', 'office key', 'save', 'needs a look', JSON.stringify({ op: 'op-stopped-' + rev, records: [{ entity: 'deskState', id: K, revision: rev }] }), 'x', '', '~[]']); return t.getLastRow(); };
-  const release = (w, row) => { w.b.getSheetByName('Saves').rows[row - 1][6] = 'resolved by the owner'; };
+  // a stopped save left holding the Desk state, written as the engine writes it (signed, on its open list); Chris closes it with an outcome
+  const holdRow = (w, K, rev) => { const o = 'op-stopped-' + rev + Math.random().toString(36).slice(2, 8);
+    w.E.call('saveJournal_', w.E.call('saveLog_'), o, { agent: 'chris', actor: 'office', by: 'office key' }, 'adopt', 'needs a look', { op: o, records: [{ entity: 'deskState', id: K, revision: rev }] }, '', [{ t: 'adopt', e: 'deskState', id: K, base: rev - 1, rev, hash: 'x' }]); return { o, K }; };
+  const release = (w, h) => { const v = w.post({ action: 'read', entity: 'deskState', id: h.K, inspect: true }).records[0];
+    const r = w.post({ action: 'resolve', op: h.o, outcome: 'reconcile', records: [{ entity: 'deskState', id: h.K, revision: v.revision, hash: v.contentHash }] }); if (!r.ok) throw new Error('resolve: ' + r.reason); };
   { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
     const K = w.records()[0].id, row = holdRow(w, K, 2);
     ok(w.records()[0].held === true && w.records()[0].fields === undefined, 'the engine reads a held Desk state as held, with no state in it');
@@ -291,7 +298,64 @@ const bodyOf = r => r && r.fields.body;
     const sv = w.b.getSheetByName('Saves'); sv.appendRow(['op-cells', new Date(), 'chris', 'office', 'office key', 'save', 'needs a look', JSON.stringify({ op: 'op-cells', records: [], ranges: ["'Desk state'!A9:B9"] }), 'x', '', '~[]']);
     const r = await DS.sheetReader(raw, 'P', 'chris')('deskState', { listing: w.listing });
     ok(r.length === 1 && r[0].held, 'a stopped cell write to the tab holds every record in it, as the engine reads it');
-    let threw = false; try { await DS.sheetReader(raw, 'P', '')('listing'); } catch (e) { threw = true; } ok(threw, 'without knowing its agent the claude.ai read refuses to guess');
+
+  }
+  { const w = world({ mailbox: true }); w.E.call('saveDrain_'); const raw = async (s2, n2, i2) => w.tool(s2, n2, i2);
+    const A = await desk(w, { text: state('A1') }); await A.sync();
+    ok(await DS.mailboxAgent(raw, 'P')() === null, 'before any mailbox row is answered, the agent is unknown (not guessed)');
+    const C = await desk(w, { mailbox: true }); await C.sync(); await C.edit(state('C2')); await C.sync(); w.E.call('saveDrain_'); await C.flush(); await C.sync();
+    ok(bodyOf(w.records()[0]) === state('C2') && await DS.mailboxAgent(raw, 'P')() === 'chris', 'the agent comes from the engine’s answer in the Save requests row');
+  }
+  // ================= a direct connector read never shows a partial save (Codex, homes#2 6164007764) =================
+  // The connector reads without the engine's lock. Every write of a real save is captured as a snapshot of the Sheet, and the reader's
+  // calls (journal, header, records, journal) are served from every possible point in time, in order: each answer is a committed state
+  // as a whole (its body with its own revision), held, or nothing yet; never a half-landed one.
+  { const big = n => state(n, { pad: 'ü'.repeat(50000) });   // two cells, so a part can land without the other
+    for (const kind of ['update', 'create']) {
+      const w = world(), b1 = big('one'), b2 = big('two'); let K = null;
+      if (kind === 'update') K = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.listing, body: b1 }, links: { listing: w.listing } }] }).receipt.records[0].id;
+      const snaps = [JSON.stringify(w.b)]; w.b.onWrite = () => snaps.push(JSON.stringify(w.b));
+      const r2 = w.post({ action: 'save', op: w.op(), steps: [kind === 'update' ? { entity: 'deskState', id: K, base: 1, changes: { body: b2 } } : { entity: 'deskState', changes: { listing: w.listing, body: b2 }, links: { listing: w.listing } }] });
+      w.b.onWrite = null; const N = snaps.length - 1, rev2 = kind === 'update' ? 2 : 1, books = snaps.map(j => new Book('S', JSON.parse(j)));
+      const lastState = bk => { const sv = bk.getSheetByName('Saves'); return String(sv.rows[sv.getLastRow() - 1][6]); };
+      let served = -1;   // the moment the records themselves were read (the last read of the Desk state tab's full width)
+      const rawAt = (sched) => { let i = 0; return async (s2, n2, inp) => { const at = i < sched.length ? sched[i] : N, bk = books[at]; i++;
+        if (/^'Desk state'!A1:(?!ZZZ1)/.test(inp.range)) served = at;
+        const v = bk.getRange(inp.range).getDisplayValues(); while (v.length && !v[v.length - 1].some(x => x !== '')) v.pop(); return { values: v }; }; };
+      // half-landed: the new body is in the row while the save's journal row still says intent (it could yet be undone)
+      const partialRows = books.filter(bk => { const t = bk.getSheetByName('Desk state'), row = t && t.rows.slice(1).find(x => String(x[3]).indexOf('"two"') > 0); return row && lastState(bk) === 'intent'; }).length;
+      let tried = 0, bad = [], retried = 0;
+      for (let a = 0; a <= N; a++) for (let b = a; b <= N; b++) for (let c = b; c <= N; c++) for (let d = c; d <= N; d++) {
+        const sched = [a, b, c, d], calls = []; tried++;
+        const raw = rawAt(sched), spy = async (s2, n2, inp) => { calls.push(inp.range); return raw(s2, n2, inp); };
+        let out; try { out = await DS.sheetReader(spy, 'P', 'chris')('deskState', { listing: w.listing }); } catch (e) { bad.push(sched + ' threw ' + e.message); continue; }
+        if (calls.length > 4) retried++;
+        const okOut = out.length === 0 ? (kind === 'create') : out.length === 1 && !out[0].corrupt && (out[0].held || (kind === 'update' && out[0].revision === 1 && out[0].fields.body === b1) || (out[0].revision === rev2 && out[0].fields.body === b2 && lastState(books[served]) === 'committed'));
+        if (!okOut) bad.push(sched + ' -> ' + JSON.stringify(out.map(x => ({ rev: x.revision, held: x.held, corrupt: x.corrupt, body: String(x.fields && x.fields.body || '').slice(0, 20) }))));
+      }
+      ok(r2.ok && N >= 3, kind + ': the save took ' + N + ' separate writes');
+      ok(partialRows >= 1, kind + ': a half-landed Desk state really exists part way through (' + partialRows + ' of the ' + (N + 1) + ' moments)');
+      console.log('  ' + kind + ': ' + N + ' writes, ' + partialRows + ' half-landed moments, ' + tried + ' orderings, ' + retried + ' re-read'); ok(bad.length === 0, kind + ': in all ' + tried + ' orderings of a connector read against that save, never a partial save (' + retried + ' read again)' + (bad.length ? ': ' + bad.slice(0, 3).join(' | ') : ''));
+      bad = [];
+      // a save that stopped at any write: the direct read is held, the state before it, or exactly what the engine reads under its lock
+      for (let k = 0; k < N; k++) {
+        const y = world(); let KK = null;
+        if (kind === 'update') KK = y.post({ action: 'save', op: y.op(), steps: [{ entity: 'deskState', changes: { listing: y.listing, body: b1 }, links: { listing: y.listing } }] }).receipt.records[0].id;
+        let left = k; y.b.onWrite = () => { if (--left < 0) { y.b.onWrite = null; throw new Error('stopped on purpose'); } };
+        try { y.post({ action: 'save', op: y.op(), steps: [kind === 'update' ? { entity: 'deskState', id: KK, base: 1, changes: { body: b2 } } : { entity: 'deskState', changes: { listing: y.listing, body: b2 }, links: { listing: y.listing } }] }); } catch (e) { }
+        y.b.onWrite = null;
+        const out = await DS.sheetReader(async (s2, n2, i2) => y.tool(s2, n2, i2), 'P', 'chris')('deskState', { listing: y.listing });
+        const eng = y.records().filter(x => x.links && x.links.listing === y.listing);   // the engine's own read, under its lock: the truth
+        const before = kind === 'create' ? out.length === 0 : out.length === 1 && !out[0].held && !out[0].corrupt && out[0].revision === 1 && out[0].fields.body === b1;   // the last committed state, whole
+        const fine = before || out.length === eng.length && out.every((x, i) => !x.corrupt && (x.held || (!eng[i].held && x.revision === eng[i].revision && x.fields.body === eng[i].fields.body)));
+        if (!fine) bad.push('stopped after ' + k + ' writes -> ' + JSON.stringify(out.map(x => ({ rev: x.revision, held: x.held, corrupt: x.corrupt }))));
+      }
+      ok(bad.length === 0, kind + ': a save stopped after any of its writes reads as held, as the state before it (whole), or exactly as the engine reads it once recovery finished it' + (bad.length ? ': ' + bad.slice(0, 3).join(' | ') : ''));
+    }
+    // a save landing on every read: the Desk gives up for this pass (treated like a dropped connection), never shows what it read
+    const w = world(); let n = 0; const raw = async (s2, n2, i2) => { const r = await w.tool(s2, n2, i2); if (/Saves/.test(i2.range)) r.values = r.values.concat([['op-busy-' + (n++)]]); return r; };
+    let msg = ''; try { await DS.sheetReader(raw, 'P', 'chris')('deskState', { listing: w.listing }); } catch (e) { msg = e.message; }
+    ok(/landing/.test(msg), 'saves landing on every read: the read is given up for this pass and tried again on the next, never shown');
   }
   // ================= too big: said plainly, and the mailbox answers instead of retrying forever =================
   { const w = world({ mailbox: true }); w.E.call('saveDrain_');
@@ -307,6 +371,8 @@ const bodyOf = r => r && r.fields.body;
   { const w = world({ mailbox: true }); w.E.call('saveDrain_'); const C = await desk(w, { mailbox: true, text: state('C') }); use(C.dev);
     let msg = ''; try { await C.D.save({ steps: [{ entity: 'offer', changes: { price: 1 } }] }); } catch (e) { msg = e.message; }
     ok(/isn’t available/.test(msg) && !w.b.getSheetByName('Save requests').rows.slice(1).some(r => /offer/.test(String(r[3]))), 'an offer is never sent through the mailbox (it waits for the engine)');
+    msg = ''; try { await C.D.save({ steps: [{ entity: 'listing', id: w.listing, base: 1, changes: { price: 1 } }] }); } catch (e) { msg = e.message; }
+    ok(/isn’t available/.test(msg) && w.b.getSheetByName('Save requests').getLastRow() === 1, 'nor a listing: the Desk sends only its Desk state that way (the engine’s mailbox allowlist, deskState by default)');
     const a = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.other, body: '{}' }, links: { listing: w.listing } }] });
     ok(!a.ok && /same listing/.test(a.reason), 'a new Desk state names one listing in its field and its link');
   }

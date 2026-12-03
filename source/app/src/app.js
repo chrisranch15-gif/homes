@@ -222,8 +222,9 @@ async function connect() {
     const R = window.RANCH_SAVE, off = () => ({ principal: 'owner:office', secret: R.key, engine: null });
     if (isStaff() && caps.mcp) {
       const who = Promise.resolve(R ? R.principal().then(p => (p && p.principal ? { principal: p.principal, secret: R.key, engine: R.post } : off()), off) : { principal: 'claude.ai' })
-        .then(async o => { const mb = !o.engine && typeof DeskState !== 'undefined' ? await DeskState.hasMailbox(rawCallTool, LIVE_SHEET) : null;
-          if (mb) { o.mailbox = DeskState.mailbox(rawCallTool, LIVE_SHEET, 'desk'); o.agent = mb.agent; } return o; });
+        .then(async o => {   // the mailbox is for the claude.ai copy only: office.ranchpnw.com/desk saves through the engine or not at all
+          const mb = !o.engine && !R && typeof DeskState !== 'undefined' ? await DeskState.hasMailbox(rawCallTool, LIVE_SHEET) : null;
+          if (mb) { o.mailbox = DeskState.mailbox(rawCallTool, LIVE_SHEET, 'desk'); o.agent = DeskState.mailboxAgent(rawCallTool, LIVE_SHEET); } return o; });
       Durable.signIn(who).then(() => who).then(o => firstSnap.then(() => startDeskSync(o))).catch(() => {});   // after the artifact's own copy has had its say
     }
   }

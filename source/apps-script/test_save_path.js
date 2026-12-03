@@ -12,7 +12,7 @@ const P_OFFICE = { id: 'chris:office', actor: 'office', agent: 'chris', by: 'off
 const dig = k => crypto.createHash('sha256').update(k).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 function world(data) {
   const b = new Book('P', data || F.data());
-  const E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: OFFICE, OWNER_AGENT: 'chris', SAVE_PATH: 'on',
+  const E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: OFFICE, OWNER_AGENT: 'chris', SAVE_PATH: 'on', SAVE_SECRET: 'practice-only-secret-not-for-live-use-0001',
     WRITER_KEYS: JSON.stringify({ [dig(WORKER)]: { actor: 'preview-worker', agent: 'chris', entities: ['job', 'listing'] }, [dig(WORKER2)]: { actor: 'preview-worker-2', agent: 'chris', entities: ['job', 'listing'] }, [dig(OTHER)]: { actor: 'office', agent: 'pat', entities: ['listing', 'seller', 'offer', 'buyerDeal', 'document', 'job', 'deskState'] } }) } });
   const api = (key, body) => E.call('saveEndpoint_', Object.assign({ type: 'save', key }, body));
   return { E, b, api, save: (body, key) => api(key || OFFICE, Object.assign({ action: 'save' }, body)), read: (entity, id, key) => api(key || OFFICE, { action: 'read', entity, id }),
@@ -21,6 +21,9 @@ function world(data) {
 const one = (w, e, id, key) => (w.read(e, id, key).records || [])[0];
 const crashAfter = (w, k) => { let left = k; w.b.onWrite = () => { if (--left < 0) { w.b.onWrite = null; throw new Error('stopped on purpose'); } }; };
 const snapshot = w => JSON.stringify(w.b.toJSON());
+const jrow = (w, o, kind, state, receipt, plan, agent) => w.E.call('saveJournal_', w.E.call('saveLog_'), o, { agent: agent || 'chris', actor: 'office', by: 'office key' }, kind, state, receipt, '', plan);   // a row as the engine writes it (signed, on its open list)
+const inspect = (w, e, id) => (w.api(OFFICE, { action: 'read', entity: e, id, inspect: true }).records || [])[0];
+const named = (w, e, id) => { const v = inspect(w, e, id); return { entity: e, id, revision: v.revision, hash: v.contentHash }; };
 
 // ---------- 1. who may save: checked on the server ----------
 { const w = world();
@@ -119,10 +122,10 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
   x.w.b.onWrite = null;
   const sh = x.w.b.getSheetByName('Sellers'), row = sh.rows.find(r => r.includes(x.S)); row[5] = 'Withdrawn';   // edited by hand before recovery ran
   x.w.E.call('saveRecover_');
-  t(one(x.w, 'offer', x.O).fields.status === 'Received' && one(x.w, 'offer', x.O).revision === 3, 'a part that landed is undone as a NEW revision holding its old content (revision 3, not back to 1)');
-  t(one(x.w, 'seller', x.S).fields.status === 'Withdrawn' && allState(x) === 'Received/Active/Withdrawn/0', 'the other change is kept and nothing else moved');
-  t(x.w.journal().find(r => r[0] === o)[6] === 'rolled back · needs a look', 'the journal says "rolled back, needs a look" (shown to Chris)');
-  const re = x.w.save(accept(x, o)); t(!re.ok && re.repeat && /rolled back/.test(re.state), 'replaying that operation never re-applies it'); }
+  t(rawOne(x.w, 'offer', x.O).fields.status === 'Received' && rawOne(x.w, 'offer', x.O).revision === 3, 'a part that landed is undone as a NEW revision holding its old content (revision 3, not back to 1)');
+  t(allStateRaw(x) === 'Received/Active/Withdrawn/0', 'the other change is kept and nothing else moved');
+  t(x.w.journal().find(r => r[0] === o)[6] === 'needs a look' && one(x.w, 'offer', x.O).held && one(x.w, 'seller', x.S).held, 'a part changed meanwhile, so it can\u2019t be checked as rolled back: it stays held for Chris ("needs a look"), never readable as a mix');
+  const re = x.w.save(accept(x, o)); t(!re.ok && re.repeat && re.held, 'replaying that operation never re-applies it (held: keep the change)'); }
 // stopped while undoing: the next recovery finishes the undo, once
 { const x = dealWorld(), o = op(); crashAfter(x.w, 4);   // intent, offer (+hash), listing (+hash) landed: 5 writes
   try { x.w.E.call('saveRun_', { id: 'chris:office', actor: 'office', agent: 'chris', by: 'office key', owner: true }, accept(x, o)); } catch (e) { }
@@ -130,7 +133,7 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
   crashAfter(x.w, 2); try { x.w.E.call('saveRecover_'); } catch (e) { } x.w.b.onWrite = null;   // stops after "undoing" + the offer's undo (row and hash)
   t(x.w.journal().find(r => r[0] === o)[6] === 'undoing', 'setup: recovery itself stopped part way through the undo');
   x.w.E.call('saveRecover_');
-  t(allState(x) === 'Received/Active/Withdrawn/0' && one(x.w, 'offer', x.O).revision === 3 && one(x.w, 'listing', x.L).revision === 3, 'the next recovery finishes the undo, each part undone exactly once'); }
+  t(allStateRaw(x) === 'Received/Active/Withdrawn/0' && rawOne(x.w, 'offer', x.O).revision === 3 && rawOne(x.w, 'listing', x.L).revision === 3 && x.w.journal().find(r => r[0] === o)[6] === 'needs a look', 'the next recovery finishes the undo, each part undone exactly once (and it stays held: the seller changed meanwhile)'); }
 
 // ---------- 6. the lock ----------
 { const w = world(), w0 = w.b.writes; w.E.lock.busy = true;
@@ -284,7 +287,7 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
   const r = w.save({ op: op(), steps: [{ entity: 'listing', id, base: rec.revision, changes: { status: 'Pending' } }] });
   t(r.ok && sh.rows[ad - 1][5] === '=HYPERLINK("https://example.test/p")' && sh.rows[ad - 1][10] === '=C' + ad + '*2' && sh.rows[ad - 1][3] === 'Pending', 'a save writes only the cells it changes: formulas elsewhere in the row stay formulas'); }
 { const w = world(); w.E.call('saveRecover_'); const log = w.b.getSheetByName('Saves') || (w.E.call('saveLog_'), w.b.getSheetByName('Saves'));
-  log.appendRow(['op-bad-row', new Date(), 'chris', 'office', 'office key', 'save', 'intent', '{}', '', '', '~' + JSON.stringify([{ t: 'rec', e: 'nosuch', id: 'X-1' }])]);   // a journal row recovery can't handle
+  jrow(w, 'op-bad-row', 'save', 'intent', {}, [{ t: 'rec', e: 'nosuch', id: 'X-1' }]);   // a (genuine) journal row recovery can't handle
   const tries = []; for (let k = 0; k < 3; k++) { const r = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'After bad row ' + k } }] }); tries.push(r.ok); }
   const row = w.journal().find(j => j[0] === 'op-bad-row');
   t(tries.every(Boolean), 'a journal row recovery can’t finish never blocks later saves');
@@ -292,8 +295,9 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
 { const w = world(), body = '=' + 'x'.repeat(50000) + "'tail";
   const L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'Plan Cells Rd' } }] }).receipt.records[0].id;
   const r = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L, body }, links: { listing: L } }] }), j = w.journal().slice(-1)[0];
-  t(r.ok && j.slice(10).filter(v => v !== '' && v != null).every(v => String(v)[0] === '~'), 'every journal plan cell starts with "~" (a slice starting with = or \' is never a formula)');
-  t(w.E.call('saveLogRead_', w.b.getSheetByName('Saves'), w.journal().length + 1).plan[0].after.length > 0, 'and the plan reads back whole'); }
+  t(r.ok && j.slice(11).filter(v => v !== '' && v != null).every(v => String(v)[0] === '~'), 'every journal plan cell starts with "~" (a slice starting with = or \' is never a formula)');
+  const jr = w.E.call('saveLogRead_', w.b.getSheetByName('Saves'), w.journal().length + 1);
+  t(jr.signed && jr.plan[0].id === r.receipt.records[0].id && !jr.plan[0].after && jr.plan.some(p => p.t === 'digest') && j.slice(11).join('').length < 2000, 'once committed, the plan reads back compacted: IDs and revisions, a digest, no 50 KB images'); }
 { const b = new Book('P', F.data()), E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: OFFICE, OWNER_AGENT: 'chris' } }), w0 = b.writes;
   const r = E.post({ type: 'save', key: OFFICE, action: 'save', op: op(), steps: [{ entity: 'listing', changes: { address: 'Off Rd' } }] });
   t(!r.ok && r.off && b.writes === w0 && !b.getSheetByName('Saves'), 'until SAVE_PATH is "on", the endpoint refuses and writes nothing');
@@ -305,8 +309,9 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
   w.b.onWrite = null; const lr = w.b.getSheetByName('Listings').rows.find(r => r.includes(L.id)); lr[1] = 'Edited by hand';   // the listing changed meanwhile: recovery undoes the range part
   const before = sh.rows[n - 1][5]; w.E.call('saveRecover_');
   t(before === 'Done' && sh.rows[n - 1][5] === 'Open' && sh.rows[n - 1][7] === '=F' + n && lr[1] === 'Edited by hand', 'a cell-range part undone by recovery puts a formula back as a formula'); }
-{ const w = world(), r = w.save({ op: op(), steps: [{ append: 'To do', values: [['12/3/2026', '-5', '+1 253 555 0100', '=1+1', 'r7', 'Open', '', '']] }] }), sh = w.b.getSheetByName('To do'), row = sh.rows[sh.getLastRow() - 1];
-  const wrote = w.E.call('saveLogRead_', w.b.getSheetByName('Saves'), w.journal().length + 1).plan[0].after[0];
+{ const w = world(); let wrote = null;
+  w.b.onWrite = name => { const lg = w.b.getSheetByName('Saves'); if (name === 'Saves' && !wrote && lg.getLastRow() > 1) { const jr = w.E.call('saveLogRead_', lg, lg.getLastRow()); if (jr.plan && jr.plan[0] && jr.plan[0].after) wrote = jr.plan[0].after[0]; } };   // the intent row, as written
+  const r = w.save({ op: op(), steps: [{ append: 'To do', values: [['12/3/2026', '-5', '+1 253 555 0100', '=1+1', 'r7', 'Open', '', '']] }] }), sh = w.b.getSheetByName('To do'), row = sh.rows[sh.getLastRow() - 1]; w.b.onWrite = null;
   t(r.ok && row[1] === -5 && wrote[2] === "'+1 253 555 0100" && wrote[3] === "'=1+1", 'old-style cell writes: a number stays a number; a phone number or "=" is kept as text, never run'); }
 
 // ---------- 16. Codex verdict (Dec 3): one part per record; committed-only reads; the lease contract; a resumable migration ----------
@@ -359,14 +364,16 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
   off.rows[0][rc] = 'Revision';
   t(x.w.save({ op: op(), steps: [{ entity: 'listing', id: x.L, base: 1, changes: { status: 'Withdrawn' } }] }).held, 'even with the column fixed, they stay held until Chris closes it');
   t(/only the owner/.test(x.w.api(WORKER, { action: 'resolve', op: o }).reason), 'only the owner can close it');
-  t(x.w.api(OFFICE, { action: 'resolve', op: o }).ok && x.w.journal().find(r => r[0] === o)[6] === 'resolved by the owner', 'Chris closes it');
+  t(!x.w.api(OFFICE, { action: 'resolve', op: o }).ok && x.w.journal().find(r => r[0] === o)[6] === 'needs a look', 'a resolve without an outcome is refused: no flag releases it');
+  const rb = x.w.api(OFFICE, { action: 'resolve', op: o, outcome: 'rollback' });
+  t(rb.ok && x.w.journal().find(r => r[0] === o)[6] === 'rolled back by the owner' && allStateRaw(x) === 'Received/Active/Active/0', 'Chris rolls it back: carried out, then every part checked to be as it was');
   const lv = one(x.w, 'listing', x.L); t(!lv.held && x.w.save({ op: op(), steps: [{ entity: 'listing', id: x.L, base: lv.revision, changes: { status: 'Withdrawn' } }] }).ok, 'then the record reads and saves again (from its current revision)'); }
 { const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '3 Lost Row Rd' } }] }).receipt.records[0].id, log = w.b.getSheetByName('Saves');
-  log.appendRow(['op-unreadable-1', new Date(), 'chris', 'office', 'office key', 'save', 'needs a look', 'not json', '', '', '~{broken']);   // nobody can tell what it touched
+  log.appendRow(['op-unreadable-1', new Date(), 'chris', 'office', 'office key', 'save', 'needs a look', 'not json', '', '', '', '~{broken']);   // typed into the journal: nobody can tell what it touched
   const r = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '4 New Rd' } }] }), v = one(w, 'listing', L);
-  t(r.held && v.held, 'a stopped save whose journal row can’t be read closes saving and reading for its agent (fail closed) until Chris closes it');
-  t(w.api(OFFICE, { action: 'resolve', op: 'op-unreadable-1' }).ok && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '4 New Rd' } }] }).ok, 'and opens again when he does');
-  t(one(w, 'listing', L, OTHER) === undefined && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'other agent' } }] }, OTHER).ok, 'another agent is never held by my journal rows'); }
+  t(r.held && v.held && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'other agent' } }] }, OTHER).held, 'a journal row that claims an open save the engine never opened closes saving and reading for every agent (its agent can\u2019t be trusted) until Chris looks');
+  t(!w.api(OFFICE, { action: 'resolve', op: 'op-unreadable-1', outcome: 'rollback' }).ok && w.api(OFFICE, { action: 'resolve', op: 'op-unreadable-1', outcome: 'setaside' }).ok && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '4 New Rd' } }] }).ok, 'he sets it aside (never applied) and saving opens again');
+  t(one(w, 'listing', L, OTHER) === undefined && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'other agent' } }] }, OTHER).ok, 'another agent never sees my records'); }
 
 // the lease contract: the holder is the verified caller; replay answers with the generation granted then; fences bind the claim and its listing
 { const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '5 Lease Rd' } }] }).receipt.records[0].id, L2 = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '6 Other Lease Rd' } }] }).receipt.records[0].id;
@@ -410,14 +417,14 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
   w.b.onWrite = (name, row) => { const sh = w.b.getSheetByName('Sellers'); if (name === 'Sellers' && row > 1 && !tampered && sh.rows[0].indexOf('Agent') >= 0) { tampered = true; sh.rows[1][sh.rows[0].indexOf('Agent')] = ''; } };   // a cell changed as it landed
   const r = w.E.call('saveMigrate_'); w.b.onWrite = null; const parent = w.journal().find(j => j[5] === 'migrate');
   t(!r.ok && r.verified === false && r.problems.some(p => /Sellers row 2/.test(p)) && parent[6] === 'needs a look', 'a migration whose IDs don’t check out after writing is never reported done: it says what is wrong');
-  t(/migration/.test(w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'x' } }] }).reason || '') && /migration/.test(w.api(OFFICE, { action: 'resolve', op: parent[0] }).reason), 'saving stays closed, and it can’t be waved through: only a run that checks out opens it');
+  t(/migration/.test(w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'x' } }] }).reason || '') && /migration/.test(w.api(OFFICE, { action: 'resolve', op: parent[0], outcome: 'forward' }).reason) && /migration/.test(w.api(OFFICE, { action: 'resolve', op: parent[0], outcome: 'reconcile', records: [] }).reason), 'saving stays closed, and it can’t be waved through: only a run that checks out opens it');
   const sh = w.b.getSheetByName('Sellers'); sh.rows[1][sh.rows[0].indexOf('Agent')] = 'chris';   // fixed
   const r2 = w.E.call('saveMigrate_');
   t(r2.ok && r2.verified && /finished by/.test(w.journal().find(j => j[0] === parent[0])[6]) && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'x' } }] }).ok, 'once fixed, running it again checks everything, closes the earlier run and opens saving'); }
 { const w = world(); crashAfter(w, 4); try { w.E.call('saveMigrate_'); } catch (e) { } w.b.onWrite = null;   // journal tab, parent, chunk row and header landed; the chunk's IDs didn't
   const chunk = w.journal().find(j => j[5] === 'migrate-tab' && j[6] === 'intent'); const sh = w.b.getSheetByName('Saves'), at = sh.rows.findIndex(r => r === chunk);
   const L = w.b.getSheetByName('Listings'), idc = L.rows[0].indexOf('Record ID');
-  if (chunk && idc >= 0) { const plan = JSON.parse(String(chunk[10]).slice(1)); const [row, cells] = plan[0].rows[0]; while (L.rows[row - 1].length < idc) L.rows[row - 1].push(''); L.rows[row - 1].splice(idc, 5, ...cells); }   // one row of a chunk landed by itself (a hand edit)
+  if (chunk && idc >= 0) { const plan = JSON.parse(String(chunk[11]).slice(1)); const [row, cells] = plan[0].rows[0]; while (L.rows[row - 1].length < idc) L.rows[row - 1].push(''); L.rows[row - 1].splice(idc, 5, ...cells); }   // one row of a chunk landed by itself (a hand edit)
   const r = w.E.call('saveMigrate_');
   t(chunk && !r.ok && r.problems.some(p => /landed on 1 of/.test(p)) && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'x' } }] }).held, 'a chunk that only partly landed stops the migration for a look (nothing more written)'); }
 
@@ -439,15 +446,211 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
   sh.rows[r][lc] = ''; const m2 = w.E.call('saveMigrate_'); t(m2.ok && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'x' } }] }).ok, 'fixed and run again: open'); }
 { const w = world(), req = w.b.insertSheet('Save requests'); req.appendRow(['When', 'Op', 'From', 'Request', 'Result']);
   const L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '9 Mailbox Rd' } }] }).receipt.records[0].id, log = w.b.getSheetByName('Saves');
-  log.appendRow(['op-held-row-1', new Date(), 'chris', 'office', 'office key', 'save', 'needs a look', JSON.stringify({ records: [{ entity: 'listing', id: L, revision: 2 }] }), '', '', '~[]']);
+  jrow(w, 'op-held-row-1', 'save', 'needs a look', { records: [{ entity: 'listing', id: L, revision: 2 }] }, []);
   const o = op(), body = JSON.stringify({ steps: [{ entity: 'listing', id: L, base: 1, changes: { status: 'Active' } }] }); req.appendRow(['12/3/2026', o, 'desk', body, '']);
   w.E.call('saveDrain_'); t(req.rows[1][4] === '', 'a mailbox request that waits on a held record is left for the next pass (not answered as refused)');
-  w.api(OFFICE, { action: 'resolve', op: 'op-held-row-1' }); w.E.call('saveDrain_'); t(JSON.parse(req.rows[1][4]).ok && one(w, 'listing', L).fields.status === 'Active', 'once Chris closes the held save, the next pass applies it');
+  t(w.api(OFFICE, { action: 'resolve', op: 'op-held-row-1', outcome: 'reconcile', records: [named(w, 'listing', L)] }).ok, 'Chris reconciles the held save (names the record as he checked it)'); w.E.call('saveDrain_'); t(JSON.parse(req.rows[1][4]).ok && one(w, 'listing', L).fields.status === 'Active', 'once Chris closes the held save, the next pass applies it');
   req.appendRow(['12/3/2026', o, 'Desk app', body, '']); w.E.call('saveDrain_');
   t(JSON.parse(req.rows[2][4]).ok && JSON.parse(req.rows[2][4]).receipt.op === o, 'the same op appended again with a different "From" gets the same receipt (From is not an identity)'); }
 { const w = world(), o = op(), body = { op: o, steps: [{ entity: 'listing', changes: { address: '10 Text Rd', launchPlan: '=SUM(x)' } }] };
   const a = w.save(body), b = w.save(body);
   t(a.records[0].fields.launchPlan === '=SUM(x)' && b.repeat && b.records[0].fields.launchPlan === '=SUM(x)', 'a replay shows text as the Sheet does (no stray apostrophe), the same as the first answer'); }
+
+// ---------- 17. Codex verdict (Dec 3, @687a445) ----------
+const stopDeal = (k, edit) => { const x = dealWorld(), o = op(); crashAfter(x.w, k); try { x.w.E.call('saveRun_', P_OFFICE, accept(x, o)); } catch (e) { } x.w.b.onWrite = null; if (edit) edit(x); return Object.assign(x, { o }); };
+const jstate = (w, o) => (w.journal().find(r => r[0] === o) || [])[6];
+const heldNow = (w, id) => !!w.E.call('saveHeld_', w.b.getSheetByName('Saves'), 'chris').ids[id];   // without running recovery
+const handEdit = (x, tab, id, col, v) => { x.w.b.getSheetByName(tab).rows.find(r => r.includes(id))[col] = v; };
+// P0 #1: a held save is released only by an outcome that is carried out and checked
+{ const x = stopDeal(2, y => handEdit(y, 'Sellers', y.S, 5, 'Withdrawn')); x.w.E.call('saveRecover_');   // the offer landed; then the seller changed by hand
+  t(jstate(x.w, x.o) === 'needs a look' && allStateRaw(x) === 'Received/Active/Withdrawn/0', 'setup: a failed multi-record transition: the offer put back, the seller changed meanwhile, the save held');
+  t(/Say how/.test(x.w.api(OFFICE, { action: 'resolve', op: x.o }).reason) && jstate(x.w, x.o) === 'needs a look', 'a resolve that names no outcome is refused; nothing is released');
+  t(/changed since/.test(x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'rollback' }).reason) && /changed since|already undone/.test(x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'forward' }).reason), 'rollback and forward are refused when a part changed since (they couldn\u2019t be checked)');
+  t(one(x.w, 'offer', x.O).held && one(x.w, 'seller', x.S).held && x.w.save(accept(x, x.o)).held, 'still held: reads show no fields, a replay keeps the change');
+  const set = [named(x.w, 'offer', x.O), named(x.w, 'listing', x.L), named(x.w, 'seller', x.S)];
+  t(/isn\u2019t named/.test(x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'reconcile', records: set.slice(0, 2) }).reason) && jstate(x.w, x.o) === 'needs a look', 'a reconciliation that leaves out a record the save touched is refused');
+  const stale = set.map(r => Object.assign({}, r, r.id === x.O ? { revision: 2 } : {})), sr = x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'reconcile', records: stale });
+  t(!sr.ok && sr.stale && jstate(x.w, x.o) === 'needs a look', 'a reconciliation naming a revision that isn\u2019t the current one is refused (stale)');
+  t(!x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'reconcile', records: set.map(r => Object.assign({}, r, { hash: 'x' + r.hash.slice(1) })) }).ok, 'a reconciliation naming content that isn\u2019t there is refused');
+  t(/only the owner/.test(x.w.api(WORKER, { action: 'resolve', op: x.o, outcome: 'reconcile', records: set }).reason), 'only the owner reconciles');
+  const rc = x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'reconcile', records: set });
+  t(rc.ok && jstate(x.w, x.o) === 'reconciled by the owner' && jstate(x.w, rc.reconcile) === 'committed', 'a complete, current reconciliation is journaled (its own row, the revision set) and then closes the save');
+  const sv = one(x.w, 'seller', x.S); t(!sv.held && sv.fields.status === 'Withdrawn' && sv.revision === set[2].revision + 1 && !sv.drift, 'the records read again; the hand edit is kept as its own revision');
+  const re = x.w.save(accept(x, x.o)); t(!re.ok && re.repeat && !re.held && re.reconciled && re.reconciled.records.length === 3, 'a replay after a reconciliation: not applied, with the reconciled set');
+  t(/not open/.test(x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'reconcile', records: set }).reason), 'a closed save can\u2019t be resolved again'); }
+{ const x = stopDeal(2), off = x.w.b.getSheetByName('Offers'), rc = off.rows[0].indexOf('Revision'); off.rows[0][rc] = 'Rev';   // recovery fails (1 of 3 tries)
+  x.w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'n' } }] });
+  const pre = x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'rollback' });
+  t(!pre.ok && pre.premature && jstate(x.w, x.o) === 'intent', 'a resolve while recovery hasn\u2019t finished with the save is refused as premature');
+  for (let k = 0; k < 3; k++) x.w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'n' + k } }] }); off.rows[0][rc] = 'Revision';
+  const fw = x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'forward' });
+  t(fw.ok && jstate(x.w, x.o) === 'committed \u00b7 finished by the owner' && allState(x) === 'Accepted/Pending/Pending/1', 'forward: the parts not yet landed are applied, then every part is checked; only then committed');
+  const re = x.w.save(accept(x, x.o)); t(re.ok && re.repeat && re.records.length === 4 && re.latest.every(l => l.revision === 2 || l.revision === 1), 'a replay after it was finished: applied, as committed, with the latest revisions'); }
+{ const x = stopDeal(2), off = x.w.b.getSheetByName('Offers'), rc = off.rows[0].indexOf('Revision'); off.rows[0][rc] = 'Rev';
+  for (let k = 0; k < 3; k++) x.w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'n' + k } }] }); off.rows[0][rc] = 'Revision';
+  crashAfter(x.w, 2); let threw = false; try { x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'rollback' }); } catch (e) { threw = true; } x.w.b.onWrite = null;   // the rollback itself stops part way
+  t(jstate(x.w, x.o) === 'undoing' && heldNow(x.w, x.O), 'setup: an owner rollback stopped part way: still held');
+  x.w.E.call('saveRecover_');
+  t(jstate(x.w, x.o) === 'rolled back' && allState(x) === 'Received/Active/Active/0' && one(x.w, 'offer', x.O).revision === 3, 'recovery finishes the rollback and checks it before releasing anything');
+  const re = x.w.save(accept(x, x.o)); t(!re.ok && re.repeat && !re.held, 'a replay after a rollback: not applied (and not held)'); }
+// a reconciliation that is itself interrupted
+{ const mk = () => { const x = stopDeal(2, y => handEdit(y, 'Sellers', y.S, 5, 'Withdrawn')); x.w.E.call('saveRecover_'); x.set = [named(x.w, 'offer', x.O), named(x.w, 'listing', x.L), named(x.w, 'seller', x.S)]; return x; };
+  const x = mk(); crashAfter(x.w, 1); try { x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'reconcile', records: x.set }); } catch (e) { } x.w.b.onWrite = null;
+  const rrow = x.w.journal().find(r => r[5] === 'reconcile');
+  t(rrow && rrow[6] === 'intent' && jstate(x.w, x.o) === 'needs a look' && heldNow(x.w, x.O), 'setup: stopped after the reconciliation was journaled: the save is still held');
+  x.w.E.call('saveRecover_');
+  t(jstate(x.w, rrow[0]) === 'committed' && jstate(x.w, x.o) === 'reconciled by the owner' && !one(x.w, 'offer', x.O).held && x.w.save(accept(x, x.o)).reconciled, 'recovery checks the set again and finishes it: closed, readable, the replay answers "reconciled"');
+  const y = mk(); crashAfter(y.w, 1); try { y.w.api(OFFICE, { action: 'resolve', op: y.o, outcome: 'reconcile', records: y.set }); } catch (e) { } y.w.b.onWrite = null;
+  handEdit(y, 'Offers', y.O, 9, 'Countered');   // something changed before recovery could finish it
+  y.w.E.call('saveRecover_'); const yr = y.w.journal().find(r => r[5] === 'reconcile');
+  t(/^failed/.test(yr[6]) && jstate(y.w, y.o) === 'needs a look' && one(y.w, 'offer', y.O).held && y.w.save(accept(y, y.o)).held, 'if the set no longer holds, the reconciliation fails and the save stays held (read and replay too)'); }
+
+// S1/S2: journal rows and record hashes are checked; a forged row or hash is never acted on
+{ const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '1 Forge Rd', status: 'Active' } }] }).receipt.records[0].id, log = w.b.getSheetByName('Saves');
+  const lr = w.b.getSheetByName('Listings').rows.find(r => r.includes(L)), snap = JSON.stringify(lr);
+  const forged = [{ t: 'rec', e: 'listing', id: L, created: false, base: 1, rev: 2, beforeHash: 'x', before: [], after: ['1 Forge Rd', '', '', 'Sold'].concat(Array(8).fill('')) }];
+  log.appendRow(['op-forged-1', new Date(), 'chris', 'office', 'office key', 'save', 'intent', JSON.stringify({ records: [{ entity: 'listing', id: L, revision: 2 }] }), '', '', 'v1.' + 'A'.repeat(43), '~' + JSON.stringify(forged)]);
+  w.E.call('saveRecover_');
+  t(JSON.stringify(lr) === snap, 'a forged journal row (made-up signature) is never applied by recovery');
+  t(w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'x' } }] }).held && one(w, 'listing', L).held, 'and it closes saving and reading until the owner looks (fail closed)');
+  t(w.api(OFFICE, { action: 'status', op: 'op-forged-1' }).held && w.save({ op: 'op-forged-1', steps: [{ entity: 'listing', changes: {} }] }).held, 'status and replay refuse it too');
+  t(w.api(OFFICE, { action: 'resolve', op: 'op-forged-1', outcome: 'setaside' }).ok && jstate(w, 'op-forged-1') === 'set aside \u00b7 never applied' && JSON.stringify(lr) === snap && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'y' } }] }).ok, 'the owner sets it aside (never applied) and saving opens'); }
+{ const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '2 Forge Rd', status: 'Active' } }] }).receipt.records[0].id;
+  const o = op(); w.save({ op: o, steps: [{ entity: 'listing', id: L, base: 1, changes: { status: 'Pending' } }] });
+  const jr = w.journal().find(r => r[0] === o); jr[7] = jr[7].replace('"revision":2', '"revision":9');   // a committed row's receipt edited by hand
+  const re = w.save({ op: o, steps: [{ entity: 'listing', id: L, base: 1, changes: { status: 'Pending' } }] });
+  t(!re.ok && re.held && w.api(OFFICE, { action: 'status', op: o }).held, 'an edited journal row doesn\u2019t check out: replay and status refuse it (no made-up receipt)'); }
+{ const x = stopDeal(2), rows = x.w.journal(), jr = rows.find(r => r[0] === x.o), copy = jr.slice();   // a stale copy of a genuine row
+  x.w.E.call('saveRecover_'); t(jstate(x.w, x.o) === 'committed', 'setup: recovery finished the save');
+  const now = jr.slice(); jr.splice(0, jr.length, ...copy); x.w.E.call('saveRecover_');   // its old "intent" row pasted back over it
+  t(allStateRaw(x) === 'Accepted/Pending/Pending/1' && x.w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'z' } }] }).held, 'an old genuine row pasted back is not on the engine\u2019s open list: never acted on (nothing undone), saving closed until the owner looks');
+  jr.splice(0, jr.length, ...now); t(x.w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'z' } }] }).ok, 'put back as it was, it checks out again'); }
+{ const x = stopDeal(2), jr = x.w.journal().find(r => r[0] === x.o); jr[3] = 'someone';   // an open save's row edited: what it touched can't be trusted
+  x.w.E.call('saveRecover_');
+  t(jstate(x.w, x.o) === 'intent' && x.w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'z' } }] }).held, 'an open save whose row doesn\u2019t check out is never recovered from it; everything stays held');
+  t(x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'setaside' }).ok === false && /all: true/.test(x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'rollback' }).reason), 'only a reconciliation of every record can close it');
+  const all = x.w.api(OFFICE, { action: 'resolve', op: x.o, outcome: 'reconcile', all: true });
+  t(all.ok && all.count >= 3 && jstate(x.w, x.o) === 'reconciled by the owner' && x.w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'z' } }] }).ok, 'reconciling every record (each with a matching saved hash) closes it'); }
+{ const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '3 Forge Rd', status: 'Active' } }] }).receipt.records[0].id;
+  const sh = w.b.getSheetByName('Listings'), h = sh.rows[0], row = sh.rows.find(r => r.includes(L)); row[3] = 'Sold';
+  row[h.indexOf('Saved hash')] = dig(JSON.stringify(row.slice(0, 11).concat([row[h.indexOf('Links')]]).map(v => typeof v + ':' + String(v)))).slice(0, 22);   // a hash recomputed without the server's secret
+  t(one(w, 'listing', L).drift, 'a forged record hash doesn\u2019t match: the record reads as changed outside the save path');
+  const s2 = w.save({ op: op(), steps: [{ entity: 'listing', id: L, base: 1, changes: { price: 1 } }] });
+  t(!s2.ok && s2.conflict && s2.current[0].revision === 2, 'so it is adopted as its own revision, and a save made on the old one is refused');
+  const x = stopDeal(2); const off = x.w.b.getSheetByName('Offers'), oh = off.rows[0], orow = off.rows.find(r => r.includes(x.O));
+  orow[oh.indexOf('Saved hash')] = 'forged-hash-forged-has'; x.w.E.call('saveRecover_');
+  t(jstate(x.w, x.o) === 'needs a look' && one(x.w, 'offer', x.O).held, 'recovery never counts a part with a forged hash as landed'); }
+{ const w = world(); w.E.props.SAVE_SECRET = '';
+  t(w.api(OFFICE, { action: 'whoami' }).maint && w.E.post({ type: 'office', key: OFFICE, op: 'ping' }).principal === undefined, 'no secret: the save path is closed (and the Office isn\u2019t switched over)');
+  w.E.props.SAVE_SECRET = 'practice-only-secret-not-for-live-use-0001'; w.E.props.SAVE_PATH = 'On';
+  t(w.api(OFFICE, { action: 'whoami' }).maint && /save path/.test(w.E.post({ type: 'office', key: OFFICE, op: 'tool', server: 'Google Sheets', name: 'update_values', input: { range: "'To do'!A2", values: [['x']] } }).reason) && w.E.get({ api: 'seller', code: F.CODE }).maint, 'a SAVE_PATH value that isn\u2019t on/off closes both paths');
+  w.E.props.SAVE_PATH = 'off'; t(w.api(OFFICE, { action: 'whoami' }).off && w.E.get({ api: 'seller', code: F.CODE }).ok, '"off": the old paths, as before'); }
+
+// P1: replay never overwrites (or shows over) a newer revision
+{ const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '4 Replay Rd', status: 'Active' } }] }).receipt.records[0].id;
+  const o = op(), body = { op: o, steps: [{ entity: 'listing', id: L, base: 1, changes: { status: 'Pending' } }] }; w.save(body);
+  w.save({ op: op(), steps: [{ entity: 'listing', id: L, base: 2, changes: { status: 'Sold' } }] }, WORKER);   // another device or caller, newer
+  const re = w.save(body), w0 = w.b.writes;
+  t(re.ok && re.repeat && re.records[0].revision === 2 && re.records[0].fields.status === 'Pending' && re.latest[0].revision === 3, 'a replay answers as committed then (revision 2), with the latest revision (3)');
+  const again = w.save(body); t(w.b.writes === w0 && one(w, 'listing', L).fields.status === 'Sold', 'replaying never writes: the newer revision stands');
+  const next = w.save({ op: op(), steps: [{ entity: 'listing', id: L, base: re.records[0].revision, changes: { status: 'Pending' } }] });
+  t(!next.ok && next.conflict && next.current[0].revision === 3, 'a change built on the replayed revision conflicts with the newer one (never overwrites it)');
+  t(w.save(body, WORKER).reason === 'no such operation', 'and a replay is answered only to the principal that made it'); }
+// the journal stays small: a Desk save keeps only a check of what it replaced, and every committed plan is compacted
+{ const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '5 Desk Rd' } }] }).receipt.records[0].id, big = 'x'.repeat(170000);
+  const k = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L, body: big }, links: { listing: L } }] }).receipt.records[0].id;
+  let intent = null; w.b.onWrite = name => { const lg = w.b.getSheetByName('Saves'); if (name === 'Saves' && !intent) { const jr = w.E.call('saveLogRead_', lg, lg.getLastRow()); if (jr.state === 'intent') intent = jr; } };
+  const o = op(), body = { op: o, steps: [{ entity: 'deskState', id: k, base: 1, changes: { body: big + 'y' } }] }, r = w.save(body); w.b.onWrite = null;
+  const size = w.journal().slice(-1)[0].slice(11).join('').length;
+  t(r.ok && intent && !intent.plan[0].before && intent.plan[0].beforeHash && intent.planS.length < 190000, 'a one-part Desk save journals the new body and only a check of the old one (about half the size)');
+  t(size < 2000, 'once committed its plan is compacted to IDs, revisions and a digest (' + size + ' characters)');
+  const re = w.save(body); t(re.ok && re.repeat && re.records[0].omitted && re.records[0].revision === 2 && re.latest[0].revision === 2, 'a replay still answers with the ID and revision (the body is the one the caller sent)');
+  const x = stopDeal(2); x.w.E.call('saveRecover_'); const fin = x.w.journal().find(r => r[0] === x.o);
+  t(fin[6] === 'committed' && fin.slice(11).join('').length < 3000, 'a save finished by recovery is compacted too'); }
+
+// P0 #2: every old reader and writer obeys the save path (two agents; legacy ops; partial writes)
+{ const w = world(); w.E.call('saveMigrate_'); const pat = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '1 Pat Rd', status: 'Active' } }] }, OTHER).receipt.records[0].id;
+  const mine = w.read('listing').records[0], patRow = JSON.stringify(w.b.getSheetByName('Listings').rows.find(r => r.includes(pat)));
+  // the save path: OTHER's key never reaches chris's records, and the office key never reaches pat's
+  t(!w.read('listing', null, OTHER).records.some(r => r.id === mine.id) && !w.read('listing').records.some(r => r.id === pat), 'read: each agent sees only its own records');
+  t(w.save({ op: op(), steps: [{ entity: 'listing', id: mine.id, base: mine.revision, changes: { status: 'x' } }] }, OTHER).reason === 'no such record' && w.save({ op: op(), steps: [{ entity: 'listing', id: pat, base: 1, changes: { status: 'x' } }] }).reason === 'no such record', 'save: another agent\u2019s record is "no such record", both ways');
+  const myOp = op(); w.save({ op: myOp, steps: [{ entity: 'listing', changes: { address: 'mine' } }] });
+  t(w.api(OTHER, { action: 'status', op: myOp }).known === false && w.save({ op: myOp, steps: [{ entity: 'listing', changes: { address: 'mine' } }] }, OTHER).reason === 'no such operation', 'status and replay: another agent\u2019s operation is unknown');
+  t(!w.api(OTHER, { action: 'lease', op: op(), listing: mine.id, kind: 'preview' }).ok || w.read('job').records.length === 0, 'lease: no job on another agent\u2019s listing reaches it');
+  t(/only the owner/.test(w.api(OTHER, { action: 'resolve', op: myOp, outcome: 'reconcile' }).reason), 'resolve: owner only');
+  t(!w.save({ op: op(), steps: [{ range: "'Listings'!D2", values: [['x']], expect: [['']] }] }, OTHER).ok, 'range: only the owner, never another agent');
+  // the old paths: a Sheet with another agent's records keeps them closed (they don't know about agents)
+  const office = (o, extra) => w.E.post(Object.assign({ type: 'office', key: OFFICE, op: o }, extra || {}));
+  const gv = office('tool', { server: 'Google Sheets', name: 'get_values', input: { range: "'Listings'!A1:Q20" } });
+  t(!gv.ok && /another agent/.test(gv.reason), 'Office get_values on a tab with another agent\u2019s records: refused');
+  t(office('tool', { server: 'Google Sheets', name: 'get_values', input: { range: "'To do'!A1:H5" } }).ok, 'a tab with no records still reads');
+  t(/save path/.test(office('tool', { server: 'Google Sheets', name: 'update_values', input: { range: "'To do'!A2", values: [['x']] } }).reason) && /save path/.test(office('tool', { server: 'Google Sheets', name: 'append_values', input: { range: "'To do'!A1", values: [['x']] } }).reason), 'Office update_values and append_values: refused (they go through the save path)');
+  t(!office('listingStatus', { address: '1 Pat Rd', status: 'Removed' }).ok && !office('photoDay', { code: F.CODE, date: '2026-12-20' }).ok && !office('prep').ok, 'listingStatus, photoDay, prep: closed');
+  t(w.E.get({ api: 'seller', code: F.CODE }).maint && w.E.get({ api: 'buyer', code: 'NOPE' }).maint && w.E.get({ api: 'status', page: 'nopage' }).maint && w.E.get({ api: 'openhouses', page: F.PAGE }).maint, 'portals and public status: "maintenance", never another agent\u2019s data');
+  t(w.E.post({ type: 'seller-checkin', code: F.CODE, score: 5 }).maint, 'seller portal posts: maintenance');
+  w.E.cache.clear(); w.E.call('syncShowings'); t(w.E.log.console.some(l => /watchers skipped/.test(l)) && JSON.stringify(w.b.getSheetByName('Listings').rows.find(r => r.includes(pat))) === patRow, 'the 15-minute jobs and ripple_ skip; another agent\u2019s row is untouched');
+  t(office('ping').ok, 'ping still answers'); }
+{ const w = world(); w.E.call('saveMigrate_');   // one agent: the old screens work, through the lock, and the two old record writes become saves
+  const office = (o, extra) => w.E.post(Object.assign({ type: 'office', key: OFFICE, op: o }, extra || {}));
+  const L = w.read('listing').records.find(r => r.fields.address === F.HOME && r.fields.portalCode === F.CODE) || w.read('listing').records[0], j0 = w.journal().length;
+  const ls = office('listingStatus', { address: String(L.fields.address), status: 'Removed' });
+  t((ls.ok && one(w, 'listing', L.id).fields.status === 'Removed' && one(w, 'listing', L.id).revision === L.revision + 1 && w.journal().length > j0) || /Two rows match/.test(ls.reason), 'listingStatus is a save: a new revision with a journal row and receipt');
+  const S = w.read('seller').records.find(r => r.fields.code === F.CODE), pd = office('photoDay', { code: F.CODE, date: '2026-12-20' });
+  t(pd.ok && one(w, 'seller', S.id).revision === S.revision + 1 && pd.receipt.records[0].id === S.id, 'photoDay is a save too');
+  t(office('tool', { server: 'Google Sheets', name: 'get_values', input: { range: "'Listings'!A1:Q20" } }).ok && w.E.get({ api: 'seller', code: F.CODE }).ok && w.E.get({ api: 'status', page: F.PAGE }).ok, 'reads and portals work while nothing is held');
+  t(w.E.lock.held === 0, 'and every one of them let the lock go'); }
+// legacy readers at every write of a stopped transition: never a mix (all before, all after, or "wait")
+{ const z = dealWorld(true), w0 = z.w.b.writes; z.w.save(accept(z, op())); const n = z.w.b.writes - w0; let ok = true, waits = 0;
+  const legacy = y => { const r = y.w.E.post({ type: 'office', key: OFFICE, op: 'tool', server: 'Google Sheets', name: 'get_values', input: { range: "'Offers'!A1:Z20" } });
+    if (!r.ok) return 'wait'; const off = y.w.b.getSheetByName('Offers'), idc = off.rows[0].indexOf('Record ID'), row = r.result.values.find(v => v[idc] === y.O);
+    const l = y.w.E.post({ type: 'office', key: OFFICE, op: 'tool', server: 'Google Sheets', name: 'get_values', input: { range: "'Listings'!A1:Z20" } }); if (!l.ok) return 'wait';
+    const lidc = y.w.b.getSheetByName('Listings').rows[0].indexOf('Record ID'), lrow = l.result.values.find(v => v[lidc] === y.L);
+    return row[9] + '/' + lrow[3]; };
+  for (let k = 0; k <= n; k++) {
+    const y = dealWorld(true), o = op(); crashAfter(y.w, k); try { y.w.E.call('saveRun_', P_OFFICE, accept(y, o)); } catch (e) { } y.w.b.onWrite = null;
+    y.w.E.lock.busy = true; const busy = legacy(y); y.w.E.lock.busy = false;
+    y.w.b.down = true; const during = legacy(y); y.w.b.down = false; if (during === 'wait') waits++;
+    const after = legacy(y), portal = y.w.E.get({ api: 'seller', code: F.CODE });
+    if (busy !== 'wait' || ['wait', 'Received/Active', 'Accepted/Pending'].indexOf(during) < 0 || ['Received/Active', 'Accepted/Pending'].indexOf(after) < 0 || !(portal.ok || portal.maint)) { ok = false; console.log('  legacy read at stop ' + k + ': ' + [busy, during, after, JSON.stringify(portal).slice(0, 80)].join(' | ')); }
+  }
+  t(ok && waits > 0, 'the Office\u2019s old reads at every stop of a transition: "wait" while a save holds the lock or can\u2019t be recovered, else all-before or all-after, never a mix (' + waits + ' of ' + (n + 1) + ' waited)'); }
+// a verified restore: fingerprint before the cutover, copy back, check
+{ const w = world(); w.E.props.SAVE_PATH = 'off'; const fp = w.E.call('saveFingerprint_'), copy = JSON.parse(JSON.stringify(w.b.toJSON())), tabs = Object.keys(copy);
+  w.E.props.SAVE_PATH = 'on'; w.E.call('saveMigrate_'); w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'After cutover Rd' } }] });
+  crashAfter(w, 1); try { w.E.call('saveRun_', P_OFFICE, { op: op(), steps: [{ entity: 'listing', changes: { address: 'Stopped Rd' } }] }); } catch (e) { } w.b.onWrite = null;   // left open at the moment of going back
+  const restore = () => { Object.keys(w.b.sheets).forEach(n => { if (tabs.indexOf(n) < 0) { delete w.b.sheets[n]; w.b.order = w.b.order.filter(x => x !== n); } });
+    tabs.forEach(n => { w.b.sheets[n].rows = JSON.parse(JSON.stringify(copy[n])).map(r => r.map(v => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v)) ? new Date(v) : v)); }); };
+  restore(); w.E.props.SAVE_PATH = 'off';
+  const v1 = w.E.call('saveVerify_', fp); t(!v1.ok && v1.problems.some(p => /open saves/.test(p)), 'after copying back: the check names what is left (the open-saves list to clear)');
+  delete w.E.props.SAVE_OPEN_OPS; const v2 = w.E.call('saveVerify_', fp);
+  t(v2.ok && !w.b.getSheetByName('Saves'), 'cleared: every tab is exactly as copied, nothing open; the restore checks out');
+  w.b.getSheetByName('Offers').rows[1][9] = 'Accepted'; const v3 = w.E.call('saveVerify_', fp);
+  t(!v3.ok && v3.problems.some(p => /tab Offers is not as it was copied/.test(p)), 'a restore that isn\u2019t exactly the copy fails the check, naming the tab'); }
+{ const w = world(), req = w.b.insertSheet('Save requests'); req.appendRow(['When', 'Op', 'From', 'Request', 'Result']);
+  req.appendRow(['12/3/2026', op(), 'desk', JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: 'L-nosuchnosuchnosuch12', body: 'x' } }] }), '']);
+  req.appendRow(['12/3/2026', op(), 'desk', JSON.stringify({ steps: [{ entity: 'listing', changes: { address: 'Mailbox Rd' } }] }), '']); w.E.call('saveDrain_');
+  t(JSON.parse(req.rows[1][4]).agent === 'chris' && JSON.parse(req.rows[2][4]).agent === 'chris' && JSON.parse(req.rows[2][4]).ok, 'the mailbox answer names the agent it saved as (refused or saved)'); }
+
+// code review of round 3 (Dec 3)
+{ const w = world(); const held = w.E.call('saveLegacy_', () => { const l = w.E.call('scriptLock_'); l.tryLock(1000); l.releaseLock(); return w.E.lock.held; }, () => -1, null);
+  t(held === 1 && w.E.lock.held === 0, 'inside the gate a nested take/release of the script lock neither waits nor lets it go early; the gate releases it once at the end'); }
+{ const w = world(); w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'first' } }] }); w.b.down = true;   // Sheets refuses the journal row itself
+  const r = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'Journal Down Rd' } }] }); w.b.down = false;
+  t(!r.ok && JSON.parse(w.E.props.SAVE_OPEN_OPS || '[]').length === 0 && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'next' } }] }).ok, 'a journal row that never lands leaves nothing open: the next save goes'); }
+{ const w = world(); t(/at least one letter/.test(w.save({ op: '0000000000000123', steps: [{ entity: 'listing', changes: { address: 'x' } }] }).reason) && /at least one letter/.test(w.api(WORKER, { action: 'lease', op: '00001234', listing: 'L-00000000', kind: 'p' }).reason || ''), 'an operation ID of digits only (the Sheet would turn it into a number) is refused'); }
+{ const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '6 Adopt Rd' } }] }).receipt.records[0].id, sh = w.b.getSheetByName('Listings'), row = sh.rows.find(r => r.includes(L));
+  row[3] = 'Hand'; const o = 'adopt-test-0001', rev = 2;
+  jrow(w, o, 'adopt', 'needs a look', { records: [{ entity: 'listing', id: L, revision: rev }] }, [{ t: 'adopt', e: 'listing', id: L, base: 1, rev, hash: 'x' }]);
+  t(/isn’t named/.test(w.api(OFFICE, { action: 'resolve', op: o, outcome: 'reconcile', records: [] }).reason) && jstate(w, o) === 'needs a look', 'a held adoption can’t be reconciled without naming its record');
+  t(w.api(OFFICE, { action: 'resolve', op: o, outcome: 'reconcile', records: [named(w, 'listing', L)] }).ok, 'named and checked, it closes'); }
+{ const w = world(); w.E.call('saveMigrate_'); const L = w.read('listing').records[0].id;
+  const k = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L, body: 'x' }, links: { listing: L } }] }).receipt.records[0].id; crashAfter(w, 1);
+  try { w.E.call('saveRun_', P_OFFICE, { op: op(), steps: [{ entity: 'deskState', id: k, base: 1, changes: { body: 'y' } }] }); } catch (e) { } w.b.onWrite = null;
+  w.b.getSheetByName('Desk state').rows[0][w.b.getSheetByName('Desk state').rows[0].indexOf('Revision')] = 'Rev'; for (let i = 0; i < 3; i++) w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'n' + i } }] });
+  t(heldNow(w, k) && w.E.get({ api: 'seller', code: F.CODE }).ok && w.E.post({ type: 'office', key: OFFICE, op: 'prep' }).ok, 'a held Desk save doesn’t put the portals or the Office’s seller views into maintenance (they don’t read that tab)'); }
+{ const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '7 Drift Rd' } }] }).receipt.records[0].id, o = op(), body = { op: o, steps: [{ entity: 'listing', id: L, base: 1, changes: { status: 'Pending' } }] };
+  w.save(body); w.b.getSheetByName('Listings').rows.find(r => r.includes(L))[2] = 999;   // ripple_ or a hand edit, revision unchanged
+  const re = w.save(body); t(re.repeat && re.latest[0].revision === 3 && re.latest[0].drift, 'a replay’s "latest" counts a change made outside the path as a newer revision (so the client reads it again)'); }
 
 // ---------- 14. through the web app itself ----------
 { const w = world(), r = w.E.post({ type: 'save', key: OFFICE, action: 'save', op: op(), steps: [{ entity: 'listing', changes: { address: 'Via doPost Rd' } }] });

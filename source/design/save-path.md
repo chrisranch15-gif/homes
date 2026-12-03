@@ -1,7 +1,8 @@
 # One save path
 
 Status: built and tested in practice on branch `claude/durable-saves` (PR #2). It is not deployed, no live Sheet has its columns, and no
-schedule calls it. It is also **off** until the Script property `SAVE_PATH` is `on`: while it is off the endpoint refuses every call and
+schedule calls it. It is also **off** until the Script property `SAVE_PATH` is `on` (and `SAVE_SECRET`, a long random value Chris sets himself, is present). Any
+other value of `SAVE_PATH` closes both the save path and the old record paths until it is fixed. While it is off the endpoint refuses every call and
 the Office's ping names no principal, so deploying this engine for any other reason changes nothing for the screens. Turning it on is the
 cutover at the end of this page, and each live step there needs Chris's OK.
 
@@ -18,19 +19,21 @@ the same save path and stable record IDs."
 | Nothing newer is overwritten | Every record has a **Revision** that only the server changes. A save states the revision it started from. If the record has moved on, nothing is written and the current record comes back. **The client never decides what is "newer".** |
 | Edits outside the path are caught | Each record stores a **Saved hash**. If someone edits the row by hand, or an old writer changes it, the hash no longer matches. The edit is then recorded as its own revision (actor "outside the save path") before anything else runs, so a stale save conflicts with it instead of overwriting it. |
 | A retry is never applied twice | Every save has an **operation ID**, made on the device when Chris makes the change. If the same operation is sent again, the server returns the first receipt and writes nothing. Reusing an operation ID for a different change is refused. |
-| A receipt for every write | The **Saves** tab is the journal, with one row per operation: op, when, agent, actor, verified by, kind, state, receipt, request hash, note and plan. The receipt lists the operation, each record ID and its new revision, the actor and the time. |
-| A save that stops half way is finished or undone | The journal row is written first, as the **intent**. It holds every part's before and after image. Then each record is written, then the operation is marked **committed**. `saveRecover_` runs before every save and lease. It finishes an operation when every part has either landed or is exactly as it was. Otherwise it undoes the parts that landed, each as a new revision holding the old content, keeps the other change, and marks the operation `rolled back · needs a look`. Running recovery again changes nothing. A journal row recovery can't handle never blocks other saves: it is tried again on the next pass, and after 3 failed tries it is marked `needs a look`. Each journal plan cell starts with `~`, so a slice of it is never read as a formula. |
+| A receipt for every write | The **Saves** tab is the journal, with one row per operation: op, when, agent, actor, verified by, kind, state, receipt, request hash, note, signature and plan. The receipt lists the operation, each record ID and its new revision, the actor and the time. |
+| The journal and the hashes can be trusted | Journal rows and record hashes carry a check only the engine can make (keyed with `SAVE_SECRET`). Which saves are open is kept by the engine itself (Script property `SAVE_OPEN_OPS`), not read off the Sheet. A row that doesn't check out, or claims an open save the engine never opened, is never recovered from, replayed or reported: saving and reading stay closed until the owner closes it (`resolve`). A record whose content doesn't match its saved hash reads as changed outside the path and is adopted as its own revision. |
+| The journal stays small | A one-part save of a large body (the Desk's state) keeps only a check of what it replaced, not the old body: recovery finishes it or leaves it, and the owner can't roll it back (he finishes or reconciles it instead). Every committed plan is compacted in the same write that commits it: record IDs, revisions, small records' committed fields and a digest of the full plan. So a Desk save holds about one body while it is in flight (the intent) and a few hundred characters after. |
+| A save that stops half way is finished or undone | The journal row is written first, as the **intent**. It holds every part's before and after image. Then each record is written, then the operation is marked **committed**. `saveRecover_` runs before every save and lease. It finishes an operation when every part has either landed or is exactly as it was. Otherwise it undoes the parts that landed, each as a new revision holding the old content, keeps the other change, then checks every part: only when each is exactly as before is it `rolled back`; if a part changed meanwhile it stays `needs a look` (held). Finishing is checked the same way before `committed`. Running recovery again changes nothing. A journal row recovery can't handle never blocks other saves: it is tried again on the next pass, and after 3 failed tries it is marked `needs a look`. Each journal plan cell starts with `~`, so a slice of it is never read as a formula. |
 | One part per record | An operation names each record in at most one part, and changes a tab either as records or by cell range, never both. Two cell ranges (or a range and the rows the same save appends) never overlap. Anything else is refused before the journal is written, so every part is planned against the committed record and each record gets exactly one new revision per operation. To change several fields of one record, put them in one part. |
-| Reads see only committed records | A read takes the same lock as every save and runs recovery first. A record that a stopped save still has open (recovery couldn't finish or undo it) reads as `held` with no fields, and every save, requirement or link that names it is refused (`held:true`) until the save is finished, undone, or closed by Chris (`resolve`). A cell write can't reach a tab holding a held record. The Office and Desk keep a change refused as held on the device and send it again later; the mailbox leaves it for its next pass. No screen calls `resolve` yet: today Chris (or a build session with him) calls it by hand after checking the records. A journal row that can't be read at all closes saving and reading for its agent (fail closed). A stopped or unchecked migration closes saving for everyone. |
-| Replays answer with what was committed | Sending an operation again returns its receipt and the records **as that operation committed them** (from the journal, marked `asCommitted`), not today's records. An operation is answered only to the principal (agent and actor) that made it. The mailbox's "From" is typed by anyone with edit access, so it is not an identity: a mailbox op is answered to any mailbox row of the same agent. |
+| Reads see only committed records | A read takes the same lock as every save and runs recovery first. A record that a stopped save still has open (recovery couldn't finish or undo it) reads as `held` with no fields, and every save, requirement or link that names it is refused (`held:true`) until the save is finished, undone, or reconciled by Chris (`resolve`, below). Nothing is released by a flag. A cell write can't reach a tab holding a held record. The Office and Desk keep a change refused as held on the device and send it again later; the mailbox leaves it for its next pass. No screen calls `resolve` yet: today Chris (or a build session with him) calls it by hand. A journal row that can't be read closes saving and reading for its agent; one that doesn't check out closes them for every agent (fail closed). A stopped or unchecked migration closes saving for everyone. |
+| Replays answer with what was committed | Sending an operation again returns its receipt and the records **as that operation committed them** (from the journal, marked `asCommitted`), not today's records, plus `latest`: each record's revision now. A replay never writes, so it can't overwrite a newer revision; see the read/replay contract below. An operation is answered only to the principal (agent and actor) that made it. The mailbox's "From" is typed by anyone with edit access, so it is not an identity: a mailbox op is answered to any mailbox row of the same agent. |
 | Multi-tab changes move together | One operation can hold up to 12 parts, for example offer + listing + seller + buyer deal. The receipt covers all of them. |
 | Agents are kept apart | Each record carries its Agent. Another agent's record reads as "no such record". Operations, links and status lookups are scoped to the agent the same way. |
 | Only what changed is written | A record save writes the cells it changes and the record columns. Every other cell in the row, a formula included, is written back as it was (a formula stays a formula). An undone cell range puts its formulas back too. Old-style cell writes keep numbers as numbers and never run a formula or a leading "+" (stored as text). A tab with no empty rows left gets its rows added first. |
 | Today's readers keep working | `Record ID, Revision, Agent, Saved hash, Links` go in columns added to the **right** of each tab, after any data already there. Every reader that counts columns from the left reads the same cells as before. |
 
-Tests: `source/apps-script/test_save_path.js` (152 checks) runs the real `Code.gs` on a practice Sheet. It stops a four-tab transition
+Tests: `source/apps-script/test_save_path.js` (230 checks) runs the real `Code.gs` on a practice Sheet. It stops a four-tab transition
 after **each** of its 13 writes, and checks that the transition ends applied exactly once. It also stops recovery itself part way.
-`source/app/test_durable.js` (60 checks) drives the client against the same engine. `source/practice/rehearse_saves.py` runs it in the
+`source/app/test_durable.js` (64 checks) drives the client against the same engine. `source/practice/rehearse_saves.py` runs it in the
 real Office in a browser.
 
 ## The API
@@ -41,10 +44,28 @@ One web-app call: `POST {type:'save', key, action, ...}`.
 |---|---|---|
 | `whoami` | — | `{ok, principal:'chris:office', agent, actor}` |
 | `save` | `{op, steps:[…], requires?:[…], fence?:{job, generation}, label?}` | `{ok:true, receipt, records}` or `{ok:false, conflict:true, current:[…]}` or `{ok:false, stale:true}` or `{ok:false, busy:true}` or `{ok:false, unknown:true}` (send the same `op` again) or `{ok:false, reason}` |
-| `read` | `{entity, id?}` | `{ok, records:[{entity, id, revision, revId:'L-…@3', fields, links, drift}]}`, or `{entity, id, held:true, reason}` for a record a stopped save still has open. Under the lock, after recovery (which may finish or undo a stopped save); the read itself changes no record. A key reads only the record types it may save. |
-| `status` | `{op}` | `{known, state, receipt}`. For a device that lost the answer. Only for the principal that made it. |
-| `resolve` | `{op}` | Owner only. Closes a save in `needs a look` after Chris has checked its records (`resolved by the owner`), which releases them. A migration can't be closed this way: only a run that checks out closes it. |
+| `read` | `{entity, id?, inspect?}` | `{ok, records:[{entity, id, revision, revId:'L-…@3', fields, links, drift}]}`, or `{entity, id, held:true, reason}` for a record a stopped save still has open. The owner may add `inspect:true` to see a held record's fields, revision and `contentHash` (what he names when he reconciles). Under the lock, after recovery (which may finish or undo a stopped save); the read itself changes no record. A key reads only the record types it may save. |
+| `status` | `{op}` | `{known, state, receipt, latest, held?, reconciled?}`. For a device that lost the answer. Only for the principal that made it. Under the lock, after recovery. |
+| `resolve` | `{op, outcome, records?, cells?, all?}` | Owner only, for a save in `needs a look`. A resolve with no outcome, or while recovery is still working on the save (`premature`), is refused. `rollback`: every landed part is put back, then every part is checked to be exactly as before (refused if a part changed since, or for a Desk save that kept only a check of its old body). `forward`: what hasn't landed is applied, then every part is checked to be exactly what the save wrote (refused if a part changed since). `reconcile`: Chris names `records:[{entity, id, revision, hash}]` for every record the save touched (hash = `contentHash` from an `inspect` read) and `cells:[{range, values}]` for every range; the server checks each is exactly that now, journals the set as its own `reconcile` operation, checks again, and only then closes the save (`reconciled by the owner`). A record changed by hand is kept as its own revision. If the reconciliation stops, recovery checks the set again: it finishes, or fails and the save stays held. `all:true` (for a save whose journal row is missing or doesn't check out) reconciles every record of the agent instead. `setaside`: a journal row that claims an open save the engine never opened is marked `set aside · never applied`. A migration can't be closed this way. |
 | `lease` | `{op, listing:'L-…', kind, minutes}` | `{ok, job:'J-…', generation, holder, until, receipt}`. The holder is the verified principal (`agent:actor` from the key); a `holder` in the request is ignored. Another principal's live lease is refused (`taken:true`); the same principal, or the owner, may lease again (the generation goes up). A replay of the same `op` answers with the generation granted then (`receipt.lease`). |
+
+### The read/replay contract (for #7, #9, #10 and every caller)
+
+1. **Read** a record and keep its `revision` as your `base`. A `held` record has no fields: show it as waiting, don't edit it.
+2. **Save** with a fresh `op` made when the user makes the change, and keep the change on the device until a definite answer:
+   - `ok:true` (no `repeat`): show `records` (exactly what was committed now). The receipt's revisions are your new `base`.
+   - `conflict:true`: nothing was written. `current` is the newer record; show it, never write over it without the user choosing to.
+   - `held:true`: nothing was written; a stopped save (or a journal row waiting for the owner) has this record. Keep the change and send the same `op` later.
+   - `busy:true` or `unknown:true`: send **the same `op`** again. It is applied once, or answered as already applied.
+   - `stale:true`: a newer run holds the job; drop this run's result.
+   - any other `ok:false`: refused; nothing was written. Show the reason; don't retry automatically.
+3. **Replays** (`repeat:true`) answer as that operation committed: `records` are `asCommitted` at the revisions in the receipt, and
+   `latest:[{entity, id, revision}]` gives each record's revision now. Show a replayed record only where `latest` has the same revision;
+   otherwise read the newer one. A large body (the Desk's state) comes back `omitted:true`: the request hash matched, so it is the body you
+   sent. A replay with `ok:false` says why in `state` (`rolled back…`, `reconciled by the owner` with the `reconciled` set, `set aside…`), or
+   `held:true` while it is still open. A replay never writes, and a later save built on a replayed revision that has moved on conflicts.
+4. Changes made on the device before an answer came are kept: once the receipt proves revision n+1 was yours, they move onto n+1 and are
+   sent; if another device has moved the record on, they come back as a conflict for the user. `durable.js` v4 does all of this.
 
 A **step** is one of:
 - `{entity, changes:{field:value}, links?}`: a new record. The server assigns the ID and revision 1.
@@ -78,10 +99,10 @@ today's readers look for ("closed", "pending", "cancel"), so the new columns can
 
 The claude.ai copies of the Office and the Desk, and AI jobs that use the Sheets connector, can't call the engine directly today. They
 append one row to **Save requests**: `[when, op, from, JSON {steps, requires, fence}, '']`. A request longer than one cell (the Desk's
-state) continues in the cells after Result, each starting with `~` so no slice is read as a formula. Each drain stamps `Drained <time>` in
-F1 (at most every 10 minutes); the claude.ai Desk uses the mailbox only while that stamp is under 2 hours old, so nothing looks connected
-before the drain is actually scheduled. `saveDrain_()` applies it under the same lock
-and journal, and writes the result into the row's last cell. Appending the same op twice is harmless. The sender is **unverified**
+state) continues in the cells after Result, each starting with `~` so no slice is read as a formula. While the save path is on, each drain
+stamps `Drained <time>` in F1 (at most every 10 minutes); the claude.ai Desk uses the mailbox only while that stamp is under 2 hours old. `saveDrain_()` applies it under the same lock
+and journal, and writes the result into the row's last cell: `{ok, agent, receipt}` or `{ok:false, agent, conflict, reason}`, where `agent` is the
+agent the mailbox saved as (the Desk reads it there). Appending the same op twice is harmless. The sender is **unverified**
 (anyone with edit access to the Sheet), and the receipt says so. So the mailbox accepts only record types marked `mailbox` (listing,
 deskState). Offers, deals, documents and sellers need a verified key. `saveDrain_` isn't on any schedule yet (see the cutover).
 
@@ -114,8 +135,10 @@ and offers "Restore mine". The claude.ai copy reads the Sheet with the engine's 
 (`Durable.signIn({mailbox})`) only once the Save requests tab exists. Each Desk save is one part (one record per operation). A `held`
 record (read, or a save refused as held) keeps the change on the device and says so; nothing is sent over it until it is cleared. A
 save whose answer was lost is matched by its own receipt (`status`, as committed), never by today's record. Desk saves are spaced (at
-most one every 30 seconds) because each puts the whole state in the journal twice; a bounded journal for Desk state is proposed to #2
-(not built here). A first-ever Desk state is saved only when Chris taps "Save this as the Desk" on a Desk that started from nothing.
+most one every 30 seconds); the journal itself is bounded by #2. The claude.ai copy's direct connector reads hold no lock, so it reads
+the journal before and after the records and throws the read away if the journal changed in between (every save writes its intent row
+before any record part): it never shows a half-landed save (`test_deskstate.js` tries every ordering of a read against a real save).
+The Desk sends only `deskState` through the mailbox. A first-ever Desk state is saved only when Chris taps "Save this as the Desk" on a Desk that started from nothing.
 The steps it follows:
 1. Load: `read {entity:'deskState'}` and find the record whose `links.listing` is the listing's ID. Keep its `revision` as `base`. If it is `corrupt`, keep the local state and show it. Never boot a damaged one.
 2. Save: `Durable.save({steps:[{entity:'deskState', id, base, changes:{body}}]})`. The first save has no `id`, plus `links:{listing}` and `changes:{listing, body}`.
@@ -152,6 +175,31 @@ The steps it follows:
    `WRITER_KEYS` keeps its shape: `{ sha256(key) (saveDigest_): { actor, agent, entities } }`. #10's `preview-job` entity fits it as is. Pin the
    approved manifest (Drive file IDs and versions) in the job's `output`, and require it before publishing.
 
+## Who still uses the old paths, and how they are confined
+
+While `SAVE_PATH` is `on`, every old reader or writer of the record tabs runs through `saveLegacy_`: under the save lock (never in the
+middle of a save), after recovery, never while a save it could see is held, and never on a Sheet that holds another agent's records
+(they don't know about agents). "Held" here means a held save on a tab that path reads (the four record tabs the screens show, plus
+the tabs a job writes); a stuck Desk save doesn't close the seller portal. Inside the gate every nested take or release of the script lock
+(`scriptLock_`) is a no-op, so nothing lets the lock go early. When one can't run it answers "maintenance" (portals) or "waiting" (Office), and the 15-minute jobs skip.
+`off` behaves exactly as before; any other value closes them all. Tested by an isolation matrix (two agents, every action and old op)
+and by reading through the old paths at every write of a stopped transition.
+
+| Caller | While on | Why it stays (or how it moved) |
+|---|---|---|
+| Office `tool` get_values | gated; refused when its tab has a held record or another agent's rows | the Office's screens still read tabs; reads are safe under the lock |
+| Office `tool` update_values / append_values | **refused** (a definite "not saved" on the device; reloading signs in with the save path) | the Office and Desk send these as `range`/`append` steps through `save` |
+| Office `listingStatus`, `photoDay` | gated, then **saved through `saveRun_`** (revision, journal, receipt) | same buttons, now saves (the last matching row, as before); a row without an ID asks for the migration |
+| Office `prep`, `prepItem`, `story`, `stories` | gated | they read Sellers/Listings/Offers; they write only their own tabs |
+| Office `ask`, `askReport` (the Concierge) | checked under the lock (nothing held, one agent), then run without holding it | they wait on a model for many seconds and never write records; holding the lock that long would stall every save |
+| Office Gmail, Calendar, `ai` | not gated | they don't touch the record tabs |
+| Portals: `seller`, `buyer`, `status`, `openhouses` (GET) and seller/buyer posts | gated; "maintenance" when closed | read-only views of records; a cached answer was read under the lock |
+| `freshen_` / `ripple_` (portal opens, Office ops, 15-minute trigger) | only inside the gate and only when nothing is held | it writes Listings/Sellers status cells directly. It stays legacy until each rule moves to a transition; its writes are adopted as "outside the save path" revisions by the next save, so a stale save can't overwrite them |
+| 15-minute watchers (`watch_`, `titleWatch_`, `draftLinks_`, …) | each gated on its own (the lock is held for one job at a time) | they read records and write To do, Marketing and drafts only |
+| `notifyFollowers` (run by hand) | gated | reads the listing's page |
+| Form receipts (`confirm_` naming the home) and lead forms | not gated | one address cell, or tabs that aren't records |
+| claude.ai copies over the Sheets connector | outside the engine: the mailbox only | they can't reach the engine yet (see the mailbox) |
+
 ## The one-time migration (`saveMigrate_`)
 
 It gives every existing record row an ID, revision 1, the owner's agent and a hash, in the new columns only. Changes to existing cells: none
@@ -172,9 +220,10 @@ it (it can't be waved through with `resolve`). Turning saving on afterwards is s
 ## Cutover, in order (each step reversible; the live ones need Chris's OK)
 
 1. Practice: done on this branch.
-2. Deploy the engine with the save path, still off (`SAVE_PATH` unset). `type:'save'` refuses every call, the ping names no principal,
+2. Chris sets `SAVE_SECRET` (a long random value; never in chat or code). Deploy the engine with the save path, still off (`SAVE_PATH` unset). `type:'save'` refuses every call, the ping names no principal,
    and nothing else changes. *Needs Chris.*
-3. Dry run of the migration on the live Sheet, read the report, then run it. Only new columns are added. *Live Sheet: needs Chris.*
+3. Pause the screens, run `saveFingerprint_()` and keep what it prints, then make a copy of the Sheet (File, Make a copy). Then a dry run
+   of the migration on the live Sheet, read the report, then run it. Only new columns are added. *Live Sheet: needs Chris.*
 4. Ship the Office and its Desk (`ship.sh`, both repos and both artifacts, rule 19). They keep the old path while the ping names no
    principal. Then Chris sets the Script property `SAVE_PATH` to `on`: from their next sign-in their writes go through the gate.
    *Turning it on needs Chris.* An older engine, or the switch off, keeps the old path, so the order of steps 2 and 4 can't break saving.
@@ -184,8 +233,14 @@ it (it can't be waved through with `resolve`). Turning saving on afterwards is s
    desk state and listings until they can call the engine.
 8. When every writer has moved, protect the record columns in the Sheet so hand edits can't change IDs.
 
-**Rollback** at any step: set `SAVE_PATH` to anything but `on` (or redeploy the previous engine version). The screens fall back on their
-own when the engine's ping has no principal. The added columns and the Saves tab are harmless to every existing reader.
+**Rollback** at any step: set `SAVE_PATH` to `off` (or redeploy the previous engine version). The screens fall back on their own when the
+engine's ping has no principal. The added columns and the Saves tab are harmless to every existing reader.
+
+**Going back to the copy (a verified restore).** Set `SAVE_PATH` to `off`. Copy every tab back from the copy made in step 3 (and delete
+tabs the copy doesn't have, such as Saves). Clear the Script property `SAVE_OPEN_OPS`. Run `saveVerify_(<the fingerprint from step 3>)`:
+it must answer `ok:true` (every tab exactly as copied, nothing open, every journal row and record checks out). If it lists problems, the
+restore isn't done: don't reopen the screens. Practice test: a restore that matches the copy passes; one with a single cell different fails
+and names the tab.
 
 ## Not proven yet
 

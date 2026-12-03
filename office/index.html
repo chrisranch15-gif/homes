@@ -267,6 +267,22 @@ async function loadCalendar() {
 }
 const ME = { test: a => CALENDARS.some(c => String(a || '').toLowerCase().indexOf(c) >= 0) }; // his own addresses, from the calendar list
 const DEAL_WORDS = '(offer OR offers OR "purchase and sale" OR PSA OR counteroffer OR counter OR addendum OR inspection OR escrow OR "earnest money" OR appraisal OR closing OR "mutual acceptance" OR repair OR contingency)';
+// The inbox sort, in ordinary code: what kind of email, how soon, and which listing. Testable on its own (source/checks/test_office_logic.js).
+function homeOf(text, ls) {   // a listing named by its house number and the first word of its street (a bare number could be a price)
+  const T = String(text || '').toLowerCase();
+  return (ls || []).filter(l => { const m = /^(\d{2,6})\s+(?:[nsew]\.?\s+)?(\d+\w*|[a-z]+)/i.exec(String(l.address || '').trim()); return m && new RegExp('\\b' + m[1] + '\\s+(?:[nsew]\\.?\\s+)?' + m[2].toLowerCase().replace(/[^a-z0-9]/g, '') + '\\b').test(T); }).map(l => l.address);
+}
+function plainSort(t, ls, AUTO) {
+  const text = [t.subject, t.snippet, t.convo].join(' '), homes = homeOf(text, ls), from = String(t.from || '');
+  const dealWord = (new RegExp('\\b(' + DEAL_WORDS.replace(/[()"]/g, '').split(' OR ').join('|') + ')\\b', 'i').exec(text) || [])[1];
+  const out = { kind: 'person', urgency: 'today', why: '', deal: homes.length === 1 ? homes[0] : '', homes, reply: '' };
+  if (AUTO && AUTO.test(from)) Object.assign(out, { kind: 'auto', urgency: 'fyi', why: 'Automated notice' });
+  else if (/ranch leads|new lead|wants? to (tour|see|buy|sell)|home value request/i.test(t.subject + ' ' + from)) Object.assign(out, { kind: 'lead', urgency: 'now', why: 'New lead' });
+  else if (homes.length || dealWord) Object.assign(out, { kind: 'deal', urgency: 'now', why: homes.length > 1 ? 'Mentions more than one of your homes' : homes.length ? 'About ' + homes[0] : 'Mentions ' + dealWord.toLowerCase() });
+  else if (/\b(newsletter|unsubscribe|your order|webinar)\b/i.test(t.subject + ' ' + t.snippet)) Object.assign(out, { kind: 'auto', urgency: 'fyi', why: 'Automated notice' });
+  if (t.replied && out.kind !== 'auto') Object.assign(out, { urgency: 'fyi', why: 'You replied last' + (out.why ? ' · ' + out.why : '') });
+  return out;
+}
 async function loadInbox() {
   S.busy.inbox = true; render();
   try {
@@ -297,23 +313,10 @@ async function loadInbox() {
     await Promise.all(dealish.map(async t => { try { const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'PLAIN_TEXT' });
       t.convo = ((g && g.messages) || []).slice(-4).map(m => `${ME.test(m.sender || '') ? 'CHRIS' : m.sender}: ${String(m.plaintextBody || m.snippet || '').replace(/\n>.*$/gs, '').replace(/\s+/g, ' ').slice(0, 500)}`).join('\n'); } catch (e) { } }));
     const list = th.slice(0, 60);
-    let triage = [];
-    if (caps.sample && list.length) {
-      const addrs = listings().map(l => l.address).join('; ');
-      const out = await caps.sample.json(`You sort email for Chris Ranch, a real estate agent (The Ranch Real Estate Group, Keller Williams, Puget Sound). His active listings: ${addrs}.
-For each email decide:
-kind: "deal" (an offer, counteroffer, inspection, escrow, title, lender, appraisal, closing or anything about a transaction or one of his listings under contract), "lead" (a new person wanting to buy, sell, tour or get a value, including Ranch Leads notices from his website), "person" (a real human writing to him: client, agent, vendor, friend, colleague), "auto" (newsletters, notifications, receipts, system alerts, tests, marketing, anything nobody personally wrote).
-urgency: "now" (a real person is waiting on Chris: any offer or deal item, any new lead, any question or request for his opinion or decision), "today" (a real person expects a reply this week), "fyi" (worth knowing, no reply needed), "skip" (tests, junk, automated noise).
-Rules: an offer on one of his listings is always deal + now. A new lead is always lead + now. Test emails and automated notices are never now. If THREAD shows Chris already answered (from any of his addresses) and no person has written back since, it is fyi; automated archive notices and auto-replies do not count as writing back. An offer Chris acknowledged is still kind deal, urgency today, why = "offer received, decision pending". If the other side wrote back after Chris, it needs a reply again.
-Only for now/today with a reply expected, write a short, warm reply in Chris's voice (first person, no sign-off name, never invent facts or make promises on price or terms; if something is unknown, say he'll confirm). Otherwise reply = "".
-Match "deal" to one listing address if related, else "".
-Return a JSON array: [{"i": index, "kind": "...", "urgency": "...", "why": "<= 12 words", "deal": "", "reply": ""}]
-EMAILS:
-${list.map((t, i) => `[${i}] From: ${t.from}\nSubject: ${t.subject}\nPreview: ${t.snippet.slice(0, 300)}${t.convo ? '\nTHREAD (latest last):\n' + t.convo : ''}`).join('\n\n')}`, { modelTier: 'default', cache: false });
-      triage = Array.isArray(out) ? out : (out && out.items) || [];
-    }
+    // Sorted by plain rules, no AI (Chris, Dec 2, 2026: opening or refreshing the inbox makes zero model calls; AI help is a button he taps)
+    const triage = list.map((t, i) => Object.assign({ i }, plainSort(t, listings(), AUTO)));
     const rank = { now: 0, today: 1, fyi: 2, later: 3, skip: 4 }, krank = { deal: 0, lead: 1, person: 2, auto: 3 };
-    S.inbox = list.map((t, i) => Object.assign(t, triage.find(x => Number(x.i) === i) || { kind: 'person', urgency: caps.sample ? 'later' : 'today', why: '', reply: '' }))
+    S.inbox = list.map((t, i) => Object.assign(t, triage[i]))
       .filter(t => t.urgency !== 'skip').sort((a, b) => (rank[a.urgency] - rank[b.urgency]) || ((krank[a.kind] ?? 2) - (krank[b.kind] ?? 2)) || ((Date.parse(b.date) || 0) - (Date.parse(a.date) || 0)));
     S.inboxAt = Date.now();
     store('inbox', JSON.stringify({ at: S.inboxAt, items: S.inbox }));
@@ -809,10 +812,10 @@ function needs() {
 /* ---------- views ---------- */
 function mailRow(m, faded) {
   const who = (m.from.replace(/<.*>/, '').replace(/"/g, '').trim().match(/\b\w/g) || ['·']).slice(0, 2).join('').toUpperCase();
-  return `<div class="row${faded ? ' faded' : ''}"><span class="who" aria-hidden="true">${esc(who)}</span><div class="body"><div class="t">${faded ? `<span class="tag">${m.replied ? 'Replied' : 'Cleared'}</span>` : m.urgency === 'now' ? `<span class="tag now">${m.kind === 'deal' ? 'Deal · reply now' : m.kind === 'lead' ? 'New lead' : 'Reply today'}</span>` : m.urgency === 'today' ? '<span class="tag">Reply this week</span>' : m.urgency === 'fyi' ? '<span class="tag">No reply needed</span>' : ''}${esc(m.subject)}</div><div class="s">${esc(m.from.replace(/<.*>/, '').trim())}${m.why ? ' · ' + esc(m.why) : ''}${m.deal ? ' · ' + esc(m.deal) : ''}</div></div><div class="acts">${!faded && m.reply ? `<button class="pill ghost" data-act="reply" data-id="${esc(m.id)}">Reply</button>` : ''}${m.kind === 'deal' && /offer|counter/i.test(m.subject + ' ' + m.snippet) && !offerLogged(m) ? `<button class="pill ghost" data-act="logoffer" data-id="${esc(m.id)}">Log offer</button>` : ''}${m.url ? `<a class="pill ghost" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}${faded ? '' : `<button class="xbtn" data-act="mdone" data-id="${esc(m.id)}" aria-label="Done with ${esc(m.subject)}" title="Done — clear it">✕</button>`}</div></div>`;
+  return `<div class="row${faded ? ' faded' : ''}"><span class="who" aria-hidden="true">${esc(who)}</span><div class="body"><div class="t">${faded ? `<span class="tag">${m.replied ? 'Replied' : 'Cleared'}</span>` : m.urgency === 'now' ? `<span class="tag now">${m.kind === 'deal' ? 'Deal · reply now' : m.kind === 'lead' ? 'New lead' : 'Reply today'}</span>` : m.urgency === 'today' ? '<span class="tag">Reply this week</span>' : m.urgency === 'fyi' ? '<span class="tag">No reply needed</span>' : ''}${esc(m.subject)}</div><div class="s">${esc(m.from.replace(/<.*>/, '').trim())}${m.why ? ' · ' + esc(m.why) : ''}${m.deal ? ' · ' + esc(m.deal) : ''}</div></div><div class="acts">${faded ? '' : `<button class="pill ghost" data-act="readmail" data-id="${esc(m.id)}">Read</button>`}${!faded && m.kind !== 'auto' ? `<button class="pill ghost" data-act="reply" data-id="${esc(m.id)}">Reply</button>` : ''}${m.kind === 'deal' && /offer|counter/i.test(m.subject + ' ' + m.snippet) && !offerLogged(m) ? `<button class="pill ghost" data-act="logoffer" data-id="${esc(m.id)}">Log offer</button>` : ''}${m.url ? `<a class="pill ghost" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}${faded ? '' : `<button class="xbtn" data-act="mdone" data-id="${esc(m.id)}" aria-label="Done with ${esc(m.subject)}" title="Done — clear it">✕</button>`}</div></div>`;
 }
 function inboxHtml() {
-  if (S.inbox == null) return `<div class="group"><div class="empty">${S.busy.inbox ? 'Claude is reading the last three days…' : esc(S.err.inbox || 'Not loaded yet.')}</div></div>`;
+  if (S.inbox == null) return `<div class="group"><div class="empty">${S.busy.inbox ? 'Loading your inbox…' : esc(S.err.inbox || 'Not loaded yet.')}</div></div>`;
   const v = inboxView(), main = v.open.filter(m => m.urgency === 'now' || m.urgency === 'today'), later = v.open.filter(m => m.urgency !== 'now' && m.urgency !== 'today'), past = v.replied.concat(v.cleared);
   const showLater = S.showLater || !main.length, rows = main.concat(showLater ? later : []);
   return `<div class="group">${rows.length ? rows.map(m => mailRow(m)).join('') : '<div class="empty">You’re caught up. Nothing needs a reply.</div>'}</div>
@@ -908,9 +911,9 @@ function render() {
     <div class="group">${S.cal ? (todayList(d).length ? todayList(d).map(x => x.show ? showingRow(x, d) : (e => { const t = new Date(e.start); const allDay = String(e.start).length <= 10; return `<div class="row plain"><div class="timecol" style="width:64px;flex:none;font-size:14px;color:var(--muted)">${allDay ? 'All day' : t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}${t.getDate() !== d.getDate() ? '<br>' + t.toLocaleDateString('en-US', { weekday: 'short' }) : ''}</div><div class="body"><div class="t">${esc(e.title)}</div>${e.where ? `<div class="s">${esc(e.where)}</div>` : ''}</div>${e.invite ? `<div class="acts"><button class="pill" data-act="rsvp" data-id="${esc(e.id)}" data-c="${esc(e.cal)}" data-v="accepted">Accept</button><button class="pill ghost" data-act="rsvp" data-id="${esc(e.id)}" data-c="${esc(e.cal)}" data-v="declined">Decline</button></div>` : e.link ? `<a class="pill ghost" href="${esc(e.link)}" target="_blank" rel="noopener">Open</a>` : ''}</div>`; })(x.e)).join('') : '<div class="empty">Nothing on the calendar today or tomorrow.</div>')
       : `<div class="row"><div class="ico">${I.cal}</div><div class="body"><div class="t">Connect Google Calendar</div><div class="s">Your day appears here, and “Tell Ranch” can add showings and open houses. Connect it in claude.ai → Settings → Connectors.</div></div></div>`}</div></section>
 
-  <section aria-label="Inbox" data-tone="mail" id="inbox"><div class="h2row"><h2>Inbox, sorted</h2><button class="linkbtn" data-act="inbox" ${S.busy.inbox ? 'disabled' : ''}>${S.busy.inbox ? 'Reading…' : 'Re-sort'}</button></div>
+  <section aria-label="Inbox" data-tone="mail" id="inbox"><div class="h2row"><h2>Inbox, sorted</h2><button class="linkbtn" data-act="inbox" ${S.busy.inbox ? 'disabled' : ''}>${S.busy.inbox ? 'Loading…' : 'Refresh'}</button></div>
     ${inboxHtml()}
-    <p class="note">Claude reads, ranks and drafts. Replies go to your Gmail drafts. You press send. Tap ✕ when one is handled.</p></section>
+    <p class="note">Sorted by plain rules: deal emails and new leads first, then people waiting on you. Read and reply here; replies go out from your Gmail when you press Send, or wait in your drafts. Tap ✕ when one is handled.</p></section>
 
   <section aria-label="Running for you" data-tone="run"><div class="h2row"><h2>Running for you</h2></div>
     <div class="tiles">
@@ -1059,6 +1062,19 @@ function sheet(html) { const old = $('#sheet'), oc = old && old.querySelector('.
     const back = (fk && el.querySelector(fk)) || el.querySelector('input[type=password]'); if (back) back.focus({ preventScroll: true }); return; }   // a form re-drawn after a wrong entry keeps its field in focus
   const f = el.querySelector('input,textarea,button'); if (f) f.focus({ preventScroll: true }); }
 function close() { const s = $('#sheet'); if (s) s.remove(); TCDEAL = ''; }
+let READS = 0;   // each Read gets its own token: a slow or failed answer only lands on the sheet it was asked for
+function readSheet(m) {
+  const head = `<p class="date">${esc(m.deal || 'Email')}</p><h3>${esc(m.subject)}</h3>`;
+  sheet(head + '<div class="s">Opening the email…</div>');
+  const tok = String(m.id) + '#' + (++READS), mine = () => { const s = $('#sheet'); return !!s && s.dataset.read === tok; };   // closed, or another sheet or thread opened since: not ours
+  $('#sheet').dataset.read = tok;
+  tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'PLAIN_TEXT' }).then(g => {
+    if (!mine()) return;   // he moved on
+    const ms = (g && g.messages) || [];
+    sheet(head + ms.map(x => `<div class="draftbox"><div class="s" style="margin-bottom:6px"><b style="color:var(--text)">${esc(String(x.sender || '').replace(/<.*>/, '').replace(/"/g, '').trim())}</b> · ${esc(new Date(x.date).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div>${esc(String(x.plaintextBody || x.snippet || '').replace(/\n\s*On .{10,120}wrote:[\s\S]*$/, '').replace(/\n{3,}/g, '\n\n').trim()).replace(/\n/g, '<br>')}${(x.attachments || []).length ? `<div class="s" style="margin-top:6px">Attached: ${x.attachments.map(f => esc(f.filename)).join(', ')}</div>` : ''}</div>`).join('')
+      + `<div class="acts" style="margin-top:12px">${m.kind !== 'auto' ? `<button class="pill" data-act="reply" data-id="${esc(m.id)}">Reply</button>` : ''}${m.url ? `<a class="pill ghost" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>` : ''}<button type="button" class="pill ghost" data-act="close">Close</button></div>`);
+  }).catch(e => mine() && sheet(head + `<div class="s">Couldn’t open it here (${esc(e.message || 'try again')}).${m.url ? ` <a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>` : ''}</div>`));
+}
 function replySheet(m) {
   sheet(`<p class="date">Reply</p><h3>${esc(m.subject)}</h3><p class="s" style="margin:-4px 0 14px">${esc(m.from)}</p>
   <form id="replyf"><div class="field"><label for="rb">Your reply</label><textarea id="rb" name="body">${esc(m.reply || '')}</textarea></div>
@@ -1746,6 +1762,7 @@ document.addEventListener('click', async e => {
   else if (a === 'goinbox') { const el = document.getElementById('inbox'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   else if (a === 'logoffer') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) offerSheet(m); }
   else if (a === 'reply') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) replySheet(m); }
+  else if (a === 'readmail') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) readSheet(m); }
   else if (a === 'listing') deskView(x);
   else if (a === 'listingold') listingSheet(x);
   else if (a === 'portals') portalsSheet(x);

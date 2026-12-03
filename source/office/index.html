@@ -140,6 +140,7 @@ const SITES = __SITES__;
 const OFFICE_LAYOUT = __LAYOUT__;   // default section order (source/office/layout.json); Arrange on a device overrides it
 const SOCIAL = __SOCIAL__;   // social posts waiting for Chris's OK, from source/marketing/social.py via build_assets.py
 const PENDING_PACKS = __PENDING__;   // under-contract posts + postcard per listing, from source/marketing/build_assets.py   // generated from source/office/sites.json by source/marketing/build_assets.py; ship.sh fills it in
+const LISTING_FILES = __LISTING_FILES__;   // what each listing already has built in the homes repo (page, gallery, launch pieces), from inject_sites.py; read only
 const ASSET_BASE = /ranchpnw\.com$/.test(location.hostname) ? 'https://homes.ranchpnw.com/' : '';   // the claude.ai copy ships the thumbnails as its own files
 const KIT = [
   { ico: 'chart', t: 'Listing presentation', s: 'Seller slides: how you market and sell a home', links: [['Present', 'https://claude.ai/artifact/EeSHsjer6ZmdwBeXiqkh41'], ['Web version', 'https://homes.ranchpnw.com/sell']] },
@@ -1295,7 +1296,9 @@ function deskView(a) {
     <form id="ohf" class="form" style="margin-top:8px"><input name="day" type="date" required><div style="display:flex;gap:8px"><input name="s" type="time" value="13:00" required><input name="e" type="time" value="16:00" required></div><button class="pill" type="button" data-act="ohadd" data-a="${esc(a)}">Schedule open house</button></form>
     <p class="note" style="margin:8px 0 0">Any stage, even before it’s live. It shows on the listing page and seller portal right away, and the invite post drafts itself for your OK.</p></div></details>`;
   const desk = l.desk || (/19917/.test(a) ? DESK_19917 : '');
-  const places = [l.page ? `<a class="pill ghost" href="${esc(l.page)}" target="_blank" rel="noopener">Public page</a>` : '', l.code ? `<a class="pill ghost" href="https://homes.ranchpnw.com/sellers#code=${esc(l.code)}" target="_blank" rel="noopener">Seller portal</a><button class="pill ghost" type="button" data-act="newcode" data-a="${esc(a)}">${S.codeSure && S.codeSure.a === a && Date.now() - S.codeSure.t < 15000 ? 'Tap again: old link stops working' : 'New portal code'}</button>` : '', desk ? `<a class="pill ghost" href="${esc(desk)}" target="_blank" rel="noopener">Marketing studio</a>` : ''].join('');
+  const offs = offersFor(a), qs = typeof ImproveUI !== 'undefined' && ImproveUI.questionsFor ? ImproveUI.questionsFor(a).filter(x => /^for chris/i.test(x.r[8] || '')) : [];
+  const more = moreTools({ offers: offs.length, accepted: !!acc, offerSub: acc ? offerWho(acc) + ' · ' + money(acc[5]) + (offs.length > 1 ? ' · ' + (offs.length - 1) + ' other saved' : '') : offs.length ? offs.length + ' offer' + (offs.length > 1 ? 's' : '') + ' · best ' + money(Math.max(...offs.map(r => +String(r[5]).replace(/[^\d.]/g, '') || 0))) : '', questions: qs.length, question: qs.length ? String(qs[0].r[4] || '') : '', docs: docsN, stage: stg.key });
+  const moreHtml = `<details style="margin-top:10px"><summary class="linkbtn">More for this listing</summary><div class="group" style="margin-top:8px">${more.map(x => `<button class="lrow" ${x.imp ? `data-imp="${x.imp}"` : `data-act="${x.act}" data-a="${esc(a)}"`}><span class="body"><span class="t" style="display:block">${esc(x.t)}</span>${x.s ? `<span class="s" style="display:block">${esc(x.s)}</span>` : ''}</span>${I.chev}</button>`).join('')}</div></details>`;
   sheet(`<p class="date">Desk · ${esc(l.city || '')}${l.price ? ' · ' + money(l.price) : ''}</p><h3>${esc(a)}</h3>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 4px">${STAGES.map(([k, t], i) => `<span class="pill${i === at ? '' : ' ghost'}" style="pointer-events:none;${i > at ? 'opacity:.45' : ''}">${esc(i === at ? stg.label : t)}</span>`).join('')}</div>
     ${stg.key === 'live' && l.listed ? `<p class="s" style="margin:4px 0 0">Day ${Math.floor((Date.now() - l.listed) / 864e5) + 1} on the market</p>` : ''}
@@ -1303,12 +1306,13 @@ function deskView(a) {
     ${mine.length ? `<h4 class="mini" style="margin-top:16px">Waiting on you</h4><div class="group">${mine.map(upCard).join('')}</div>` : ''}
     ${dates ? `<h4 class="mini" style="margin-top:16px">Next dates</h4>${dates}` : ''}
     ${stg.key === 'contract' || stg.key === 'closed' ? dcSection(a) : ''}
+    ${kitBlock(a, l, desk)}
     <h4 class="mini" style="margin-top:16px">Checklist</h4>${stages}
     ${oh}
     <details style="margin-top:10px"><summary class="linkbtn">Social posts and marketing</summary><div class="group" style="margin-top:8px">${deskSocial(a, num, stg)}</div></details>
+    ${moreHtml}
     ${typeof whatChanged === 'function' ? whatChanged(a) : ''}
-    <div class="acts" style="margin-top:16px;flex-wrap:wrap">${places}</div>
-    <div class="acts" style="margin-top:14px;justify-content:space-between"><button class="pill ghost" data-act="close">Done</button><span><button class="linkbtn" data-act="listingold" data-a="${esc(a)}">All tools</button> · <button class="linkbtn" data-act="rmask" data-a="${esc(a)}" style="color:var(--warn)">Remove listing…</button></span></div>`);
+    <div class="acts" style="margin-top:14px;justify-content:space-between"><button class="pill ghost" data-act="close">Done</button><button class="linkbtn" data-act="rmask" data-a="${esc(a)}" style="color:var(--warn)">Remove listing…</button></div>`);
   const c = $('#sheet .card'); if (c) { c.style.maxWidth = '760px'; c.style.width = 'calc(100vw - 24px)'; }
 }
 function row2(act, t, sub, a) { return `<button class="lrow" data-act="${act}" data-a="${esc(a)}"><span class="body"><span class="t" style="display:block">${t}</span>${sub ? `<span class="s" style="display:block">${sub}</span>` : ''}</span>${I.chev}</button>`; }
@@ -1316,40 +1320,42 @@ function deskSocial(a, num, stg) { const sets = setsFor(num), lp = lastPosted(a)
   return `<div class="lrow" style="display:block"><span class="s" style="display:block">${lp ? 'Last posted ' + shortDay(lp) + ' (' + Math.max(0, Math.floor((Date.now() - lp) / 864e5)) + ' days ago)' : 'Nothing posted yet'}</span>
     ${sets.map(st => `<div style="margin-top:10px"><span class="s" style="display:block;font-weight:600">${esc(socLabel(st))}${st.made ? ' · made ' + shortDay(Date.parse(st.made)) : ''}</span><span style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${st.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:56px;height:70px;object-fit:cover;border-radius:6px">`).join('')}</span></div>`).join('')}
     <span class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${sets.length ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">See them</button>` : ''}${stg.key !== 'ready' ? (socialAsked(num) ? '<span class="s">New posts are being made.</span>' : `<button class="pill" data-act="socfresh" data-a="${esc(a)}">Create social posts</button>`) : ''}</span></div>`; }
-function listingSheet(a) {   // one listing, sorted by where it is: before launch, live, under contract. Only what that stage needs is on top.
-  const l = listings().find(x => x.address === a) || { address: a }, num = (String(a).match(/^\d+/) || [''])[0];
-  const desk = l.desk || (/19917/.test(a) ? DESK_19917 : ''), offs = offersFor(a), acc = offs.find(offerAccepted);
-  const pending = !!acc || /pending|contract/i.test(l.status || ''), launched = !!l.page && !/ready for review|preparing|getting ready|draft/i.test(l.status || ''), sh = shootFor(a), photos = !!l.photo || (sh && /ready|deliver|done|in\b/i.test(sh.status || ''));
-  const row = (act, t, sub, extra) => `<button class="lrow" data-act="${act}" data-a="${esc(a)}"${extra || ''}><span class="body"><span class="t" style="display:block">${t}</span>${sub ? `<span class="s" style="display:block">${sub}</span>` : ''}</span>${I.chev}</button>`;
-  const link = (u, t, sub) => `<a class="lrow" href="${esc(u)}" target="_blank" rel="noopener"><span class="body"><span class="t" style="display:block">${t}</span>${sub ? `<span class="s" style="display:block">${sub}</span>` : ''}</span>${I.chev}</a>`;
-  // 1. Status
-  const status = acc ? row('offers', 'Accepted', `${esc(offerWho(acc))} · ${money(acc[5])}${offs.length > 1 ? ' · ' + (offs.length - 1) + ' other saved' : ''}`)
-    : offs.length ? row('offers', offs.length > 1 ? 'Compare offers' : 'Offer to review', `${offs.length} offer${offs.length > 1 ? 's' : ''} · best ${money(Math.max(...offs.map(r => +String(r[5]).replace(/[^\d.]/g, '') || 0)))}`)
-    : `<div class="lrow" style="display:block"><span class="t" style="display:block">${pending ? 'Under contract' : launched ? 'Live' : photos ? 'Photos are in · ready to launch' : 'Getting ready'}</span>${l.listed ? `<span class="s" style="display:block">Day ${Math.floor((Date.now() - l.listed) / 864e5) + 1} on the market</span>` : ''}</div>`;
-  // 2. What this listing needs from you (and its sellers): the Up next items for this home, seller questions, the latest status posts
-  const mine = (typeof upNext === 'function' ? upNext() : []).filter(x => num && String(x.t).indexOf(num) >= 0);
-  const qs = typeof ImproveUI !== 'undefined' && ImproveUI.questionsFor ? ImproveUI.questionsFor(a).filter(x => /^for chris/i.test(x.r[8] || '')) : [];
-  const sets = setsFor(num), lp = lastPosted(a);
-  const graphics = `<div class="lrow" style="display:block"><span class="t" style="display:block">Social posts</span><span class="s" style="display:block">${lp ? 'Last posted ' + shortDay(lp) + ' (' + Math.max(0, Math.floor((Date.now() - lp) / 864e5)) + ' days ago)' : 'Nothing posted yet'}${sets.length ? ' · newest first' : ''}</span>
-    ${sets.map(st => `<div style="margin-top:10px"><span class="s" style="display:block;font-weight:600">${esc(socLabel(st))}${st.made ? ' · made ' + shortDay(Date.parse(st.made)) : ''}</span><span style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${st.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:56px;height:70px;object-fit:cover;border-radius:6px">`).join('')}</span></div>`).join('')}
-    <span class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${sets.length ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">See them</button>` : ''}${launched || pending ? (socialAsked(num) ? '<span class="s">New posts are being made. They’ll show in Needs you.</span>' : `<button class="pill" data-act="socfresh" data-a="${esc(a)}">Create social posts</button>`) : ''}</span></div>`;
-  const forYou = mine.map(upCard).join('') + (qs.length ? `<div class="row"><div class="body"><div class="t">Seller question${qs.length > 1 ? 's' : ''}: ${qs.length}</div><div class="s">“${esc(String(qs[0].r[4]).slice(0, 90))}”</div></div><div class="acts"><button class="pill" data-imp="questions">Answer</button></div></div>` : '') + graphics;
-  // 3. The three places, then only the tools this stage uses
-  const places = (desk ? link(desk, 'The Desk', 'Everything for this listing') : '') + (l.page ? link(l.page, 'Public page', esc(l.page.replace('https://', ''))) : '') + (l.code ? link('https://homes.ranchpnw.com/sellers#code=' + l.code, 'Seller portal · ' + esc(l.sellers || ''), 'Code ' + esc(l.code)) : '');
-  const signs = SIGN_SETS[num] ? `<div class="lrow" style="display:block"><span class="t" style="display:block">Open house sign-in signs</span><span class="acts" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${SIGN_SETS[num].map(([k, t]) => `<a class="pill ghost" href="https://homes.ranchpnw.com/print/open-house-signs-${num}-${k}.pdf" target="_blank" rel="noopener">${t}</a>`).join('')}</span></div>` : '';
-  const docs = row('files', 'Deal documents', (S.sheet && S.sheet.docs || []).filter(r => r[1] === a).length + ' filed in Drive');
-  const before = [!launched ? row('launch', 'Launch this listing', photos ? 'Photos are in. Page, Desk, seller portal and posts' : 'Page, Desk, seller portal and posts, once photos are in') : '',
-    !photos ? (sh && sh.appt ? row('phototell', 'Photos ordered · ' + esc(shootAppt(sh)), doneIds().has('phototell:' + hk(a) + ':' + shootDate(sh)) ? 'Sellers told' : 'Tell the sellers') : sh && /order|request|schedul/i.test(sh.status || '') ? `<div class="lrow" style="display:block"><span class="t" style="display:block">Photos ordered</span><span class="s" style="display:block">Waiting for Rainier to confirm the day and time</span></div>` : row('shoot', 'Order photos', 'Rainier · text, email or book')) : '',
-    row('prep', 'Seller checklist &amp; home facts', 'Their progress and your items for this home'), row('title', 'Open title', 'Email ' + esc(TITLE.name) + ', ready to send')].join('');
-  const live = [signs, row('feedback', 'Open house feedback', 'Review and publish to the sellers'), row('portals', 'Zillow &amp; Redfin numbers', ''), row('market', 'Market stats for the sellers', '')].join('');
-  const tools = pending ? docs : launched ? `<details style="margin-top:14px"><summary class="linkbtn">More for this listing</summary><div class="group" style="margin-top:8px">${live}${docs}</div></details>` : `<div class="group" style="margin-top:14px">${before}</div>`;
-  sheet(`<p class="date">${esc(l.city || '')} · ${money(l.price)} · ${esc(pending ? 'Pending' : l.status || '')}</p><h3>${esc(a)}</h3>
-  <div class="group" style="margin-top:6px">${status}</div>
-  ${whatChanged(a)}
-  ${forYou ? `<h4 class="mini" style="margin-top:16px">For you</h4><div class="group">${forYou}</div>` : ''}
-  ${places ? `<div class="group" style="margin-top:14px">${places}</div>` : ''}
-  ${pending ? `<div class="group" style="margin-top:14px">${tools}</div>` : tools}
-  <div class="acts" style="margin-top:18px;justify-content:space-between"><button class="pill ghost" data-act="close">Done</button><button class="linkbtn" data-act="rmask" data-a="${esc(a)}" style="color:var(--warn)">Remove listing…</button></div>`);
+// The listing kit: the four things a listing hands out, each Ready or Missing with a plain reason (Chris, Dec 3, 2026).
+// Reads only what the Office already has: the Listings row (page, code, sellers) and LISTING_FILES (built files). Writes nothing.
+function filesFor(a) { const num = (String(a).match(/^\d+/) || [''])[0]; return Object.values(LISTING_FILES || {}).find(k => k.address ? hk(k.address) === hk(a) : !!num && k.key === num) || null; }   // the whole address must match: another home with the same number never borrows these
+function listingKit(l, k, looks) {
+  const H = 'https://homes.ranchpnw.com/', page = l.page || (k && k.page ? H + k.key : ''), look = (k && k.look) || '', pr = (k && k.print) || [], so = (k && k.social) || [];
+  const lookName = (looks && looks[look]) || look, base = k ? H + 'marketing/' + k.key + '/' + look + '/' : '';
+  return [
+    { id: 'page', t: 'Property page', ready: !!page, href: page, why: page ? page.replace(/^https?:\/\//, '') : 'Not built yet. It goes up when you approve the launch.' },
+    { id: 'gallery', t: 'Shareable gallery', ready: !!(k && k.preview), href: k && k.preview ? H + 'preview/' + k.preview : '',
+      why: k && k.preview ? 'Unlisted link for your sellers, no sign-in' : k && k.token ? 'A gallery link is saved but the page isn’t published yet' : 'Not made yet. It’s made once the photos are in.' },
+    { id: 'portal', t: 'Private seller portal', ready: !!l.code, href: l.code ? H + 'sellers#code=' + l.code : '',
+      why: l.code ? 'Code set' + (l.sellers ? ' · ' + l.sellers : '') : 'No portal code yet. It’s made when you launch.' },
+    { id: 'files', t: 'Social & print files', ready: pr.length + so.length > 0, files: look ? pr.concat(so).map(f => [f, base + f]) : [],
+      why: pr.length + so.length ? lookName + ' look · ' + pr.length + ' print, ' + so.length + ' social' : look ? lookName + ' look picked, nothing built yet' : 'Not made yet. Built at launch from the listing’s facts.' }];
+}
+function kitBlock(a, l, desk) {
+  const parts = listingKit(l, filesFor(a), Object.fromEntries(LAUNCH_LOOKS)), n = parts.filter(x => x.ready).length;
+  const go = (u, t) => `<a class="pill ghost" href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`;
+  const acts = x => x.id === 'page' ? (x.ready ? go(x.href, 'Public page') : '')
+    : x.id === 'gallery' ? (x.ready ? go(x.href, 'Open gallery') : '')
+    : x.id === 'portal' ? (x.ready ? go(x.href, 'Seller portal') + `<button class="pill ghost" type="button" data-act="newcode" data-a="${esc(a)}">${S.codeSure && S.codeSure.a === a && Date.now() - S.codeSure.t < 15000 ? 'Tap again: old link stops working' : 'New portal code'}</button>` : '')
+    : desk ? go(desk, 'Marketing studio') : '';
+  const list = x => x.files && x.files.length ? `<details style="margin-top:6px"><summary class="linkbtn">See the files</summary><span style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${x.files.map(([f, u]) => `<a class="pill ghost" style="font-size:13px" href="${esc(u)}" target="_blank" rel="noopener">${esc(f.replace(/\.\w+$/, ''))}</a>`).join('')}</span></details>` : '';
+  return `<h4 class="mini" style="margin-top:16px">Listing kit · ${n} of ${parts.length} ready</h4><p class="s" style="margin:-2px 0 8px">Gallery and files as of the last Office update.</p><div class="group">${parts.map(x => `<div class="row plain" data-kit="${x.id}" style="align-items:center"><span style="width:22px;flex:none;font-size:16px;color:${x.ready ? 'var(--ok,#2f6b3a)' : 'var(--muted,#8a8378)'}" aria-hidden="true">${x.ready ? '✓' : '○'}</span><div class="body"><div class="t" style="font-size:15px">${x.t} · ${x.ready ? 'Ready' : 'Missing'}</div><div class="s">${esc(x.why)}</div>${list(x)}</div>${acts(x) ? `<div class="acts">${acts(x)}</div>` : ''}</div>`).join('')}</div>`;
+}
+// Tools that lived only on the old "All tools" screen (listingSheet, retired Dec 3, 2026), now under "More for this listing".
+function moreTools(c) {
+  return [c.offers ? { act: 'offers', t: c.accepted ? 'Accepted offer' : c.offers > 1 ? 'Compare offers' : 'Offer to review', s: c.offerSub || '' } : null,
+    c.questions ? { imp: 'questions', t: 'Seller question' + (c.questions > 1 ? 's' : '') + ': ' + c.questions, s: '“' + String(c.question || '').slice(0, 90) + '”' } : null,
+    c.stage === 'ready' ? { act: 'launch', t: 'Launch this listing', s: 'Page, seller portal and posts' } : null,
+    c.stage === 'ready' ? { act: 'shoot', t: 'Order photos', s: 'Rainier · text, email or book' } : null,
+    c.stage === 'ready' ? { act: 'title', t: 'Open title', s: 'Email the title company, ready to send' } : null,
+    { act: 'prep', t: 'Seller checklist & home facts', s: 'Their progress and your items for this home' },
+    c.stage === 'live' ? { act: 'portals', t: 'Zillow & Redfin numbers', s: 'Update what the sellers see' } : null,
+    { act: 'market', t: 'Market stats for the sellers', s: '' },
+    { act: 'files', t: 'Deal documents', s: (c.docs || 0) + ' filed in Drive' }].filter(Boolean);
 }
 function removeAsk(a) {
   sheet(`<p class="date">Remove listing</p><h3>${esc(a)}</h3><p class="s" style="margin:-4px 0 16px">It disappears from The Office. The row stays in your Sheet marked “Removed,” so nothing is lost and you can bring it back by changing the status.</p>
@@ -1764,7 +1770,6 @@ document.addEventListener('click', async e => {
   else if (a === 'reply') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) replySheet(m); }
   else if (a === 'readmail') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) readSheet(m); }
   else if (a === 'listing') deskView(x);
-  else if (a === 'listingold') listingSheet(x);
   else if (a === 'portals') portalsSheet(x);
   else if (a === 'feedback') feedbackSheet(x);
   else if (a === 'prep') prepSheet(x);
@@ -1847,7 +1852,7 @@ document.addEventListener('click', async e => {
   else if (a === 'tc') tcSheet(x);
   else if (a === 'offers') offersSheet(x);
   else if (a === 'phototell') photoTell(x);
-  else if (a === 'socfresh') { const n = (String(x).match(/^\d{3,6}/) || [])[0] || ''; b.disabled = true; await freshSocial(x, n); toast('On it. Three fresh posts will show in Needs you to approve.'); render(); if ($('#sheet') && typeof listingSheet === 'function') { try { listingSheet(x); } catch (e) { } } }
+  else if (a === 'socfresh') { const n = (String(x).match(/^\d{3,6}/) || [])[0] || ''; b.disabled = true; await freshSocial(x, n); toast('On it. Three fresh posts will show in Needs you to approve.'); render(); if ($('#sheet')) { try { deskView(x); } catch (e) { } } }
   else if (a === 'src') sourceSheet(x);
   else if (a === 'srcnext') { const m = whereFrom().missing[0]; if (m) sourceSheet(m.key); }
   else if (a === 'srcset') { const d = sourceDeals().find(y => y.key === x); if (!d) return; b.disabled = true; const row = [nowStamp(), d.key, d.address, d.side, d.client || '', b.dataset.v, d.guess && d.guess === b.dataset.v ? 'Matched, confirmed' : 'Chris'];

@@ -265,7 +265,8 @@ async function loadCalendar() {
     S.cal = Object.values(byId).filter(e => e.start).sort((a, b) => new Date(a.start) - new Date(b.start));
   } catch (e) { S.cal = null; S.err.cal = e.message || String(e); }
 }
-const ME = { test: a => CALENDARS.some(c => String(a || '').toLowerCase().indexOf(c) >= 0) }; // his own addresses, from the calendar list
+const ME = { test: a => { const bare = e => String(e).toLowerCase().replace(/\+[^@]*@/, '@'), own = CALENDARS.map(bare);   // his own addresses, from the calendar list: exact match, name+tag@ is the same mailbox (as the engine's isMine_)
+  return (String(a || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi) || []).some(e => own.indexOf(bare(e)) >= 0); } };
 const DEAL_WORDS = '(offer OR offers OR "purchase and sale" OR PSA OR counteroffer OR counter OR addendum OR inspection OR escrow OR "earnest money" OR appraisal OR closing OR "mutual acceptance" OR repair OR contingency)';
 // The inbox sort, in ordinary code: what kind of email, how soon, and which listing. Testable on its own (source/checks/test_office_logic.js).
 function homeOf(text, ls) {   // a listing named by its house number and the first word of its street (a bare number could be a price)
@@ -314,7 +315,7 @@ async function loadInbox() {
     const AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;
     await Promise.all(th.filter(t => t.count > 1 || AUTO.test(t.from)).slice(0, 15).map(async t => { try {
       const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'MINIMAL' });
-      const ms = ((g && g.messages) || []).filter(m => !AUTO.test(m.sender || ''));
+      const ms = ((g && g.messages) || []).filter(m => !m.draft && !AUTO.test(m.sender || ''));   // a saved draft isn't a reply
       const last = ms[ms.length - 1]; if (last) { t.replied = ME.test(last.sender || ''); if (!t.replied) { t.from = last.sender || t.from; t.snippet = last.snippet || t.snippet; t.date = last.date || t.date; } }
     } catch (e) { } }));
     // read the back-and-forth on threads that look like deals, so the sort knows where each one stands

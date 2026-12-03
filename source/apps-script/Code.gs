@@ -1252,11 +1252,14 @@ function isMine_(from) {
 // mineAt / theirsAt: when the agent last wrote in the thread, and when anyone else last did (drafts don't count). The Office
 // calls a thread answered only when mineAt is at or after theirsAt (Dec 3, 2026: "in:sent" alone marked threads answered
 // even after a new message came in, because only the last message was returned and its date was compared with itself).
+const isDraft_ = m => typeof m.isDraft === 'function' && m.isDraft();
 function threadOut_(t) {
-  const ms = t.getMessages(), last = ms[ms.length - 1], first = ms[0], url = 'https://mail.google.com/mail/u/0/#all/' + t.getId();
+  const all = t.getMessages(), sentMs = all.filter(m => !isDraft_(m)), ms = sentMs.length ? sentMs : all;   // a saved draft is not the last word
+  const last = ms[ms.length - 1], first = ms[0], url = 'https://mail.google.com/mail/u/0/#all/' + t.getId();
   const mOut = m => ({ id: m.getId(), sender: m.getFrom(), subject: m.getSubject(), snippet: m.getPlainBody().replace(/\s+/g, ' ').slice(0, 400), date: m.getDate().toISOString(), viewUrl: url });
   let mineAt = 0, theirsAt = 0;
-  ms.forEach(m => { if (typeof m.isDraft === 'function' && m.isDraft()) return; const d = m.getDate().getTime(); if (isMine_(m.getFrom())) mineAt = Math.max(mineAt, d); else theirsAt = Math.max(theirsAt, d); });
+  const AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;   // the Office's own list: automated notices are not someone waiting
+  sentMs.forEach(m => { const d = m.getDate().getTime(), f = m.getFrom(); if (isMine_(f)) mineAt = Math.max(mineAt, d); else if (!AUTO.test(f)) theirsAt = Math.max(theirsAt, d); });
   const iso = n => (n ? new Date(n).toISOString() : '');
   return { id: t.getId(), viewUrl: url, messageCount: ms.length, messages: [mOut(last)], first: mOut(first), mineAt: iso(mineAt), theirsAt: iso(theirsAt) };
 }
@@ -1317,7 +1320,7 @@ function officeCall_(server, name, a) {
     if (name === 'get_thread') {                          // read-only: the whole back-and-forth, for reply detection and reading deal emails
       const t = GmailApp.getThreadById(String(a.threadId || '')); if (!t) throw new Error('Thread not found');
       const full = a.messageFormat === 'PLAIN_TEXT';
-      return { id: t.getId(), messages: t.getMessages().map(m => { const b = m.getPlainBody(); const o = { id: m.getId(), sender: m.getFrom(), subject: m.getSubject(), date: m.getDate().toISOString(), snippet: b.replace(/\s+/g, ' ').slice(0, 200) };
+      return { id: t.getId(), messages: t.getMessages().map(m => { const b = m.getPlainBody(); const o = { id: m.getId(), sender: m.getFrom(), subject: m.getSubject(), date: m.getDate().toISOString(), snippet: b.replace(/\s+/g, ' ').slice(0, 200) }; if (isDraft_(m)) o.draft = true;
         if (full) { o.plaintextBody = b.slice(0, 8000); o.attachments = m.getAttachments({ includeInlineImages: false }).map(x => ({ filename: x.getName() })); } return o; }) };
     }
     if (name === 'search_threads') return { threads: GmailApp.search(String(a.query || 'in:inbox'), 0, Math.min(50, a.pageSize || 20)).map(threadOut_) };

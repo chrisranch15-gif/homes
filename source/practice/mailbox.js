@@ -7,8 +7,9 @@
 
 function makeMailbox(opts) {
   opts = opts || {};
-  const me = String(opts.me || 'agent@practice.invalid').toLowerCase(), aliases = (opts.aliases || []).map(x => x.toLowerCase());
-  const mine = a => { const e = (String(a || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/i) || [''])[0].toLowerCase().replace(/\+[^@]*@/, '@'); return e === me || aliases.indexOf(e) >= 0; };   // name+tag@ is the same mailbox, as in Gmail
+  const bare = e => String(e || '').toLowerCase().replace(/\+[^@]*@/, '@');   // name+tag@ is the same mailbox, as in Gmail
+  const me = String(opts.me || 'agent@practice.invalid').toLowerCase(), aliases = (opts.aliases || []).map(bare);
+  const mine = a => { const e = (String(a || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/i) || [''])[0]; return bare(e) === bare(me) || aliases.indexOf(bare(e)) >= 0; };
   const log = { sent: [], drafts: [], deletedDrafts: [], calls: [] };
   const threads = [], byMsg = {}, drafts = {}, handles = {};
   let seq = 0;
@@ -18,7 +19,7 @@ function makeMailbox(opts) {
     const o = {
       _m: m, _t: t,
       getId: () => m.id, getFrom: () => m.from, getTo: () => m.to || '', getCc: () => m.cc || '', getBcc: () => m.bcc || '', getReplyTo: () => m.replyTo || '',
-      getSubject: () => m.subject, getDate: () => new Date(m.date), getPlainBody: () => m.body || '', getBody: () => (m.html || m.body || ''),
+      isDraft: () => !!m.draft, getSubject: () => m.subject, getDate: () => new Date(m.date), getPlainBody: () => m.body || '', getBody: () => (m.html || m.body || ''),
       getAttachments: () => (m.files || []).map(n => ({ getName: () => n })), getThread: () => Thread(t), getRawContent: () => 'Subject: ' + m.subject + '\r\n\r\n' + (m.body || ''),
       reply: (body, o2) => { log.calls.push('reply'); return add(t, { from: me, to: m.replyTo || m.from, subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'reply' }); },
       replyAll: (body, o2) => { log.calls.push('replyAll'); return add(t, { from: me, to: [m.replyTo || m.from, m.to].filter(Boolean).join(','), cc: m.cc || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'replyAll' }); },
@@ -66,9 +67,9 @@ function makeMailbox(opts) {
     if (tk.words) { const ok = tk.words.every(w => has(t, w)); return tk.neg ? !ok : ok; }
     let ok;
     switch (tk.op) {
-      case 'in': ok = tk.v === 'inbox' ? t.labels.indexOf('inbox') >= 0 && t.messages.some(m => !mine(m.from)) : tk.v === 'sent' ? t.messages.some(m => mine(m.from)) : true; break;
+      case 'in': ok = tk.v === 'inbox' ? t.labels.indexOf('inbox') >= 0 && t.messages.some(m => !mine(m.from)) : tk.v === 'sent' ? t.messages.some(m => !m.draft && mine(m.from)) : true; break;   // a saved draft is not sent mail
       case 'newer_than': { const n = parseInt(tk.v, 10), u = /h$/.test(tk.v) ? 36e5 : 864e5; ok = Date.parse(last.date) >= now() - n * u; break; }
-      case 'from': ok = tk.v === 'me' ? t.messages.some(m => mine(m.from)) : t.messages.some(m => m.from.toLowerCase().indexOf(tk.v.toLowerCase()) >= 0);
+      case 'from': ok = tk.v === 'me' ? t.messages.some(m => !m.draft && mine(m.from)) : t.messages.some(m => m.from.toLowerCase().indexOf(tk.v.toLowerCase()) >= 0);
         if (tk.neg) return tk.v === 'me' ? t.messages.some(m => !mine(m.from)) : !ok; return ok;
       case 'to': ok = t.messages.some(m => String(m.to || '').toLowerCase().indexOf(tk.v.toLowerCase()) >= 0); break;
       case 'subject': ok = t.messages.some(m => m.subject.toLowerCase().indexOf(tk.v.toLowerCase()) >= 0); break;

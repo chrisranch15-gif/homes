@@ -168,7 +168,9 @@ function inboxView() { const done = doneIds(), all = S.inbox || [];
   return { open: all.filter(m => !done.has(m.id) && !m.replied), replied: all.filter(m => !done.has(m.id) && m.replied), cleared: all.filter(m => done.has(m.id)) }; }
 function store(k, v) { try { if (v === undefined) return localStorage.getItem('ranch.' + k); localStorage.setItem('ranch.' + k, v); } catch (e) { return null; } }
 function payloadOf(r) { let p = r && (r.payload !== undefined ? r.payload : r); if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) {} } if (p && p.content && Array.isArray(p.content)) { const t = p.content.find(c => c.type === 'text'); if (t) { try { p = JSON.parse(t.text); } catch (e) { p = t.text; } } } return p; }
-async function tool(server, name, input) { if (!caps.mcp) throw new Error('Open Ranch on claude.ai to connect your accounts.');
+// Every Sheet write is confirmed, or kept for Chris and never sent twice on its own (Durable, source/app/src/durable.js); everything else goes straight through.
+function tool(server, name, input) { return typeof Durable !== 'undefined' ? Durable.call(server, name, input) : rawTool(server, name, input); }
+async function rawTool(server, name, input) { if (!caps.mcp) throw new Error('Open Ranch on claude.ai to connect your accounts.');
   if (server === 'Gmail' && !S.officeMode && (name === 'create_draft' || name === 'send_message')) {   // in office mode the engine runs the same check
     const raw = (s, n, x) => caps.mcp.callTool(s, n, x).then(payloadOf);
     let list = [].concat(input.to || [], input.cc || [], input.bcc || []);
@@ -1158,7 +1160,8 @@ async function offerSetStatus(a, acceptRow) { const rs = offersFor(a), ups = [];
   rs.forEach(r => { const n = offerRowNo(r), st = String(r[9] || ''); if (!n) return;
     const to = acceptRow ? (n === acceptRow ? 'Accepted' : /^received|^countered/i.test(st) ? 'Not accepted' : st) : (offerAccepted(r) || /not accepted/i.test(st) ? 'Received' : st);
     if (to !== st) ups.push({ n, r, to }); });
-  await Promise.all(ups.map(u => tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Offers!J' + u.n, values: [[u.to]] })));
+  // guard: the row must still be the one on screen (a row added or sorted above since it loaded is refused, never written to)
+  await Promise.all(ups.map(u => tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Offers!J' + u.n, values: [[u.to]], guard: { range: 'Offers!A' + u.n + ':J' + u.n, values: [u.r.slice(0, 10).map(v => String(v == null ? '' : v))] } })));
   ups.forEach(u => { u.r[9] = u.to; });
   append('Hub done', [[nowStamp(), 'offer-status:' + hk(a), acceptRow ? 'offer accepted' : 'offers reopened', ups.map(u => offerWho(u.r) + ' → ' + u.to).join('; ')]]).catch(() => { });
 }
@@ -2049,8 +2052,17 @@ const ENGINE = 'https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_T
 async function engine(body) {
   const key = store('officeKey'); if (!key) throw new Error('locked');
   const r = await fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'office', key }, body)) });
-  const j = await r.json(); if (!j.ok) { if (j.reason === 'locked') { store('officeKey', ''); } throw new Error(j.reason || 'Engine error'); } return j;
+  const j = await r.json(); if (!j.ok) { if (j.reason === 'locked') { store('officeKey', ''); if (typeof Durable !== 'undefined') Durable.signOut(); } throw new Error(j.reason || 'Engine error'); } return j;
 }
+// The one save path (source/design/save-path.md): the engine's answer as it is (a conflict or refusal is an answer, not an error).
+async function engineSave(body) {
+  const key = store('officeKey'); if (!key) throw new Error('locked');
+  const r = await fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'save', key }, body)) });
+  return r.json();
+}
+// Kept changes are bound to the person the engine verified (its ping) and sealed with the office password. Only an engine that has
+// the save path answers with a principal; an older engine keeps the old way (cell writes through the engine, at most once on their own).
+function durableSignIn(p) { if (typeof Durable === 'undefined') return; Durable.signIn(S.officeMode ? { principal: p.principal || 'owner:office', secret: store('officeKey'), engine: p.principal ? engineSave : null } : { principal: 'claude.ai' }).catch(() => {}); }
 const officeCaps = {
   mcp: { callTool: async (server, name, input) => { if (/Metricool/.test(server)) throw new Error('Metricool opens from its own app.'); return (await engine({ op: 'tool', server, name, input })).result; } },
   sample: { json: async (prompt, opts) => (await engine({ op: 'ai', prompt, opts: opts && opts.modelTier === 'default' ? {} : {} })).result }
@@ -2058,9 +2070,10 @@ const officeCaps = {
 function unlockSheet(msg) {
   sheet(`<p class="date">office.ranchpnw.com</p><h3>Sign in to your office</h3><p class="s" style="margin:-4px 0 14px">${esc(msg || 'Enter your office password. This device remembers it.')}</p>
   <form id="keyf"><div class="field"><label for="kk">Password</label><input id="kk" name="k" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required><input type="text" name="username" value="Chris" autocomplete="username" style="display:none"></div><div class="acts"><button class="pill">Sign in</button></div></form>`);
-  $('#keyf').onsubmit = async e => { e.preventDefault(); store('officeKey', e.target.k.value.trim()); try { const p = await engine({ op: 'ping' }); close(); if (/desk=1/.test(location.search)) return location.replace('/desk/#desk'); caps.mcp = officeCaps.mcp; caps.sample = p.ai ? officeCaps.sample : null; S.office = p; if (!CALENDARS.length && p.emails) CALENDARS = p.emails; loadAll(); toast('Welcome back, Chris.'); } catch (err) { unlockSheet('That password didn’t work. After 8 wrong tries the office locks for an hour.'); } };
+  $('#keyf').onsubmit = async e => { e.preventDefault(); store('officeKey', e.target.k.value.trim()); try { const p = await engine({ op: 'ping' }); close(); if (/desk=1/.test(location.search)) return location.replace('/desk/#desk'); caps.mcp = officeCaps.mcp; caps.sample = p.ai ? officeCaps.sample : null; S.office = p; durableSignIn(p); if (!CALENDARS.length && p.emails) CALENDARS = p.emails; loadAll(); toast('Welcome back, Chris.'); } catch (err) { unlockSheet('That password didn’t work. After 8 wrong tries the office locks for an hour.'); } };
 }
 
+/*__DURABLE__*/
 /*__SOCIAL_UI__*/
 /*__IMPROVE_UI__*/
 function socSheet(key) { S.socKey = key; const set = SOCIAL.find(x => x.key === key) || {}, pk = PENDING_PACKS.find(x => x.key === key), card = (pk && pk.items.find(a => a.kind === 'Print' && (!a.look || a.look === pk.look))) || null;
@@ -2068,6 +2081,7 @@ function socSheet(key) { S.socKey = key; const set = SOCIAL.find(x => x.key === 
   const c = $('#sheet .card'); if (c) { c.style.maxWidth = '1180px'; c.style.width = 'calc(100vw - 32px)'; c.style.maxHeight = '92vh'; c.style.overflow = 'auto'; } }
 /* ---------- start ---------- */
 S.theme = store('theme') || 'daylight';
+if (typeof Durable !== 'undefined') Durable.start(rawTool, null, () => true, () => !!caps.mcp, 'office');   // wiring only: nothing is sent or shown until a verified sign-in (durableSignIn)
 try { const c = JSON.parse(store('sheet') || 'null'); if (c && c.out && Date.now() - c.at < 7 * 864e5) { S.sheet = c.out; S.at = c.at; } } catch (e) { }
 render();
 async function quietRefresh() { if (!caps.mcp || S.busy.all || S.busy.quiet) return; S.busy.quiet = true; try { await loadSheet(); render(); if (!S.busy.inbox && Date.now() - (S.inboxAt || 0) > 5 * 60e3) loadInbox(); } finally { S.busy.quiet = false; } }
@@ -2077,11 +2091,11 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (
 (async () => {
   if (window.claude && claude.use) {
     const [m, s, d] = await Promise.all(['mcp', 'sample', 'db'].map(n => claude.use(n).catch(() => null)));
-    caps.mcp = m; caps.sample = s; caps.db = d;
+    caps.mcp = m; caps.sample = s; caps.db = d; if (m) durableSignIn({});   // claude.ai's own sign-in: this private artifact opens only for Chris
   } else {
     S.officeMode = true;
     if (!store('officeKey')) { S.ready = true; render(); return unlockSheet(); }
-    try { const p = await engine({ op: 'ping' }); caps.mcp = officeCaps.mcp; caps.sample = p.ai ? officeCaps.sample : null; S.office = p; if (!CALENDARS.length && p.emails) CALENDARS = p.emails; }
+    try { const p = await engine({ op: 'ping' }); caps.mcp = officeCaps.mcp; caps.sample = p.ai ? officeCaps.sample : null; S.office = p; durableSignIn(p); if (!CALENDARS.length && p.emails) CALENDARS = p.emails; }
     catch (err) { S.ready = true; render(); return unlockSheet(err.message === 'locked' ? '' : 'Couldn’t reach your engine: ' + err.message); }
   }
   S.ready = true;

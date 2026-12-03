@@ -83,6 +83,7 @@ function doPost_(e) {
   let d;
   try { d = JSON.parse(e.postData.contents); } catch (err) { return out_({ ok: false, reason: 'Bad request' }); }
   const type = String(d.type || '');
+  if (type === 'save') return out_(saveEndpoint_(d));          // the one save path (practice only; see source/design/save-path.md)
   if (type === 'office') return out_(officePost_(d));
   if (type === 'visit' || type === 'scan') {
     { const c = CacheService.getScriptCache(), m = 'act:' + Math.floor(Date.now() / 60000), n = Number(c.get(m) || 0); if (n > 120) return out_({ ok: true }); c.put(m, String(n + 1), 120); }   // a flood can't inflate the sellers' numbers
@@ -1346,7 +1347,7 @@ function officePost_(d) {
   if (!officeOk_(d.key)) return { ok: false, reason: 'locked' };
   if (d && d.op && d.op !== 'ping') freshen_();
   try {
-    if (d.op === 'ping') { const me = Session.getEffectiveUser().getEmail(); let al = []; try { al = GmailApp.getAliases(); } catch (e) { } return { ok: true, me: me, emails: [me].concat(al).map(x => String(x).toLowerCase()), ai: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY') }; }
+    if (d.op === 'ping') { const me = Session.getEffectiveUser().getEmail(); let al = []; try { al = GmailApp.getAliases(); } catch (e) { } return { ok: true, me: me, emails: [me].concat(al).map(x => String(x).toLowerCase()), ai: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY'), principal: saveOn_() ? (PropertiesService.getScriptProperties().getProperty('OWNER_AGENT') || 'owner') + ':office' : undefined }; }   // a principal only when the save path is on: that is what switches the screens over
     if (d.op === 'tool') return { ok: true, result: officeCall_(d.server, d.name, d.input) };
     if (d.op === 'listingStatus') {                       // remove (or restore) a listing: the row stays, only Status changes
       const sh = tab_('Listings', ['Address']), v = sh.getRange(1, 1, sh.getLastRow(), 1).getDisplayValues(), want = String(d.address || '').trim();
@@ -1748,4 +1749,509 @@ function neighbors_() {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return 'Busy; will try again';   // a short hold, only for the writes
   try { if (out.length) mt.getRange(mt.getLastRow() + 1, 1, out.length, out[0].length).setValues(out); bigPut_(p, 'nbSeen', JSON.stringify(seen)); } finally { lock.releaseLock(); }
   return out.length + ' neighbor notes ready';
+}
+
+/* ======================= ONE SAVE PATH (branch claude/durable-saves; practice only, not deployed) =======================
+   OFF until the Script property SAVE_PATH is "on" (cutover step 4 in source/design/save-path.md, Chris's call): while it is off the endpoint
+   refuses every call and the Office's ping returns no principal, so a deploy of this file for any other reason changes nothing for the
+   Office or the Desk. When it is on, they send every Sheet write through here.
+   Every writer (the Office, the Desk, the engine's own jobs, AI worker jobs) saves through saveEndpoint_. Design, the ID scheme and the
+   exact calls #7, #9 and #10 make: source/design/save-path.md. Tests: source/apps-script/test_save_path.js (practice Sheet, failure injection).
+   - Who: the caller's key is checked here, on the server. The office key = the owner; WRITER_KEYS (Script property, SHA-256 of each key ->
+     { actor, agent, entities }) = a named worker; a row in "Save requests" = someone with edit access to the Sheet (weakest; only for
+     record types marked mailbox). The agent (tenant) always comes from the key, never from the request.
+   - One at a time: everything runs under LockService. The server assigns IDs and revisions; the client never decides what is "newer".
+   - Each operation has an ID. The journal ("Saves") holds one row per operation: intent (with before and after images) -> each record ->
+     committed. A replay of the same operation returns the same receipt and never writes twice. A half-finished operation is finished, or
+     undone, from its journal row the next time anything saves (saveRecover_), idempotently.
+   - Records carry Record ID, Revision, Agent, Saved hash and Links in columns added at the RIGHT of their tab, so every existing reader
+     keeps reading the same columns. A record edited outside this path (by hand, or an old writer) is noticed by its hash and recorded as
+     its own revision ("outside the save path") before anything else, so a stale save can never overwrite it. */
+const SAVE_COLS = ['Record ID', 'Revision', 'Agent', 'Saved hash', 'Links'];
+const SAVES_HEADERS = ['Op', 'When', 'Agent', 'Actor', 'Verified by', 'Kind', 'State', 'Receipt', 'Request hash', 'Note', 'Plan'];   // a long plan continues in the columns after Plan
+const SAVE_REQUEST_HEADERS = ['When', 'Op', 'From', 'Request', 'Result'];
+const SAVE_PART = 45000, SAVE_PLAN_CELLS = 12, SAVE_DESK_PARTS = 4;
+const SAVE_TYPES = {
+  listing: { tab: 'Listings', prefix: 'L', head: ['Address', 'City', 'Price', 'Status', 'Sellers', 'Page', 'Desk', 'Portal code', 'Listed', 'Photo', 'Launch plan'],
+    fields: ['address', 'city', 'price', 'status', 'sellers', 'page', 'desk', 'portalCode', 'listed', 'photo', 'launchPlan'], mailbox: true },
+  seller: { tab: 'Sellers', prefix: 'S', head: SELLER_HEADERS, fields: ['code', 'sellers', 'home', 'page', 'listed', 'status', 'photoDay', 'closedOn', 'emails', 'settlement'], links: { listing: 'listing' } },
+  offer: { tab: 'Offers', prefix: 'O', head: ['Received', 'Address', 'Buyers', "Buyer's agent", 'Brokerage', 'Price', 'Financing', 'Earnest money', 'Seller credit asked', 'Status', 'Response due', 'Notes', 'Email', 'Closing', 'Inspection', 'SOC offered 17a', 'SOC asked 17b'],
+    fields: ['received', 'address', 'buyers', 'agent', 'brokerage', 'price', 'financing', 'earnest', 'credit', 'status', 'responseDue', 'notes', 'email', 'closing', 'inspection', 'soc17a', 'soc17b'], links: { listing: 'listing' } },
+  buyerDeal: { tab: 'Buyer deals', prefix: 'B', head: ['When', 'Code', 'Address', 'Status'], fields: ['when', 'code', 'address', 'status'], links: { listing: 'listing', offer: 'offer' } },
+  document: { tab: 'Documents', prefix: 'D', head: ['Saved', 'Address', 'File', 'From', 'Email date', 'Drive link'], fields: ['saved', 'address', 'file', 'from', 'emailDate', 'driveLink'], immutable: true,
+    links: { listing: 'listing', offer: 'offer', buyerDeal: 'buyerDeal' } },
+  job: { tab: 'Jobs', prefix: 'J', head: ['Kind', 'Listing', 'Generation', 'Holder', 'Lease until', 'State', 'Output'], fields: ['kind', 'listing', 'generation', 'holder', 'leaseUntil', 'state', 'output'],
+    serverOnly: ['generation', 'holder', 'leaseUntil'], links: { listing: 'listing' } },
+  deskState: { tab: 'Desk state', prefix: 'K', head: ['Listing', 'Parts', 'Checksum', 'Part 1', 'Part 2', 'Part 3', 'Part 4'], fields: ['listing', 'parts', 'checksum', 'p1', 'p2', 'p3', 'p4'],
+    big: true, links: { listing: 'listing' }, mailbox: true }
+};
+
+function saveDigest_(s) { return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8)).replace(/=+$/, ''); }
+function saveImg_(v) { return v instanceof Date ? { $d: v.getTime() } : v; }                       // a Date survives the journal as a Date
+function saveUnimg_(v) { return v && typeof v === 'object' && '$d' in v ? new Date(v.$d) : v; }
+function saveHash_(vals) { return saveDigest_(JSON.stringify(vals.map(v => v instanceof Date ? 'D' + v.getTime() : typeof v + ':' + String(v)))).slice(0, 22); }
+function saveText_(v, n) {   // like clean_, but keeps line breaks; never a formula
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number') { if (!isFinite(v)) throw new Error('not a number'); return v; }
+  if (typeof v === 'boolean') return v;
+  const t = String(v).replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').replace(/\s+$/, '').slice(0, n || 5000);
+  return /^([=+@]|-\S)/.test(t) ? "'" + t : t;
+}
+function saveCell_(v) {   // an old-style cell write: numbers typed as text stay numbers (as the connector stored them); a formula or "+1 253..." never runs
+  if (typeof v !== 'string') return saveText_(v, 49000);
+  if (/^[+-]?\$?[\d,]*\.?\d+%?$/.test(v.trim())) return v;
+  return saveText_(v, 49000);
+}
+function saveNewId_(spec, taken) {   // never reused: random, and checked against the tab and every ID the journal has ever recorded
+  for (let i = 0; i < 20; i++) { const id = spec.prefix + '-' + Utilities.getUuid().replace(/-/g, '').slice(0, 20).toLowerCase(); if (!taken(id)) return id; }
+  throw new Error('could not make a new record ID');
+}
+function savePrincipal_(key) {
+  const props = PropertiesService.getScriptProperties(), owner = props.getProperty('OWNER_AGENT') || 'owner';
+  if (typeof key !== 'string' || key.length < 10) return null;
+  let keys = {}; try { keys = JSON.parse(props.getProperty('WRITER_KEYS') || '{}'); } catch (e) { keys = {}; }
+  const w = keys[saveDigest_(key)];
+  if (w && w.actor && /^[a-z0-9-]{2,40}$/.test(String(w.actor))) return { id: (w.agent || owner) + ':' + w.actor, actor: String(w.actor), agent: String(w.agent || owner), by: 'writer key', entities: Array.isArray(w.entities) ? w.entities : [] };
+  if (officeOk_(key)) return { id: owner + ':office', actor: 'office', agent: owner, by: 'office key', owner: true };
+  return null;
+}
+function saveMayWrite_(P, entity) { return P.owner || (P.mailbox ? !!SAVE_TYPES[entity].mailbox : P.entities.indexOf(entity) >= 0); }
+
+/* ---- a tab's record columns ---- */
+function saveCols_(sh, spec, create) {
+  const width = Math.max(sh.getLastColumn(), 1), head = sh.getRange(1, 1, 1, width).getValues()[0].map(String), at = [];
+  head.forEach((h, i) => { if (h === 'Record ID') at.push(i + 1); });
+  if (at.length > 1) throw new Error(sh.getName() + ' has two Record ID columns; nothing was saved');
+  let c0 = at[0];
+  if (!c0) {
+    if (!create) return null;
+    if (saveOrphanIds_(sh, spec)) throw new Error(sh.getName() + ' has record IDs but no Record ID column (renamed?); nothing was saved');
+    c0 = Math.max(width, spec.head.length) + 1;
+    if (sh.getLastRow() > 1 && sh.getRange(2, c0, sh.getLastRow() - 1, SAVE_COLS.length).getValues().some(r => r.some(v => v !== ''))) throw new Error(sh.getName() + ' has data where the record columns would go; nothing was saved');
+    sh.getRange(1, c0, 1, SAVE_COLS.length).setValues([SAVE_COLS]);
+  } else if (sh.getRange(1, c0, 1, SAVE_COLS.length).getValues()[0].join('|') !== SAVE_COLS.join('|')) throw new Error(sh.getName() + ': the record columns were moved; nothing was saved');
+  const c = { width: c0 + SAVE_COLS.length - 1 }; SAVE_COLS.forEach((n, i) => { c[n] = c0 + i; }); return c;
+}
+function saveOrphanIds_(sh, spec) { const rx = new RegExp('^' + spec.prefix + '-[a-z0-9]{20}$'); return sh.getDataRange().getValues().some(r => r.some(v => rx.test(String(v)))); }
+function saveTab_(spec, create) { const ss = book_(); return ss.getSheetByName(spec.tab) || (create ? tab_(spec.tab, spec.head) : null); }
+function saveFind_(sh, c, id) { const n = sh.getLastRow(); if (n < 2) return []; const v = sh.getRange(2, c['Record ID'], n - 1, 1).getValues(), hits = []; v.forEach((r, i) => { if (String(r[0]) === id) hits.push(i + 2); }); return hits; }
+function saveKeepFx_(rg) { const v = rg.getValues(), f = rg.getFormulas(); return v.map((r, i) => r.map((x, j) => (f[i] && f[i][j]) ? f[i][j] : x)); }   // a cell holding a formula is written back as that formula
+function saveRow_(sh, c, row, spec) {   // { id, revision, agent, hash, fields:[...], links:'', ok }
+  const v = sh.getRange(row, 1, 1, c.width).getValues()[0], n = spec.fields.length;
+  return { row, id: String(v[c['Record ID'] - 1]), revision: Number(v[c.Revision - 1]) || 0, agent: String(v[c.Agent - 1]), hash: String(v[c['Saved hash'] - 1]),
+    fields: v.slice(0, n), links: String(v[c.Links - 1] || ''), cells: v };
+}
+const saveImage_ = r => r.fields.concat([r.links]);
+function saveView_(entity, r) {
+  const spec = SAVE_TYPES[entity], o = { entity, id: r.id, revision: r.revision, revId: r.id + '@' + r.revision, fields: {}, links: {} };
+  spec.fields.forEach((f, i) => { o.fields[f] = r.fields[i] instanceof Date ? r.fields[i].toISOString() : r.fields[i]; });
+  try { o.links = r.links ? JSON.parse(r.links) : {}; } catch (e) { o.links = {}; o.badLinks = true; }
+  o.drift = !!r.hash && r.hash !== saveHash_(saveImage_(r));
+  if (spec.big) { const b = saveBigGet_(o.fields); delete o.fields.p1; delete o.fields.p2; delete o.fields.p3; delete o.fields.p4; if (b.ok) o.fields.body = b.body; else o.corrupt = b.reason; }
+  return o;
+}
+/* ---- a large body (the Desk's state) in up to SAVE_DESK_PARTS cells of one row: split on code points, never a surrogate half ---- */
+function saveBigSplit_(body) {
+  const cps = Array.from(String(body)), parts = []; let cur = '', len = 0;
+  cps.forEach(ch => { if (len + ch.length > SAVE_PART - 1) { parts.push(cur); cur = ''; len = 0; } cur += ch; len += ch.length; });
+  if (cur || !parts.length) parts.push(cur);
+  if (parts.length > SAVE_DESK_PARTS) throw new Error('too big to save (' + parts.length + ' parts; at most ' + SAVE_DESK_PARTS + ')');
+  return parts;
+}
+function saveBigGet_(f) {
+  const n = Number(f.parts); if (!(n >= 1 && n <= SAVE_DESK_PARTS)) return { ok: false, reason: 'part count missing' };
+  const ps = []; for (let i = 1; i <= SAVE_DESK_PARTS; i++) { const p = String(f['p' + i] == null ? '' : f['p' + i]); if (i <= n) { if (p.charAt(0) !== '~') return { ok: false, reason: 'part ' + i + ' missing' }; ps.push(p.slice(1)); } else if (p) return { ok: false, reason: 'extra part ' + i }; }
+  const body = ps.join(''); if (saveDigest_(body).slice(0, 22) !== String(f.checksum)) return { ok: false, reason: 'checksum does not match' };
+  return { ok: true, body };
+}
+
+/* ---- the journal ---- */
+function saveLog_() { return tab_('Saves', SAVES_HEADERS); }
+function saveLogFind_(log, op) { const n = log.getLastRow(); if (n < 2) return 0; const v = log.getRange(2, 1, n - 1, 1).getValues(); for (let i = 0; i < v.length; i++) if (String(v[i][0]) === op) return i + 2; return 0; }
+function saveLogRead_(log, row) {
+  const v = log.getRange(row, 1, 1, Math.max(log.getLastColumn(), SAVES_HEADERS.length)).getValues()[0];
+  let plan = null; try { plan = JSON.parse(v.slice(10).map(x => String(x == null ? '' : x).replace(/^~/, '')).join('')); } catch (e) { plan = null; }
+  let receipt = null; try { receipt = JSON.parse(String(v[7] || 'null')); } catch (e) { receipt = null; }
+  return { row, op: String(v[0]), agent: String(v[2]), actor: String(v[3]), by: String(v[4]), kind: String(v[5]), state: String(v[6]), receipt, reqHash: String(v[8]), note: String(v[9]), plan };
+}
+function saveLogState_(log, row, state, receipt, note) {   // one write: state, receipt and note together
+  const cur = log.getRange(row, 7, 1, 4).getValues()[0];
+  log.getRange(row, 7, 1, 4).setValues([[state, receipt ? JSON.stringify(receipt) : cur[1], cur[2], note == null ? cur[3] : note]]);
+}
+function saveIdsEverUsed_(log) { const seen = {}; const n = log.getLastRow(); if (n < 2) return seen; log.getRange(2, 8, n - 1, 1).getValues().forEach(r => { try { (JSON.parse(String(r[0] || '{}')).records || []).forEach(x => { seen[x.id] = 1; }); } catch (e) { } }); return seen; }
+
+/* ---- the endpoint ---- */
+/** { type:'save', key, action:'save'|'read'|'status'|'lease', ... } -> see source/design/save-path.md */
+function saveOn_() { return PropertiesService.getScriptProperties().getProperty('SAVE_PATH') === 'on'; }
+function saveEndpoint_(d) {
+  if (!saveOn_()) return { ok: false, off: true, reason: 'the save path is off' };
+  const P = savePrincipal_(d.key); if (!P) return { ok: false, reason: 'locked' };
+  const action = String(d.action || 'save');
+  try {
+    if (action === 'whoami') return { ok: true, principal: P.id, agent: P.agent, actor: P.actor };
+    if (action === 'read') return saveRead_(P, d);
+    if (action === 'status') return saveStatus_(P, d.op);
+    if (action === 'lease') return saveLease_(P, d);
+    if (action === 'save') return saveRun_(P, d);
+    return { ok: false, reason: 'unknown action' };
+  } catch (err) {
+    const msg = String(err && err.message || err).slice(0, 200);
+    if (err && err.saveStarted === false) return { ok: false, reason: msg.replace(/; nothing was saved$/, '') + '. Nothing was saved.' };
+    return { ok: false, unknown: true, reason: 'Not sure this saved yet (' + msg + '). Send the same operation again: it is finished or undone, never applied twice.' };
+  }
+}
+function saveStatus_(P, op) {
+  const log = saveLog_(), row = saveLogFind_(log, String(op || '')); if (!row) return { ok: true, known: false };
+  const j = saveLogRead_(log, row); if (j.agent !== P.agent) return { ok: true, known: false };
+  return { ok: /^committed/.test(j.state), known: true, state: j.state, receipt: j.receipt, note: j.note };
+}
+function saveRead_(P, d) {
+  const spec = SAVE_TYPES[d.entity]; if (!spec) return { ok: false, reason: 'unknown record type' };
+  if (!saveMayWrite_(P, d.entity)) return { ok: false, reason: 'not allowed to read ' + d.entity + ' records' };   // a worker key reads only what it may save (no seller codes or emails)
+  const sh = saveTab_(spec, false); if (!sh) return { ok: true, records: [] };
+  const c = saveCols_(sh, spec, false); if (!c) return { ok: true, records: [] };   // reading never writes
+  const out = [], n = sh.getLastRow();
+  for (let r = 2; r <= n; r++) { const rec = saveRow_(sh, c, r, spec); if (!rec.id || rec.agent !== P.agent) continue; if (d.id && rec.id !== d.id) continue; out.push(saveView_(d.entity, rec)); }
+  if (d.id && out.length > 1) return { ok: false, reason: 'that record is duplicated; fix it before saving' };
+  return { ok: true, records: out };
+}
+
+/** The one write. d: { op, steps:[{ entity, id?, base?, changes:{}, links:{} } | { range, values, expect } | { append, values }], requires:[{entity,id,revision}], fence:{job,generation}, label }
+    -> { ok:true, receipt, records } | { ok:false, conflict:true, current } | { ok:false, stale:true } | { ok:false, busy:true } | { ok:false, reason } */
+function saveRun_(P, d, internal) {   // internal: called by the engine itself, already holding the lock (saveLease_)
+  const op = String(d.op || ''); if (!/^[A-Za-z0-9_-]{8,80}$/.test(op)) return { ok: false, reason: 'each save needs its own operation id' };
+  let steps = Array.isArray(d.steps) ? d.steps : []; if (!steps.length || steps.length > 12) return { ok: false, reason: 'a save has 1 to 12 parts' };
+  if (!internal) steps = steps.map(s => { const o = {}; Object.keys(s || {}).forEach(k => { if (k.charAt(0) !== '_') o[k] = s[k]; }); return o; });   // the server-only switches can't come from outside
+  for (const s of steps) {
+    if (s.range || s.append) { if (!P.owner) return { ok: false, reason: 'only the owner may save by cell range' }; continue; }
+    const spec = SAVE_TYPES[s.entity]; if (!spec) return { ok: false, reason: 'unknown record type' };
+    if (!saveMayWrite_(P, s.entity)) return { ok: false, reason: 'not allowed to save ' + s.entity + ' records' };
+    if (s.id && spec.immutable) return { ok: false, reason: spec.tab + ' records never change once saved; save a new one that links to it' };
+    const bad = Object.keys(s.changes || {}).filter(k => (spec.big ? ['listing', 'body'] : spec.fields).indexOf(k) < 0 || (spec.serverOnly || []).indexOf(k) >= 0);
+    if (bad.length && !s._server) return { ok: false, reason: 'unknown or server-only field: ' + bad.join(', ') };
+    const badL = Object.keys(s.links || {}).filter(k => !(spec.links || {})[k]); if (badL.length) return { ok: false, reason: 'unknown link: ' + badL.join(', ') };
+  }
+  const reqHash = saveDigest_(internal && d.reqKey ? d.reqKey : JSON.stringify({ steps, requires: d.requires || [], fence: d.fence || null })).slice(0, 22);
+  const lock = LockService.getScriptLock(); if (!internal && !lock.tryLock(20000)) return { ok: false, busy: true, reason: 'Busy for a moment. Nothing was saved; send it again.' };
+  let started = false;   // false until the journal row is being written: an error before that means nothing was saved
+  try {
+    if (!internal) saveRecover_();
+    const log = saveLog_(), prior = saveLogFind_(log, op);
+    if (prior) {   // the same operation again: never applied twice
+      const j = saveLogRead_(log, prior);
+      if (j.agent !== P.agent) return { ok: false, reason: 'no such operation' };
+      if (j.reqHash !== reqHash) return { ok: false, reason: 'that operation id was already used for a different change; nothing was saved' };
+      return { ok: /^committed/.test(j.state), repeat: true, state: j.state, receipt: j.receipt, records: saveViews_(P, j.receipt) };
+    }
+    if (d.fence) { const f = saveFence_(P, d.fence); if (f) return f; }
+    const plan = [], current = [], ctx = { tabs: {}, used: null, appends: {} };
+    for (const s of (d.requires || [])) {   // exact committed revisions this change depends on (read, not written)
+      const spec = SAVE_TYPES[s.entity]; if (!spec) return { ok: false, reason: 'unknown record type' };
+      if (!saveMayWrite_(P, s.entity)) return { ok: false, reason: 'not allowed to read ' + s.entity + ' records' };
+      const t = saveCtxTab_(ctx, s.entity, false), hit = t ? saveFind_(t.sh, t.c, String(s.id)) : [];
+      const rec = hit.length === 1 ? saveRow_(t.sh, t.c, hit[0], spec) : null;
+      if (!rec || rec.agent !== P.agent) return { ok: false, reason: 'a record this depends on is missing or duplicated; nothing was saved' };
+      const adopted = saveAdopt_(P, log, s.entity, t, rec);
+      if (adopted.revision !== Number(s.revision)) return { ok: false, conflict: true, current: [saveView_(s.entity, adopted)], reason: 'Something this depends on changed since you looked. Nothing was saved.' };
+    }
+    for (const s of steps) {
+      if (s.range || s.append) { const p = savePlanRange_(s, ctx); if (p.conflict) current.push(p.current); else if (p.error) return { ok: false, reason: p.error }; else plan.push(p); continue; }
+      const spec = SAVE_TYPES[s.entity], t = saveCtxTab_(ctx, s.entity, true);
+      let rec = null, created = !s.id, id = String(s.id || '');
+      if (!created) {
+        const hit = saveFind_(t.sh, t.c, id);
+        if (hit.length > 1) return { ok: false, reason: 'that record is duplicated; nothing was saved' };
+        if (!hit.length) return { ok: false, reason: 'no such record' };
+        rec = saveRow_(t.sh, t.c, hit[0], spec); if (rec.agent !== P.agent) return { ok: false, reason: 'no such record' };   // another agent's record is invisible
+        rec = saveAdopt_(P, log, s.entity, t, rec);
+        if (!s._server && Number(s.base) !== rec.revision) { current.push(saveView_(s.entity, rec)); continue; }
+      } else {
+        if (!ctx.used) ctx.used = saveIdsEverUsed_(log);
+        id = saveNewId_(spec, x => ctx.used[x] || saveFind_(t.sh, t.c, x).length > 0); ctx.used[id] = 1;
+      }
+      const before = rec ? saveImage_(rec) : spec.fields.map(() => '').concat(['']), after = before.slice(), ch = s.changes || {};
+      if (spec.big) {
+        if ('listing' in ch) after[0] = saveText_(ch.listing, 200);
+        if ('body' in ch) { const parts = saveBigSplit_(ch.body); after[1] = parts.length; after[2] = saveDigest_(String(ch.body)).slice(0, 22); for (let i = 0; i < SAVE_DESK_PARTS; i++) after[3 + i] = i < parts.length ? '~' + parts[i] : ''; }
+      } else Object.keys(ch).forEach(k => { after[spec.fields.indexOf(k)] = saveText_(ch[k], 49000); });
+      if (s._lease) after[2] = (Number(before[2]) || 0) + 1;   // the generation only ever goes up, decided here under the lock
+      if (s.links) {
+        let L = {}; try { L = rec && rec.links ? JSON.parse(rec.links) : {}; } catch (e) { return { ok: false, reason: 'that record\u2019s links are unreadable; nothing was saved' }; }
+        for (const k of Object.keys(s.links)) { const v = String(s.links[k] || ''); if (!v) { delete L[k]; continue; }
+          const chk = saveLinkOk_(P, ctx, spec.links[k], v); if (chk) return { ok: false, reason: chk }; L[k] = v; }
+        after[after.length - 1] = Object.keys(L).length ? JSON.stringify(L) : '';
+      }
+      const base = rec ? rec.revision : 0;
+      (ctx.planned = ctx.planned || {})[id] = base + 1;
+      plan.push({ t: 'rec', e: s.entity, id, created, row: rec ? rec.row : 0, base, rev: base + 1, beforeHash: rec ? saveHash_(before) : '', before: before.map(saveImg_), after: after.map(saveImg_) });
+    }
+    if (current.length) return { ok: false, conflict: true, current, reason: 'Changed since you opened it. Here is the newer version; nothing was overwritten.' };
+    const receipt = { op, kind: steps.length > 1 ? 'transition' : 'save', state: 'committed', records: plan.filter(p => p.t === 'rec').map(p => ({ entity: p.e, id: p.id, revision: p.rev, revId: p.id + '@' + p.rev })),
+      ranges: plan.filter(p => p.t !== 'rec').map(p => p.t === 'append' ? p.tab + '!' + p.at + ':' + (p.at + p.after.length - 1) : p.a1), actor: P.actor, agent: P.agent, verifiedBy: P.by, at: new Date().toISOString(), label: saveText_(d.label || '', 80) };
+    started = true;
+    const jrow = saveJournal_(log, op, P, receipt.kind, 'intent', receipt, reqHash, plan);   // 1. intent, with everything needed to finish or undo it
+    plan.forEach(p => saveApply_(P, p));                                                    // 2. each record / range
+    saveLogState_(log, jrow, 'committed', receipt, '');                                     // 3. committed
+    return { ok: true, receipt, records: saveViews_(P, receipt) };
+  } catch (e) { if (e && typeof e === 'object' && e.saveStarted === undefined) e.saveStarted = started; throw e; }
+  finally { if (!internal) lock.releaseLock(); }
+}
+function saveCtxTab_(ctx, entity, create) {
+  if (ctx.tabs[entity] !== undefined && (ctx.tabs[entity] || !create)) return ctx.tabs[entity];
+  const spec = SAVE_TYPES[entity], sh = saveTab_(spec, create); if (!sh) return (ctx.tabs[entity] = null);
+  const c = saveCols_(sh, spec, create); return (ctx.tabs[entity] = c ? { sh, c } : null);
+}
+function saveLinkOk_(P, ctx, entity, v) {   // a link names an existing record (and, with @n, a committed revision) of the caller's own agent
+  const m = /^([A-Z]-[a-z0-9]{8,40})(?:@(\d+))?$/.exec(v); if (!m || m[1].charAt(0) !== SAVE_TYPES[entity].prefix) return 'a link must be a ' + entity + ' record ID';
+  const planned = ctx.planned && ctx.planned[m[1]];   // a revision made earlier in this same transition
+  if (planned) return m[2] && Number(m[2]) > planned ? 'linked revision ' + v + ' does not exist yet' : '';
+  const t = saveCtxTab_(ctx, entity, false), hit = t ? saveFind_(t.sh, t.c, m[1]) : [];
+  if (hit.length !== 1) return 'linked ' + entity + ' record not found (or duplicated); nothing was saved';
+  const r = saveRow_(t.sh, t.c, hit[0], SAVE_TYPES[entity]); if (r.agent !== P.agent) return 'linked ' + entity + ' record not found (or duplicated); nothing was saved';
+  if (m[2] && Number(m[2]) > r.revision) return 'linked revision ' + v + ' does not exist yet';
+  return '';
+}
+function saveViews_(P, receipt) {
+  if (!receipt || !receipt.records) return [];
+  return receipt.records.map(x => { const r = saveRead_(P, { entity: x.entity, id: x.id }); return r.ok && r.records[0] ? r.records[0] : null; }).filter(Boolean);
+}
+function saveJournal_(log, op, P, kind, state, receipt, reqHash, plan) {
+  const s = JSON.stringify(plan), cells = []; for (let i = 0; i < s.length; i += SAVE_PART - 1) cells.push('~' + s.slice(i, i + SAVE_PART - 1));   // "~" first: a slice that starts with = or ' is never read as a formula
+  if (cells.length > SAVE_PLAN_CELLS) throw new Error('this change is too big for one save');
+  const row = [op, new Date(), P.agent, P.actor, P.by, kind, state, JSON.stringify(receipt), reqHash, ''].concat(cells.length ? cells : ['']);
+  const at = log.getLastRow() + 1; log.getRange(at, 1, 1, row.length).setValues([row]); return at;
+}
+// A record changed outside the save path (its hash no longer matches): recorded as its own revision first, so no stale save overwrites it.
+function saveAdopt_(P, log, entity, t, rec) {
+  const now = saveHash_(saveImage_(rec)); if (rec.hash === now) return rec;
+  const op = 'adopt-' + Utilities.getUuid().replace(/-/g, '').slice(0, 16), rev = rec.revision + 1;
+  const receipt = { op, kind: 'adopt', state: 'committed', records: [{ entity, id: rec.id, revision: rev, revId: rec.id + '@' + rev }], actor: 'outside the save path', agent: rec.agent, verifiedBy: 'hash', at: new Date().toISOString() };
+  const jrow = saveJournal_(log, op, { agent: rec.agent, actor: 'outside the save path', by: 'hash' }, 'adopt', 'intent', receipt, '', [{ t: 'adopt', e: entity, id: rec.id, base: rec.revision, rev, hash: now }]);
+  t.sh.getRange(rec.row, t.c.Revision, 1, 3).setValues([[rev, rec.agent, now]]);
+  saveLogState_(log, jrow, 'committed', receipt, rec.hash ? 'changed outside the save path' : 'first save-path hash');
+  return Object.assign({}, rec, { revision: rev, hash: now });
+}
+function savePlanRange_(s, ctx) {   // the Office's old cell-range writes, through the same gate: operation id, compare-and-set, journal
+  const ss = book_();
+  if (s.append) {
+    const sh = ss.getSheetByName(String(s.append)); if (!sh) return { error: 'no tab ' + s.append };
+    if (/^Save/.test(sh.getName())) return { error: 'that tab is the journal' };
+    const vals = s.values; if (!Array.isArray(vals) || !vals.length || !vals.every(Array.isArray)) return { error: 'nothing to append' };
+    const at = (ctx.appends[sh.getName()] || sh.getLastRow()) + 1; ctx.appends[sh.getName()] = at + vals.length - 1;
+    const w = Math.max.apply(null, vals.map(r => r.length)), c = saveColsAny_(sh); if (c && w >= c) return { error: 'that would write over the record columns' };
+    return { t: 'append', tab: sh.getName(), at, after: vals.map(r => r.map(v => saveImg_(saveCell_(v)))) };
+  }
+  const m = /^(?:'((?:[^']|'')+)'|([^!]+))!([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(String(s.range)); if (!m) return { error: 'range not understood' };
+  const tab = (m[1] || m[2]).replace(/''/g, "'"), sh = ss.getSheetByName(tab); if (!sh) return { error: 'no tab ' + tab };
+  if (/^Save/.test(tab)) return { error: 'that tab is the journal' };
+  const vals = s.values; if (!Array.isArray(vals) || !vals.length || !vals.every(Array.isArray)) return { error: 'nothing to write' };
+  const col = x => x.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0), r1 = Number(m[4]), c1 = col(m[3]), w = Math.max.apply(null, vals.map(r => r.length));
+  if (r1 < 2) return { error: 'the header row is not saved this way' };
+  const ic = saveColsAny_(sh); if (ic && c1 + w - 1 >= ic) return { error: 'that would write over the record columns' };
+  const letter = n => n > 26 ? letter(Math.floor((n - 1) / 26)) + letter((n - 1) % 26 + 1) : String.fromCharCode(64 + n), r2 = r1 + vals.length - 1, c2 = c1 + w - 1;
+  const a1 = "'" + tab.replace(/'/g, "''") + "'!" + m[3] + r1 + (r2 > r1 || c2 > c1 ? ':' + letter(c2) + r2 : ''), now = sh.getRange(r1, c1, vals.length, w).getDisplayValues();
+  const exp = Array.isArray(s.expect) ? s.expect : null; if (!exp) return { error: 'a cell-range save needs what the cells held when you edited them' };
+  const pad = rows => Array.from({ length: vals.length }, (_, i) => Array.from({ length: w }, (_, j) => String(((rows[i] || [])[j]) == null ? '' : rows[i][j])));
+  if (JSON.stringify(pad(now)) !== JSON.stringify(pad(exp))) return { conflict: true, current: { range: a1, values: now } };
+  if (s.guard) {   // the row's identity as the screen showed it (address, buyers, ...): a moved or re-sorted row fails here, not on the wrong record
+    const g = /^(?:'((?:[^']|'')+)'|([^!]+))!([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(String(s.guard.range || ''));
+    if (!g || (g[1] || g[2]).replace(/''/g, "'") !== tab || !Array.isArray(s.guard.values)) return { error: 'guard not understood' };
+    const gr = Number(g[4]), gc = col(g[3]), gh = Number(g[6]) - gr + 1, gw = col(g[5]) - gc + 1, gnow = sh.getRange(gr, gc, gh, gw).getDisplayValues();
+    const gp = rows => Array.from({ length: gh }, (_, i) => Array.from({ length: gw }, (_, j) => String(((rows[i] || [])[j]) == null ? '' : rows[i][j])));
+    if (JSON.stringify(gp(gnow)) !== JSON.stringify(gp(s.guard.values))) return { conflict: true, current: { range: String(s.guard.range), values: gnow } };
+  }
+  const raw = saveKeepFx_(sh.getRange(r1, c1, vals.length, w));   // for an undo: values, and formulas as formulas
+  return { t: 'range', tab, a1, r1, c1, before: now, beforeRaw: raw.map(r => r.map(saveImg_)), after: vals.map(r => { const x = r.slice(); while (x.length < w) x.push(''); return x.map(v => saveImg_(saveCell_(v))); }) };
+}
+function saveColsAny_(sh) { const w = Math.max(sh.getLastColumn(), 1), h = sh.getRange(1, 1, 1, w).getValues()[0].map(String), i = h.indexOf('Record ID'); return i >= 0 ? i + 1 : 0; }
+function saveFence_(P, f) {   // a worker's write counts only while it holds the job's current generation
+  const t = saveCtxTab_({ tabs: {} }, 'job', false), hit = t ? saveFind_(t.sh, t.c, String(f.job || '')) : [];
+  if (hit.length !== 1) return { ok: false, stale: true, reason: 'job not found; nothing was saved' };
+  const r = saveRow_(t.sh, t.c, hit[0], SAVE_TYPES.job); if (r.agent !== P.agent) return { ok: false, stale: true, reason: 'job not found; nothing was saved' };
+  const v = saveView_('job', r).fields;
+  if (Number(v.generation) !== Number(f.generation) || String(v.state) !== 'running') return { ok: false, stale: true, reason: 'A newer run of this job has started (or it was stopped). This run’s result was not saved.' };
+  return null;
+}
+/** A worker claims a job: the server bumps its generation, so any older run is fenced out from that moment. d: { op, listing:'L-…', kind, holder, minutes } */
+function saveLease_(P, d) {
+  if (!saveMayWrite_(P, 'job')) return { ok: false, reason: 'not allowed to run jobs' };
+  const kind = saveText_(d.kind, 40), listing = String(d.listing || ''); if (!kind || !/^L-[a-z0-9]{8,40}$/.test(listing)) return { ok: false, reason: 'a job needs a kind and a listing ID' };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return { ok: false, busy: true, reason: 'Busy for a moment. Try again.' };
+  try {
+    saveRecover_();
+    const t = saveCtxTab_({ tabs: {} }, 'job', true), n = t.sh.getLastRow(); let rec = null;
+    for (let r = 2; r <= n; r++) { const x = saveRow_(t.sh, t.c, r, SAVE_TYPES.job); let l = {}; try { l = JSON.parse(x.links || '{}'); } catch (e) { l = {}; }
+      if (x.id && x.agent === P.agent && String(x.fields[0]) === kind && l.listing === listing) { if (rec) return { ok: false, reason: 'two job records for this listing; fix it first' }; rec = x; } }
+    const until = new Date(Date.now() + Math.min(Math.max(Number(d.minutes) || 30, 5), 240) * 60000);
+    const step = { entity: 'job', id: rec ? rec.id : undefined, _server: true, _lease: true, changes: { kind, listing, holder: saveText_(d.holder || P.actor, 60), leaseUntil: until, state: 'running' }, links: { listing } };
+    const r = saveRun_(P, { op: d.op, steps: [step], label: 'lease ' + kind, reqKey: JSON.stringify({ lease: kind, listing }) }, true);
+    if (!r.ok) return r;
+    const job = r.records[0]; return { ok: true, repeat: !!r.repeat, job: job.id, generation: Number(job.fields.generation), revision: job.revision, receipt: r.receipt };
+  } finally { lock.releaseLock(); }
+}
+
+/* ---- apply one planned part; and recovery ---- */
+function saveRoom_(sh, lastRow) { const m = sh.getMaxRows(); if (lastRow > m) sh.insertRowsAfter(m, lastRow - m); }   // getRange never grows a tab (appendRow did)
+function saveApply_(P, p) {
+  const ss = book_();
+  if (p.t === 'append') { const sh = ss.getSheetByName(p.tab), w = Math.max.apply(null, p.after.map(r => r.length)); saveRoom_(sh, p.at + p.after.length - 1); sh.getRange(p.at, 1, p.after.length, w).setValues(p.after.map(r => { const x = r.map(saveUnimg_); while (x.length < w) x.push(''); return x; })); return; }
+  if (p.t === 'range') { ss.getSheetByName(p.tab).getRange(p.r1, p.c1, p.after.length, p.after[0].length).setValues(p.after.map(r => r.map(saveUnimg_))); return; }
+  const spec = SAVE_TYPES[p.e], sh = saveTab_(spec, true), c = saveCols_(sh, spec, true), hit = saveFind_(sh, c, p.id);
+  const row = hit.length ? hit[0] : Math.max(sh.getLastRow() + 1, 2); saveRoom_(sh, row);
+  const cur = hit.length ? saveKeepFx_(sh.getRange(row, 1, 1, c.width))[0] : Array(c.width).fill('');   // a formula anywhere in the row is written back as the formula
+  const img = p.after.map(saveUnimg_), was = (p.before || []).map(saveUnimg_), n = spec.fields.length, same = (a, b) => saveHash_([a]) === saveHash_([b]);
+  for (let i = 0; i < n; i++) if (!hit.length || !same(img[i], was[i])) cur[i] = img[i];   // only the cells this save changes
+  cur[c['Record ID'] - 1] = p.id; cur[c.Revision - 1] = p.rev; cur[c.Agent - 1] = P.agent; cur[c['Saved hash'] - 1] = ''; cur[c.Links - 1] = img[n];
+  sh.getRange(row, 1, 1, c.width).setValues([cur]);                                                            // the whole record in one write
+  sh.getRange(row, c['Saved hash']).setValue(saveHash_(saveImage_(saveRow_(sh, c, row, spec))));                // then its hash, as the Sheet stored it
+}
+// Same as the Office would display it? (for recovery of cell-range parts, where the Sheet may have turned "640000" into a number)
+function saveSame_(shown, wrote) {
+  const a = String(shown == null ? '' : shown).trim(), b = String(wrote == null ? '' : (wrote instanceof Date ? Utilities.formatDate(wrote, 'America/Los_Angeles', 'M/d/yyyy H:mm:ss') : wrote)).replace(/^'/, '').trim();
+  if (a === b) return true;
+  const num = s => /^-?\$?[\d,]*\.?\d+%?$/.test(s) ? Number(s.replace(/[$,%]/g, '')) : NaN; if (!isNaN(num(a)) && num(a) === num(b)) return true;
+  const dt = s => { const t = Date.parse(String(s).replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/, '$3/$1/$2')); return isNaN(t) ? NaN : Math.floor(t / 60000); };
+  return !isNaN(dt(a)) && /\d{4}/.test(b) && dt(a) === dt(b);
+}
+function saveStepState_(P, p) {   // 'todo' | 'done' | 'nohash' | 'diverged'
+  const ss = book_();
+  if (p.t === 'append' || p.t === 'range') {
+    const sh = ss.getSheetByName(p.tab); if (!sh) return 'diverged';
+    const r1 = p.t === 'append' ? p.at : p.r1, c1 = p.t === 'append' ? 1 : p.c1, w = Math.max.apply(null, p.after.map(r => r.length));
+    if (r1 + p.after.length - 1 > sh.getMaxRows()) return p.t === 'append' ? 'todo' : 'diverged';   // the rows it needs were never added: it never landed
+    const now = sh.getRange(r1, c1, p.after.length, w).getDisplayValues(), want = p.after.map(r => r.map(saveUnimg_));
+    const before = p.t === 'append' ? want.map(r => r.map(() => '')) : p.before;
+    if (now.every((r, i) => r.every((v, j) => String(v) === String((before[i] || [])[j] == null ? '' : before[i][j])))) return 'todo';
+    if (now.every((r, i) => r.every((v, j) => saveSame_(v, (want[i] || [])[j])))) return 'done';
+    return 'diverged';
+  }
+  const spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = sh && saveCols_(sh, spec, false), hit = c ? saveFind_(sh, c, p.id) : [];
+  if (!c && !p.created) return 'diverged';
+  if (hit.length > 1) return 'diverged';
+  if (!hit.length) return p.created ? 'todo' : 'diverged';
+  const r = saveRow_(sh, c, hit[0], spec), h = saveHash_(saveImage_(r));
+  if (r.revision === p.rev) return !r.hash ? 'nohash' : r.hash === h ? 'done' : 'diverged';
+  if (!p.created && r.revision === p.base && h === p.beforeHash) return 'todo';
+  return 'diverged';
+}
+function saveUndo_(P, p) {   // put a landed part back the way it was (a record gets a NEW revision holding its old content)
+  const ss = book_();
+  if (p.t === 'append') { ss.getSheetByName(p.tab).getRange(p.at, 1, p.after.length, Math.max.apply(null, p.after.map(r => r.length))).clearContent(); return; }
+  if (p.t === 'range') { const b = (p.beforeRaw || p.before).map(r => r.map(saveUnimg_)); ss.getSheetByName(p.tab).getRange(p.r1, p.c1, b.length, b[0].length).setValues(b); return; }
+  saveApply_(P, Object.assign({}, p, { after: p.before, before: p.after, rev: p.rev + 1 }));
+}
+/** Finish or undo every operation that stopped part way (a timeout, a Google error). Idempotent: running it again changes nothing more. */
+function saveRecover_() {
+  const log = saveLog_(), n = log.getLastRow(); if (n < 2) return 0;
+  const states = log.getRange(2, 7, n - 1, 1).getValues(); let fixed = 0;
+  for (let i = 0; i < states.length; i++) {
+    const st = String(states[i][0]); if (st !== 'intent' && st !== 'undoing') continue;
+    try { fixed += saveRecoverOne_(log, i + 2, st); }
+    catch (e) { try {   // one bad row never stops every later save: it is tried again next time, and after 3 failed tries it waits for Chris
+      const k = (Number((/^recovery try (\d+)/.exec(String(log.getRange(i + 2, 10).getValue())) || [])[1]) || 0) + 1, why = String(e && e.message || e).slice(0, 160);
+      if (k >= 3) saveLogState_(log, i + 2, 'needs a look', null, 'recovery could not finish or undo this after 3 tries (' + why + '); nothing more was changed');
+      else log.getRange(i + 2, 10).setValue('recovery try ' + k + ' failed: ' + why);
+    } catch (e2) { } }
+  }
+  return fixed;
+}
+function saveRecoverOne_(log, row, st) {
+  {
+    const j = saveLogRead_(log, row), P = { agent: j.agent, actor: j.actor };
+    if (!j.plan) { saveLogState_(log, j.row, 'needs a look', null, 'journal row unreadable; nothing was changed by recovery'); return 0; }
+    if (j.kind === 'adopt') { const p = j.plan[0], spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = sh && saveCols_(sh, spec, false), hit = c ? saveFind_(sh, c, p.id) : [];
+      if (hit.length === 1) { const r = saveRow_(sh, c, hit[0], spec); if (r.revision === p.base) sh.getRange(r.row, c.Revision, 1, 3).setValues([[p.rev, r.agent, saveHash_(saveImage_(r))]]); }
+      saveLogState_(log, j.row, 'committed', null, 'finished on recovery'); return 1; }
+    const st2 = j.plan.map(p => saveStepState_(P, p));
+    if (st === 'intent' && st2.indexOf('diverged') < 0) {   // roll forward: every part is either landed or exactly as it was
+      j.plan.forEach((p, k) => { if (st2[k] === 'todo') saveApply_(P, p); else if (st2[k] === 'nohash') { const spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = saveCols_(sh, spec, false), row = saveFind_(sh, c, p.id)[0]; sh.getRange(row, c['Saved hash']).setValue(saveHash_(saveImage_(saveRow_(sh, c, row, spec)))); } });
+      saveLogState_(log, j.row, 'committed', null, 'finished on recovery'); return 1;
+    }
+    // something else changed one of its records since: undo the parts that landed, keep the other change, and show Chris
+    if (st === 'intent') saveLogState_(log, j.row, 'undoing', null, 'undoing: ' + j.plan.filter((p, k) => st2[k] === 'diverged').map(p => p.id || p.a1 || p.tab).join(', ') + ' changed meanwhile');
+    j.plan.forEach((p, k) => { if (st2[k] === 'done' || st2[k] === 'nohash') saveUndo_(P, p); });
+    const rec = Object.assign({}, j.receipt || {}, { state: 'rolled back' });
+    saveLogState_(log, j.row, 'rolled back · needs a look', rec, null); return 1;
+  }
+}
+
+/* ---- the mailbox: writers that can only reach the Sheet (the claude.ai copies, AI jobs through the Sheets connector) ---- */
+// They append one row to "Save requests": [when, op, from, JSON {steps,...}, '']. The engine applies it here, under the same lock and
+// journal, and writes the result back on that row. Appending the same op twice is harmless: the second is answered with the same receipt.
+function saveDrain_() {
+  const ss = book_(), sh = ss.getSheetByName('Save requests'); if (!sh || sh.getLastRow() < 2) return 0;
+  const props = PropertiesService.getScriptProperties(), owner = props.getProperty('OWNER_AGENT') || 'owner';
+  const v = sh.getRange(2, 1, sh.getLastRow() - 1, SAVE_REQUEST_HEADERS.length).getValues(); let n = 0;
+  v.forEach((r, i) => {
+    if (String(r[4] || '') || !String(r[1] || '')) return;
+    const from = String(r[2] || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 30) || 'sheet';
+    const P = { id: owner + ':sheet-' + from, actor: 'sheet-' + from, agent: owner, by: 'Sheet edit access (unverified sender)', mailbox: true, entities: [] };
+    let req = null; try { req = JSON.parse(String(r[3] || '')); } catch (e) { req = null; }
+    let res; try { res = req ? saveRun_(P, Object.assign({}, req, { op: String(r[1]) })) : { ok: false, reason: 'request not understood' }; } catch (e) { res = { ok: false, unknown: true, reason: String(e.message || e).slice(0, 200) }; }
+    if (res.busy || res.unknown) return;   // left for the next pass
+    sh.getRange(i + 2, 5).setValue(JSON.stringify(res.ok ? { ok: true, receipt: res.receipt } : { ok: false, conflict: !!res.conflict, reason: res.reason }).slice(0, SAVE_PART)); n++;
+  });
+  return n;
+}
+
+/* ---- one-time IDs for existing rows (practice first; on the live Sheet only with Chris's OK) ---- */
+// Gives every existing record row an ID, revision 1, the owner's agent and a hash, in the columns at the right. Changes nothing else.
+// Fails closed: a duplicated or malformed ID, an ID with no agent, or data already sitting where the new columns go stops it before
+// anything is written. Links (a seller's or offer's listing) are filled only when exactly one listing has that exact address.
+function saveMigrate_(opts) {
+  opts = opts || {}; const props = PropertiesService.getScriptProperties(), owner = props.getProperty('OWNER_AGENT') || 'owner', ss = book_();
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(30000)) return { ok: false, reason: 'busy' };
+  try {
+    if (!opts.dry) saveRecover_();
+    const problems = [], plan = [], seen = {}, addr = s => String(s || '').toLowerCase().replace(/[^a-z0-9#]/g, ' ').replace(/\s+/g, ' ').trim();
+    const listings = {};
+    Object.keys(SAVE_TYPES).forEach(e => {
+      const spec = SAVE_TYPES[e], sh = ss.getSheetByName(spec.tab); if (!sh || sh.getLastRow() < 2) return;
+      const width = Math.max(sh.getLastColumn(), 1), head = sh.getRange(1, 1, 1, width).getValues()[0].map(String), idAt = head.indexOf('Record ID') + 1;
+      if (head.filter(h => h === 'Record ID').length > 1) { problems.push(spec.tab + ': two Record ID columns'); return; }
+      if (!head.includes('Record ID') && saveOrphanIds_(sh, spec)) { problems.push(spec.tab + ': record IDs without a Record ID column (renamed?)'); return; }
+      const c0 = idAt || Math.max(width, spec.head.length) + 1, rows = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(width, c0 + SAVE_COLS.length - 1)).getValues();
+      if (idAt && sh.getRange(1, idAt, 1, SAVE_COLS.length).getValues()[0].join('|') !== SAVE_COLS.join('|')) { problems.push(spec.tab + ': record columns moved'); return; }
+      const out = [];
+      rows.forEach((r, i) => {
+        const id = String(r[c0 - 1] || ''), rest = r.slice(c0, c0 + SAVE_COLS.length - 1), content = r.slice(0, spec.fields.length).some(v => v !== '' && v !== null);
+        if (!idAt && (id || rest.some(v => v !== ''))) { problems.push(spec.tab + ' row ' + (i + 2) + ': data where the record columns would go'); return; }
+        if (id) {
+          if (!new RegExp('^' + spec.prefix + '-[a-z0-9]{8,40}$').test(id)) problems.push(spec.tab + ' row ' + (i + 2) + ': malformed ID');
+          else if (seen[id]) problems.push(spec.tab + ' row ' + (i + 2) + ': ID also on ' + seen[id]);
+          else if (!String(r[c0 + 1] || '')) problems.push(spec.tab + ' row ' + (i + 2) + ': ID without an agent');
+          seen[id] = spec.tab + ' row ' + (i + 2);
+          if (e === 'listing') (listings[addr(r[0])] = listings[addr(r[0])] || []).push(id);
+          out.push(null); return;
+        }
+        if (rest.some(v => v !== '')) { problems.push(spec.tab + ' row ' + (i + 2) + ': revision or agent without an ID'); return; }
+        if (!content) { out.push(null); return; }
+        out.push({ row: i + 2, vals: r.slice(0, spec.fields.length) });
+      });
+      plan.push({ e, spec, sh, c0, out });
+    });
+    if (problems.length) return { ok: false, reason: 'Nothing was changed. Fix these first:', problems };
+    const lg = ss.getSheetByName('Saves'), used = Object.assign({}, seen, lg ? saveIdsEverUsed_(lg) : {}), linksNote = [];   // a dry run creates nothing
+    plan.forEach(p => p.out.forEach(x => { if (!x) return; x.id = saveNewId_(p.spec, id => used[id]); used[x.id] = 1; if (p.e === 'listing') (listings[addr(x.vals[0])] = listings[addr(x.vals[0])] || []).push(x.id); }));
+    const lkAt = { seller: 2, offer: 1 };   // the column holding the home's address
+    let count = 0;
+    plan.forEach(p => p.out.forEach(x => { if (!x) return; count++;
+      let links = '';
+      if (lkAt[p.e] !== undefined) { const hits = listings[addr(x.vals[lkAt[p.e]])] || [];
+        if (hits.length === 1) links = JSON.stringify({ listing: hits[0] }); else linksNote.push(p.spec.tab + ' row ' + x.row + ': ' + (hits.length ? hits.length + ' listings match' : 'no listing matches') + ', left unlinked'); }
+      x.cells = [x.id, 1, owner, saveHash_(x.vals.concat([links])), links]; }));
+    if (opts.dry) return { ok: true, dry: true, wouldAdd: count, unlinked: linksNote };
+    const P = { agent: owner, actor: 'migration', by: 'run by the owner' }, log = saveLog_(), op = 'migrate-' + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+    const jrow = saveJournal_(log, op, P, 'migrate', 'intent', { op, kind: 'migrate', count }, '', []);
+    plan.forEach(p => {
+      if (!p.out.some(Boolean)) return;
+      p.sh.getRange(1, p.c0, 1, SAVE_COLS.length).setValues([SAVE_COLS]);
+      const lo = p.out.reduce((m, x) => x ? Math.min(m, x.row) : m, 1e9), hi = p.out.reduce((m, x) => x ? Math.max(m, x.row) : m, 0);
+      const block = p.sh.getRange(lo, p.c0, hi - lo + 1, SAVE_COLS.length).getValues();
+      p.out.forEach(x => { if (x) block[x.row - lo] = x.cells; });
+      p.sh.getRange(lo, p.c0, hi - lo + 1, SAVE_COLS.length).setValues(block);   // one write per tab, only the record columns
+    });
+    saveLogState_(log, jrow, 'committed', { op, kind: 'migrate', count, unlinked: linksNote.length }, linksNote.join('; ').slice(0, 2000));
+    return { ok: true, added: count, unlinked: linksNote };
+  } finally { lock.releaseLock(); }
 }

@@ -10,7 +10,8 @@ E = html.escape
 
 def build(key):
     L = json.load(open(os.path.join(R, 'source/listings', key + '.json')))
-    P = {p['slug']: p for p in json.load(open(os.path.join(R, 'photos', key, 'index.json')))['photos']}
+    held = {(h.get('photo') if isinstance(h, dict) else h) for h in (L.get('preview', {}).get('held') or [])}   # held back pending Chris: never on any page
+    P = {p['slug']: p for p in json.load(open(os.path.join(R, 'photos', key, 'index.json')))['photos'] if p['slug'] not in held}
     ph = lambda s, w='': f'photos/{key}/{s}{"-800" if w else ""}.webp'
     title_of = lambda s: P[s]['title'] if s in P else s
     A = AGENT; addr = L['address']; place = f"{L['city']}, {L['state']}"

@@ -377,6 +377,29 @@ var LCTests = (function () {
     return { pass: cards.length >= 10 && !/water view|shiplap|beneath the deck/.test(txt) && bad.ok === false && good.ok && /24×22/.test(deck.body) && deck.sources.length === 2, detail: cards.length + ' cards, each traced to its fact sources; “water view” card refused' };
   });
 
+  // Photos are in Drive (Dec 3, 2026): the Desk shows the sellers' preview exactly as the Office does, from the one job row
+  test('Photo preview', 'The Desk reads the preview state from its one job row, the same words as the Office', function () {
+    var PK = typeof PreviewKit !== 'undefined' ? PreviewKit : require('./preview.js');
+    var LH = ['Address', 'Status', 'Photos folder', 'Floor plan required', 'Preview'], F = 'FIX19917folder00', A = '19917 145th St E', K = PK.keyOf(A, F);
+    var list = [LH, [A, 'Preparing', 'https://drive.google.com/drive/folders/' + F, 'No', '']];
+    var row = function (o) { return [PK.HEADERS, PK.HEADERS.map(function (h) { return o[h] != null ? String(o[h]) : ''; })]; };
+    var at = new Date(2026, 11, 3, 9, 40).getTime(), st = function (j) { return PK.status(list, j, [], A, at); };
+    var q = st(row({ Key: K, Home: A, Folder: F, State: 'Queued', Photos: 5, Manifest: '[{}]' })), b = st(row({ Key: K, Home: A, Folder: F, State: 'Building' }));
+    var r = st(row({ Key: K, Home: A, Folder: F, State: 'Ready', Photos: 5, Preview: 'https://claude.ai/artifact/z' })), x = st(row({ Key: K, Home: A, Folder: F, State: 'Blocked', Reason: 'No photos in the folder yet' }));
+    var none = PK.status([LH, [A, 'Preparing', '', '', '']], [PK.HEADERS], [], A, at);
+    return { pass: q.text === 'Queued · next check 10:19' && q.detail === '5 photos · No floor plan for this listing' && b.text === 'Building' && r.text === 'Ready for review' && r.url === 'https://claude.ai/artifact/z'
+      && x.text === 'Blocked: No photos in the folder yet' && x.canRetry && none.state === 'none' && st([PK.HEADERS]).state === 'linked',
+      detail: [q.text, b.text, r.text, x.text, none.text].join(' | ') };
+  });
+  test('Photo preview', 'A second tap queues the same row again (never a second job) and keeps the preview link', function () {
+    var PK = typeof PreviewKit !== 'undefined' ? PreviewKit : require('./preview.js');
+    var LH = ['Address', 'Status', 'Photos folder'], F = 'FIX19917folder00', A = '19917 145th St E', K = PK.keyOf(A, F), list = [LH, [A, 'Preparing', F]];
+    var jobs = [PK.HEADERS, PK.HEADERS.map(function (h) { return { Key: K, Home: A, Folder: F, State: 'Ready', Tries: '1', Preview: 'https://claude.ai/artifact/z' }[h] || ''; })];
+    var q = PK.request(list, jobs, A, '2026-12-03 09:40'), fresh = PK.request(list, [PK.HEADERS], A, 'x');
+    return { pass: q.row === 2 && q.values[0] === K && q.values[3] === 'Queued' && q.values[7] === 2 && q.values[13] === 'https://claude.ai/artifact/z' && fresh.row === 0,
+      detail: 'row ' + q.row + ' · tries ' + q.values[7] + ' · link kept' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

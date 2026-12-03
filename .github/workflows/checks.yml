@@ -32,6 +32,11 @@ jobs:
           node source/apps-script/test_party_mail.js
           for t in source/apps-script/test_*.js; do [ "$t" = source/apps-script/test_party_mail.js ] || node "$t"; done
           node -e "new Function(require('fs').readFileSync('source/apps-script/Code.gs','utf8'))"
+      - name: Photos are in Drive (preview status, then the whole flow on practice data at phone size)
+        run: |
+          node source/checks/test_preview_status.js
+          npm i --no-save --silent --prefix /tmp/pw playwright@1.63.0 && /tmp/pw/node_modules/.bin/playwright install chromium
+          NODE_PATH=/tmp/pw/node_modules node source/practice/preview_check.js
       - name: No private pages in the public repo
         run: python3 source/checks/private_paths.py
       - name: Copy rules (voice, Fair Housing, phone, no AI credit)

@@ -1354,6 +1354,9 @@ function officePost_(d) {
       if (row < 2) return { ok: false, reason: 'Listing not found' };
       sh.getRange(row, 4).setValue(clean_(d.status, 20) || 'Removed'); return { ok: true, row: row };
     }
+    if (d.op === 'photosFolder') return photosFolder_(d);   // link (or just check) a listing's Drive folder
+    if (d.op === 'planRequired') return planRequired_(d);
+    if (d.op === 'photosIn') return photosIn_(d.address, d.retry ? 'Chris tapped Retry' : '');   // "Photos are in Drive": one job per home and folder
     if (d.op === 'ask') return ask_(d);                       // the Concierge: lookup first, cheapest model that fits, every call logged
     if (d.op === 'askReport') return askReport_();            // repeated questions worth turning into an answer, a button or a workflow
     if (d.op === 'ai') return { ok: true, result: officeAi_(d.prompt, d.opts) };
@@ -1538,6 +1541,7 @@ function freshen_() {
   try { ripple_(); } catch (e) { console.log('freshen: ' + e); } finally { lock.releaseLock(); }
 }
 function ripple_() {
+  try { previewTick_(); } catch (e) { console.log('preview tick: ' + e); }
   const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
   const props = PropertiesService.getScriptProperties(), saved = bigGet_(props, 'ripple'), first = !saved;
   let prev = {}; try { prev = JSON.parse(saved || '{}'); } catch (e) { }
@@ -1583,7 +1587,7 @@ function ripple_() {
       if (sr && d && !isNaN(d)) { sellers.getRange(sr, 7).setValue(d); where.push('seller portal countdown'); }
       log(a, (p.appt ? 'Photo shoot moved to ' : 'Photos booked for ') + o.appt, where);
     }
-    if (o.photos && !p.photos) log(a, 'Photos are in', ['Office: photo preview and launch started', 'Order photos removed']);
+    if (o.photos && !p.photos) log(a, 'Photos are in', ['Office: launch started; tap Photos are in Drive for the sellers\u2019 preview', 'Order photos removed']);
     const isLive = st => /^(active|live|for sale)/i.test(st || '');
     if (isLive(o.status) && p.status !== undefined && !isLive(p.status) && !o.pending && !o.closed) {   // went live on the market
       const where = ['Office and Desk'];
@@ -1748,4 +1752,149 @@ function neighbors_() {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return 'Busy; will try again';   // a short hold, only for the writes
   try { if (out.length) mt.getRange(mt.getLastRow() + 1, 1, out.length, out[0].length).setValues(out); bigPut_(p, 'nbSeen', JSON.stringify(seen)); } finally { lock.releaseLock(); }
   return out.length + ' neighbor notes ready';
+}
+
+/* ---------------- Photos are in Drive -> the sellers' private photo preview (Chris, Dec 3, 2026) ----------------
+   Found on 239 S 301st St (Dec 2-3): the Office started the preview by itself when a Photo shoots row said ready, its "Start it again"
+   queued a second job, and nothing tied a Drive folder to a listing. Now:
+   - one home per fact: the listing's folder is the Listings "Photos folder" cell; "Floor plan required" (Yes/No) and "Preview" (the private
+     link) sit beside it. Columns are found by header, never by position, and added at the end when missing.
+   - one job per preview: a "Preview jobs" row keyed preview|<home key>|<folder id>. Chris's tap (or Retry) counts the folder, saves the
+     manifest on that row and re-queues THE SAME row and its one To do row; it never adds another. The builder (listing-launch.md,
+     "Photo preview from Drive") moves it Queued -> Building -> Ready or Blocked and keeps the private link on the row, so a retry
+     updates the same page. Nothing here sends anything, shares anything or changes Drive. Seller sharing stays Chris's own step.
+   - Drive has no "upload finished" event: every 15 minutes the engine looks at each linked folder and, once nothing has changed for two
+     passes at least 15 minutes apart (and the count reaches the photographer's delivery count when known), the Office suggests the tap. */
+const PREVIEW_HEADERS = ['Key', 'Home', 'Folder', 'State', 'Reason', 'Queued', 'Updated', 'Tries', 'Photos', 'Floor plans', 'Other', 'Newest change', 'Manifest', 'Preview', 'Note', 'Floor plan required', 'Folder name'];
+const PHOTO_FOLDER_HEADERS = ['Home', 'Folder', 'Name', 'Photos', 'Floor plans', 'Other', 'Newest change', 'Steady since', 'Checked', 'Delivered', 'Looks finished', 'Unchanged since (ms)'];
+const LISTING_PREVIEW_COLS = ['Photos folder', 'Floor plan required', 'Preview'];
+const PJ = {}; PREVIEW_HEADERS.forEach((h, i) => { PJ[h] = i; });
+const FLOOR_RX = /floor|\bplans?\b|(^|[^a-z0-9])fp([^a-z0-9]|$)/i;
+function stamp_(d) { return Utilities.formatDate(d || new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'); }
+const txt_ = s => s ? "'" + s : '';   // kept as text in the Sheet, so a later pass compares it exactly (Sheets would turn it into a date)
+function folderId_(s) {   // a Drive folder link or a bare id; anything else is not a folder
+  const t = String(s == null ? '' : s).trim(), m = /\/folders\/([A-Za-z0-9_-]{10,})/.exec(t) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(t) || /^([A-Za-z0-9_-]{10,})$/.exec(t);
+  return m ? m[1] : '';
+}
+function listingCols_(sh, add) {   // the preview columns on the Listings tab, by header; add=true writes a missing header at the end
+  const lc = Math.max(sh.getLastColumn(), 1), head = sh.getRange(1, 1, 1, lc).getValues()[0].map(h => String(h).trim()), out = {};
+  LISTING_PREVIEW_COLS.forEach(n => { let i = head.indexOf(n); if (i < 0 && add) { head.push(n); i = head.length - 1; sh.getRange(1, i + 1).setValue(n).setFontWeight('bold'); } out[n] = i < 0 ? 0 : i + 1; });
+  return out;
+}
+function listingRow_(sh, address) {   // the home's live row (the last one, as the Office reads it); never a removed one
+  const k = homeKey_(address); if (!k) return { row: 0, vals: null };
+  const v = sh.getDataRange().getValues(); let row = 0;
+  for (let i = 1; i < v.length; i++) if (v[i][0] && homeKey_(v[i][0]) === k && !/^removed$/i.test(String(v[i][3] || '').trim())) row = i + 1;
+  return { row, vals: row ? v[row - 1] : null };
+}
+const yes_ = v => /^(yes|y|true|required)$/i.test(String(v == null ? '' : v).trim());
+function scanFolder_(id) {   // every file in the folder and its subfolders, sorted: property photos, floor plans (by name or a "Floor plans" folder), others
+  const root = DriveApp.getFolderById(id), files = [], been = {};
+  const walk = (f, path, depth) => {
+    if (depth > 4 || been[f.getId()]) return; been[f.getId()] = 1;
+    const it = f.getFiles();
+    while (it.hasNext()) { const x = it.next(); if (x.isTrashed && x.isTrashed()) continue;
+      const name = String(x.getName()), mime = String(x.getMimeType() || ''), img = /^image\//i.test(mime), plan = FLOOR_RX.test(name) || path.some(p => FLOOR_RX.test(p));
+      files.push({ id: String(x.getId()), name: name, kind: plan && (img || /pdf/i.test(mime)) ? 'plan' : img ? 'photo' : 'other', size: Number(x.getSize()) || 0, modified: new Date(x.getLastUpdated()).getTime() || 0, path: path.join('/') }); }
+    const sub = f.getFolders(); while (sub.hasNext()) { const s = sub.next(); if (s.isTrashed && s.isTrashed()) continue; walk(s, path.concat(String(s.getName())), depth + 1); }
+  };
+  walk(root, [], 0);
+  files.sort((a, b) => (a.path + '/' + a.name).localeCompare(b.path + '/' + b.name));
+  const n = k => files.filter(f => f.kind === k).length;
+  return { name: String(root.getName()), files: files, photos: n('photo'), plans: n('plan'), other: n('other'), newest: files.reduce((m, f) => Math.max(m, f.modified || 0), 0) };
+}
+// A home's jobs for any other folder stop waiting (Replaced), so the builder never makes a gallery from a folder that isn't linked now.
+function replaceOthers_(js, home, key) {
+  js.getDataRange().getValues().forEach((r, i) => { if (i && String(r[0]) !== key && homeKey_(r[1]) === homeKey_(home) && /^(queued|blocked|building)$/i.test(String(r[PJ.State]))) {
+    js.getRange(i + 1, PJ.State + 1, 1, 2).setValues([['Replaced', 'Another folder was linked']]); previewTodo_(String(r[0]), String(r[1]), 'Replaced by another folder', 'replaced by another folder'); } });
+}
+function previewKey_(home, fid) { return 'preview|' + homeKey_(home) + '|' + (fid || 'none'); }
+function jobRow_(sh, key) { const v = sh.getDataRange().getValues(); for (let i = 1; i < v.length; i++) if (String(v[i][0]) === key) return { row: i + 1, vals: v[i] }; return { row: 0, vals: null }; }
+function previewTodo_(key, home, why, waiting) {   // the job's ONE To do row (E = the job key): re-opened on every tap, never a second row
+  const sh = tab_('To do', TODO_HEADERS), v = sh.getDataRange().getValues(); let row = 0;
+  for (let i = 1; i < v.length; i++) if (String(v[i][4]) === key) row = i + 1;
+  const st = waiting ? 'Waiting: ' + clean_(waiting, 160) : '';
+  if (row) { if (!waiting || String(v[row - 1][5] || '') !== st) sh.getRange(row, 1, 1, 8).setValues([[stamp_(), 'preview', home, clean_(why, 200), key, st, '', '']]); return row; }
+  if (waiting) return 0;   // nothing for the builder to do, and no row yet: none is added
+  sh.appendRow([stamp_(), 'preview', home, clean_(why, 200), key, '', '', '']); return sh.getLastRow();
+}
+// Chris tapped "Photos are in Drive" (or Retry): count the folder, save the manifest, re-queue the one job for this home and folder.
+function photosIn_(address, why) {
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return { ok: false, reason: 'Busy for a moment. Tap again.' };
+  try { return photosInLocked_(address, why || 'Chris tapped Photos are in Drive'); } finally { lock.releaseLock(); }
+}
+function photosInLocked_(address, why, keepTries) {
+  const ls = tab_('Listings', ['Address']), at = listingRow_(ls, address);
+  if (!at.row) return { ok: false, reason: 'Listing not found' };
+  const home = String(at.vals[0]), cols = listingCols_(ls, true), raw = ls.getRange(at.row, cols['Photos folder']).getValue(), fid = folderId_(raw);
+  const need = yes_(ls.getRange(at.row, cols['Floor plan required']).getValue()), key = previewKey_(home, fid);
+  const js = tab_('Preview jobs', PREVIEW_HEADERS), j = jobRow_(js, key), prev = j.vals || [];
+  let state = 'Queued', reason = '', scan = null, manifest = '';
+  if (!fid) { state = 'Blocked'; reason = String(raw).trim() ? 'That link isn\u2019t a Drive folder. Paste the folder\u2019s link again' : 'No Drive folder linked'; }
+  else {
+    try { scan = scanFolder_(fid); } catch (e) { state = 'Blocked'; reason = 'Folder not found, or I don\u2019t have access to it'; }
+    if (scan) { manifest = JSON.stringify(scan.files.map(f => ({ id: f.id, name: f.name, kind: f.kind, size: f.size, modified: f.modified, path: f.path })));
+      if (!scan.photos) { state = 'Blocked'; reason = 'No photos in the folder yet'; }
+      else if (manifest.length > 45000) { state = 'Blocked'; reason = 'Too many files to list (' + scan.files.length + '). Keep only the delivered photos and floor plans in the folder'; manifest = ''; }
+      else if (need && !scan.plans) { state = 'Blocked'; reason = 'A floor plan is required for this listing, and none is in the folder'; } }
+  }
+  const now = stamp_(), tries = keepTries ? (Number(prev[PJ.Tries]) || 1) : (Number(prev[PJ.Tries]) || 0) + 1;
+  const vals = [key, home, fid, state, reason, txt_(now), txt_(now), tries, scan ? scan.photos : '', scan ? scan.plans : '', scan ? scan.other : '', scan && scan.newest ? txt_(stamp_(new Date(scan.newest))) : '',
+    manifest, prev[PJ.Preview] || '', state === 'Queued' ? '' : String(prev[PJ.Note] || ''), need ? 'Yes' : 'No', scan ? clean_(scan.name, 120) : String(prev[PJ['Folder name']] || '')];
+  if (j.row) js.getRange(j.row, 1, 1, vals.length).setValues([vals]); else js.appendRow(vals);
+  replaceOthers_(js, home, key);
+  if (state === 'Queued') previewTodo_(key, home, why + ': ' + scan.photos + ' photo' + (scan.photos === 1 ? '' : 's') + (scan.plans ? ', ' + scan.plans + ' floor plan' + (scan.plans === 1 ? '' : 's') : ', no floor plan'), '');
+  else previewTodo_(key, home, why, reason);
+  return { ok: true, key: key, state: state, reason: reason, photos: scan ? scan.photos : 0, plans: scan ? scan.plans : 0, other: scan ? scan.other : 0, folder: fid, name: scan ? scan.name : '', tries: tries, preview: String(prev[PJ.Preview] || '') };
+}
+// Link (or check) a listing's Drive folder. save=false only checks it and names it, so Chris confirms the right folder before it's saved.
+function photosFolder_(d) {
+  const ls = tab_('Listings', ['Address']), at = listingRow_(ls, d.address); if (!at.row) return { ok: false, reason: 'Listing not found' };
+  const fid = folderId_(d.folder); if (!fid) return { ok: false, reason: 'That isn\u2019t a Drive folder link. Open the folder in Drive and copy its link.' };
+  let scan; try { scan = scanFolder_(fid); } catch (e) { return { ok: false, reason: 'I can\u2019t open that folder. Check the link, or share it with the account that runs your engine.' }; }
+  if (d.save) { const cols = listingCols_(ls, true); ls.getRange(at.row, cols['Photos folder']).setValue(fid); if (d.required != null) ls.getRange(at.row, cols['Floor plan required']).setValue(yes_(d.required) ? 'Yes' : 'No');
+    const js = book_().getSheetByName('Preview jobs'); if (js) replaceOthers_(js, String(at.vals[0]), previewKey_(at.vals[0], fid)); }
+  return { ok: true, folder: fid, name: scan.name, photos: scan.photos, plans: scan.plans, other: scan.other, saved: !!d.save };
+}
+function planRequired_(d) {
+  const ls = tab_('Listings', ['Address']), at = listingRow_(ls, d.address); if (!at.row) return { ok: false, reason: 'Listing not found' };
+  const cols = listingCols_(ls, true); ls.getRange(at.row, cols['Floor plan required']).setValue(yes_(d.value) ? 'Yes' : 'No'); return { ok: true, required: yes_(d.value) };
+}
+// Every 15 minutes (ripple_), and when a portal or the Office opens (freshen_), at most every 14 minutes:
+// 1. a request saved where the engine can't be reached (claude.ai: the page writes the job row with no manifest) is counted now;
+// 2. one job row per key, even if two devices tapped at the same moment;
+// 3. each linked folder is looked at; "looks finished" is written for the Office (a suggestion only: the tap stays the trigger);
+// 4. a queued job whose folder changed since the tap is held ("the upload may still be going"), never built from half a folder;
+// 5. a Ready job's private link is copied to the listing's Preview cell (the builder writes it too; this keeps one answer everywhere).
+function previewTick_(force) {
+  const ss = book_(), js = ss.getSheetByName('Preview jobs'), ls = ss.getSheetByName('Listings'); if (!ls) return;
+  const props = PropertiesService.getScriptProperties(), last = Number(props.getProperty('previewTick') || 0);
+  if (!force && Date.now() - last < 14 * 60000) return; props.setProperty('previewTick', String(Date.now()));
+  if (js) {   // 1 + 2
+    const v = js.getDataRange().getValues(), seenKey = {};
+    for (let i = v.length - 1; i >= 1; i--) { const k = String(v[i][0] || ''); if (!k) continue; if (seenKey[k]) { js.deleteRow(i + 1); continue; } seenKey[k] = 1; }   // later duplicates go; the first row (and its private link) stays
+    js.getDataRange().getValues().forEach((r, i) => { if (i && /^queued$/i.test(String(r[PJ.State])) && !String(r[PJ.Manifest] || '').trim()) try { photosInLocked_(String(r[PJ.Home]), 'Photos are in Drive (from claude.ai)', true); } catch (e) { console.log('preview count: ' + e); } });
+  }
+  const lv = ls.getDataRange().getValues(), cols = listingCols_(ls, false); if (!cols['Photos folder']) return;
+  const shoots = {}; (ss.getSheetByName('Photo shoots') ? ss.getSheetByName('Photo shoots').getDataRange().getValues().slice(1) : []).forEach(r => { if (r[0]) shoots[String(r[0])] = Number(String(r[9] || '').replace(/[^\d]/g, '')) || 0; });
+  const fs = tab_('Photo folders', PHOTO_FOLDER_HEADERS), fv = fs.getDataRange().getValues(), now = Date.now(), jobsNow = js ? js.getDataRange().getValues() : [];
+  const live = {}; lv.forEach((r, i) => { if (i && r[0] && !/^removed$/i.test(String(r[3] || '').trim())) live[homeKey_(r[0])] = i; });   // last row per home, as the Office reads it
+  if (js) Object.keys(live).forEach(k => { const r = lv[live[k]]; replaceOthers_(js, String(r[0]), previewKey_(r[0], folderId_(r[cols['Photos folder'] - 1]))); });   // a folder changed from claude.ai
+  Object.keys(live).forEach(k => { const r = lv[live[k]], fid = folderId_(r[cols['Photos folder'] - 1]); if (!fid || /sold|closed/i.test(String(r[3] || ''))) return;
+    let scan = null; try { scan = scanFolder_(fid); } catch (e) { scan = null; }
+    let row = 0; for (let i = 1; i < fv.length; i++) if (homeKey_(fv[i][0]) === k) row = i + 1;
+    const old = row ? fv[row - 1] : [], same = row && String(old[1]) === fid && scan && Number(old[3]) === scan.photos && Number(old[4]) === scan.plans && String(old[6]) === (scan.newest ? stamp_(new Date(scan.newest)) : '');
+    const since = same ? String(old[7]) : stamp_(new Date(now)), sinceT = same && Number(old[11]) ? Number(old[11]) : now;
+    const delivered = shoots[k] || 0;   // Photo shoots "Photos": how many the photographer delivered, when known
+    const steady = scan && scan.photos > 0 && same && now - sinceT >= 15 * 60000 && (!delivered || scan.photos + scan.plans >= delivered);
+    const vals = [String(r[0]), fid, scan ? clean_(scan.name, 120) : 'Can\u2019t open this folder', scan ? scan.photos : '', scan ? scan.plans : '', scan ? scan.other : '', scan && scan.newest ? txt_(stamp_(new Date(scan.newest))) : '', txt_(since), txt_(stamp_(new Date(now))), delivered || '', steady ? 'Yes' : 'No', sinceT];
+    if (row) fs.getRange(row, 1, 1, vals.length).setValues([vals]); else fs.appendRow(vals);
+    jobsNow.forEach((jr, i) => { if (!i || String(jr[PJ.Folder]) !== fid || homeKey_(jr[PJ.Home]) !== k || !/^queued$/i.test(String(jr[PJ.State])) || !String(jr[PJ.Manifest] || '').trim() || !scan) return;   // 4
+      if (Number(jr[PJ.Photos]) !== scan.photos || Number(jr[PJ['Floor plans']]) !== scan.plans || String(jr[PJ['Newest change']]) !== (scan.newest ? stamp_(new Date(scan.newest)) : '')) {
+        const why = 'The folder changed since your tap (' + jr[PJ.Photos] + ' photos then, ' + scan.photos + ' now). The upload may still be going';
+        js.getRange(i + 1, PJ.State + 1, 1, 2).setValues([['Blocked', why]]); js.getRange(i + 1, PJ.Updated + 1).setValue(txt_(stamp_())); previewTodo_(String(jr[0]), String(jr[1]), 'Folder changed', why); } });
+  });
+  if (js && cols['Preview']) js.getDataRange().getValues().forEach((jr, i) => { if (!i || !/^ready$/i.test(String(jr[PJ.State])) || !jr[PJ.Preview]) return;   // 5
+    const li = live[homeKey_(jr[PJ.Home])]; if (li == null || folderId_(lv[li][cols['Photos folder'] - 1]) !== String(jr[PJ.Folder])) return;
+    if (String(lv[li][cols['Preview'] - 1] || '') !== String(jr[PJ.Preview])) ls.getRange(li + 1, cols['Preview']).setValue(String(jr[PJ.Preview])); });
 }

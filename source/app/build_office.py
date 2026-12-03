@@ -32,6 +32,7 @@ adapter = r'''<script>
       .then(function (r) { return r.json(); })
       .then(function (j) { if (!j.ok) { if (j.reason === 'locked') { try { localStorage.removeItem('ranch.officeKey'); } catch (e) {} location.replace('/?desk=1'); } throw { message: j.reason || 'Engine error' }; } return j; });
   }
+  window.RANCH_ENGINE = engine;   // engine ops the Desk shares with the Office (Photos are in Drive)
   var mcp = { callTool: function (server, name, input) {
     if (/Metricool|Drive/.test(server)) return Promise.reject({ message: server + ' opens from claude.ai for now.' });
     return engine({ op: 'tool', server: server, name: name, input: input }).then(function (j) { return j.result; });

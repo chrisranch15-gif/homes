@@ -18,8 +18,18 @@
    "17-239-s-301st-st-017",
    "13-239-s-301st-st-013"
   ],
-  "skip": [
-   "04-239-s-301st-st-004"
+  "skip": [],
+  "held": [
+   {
+    "photo": "03-239-s-301st-st-003",
+    "why": "Aerial with a map pin",
+    "until": "Chris says it can show"
+   },
+   {
+    "photo": "11-239-s-301st-st-011",
+    "why": "Personal item in frame (privacy)",
+    "until": "Chris says it can show"
+   }
   ],
   "groups": [
    [
@@ -74,6 +84,7 @@
      "01-239-s-301st-st-001",
      "02-239-s-301st-st-002",
      "07-239-s-301st-st-007",
+     "04-239-s-301st-st-004",
      "03-239-s-301st-st-003",
      "05-239-s-301st-st-005",
      "06-239-s-301st-st-006",

@@ -1,0 +1,13 @@
+{
+ "key": "4242",
+ "address": "4242 Practice Ln E",
+ "city": "Bonney Lake",
+ "state": "WA",
+ "community": "Tehaleh",
+ "photo_day": "2026-12-01",
+ "credit": "Practice Studio (fictional)",
+ "source": "Practice listing for source/practice/preview_check.js; every fact here is invented",
+ "preview": {
+  "held": []
+ }
+}

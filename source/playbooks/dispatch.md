@@ -15,7 +15,7 @@ Column B, except:
 - B "tc" with D starting "New email", "Which deal?" or "Mutual acceptance", or D starting "Pull from the documents" → **inbox**.
 - Any D containing "Answer page" → **growth**, whatever B says.
 - Everything else in B "tc" (Change it notes, "Your note", "From the inbox…", "From paperwork…", "From the auditor…", "Deadline check") → **tc**.
-- B inbox, paperwork, audit, seller-question, review, launch, marketing, social, growth, research → that job. An unknown B: set it "Waiting: unknown job" and file a papercut (the engineer adds a route).
+- B inbox, paperwork, audit, seller-question, review, launch, preview, marketing, social, growth, research → that job. An unknown B: set it "Waiting: unknown job" and file a papercut (the engineer adds a route).
 
 ## Not waiting right now
 - seller-question rows between 8 PM and 8 AM Pacific (quiet hours): don't pick them and don't count them in step 0.
@@ -28,7 +28,7 @@ Column B, except:
    first of these with a waiting row:
    1. **tc** rows that are Change it notes or "Your note" (Chris is waiting on a redo)
    2. **inbox** (new deal mail is read first; the clerk hands on what needs doing)
-   3. **seller-question**, then **launch** (sellers waiting: portal answers, their photo preview)
+   3. **seller-question**, then **preview**, then **launch** (sellers waiting: portal answers, their photo preview)
    4. **paperwork**
    5. **tc**
    6. **audit**
@@ -47,7 +47,8 @@ Column B, except:
    - **seller-question** → seller-answers.md
    - **review** → weekly-review.md step 5 for that one row only: an Approve is applied now; Not quite, None of these or I don't understand is
      reworked now and put back on the same row for Chris's OK today (Chris, Dec 1, 2026: "nothing like that can wait a full week")
-   - **launch** → listing-launch.md (step 3b, the sellers' photo preview and email draft, first)
+   - **preview** → listing-launch.md, "Photo preview from Drive" (Chris tapped Photos are in Drive; one row per listing and folder)
+   - **launch** → listing-launch.md (the preview is its own job now; step 3b)
    - **marketing** → listing-marketing.md: "Pending package" = JOB 1, a change = JOB 2, "Sellers saved upgrades" = JOB 3, "Find the settlement
      statement" = JOB 4, "Sellers shared their story" = JOB 5, "Public page: mark it …" = JOB 6, "New price" = JOB 7, "Redo: …" = JOB 2 (first)
    - **social** → social-posts.md, for that listing and moment (Under contract, Sold, Just listed, Open house invite, or Fresh posts)

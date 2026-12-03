@@ -27,7 +27,7 @@
    it is unreadable, and it opens again when the same person signs back in.
    ============================================================ */
 const Durable = (function () {
-  const MAILBOX = { deskState: 1 };   // the only record type the Desk sends through the Save requests mailbox (the engine's mailbox allowlist, SAVE_TYPES[...].mailbox)
+  const MAILBOX = { deskState: 1 };   // the only record type the Desk sends through the Save requests mailbox (the engine's mailbox allowlist: SAVE_MAILBOX_OPTIONS / saveMailboxRule_ in Code.gs; deskState under every option)
   const PRE = 'ranch.outbox.v4.', LEASE = 120000, me = Math.random().toString(36).slice(2, 10);
   let raw = null, engine = null, mbox = null, onChange = null, enabled = () => true, connected = () => true, scope = '', who = null, aes = null, timer = null, cannotKeep = false, sealedAway = 0, seq = 0;
   const now = () => Date.now();

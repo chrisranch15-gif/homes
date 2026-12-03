@@ -51,7 +51,7 @@ async function desk(w, opts) {
   let hide = 0;
   t.ds = DS.create({ read: async (e, l) => { if (dev.down) throw new Error('offline'); if (e === 'deskState' && hide > 0) { hide--; return []; }
       const r = await read(e, l); if (e === 'deskState' && t.duringRead) { const f = t.duringRead; t.duringRead = null; await f(); } return r; },
-    save: req => D.save(req), status: op => (opts.mailbox ? mb : engine)({ action: 'status', op }), waiting: () => D.waiting(), forget: id => D.forget(id), deskUrl: opts.deskUrl || DESK, fresh, first: opts.first, cleanStart: opts.cleanStart, body: () => t.text,
+    save: req => D.save(req), status: op => (opts.mailbox ? mb : engine)({ action: 'status', op }), waiting: () => D.waiting(), forget: id => D.forget(id), deskUrl: opts.deskUrl || DESK, fresh, first: opts.first, cleanStart: opts.cleanStart, opened: opts.opened, body: () => t.text,
     adopt: s => { t.text = s; dev.store.setItem('lc.state', s); }, notify: x => notes.push(x), store: dev.store });
   t.hideOnce = () => { hide = 1; };
   t.edit = async s => { use(dev); t.text = s; dev.store.setItem('lc.state', s); t.ds.persist(s); };   // what the Desk's save() does
@@ -235,6 +235,27 @@ const bodyOf = r => r && r.fields.body;
     ok(C.text === state('A-saved') && !C.notes.some(x => x.kind === 'restore'), 'a copy loaded from the artifact’s storage is not unsaved work: the Sheet’s newer state just opens');
     const U = await desk(w, { text: state('U'), deskUrl: '__ARTIFACT_URL__' }); await U.sync();
     ok(U.ds.status().state === 'unlinked' && U.notes.some(x => x.kind === 'unlinked' && /without its own address/.test(x.why)), 'a Desk built without its own address says so (never looks synced)');
+  }
+  // ================= a change saved on the device before the sync started keeps the revision it came from =================
+  { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync(); await A.edit(state('A2')); await A.sync();   // synced at revision 2
+    const opened = A.dev.store.getItem('lc.state'); A.dev.store.setItem('lc.state', state('A-before-sync'));   // save() ran before the sync existed
+    const A2 = await desk(w, { device: A.dev, opened }); await A2.sync();
+    ok(bodyOf(w.records()[0]) === state('A-before-sync') && w.records()[0].revision === 3 && !A2.notes.some(x => x.kind === 'restore'), 'it is sent on the revision it came from (3 on 2): no false “changed somewhere else”');
+  }
+  // ================= a connector error is a failed read, never an empty tab =================
+  { const w = world(), raw = async (s2, n2, i2) => (/Desk state/.test(i2.range) ? { isError: true, content: [{ type: 'text', text: 'rate limited' }] } : w.tool(s2, n2, i2));
+    let msg = ''; try { await DS.sheetReader(raw, 'P', 'chris')('deskState', { listing: w.listing }); } catch (e) { msg = e.message; }
+    ok(/couldn’t be read/.test(msg), 'a Sheets connector error while reading the Desk state throws (the Desk keeps its copy and tries again), never reads as “removed”');
+    const mb = DS.mailbox(async (s2, n2, i2) => (n2 === 'get_values' ? 'Error: rate limited' : w.tool(s2, n2, i2)), 'P', 'desk');
+    let m2 = ''; try { await mb({ action: 'save', op: 'opx1', steps: [] }); } catch (e) { m2 = e.message; }
+    ok(/couldn’t be read/.test(m2), 'and the mailbox never takes a failed look for “not sent yet” (it would send the same change twice)');
+  }
+  // ================= too big is judged the way the engine splits it (on code points) =================
+  { const w = world(); let pad = '', pos = 27, len = 27;   // '{"v":3,"note":"big","pad":"' is 27 long; an emoji wherever a cell has one unit left
+    while (pos + 2 + 2 <= 4 * 44999 - 1) { if (len === 44998) { pad += '😀'; pos += 2; len = 2; } else { pad += 'x'; pos++; len++; } }
+    const text = state('big', { pad }); ok(text.length <= 4 * 44999, 'the test Desk fits by length (' + text.length + ')');
+    const A = await desk(w, { text }); await A.sync();
+    ok(A.notes.some(x => x.kind === 'toobig') && !A.notes.some(x => x.kind === 'refused') && w.records().length === 0, 'a Desk that only fits by its length but not by the engine’s split is “too big” on the device, never a refusal');
   }
   // ================= a change made while a pass waits on the network never loses its pairing with lc.state =================
   { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();

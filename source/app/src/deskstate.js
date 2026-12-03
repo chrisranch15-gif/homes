@@ -18,7 +18,16 @@
      as it was before (this device, plus the artifact's own storage in claude.ai).
    ============================================================ */
 const DeskState = (function () {
-  const MAX = 4 * 44999;   // the engine keeps a Desk state in at most 4 cells of 44,999 characters (saveBigSplit_)
+  const CELL = 44999, CELLS = 4;   // the engine keeps a Desk state in at most 4 cells of 44,999 characters, split on code points (saveBigSplit_)
+  function partsOf(text) { let n = 1, len = 0; for (const ch of String(text)) { if (len + ch.length > CELL) { n++; len = 0; } len += ch.length; } return n; }
+  // One connector read. A tool error comes back as a payload, not a throw (rawCallTool): it is a failed read, never an empty tab.
+  // null: the tab doesn't exist. Otherwise the rows (maybe none).
+  async function getValues(raw, sheet, range) {
+    let r; try { r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range }); }
+    catch (e) { if (/unable to parse range/i.test(String(e && e.message || e))) return null; throw e; }
+    if (!r || typeof r !== 'object' || Array.isArray(r) || r.error || r.isError) { if (/unable to parse range/i.test(JSON.stringify(r || '').slice(0, 400))) return null; throw new Error('the Sheet couldn’t be read'); }
+    if (r.values === undefined) return []; if (!Array.isArray(r.values) || !r.values.every(Array.isArray)) throw new Error('the Sheet couldn’t be read'); return r.values;
+  }
   const META = 'lc.desk.sync', FRESH = 'lc.desk.fresh', BACK = 'lc.desk.backup.', LABEL = 'Desk state', PART = 44000;
   function h(str) {   // cyrb53: a quick content fingerprint (change detection only, never security)
     let a = 0xdeadbeef, b = 0x41c6ce57; str = String(str);
@@ -71,11 +80,10 @@ const DeskState = (function () {
   function readOnce(raw, sheet, agent) {
     return async (entity, links, held) => {
       const who = typeof agent === 'function' ? await agent() : agent;
-      const spec = SHEET_TABS[entity], q = "'" + spec.tab + "'!"; let r;
-      try { r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: q + 'A1:ZZZ1' }); } catch (e) { if (/unable to parse range|not found/i.test(String(e && e.message || e))) return []; throw e; }
-      const width = (((r && r.values) || [])[0] || []).length; if (!width) return [];   // as wide as the tab is: the record columns sit at its right edge
-      r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: q + 'A1:' + colName(width) });
-      const v = (r && r.values) || []; if (!v.length) return [];
+      const spec = SHEET_TABS[entity], q = "'" + spec.tab + "'!";
+      const top = await getValues(raw, sheet, q + 'A1:ZZZ1'); if (top === null) return [];   // no such tab yet: no records
+      const width = (top[0] || []).length; if (!width) return [];   // as wide as the tab is: the record columns sit at its right edge
+      const v = await getValues(raw, sheet, q + 'A1:' + colName(width)); if (!v || !v.length) return [];
       const head = v[0].map(String), c = { id: head.indexOf('Record ID'), rev: head.indexOf('Revision'), agent: head.indexOf('Agent'), links: head.indexOf('Links') };
       if (head.filter(x => x === 'Record ID').length !== 1 || c.rev !== c.id + 1 || c.links !== c.id + 4) return [];
       const out = [];
@@ -98,7 +106,7 @@ const DeskState = (function () {
   // refreshed when it is over 30 minutes old (Rule 2: nothing looks connected when it isn't). Without a stamp from the last 2 hours,
   // the Desk keeps changes on the device and says so. The agent is read from the answered rows' Result, not from the stamp. {} or null.
   async function hasMailbox(raw, sheet, now) {
-    try { const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: MB + '!A1:F1' }); const v = (r && r.values && r.values[0]) || [];
+    try { const v = ((await getValues(raw, sheet, MB + '!A1:F1')) || [])[0] || [];
       const m = /^Drained (\S+)(?: agent=\S+)?$/.exec(String(v[5] || '')), at = m ? Date.parse(m[1]) : NaN;
       return v.slice(0, 5).join('|') === 'When|Op|From|Request|Result' && at > (now || Date.now()) - 2 * 3600000 ? {} : null; } catch (e) { return null; }
   }
@@ -107,16 +115,16 @@ const DeskState = (function () {
     let known = null;
     return async () => {
       if (known) return known;
-      const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: MB + '!E2:E' }), v = (r && r.values) || [];
+      const v = (await getValues(raw, sheet, MB + '!E2:E')) || [];
       for (let i = v.length - 1; i >= 0; i--) { let j = null; try { j = JSON.parse(String((v[i] || [])[0] || '')); } catch (e) { j = null; }
         if (j && typeof j.agent === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(j.agent)) return (known = j.agent); }
       return null;
     };
   }
   function mailbox(raw, sheet, from) {   // an engine-shaped function for Durable.signIn({ mailbox }): same operation IDs, same answers
-    const find = async op => { const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: MB + '!B1:B' }); const v = (r && r.values) || [];
+    const find = async op => { const v = await getValues(raw, sheet, MB + '!B1:B'); if (v === null) throw new Error('the Save requests tab is gone');   // never "not there" on a failed read: that would send it twice
       for (let i = v.length - 1; i >= 1; i--) if (String((v[i] || [])[0]) === op) return i + 1; return 0; };
-    const result = async row => { const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range: MB + '!E' + row + ':E' + row }); const c = r && r.values && r.values[0] && r.values[0][0];
+    const result = async row => { const v = await getValues(raw, sheet, MB + '!E' + row + ':E' + row), c = v && v[0] && v[0][0];
       if (!c) return null; try { return JSON.parse(String(c)); } catch (e) { return null; } };
     const waiting = { ok: false, busy: true, reason: 'Waiting for the engine to pick it up.' };
     return async function (body) {
@@ -146,9 +154,10 @@ const DeskState = (function () {
     let meta = null; try { meta = JSON.parse(get(META) || 'null'); } catch (e) { meta = null; }
     const local = get('lc.state'), first = o.first != null ? o.first : o.body();   // first: the Desk as it opened (edits made before the sync started are not "saved")
     // What this open Desk's state descends from. Saved meta counts only when it describes the lc.state this Desk opened from.
-    const valid = meta && local != null && meta.hash === h(local);
+    const opened = o.opened !== undefined ? o.opened : local;   // the lc.state this Desk opened from (a save before the sync started rewrites lc.state)
+    const valid = meta && opened != null && meta.hash === h(opened);
     const me = { listing: valid ? meta.listing : null, id: valid ? meta.id : null, base: valid ? meta.base : 0,
-      ack: valid ? (meta.ack === meta.hash ? h(first) : meta.ack) : (o.fresh || o.cleanStart ? h(first) : null), sent: valid ? meta.sent || null : null, op: valid ? meta.op || null : null };
+      ack: valid ? (meta.ack === meta.hash ? (local === opened ? h(first) : meta.ack) : meta.ack) : (o.fresh || o.cleanStart ? h(first) : null), sent: valid ? meta.sent || null : null, op: valid ? meta.op || null : null };
     // A Desk that started from nothing (no copy on this device or in the artifact's storage) never creates the record: the starter data
     // must never become everyone's Desk. It opens the record when there is one.
     // Remembered across reloads (lc.desk.fresh = the starter copy's fingerprint) until the Desk has a record, so a reload never turns
@@ -180,7 +189,7 @@ const DeskState = (function () {
       // 1. a Desk save still on its way: never a second one behind it
       const q = mineIn(), live = q.filter(x => x.state === 'pending' || x.state === 'claimed' || x.state === 'sending');
       if (live.length) {   // waiting on its answer; if the record is held by a stopped save, say so (the change stays here and goes later)
-        if (live[0].op && me.op !== live[0].op) { me.op = live[0].op; persist(o.body()); }
+        if (live[0].op && !me.op && me.sent) { me.op = live[0].op; persist(o.body()); }   // only for this Desk's own sent content, never over an op it knows
         state = 'sending';
         if (me.listing && me.id) { const r0 = (await o.read('deskState', { listing: me.listing }))[0]; if (r0 && r0.held) { state = 'held'; why = r0.reason || ''; o.notify({ kind: 'held' }); } }
         return;
@@ -218,7 +227,7 @@ const DeskState = (function () {
       await conflictWith(rec, text); state = state === 'paused' ? state : 'synced';
     }
     async function send(step, text) {
-      if (text.length > MAX) { state = 'paused'; why = 'the Desk is too big to save to the Sheet (' + text.length + ' characters)'; o.notify({ kind: 'toobig' }); return; }
+      if (partsOf(text) > CELLS) { state = 'paused'; why = 'the Desk is too big to save to the Sheet (' + text.length + ' characters)'; o.notify({ kind: 'toobig' }); return; }
       me.sent = h(text); persist(text); state = 'sending';
       try {
         const r = await o.save({ steps: [step], label: LABEL });
@@ -228,9 +237,9 @@ const DeskState = (function () {
         me.op = null; persist(o.body());
         state = 'synced';
       } catch (e) {
-        if (e && e.conflict) { again = true; return; }   // handled on the next pass (backup first, then the newer version)
+        if (e && e.conflict) { me.sent = null; persist(o.body()); again = true; return; }   // not saved: handled on the next pass (backup first, then the newer version)
         state = e && e.queued ? 'sending' : 'paused'; why = (e && e.message) || 'not saved';   // kept: Durable sends the same operation again
-        if (state === 'paused' && !(e && e.held)) o.notify({ kind: 'refused', why });   // turned down (e.g. what the mailbox may change): said plainly, never retried on its own
+        if (state === 'paused' && !(e && e.held)) { me.sent = null; persist(o.body()); o.notify({ kind: 'refused', why }); }   // turned down (e.g. what the mailbox may change): said plainly, never retried on its own
         const kept = mineIn().find(x => x.op && (x.state === 'pending' || x.state === 'claimed' || x.state === 'sending'));
         if (kept) { me.op = kept.op; persist(o.body()); }   // so its own receipt can be asked for later, even after a reload
       }

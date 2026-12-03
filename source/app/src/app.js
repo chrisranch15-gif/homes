@@ -119,13 +119,15 @@ function trim(d) {
 async function save() {
   if (!dirty) return;
   dirty = false;
-  if (!deskSync) { if (save.auto) save.auto = false; else deskEdited = true; }   // a change Chris made before the Desk state sync started
+  const auto = !deskSync && save.auto; save.auto = false; if (!deskSync && !auto) deskEdited = true;   // a change Chris made before the Desk state sync started
   const body = JSON.stringify(trim(DB));
   try { localStorage.setItem('lc.state', body); } catch (e) { if (!save.full) { save.full = 1; toast('This device is out of space, so your latest Desk changes aren’t kept on it. Free up some space and keep this page open until they save.'); } }
   if (deskSync) { deskSync.persist(body); deskSyncSoon(); }   // the one Desk state record in the Sheet (src/deskstate.js)
   if (!caps.db || saving) { if (saving) dirty = true; return; }
   saving = true; rev = Date.now();   // rev only tells this Desk's own echo apart; it never decides what is newer
-  try { await caps.db.doc('concierge/state').set({ json: body, rev: rev }); markDbAck(body); save.fails = 0; }
+  // starter: the starter copy, or work on it not yet chosen as the Desk (lc.desk.fresh); another device that opens it still asks first
+  let starter = auto; try { starter = starter || localStorage.getItem('lc.desk.fresh') != null; } catch (e) {}
+  try { await caps.db.doc('concierge/state').set({ json: body, rev: rev, starter }); markDbAck(body); save.fails = 0; }
   catch (e) {
     // Never drop a failed save quietly (Dec 2, 2026): keep it dirty, retry with a growing wait, and say so once.
     // The local copy (lc.state) already holds it, so nothing is lost on this device in the meantime.
@@ -169,7 +171,7 @@ function startDeskSync(o) {
     read: o.engine ? DeskState.engineReader(o.engine) : DeskState.sheetReader(rawCallTool, LIVE_SHEET, o.agent),
     save: req => Durable.save(req), waiting: () => Durable.waiting(), forget: id => Durable.forget(id),
     status: op => Promise.resolve((o.engine || o.mailbox)({ action: 'status', op })),
-    deskUrl: ARTIFACT_URL, fresh: deskFresh, cleanStart: deskCleanStart, first: deskEdited ? deskBootBody : undefined, body: () => JSON.stringify(trim(DB)),
+    deskUrl: ARTIFACT_URL, fresh: deskFresh, cleanStart: deskCleanStart, first: deskEdited ? deskBootBody : undefined, opened: deskBootText, body: () => JSON.stringify(trim(DB)),
     adopt: text => { const d = JSON.parse(text); if (!d || d.v !== 3) throw new Error('not a Desk state'); boot(d); try { localStorage.setItem('lc.state', JSON.stringify(trim(DB))); } catch (e) {} dirty = true; scheduleSave(); render(); },
     notify: deskNotice });
   deskSync.sync();
@@ -250,10 +252,12 @@ async function connect() {
         const clean = !saving && (dbAck !== null ? here === dbAck : deskStartClean());
         const k = clean ? null : (typeof DeskState !== 'undefined' ? DeskState.keepBackup(localStorage, here) : null);
         if (!clean && !k) { deskNotice({ kind: 'nobackup' }); return; }
-        rev = d.rev; boot(parsed); deskFresh = false; const now = JSON.stringify(trim(DB)); try { localStorage.setItem('lc.state', now); localStorage.removeItem('lc.desk.fresh'); } catch (e) {} markDbAck(now); render();
-        if (!deskSync) { deskBootBody = now; deskCleanStart = true; deskEdited = false; }   // a copy saved elsewhere, not unsaved work: the Desk state sync starts from it
+        rev = d.rev; boot(parsed); deskFresh = !!d.starter; const now = JSON.stringify(trim(DB));
+        try { localStorage.setItem('lc.state', now); if (d.starter) localStorage.setItem('lc.desk.fresh', deskHash(now)); else localStorage.removeItem('lc.desk.fresh'); } catch (e) {} markDbAck(now); render();
+        // a copy saved elsewhere, not unsaved work: the Desk state sync starts from it (a starter copy stays one: Chris is asked before it is saved as the Desk)
+        if (!deskSync) { deskBootBody = now; deskBootText = null; deskCleanStart = true; deskEdited = false; }
         if (k) deskNotice({ kind: 'restore', key: k });
-      } finally { snapDone(); }
+      } catch (e) { console.warn('Desk: a copy from storage could not be opened', e); } finally { snapDone(); }   // the Desk keeps working
     }, () => { clearTimeout(timer); snapDone(); });
   }
   render();

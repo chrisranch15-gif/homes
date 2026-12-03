@@ -268,6 +268,5 @@ if __name__ == '__main__':
         sys.exit('token must be random hex (e.g. ' + __import__('secrets').token_hex(8) + '), never names')
     out = os.path.join(os.environ.get('PRIVATE_PLANS', os.path.expanduser('~/private-plans')), d['token'] + '.html')   # never into the public repo (Dec 2, 2026)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    os.makedirs(os.path.dirname(out), exist_ok=True)
     open(out, 'w').write(build(d))
     print(out)

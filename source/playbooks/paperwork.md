@@ -13,6 +13,8 @@ Also follow `locked-rules.md` and `improve.md`. Private values (Chris's KW mailb
 3. Check money terms against each other: price, earnest money, SOC 17(a)/17(b) against the listing agreement.
 4. Mutual acceptance is confirmed only when every change is signed or initialed by both sides. Then: a push to Chris on every mutual
    acceptance, the packet draft (our listings) and the seller dates, once per deal.
+   **Record the evidence (Chris, Dec 2, 2026)** so clients see "under contract": append to the Sheet tab "Mutual acceptance" [now, address, "" (leave blank: the engine fills in which offer), "Paperwork checked", <link to the fully signed agreement in Drive or the email that carried it>, "Paperwork clerk", "Confirmed", "<one line>", <Seen: the exact offer, as JSON copied from the accepted Offers row as the Sheets tool shows it: {"b": B buyers, "a": D agent, "p": F price, "w": A received, "f": G financing, "e": H earnest, "c": I seller credit, "d": N closing date, "i": O inspection, "m": M email, "s": P SOC 17a, "t": Q SOC 17b} (every key, an empty one as "")>] (only after checking that the signed documents carry those same terms; if they differ, write no row and tell Chris. Buyers and price alone are never matched to an offer of ours. For our buyers' deals, which have no Offers row: "|<price, digits only>", the price on their Deals row). Only that row moves the public page, the seller or buyer portal, the timeline, followers and posts; nothing you write anywhere else does. If the row comes back "Needs your look", tell Chris in the Office; never fix it by editing the Offers tab.
+   This is half of the evidence: the auditor's own check of the same documents is the other half, and it counts only with the same document link (the same executed package) and the auditor's own name in "Confirmed by". Hand it to the auditor at once.
 5. Gmail drafts only (includeSignature: true), confirmed with get_draft. Never send.
 6. Hand the TC anything that needs an email; hand the auditor every finished check.
 
@@ -61,7 +63,7 @@ that address means don't make another.
 - Push Chris: "Mutual on <address>: your title & escrow email is drafted. Tap to review and send." Then the recipients and the link.
 - **Every other mutual acceptance** (another title company, or our buyers' deals): still push Chris the same shift, "Mutual on <address>", with why
   there's no packet draft, and hand the TC a To do row (D "From paperwork: open escrow and send the signed agreement to <company>").
-- (The engine already queues the under-contract social set and marketing package on mutual acceptance; nothing to fire.)
+- (The engine queues the under-contract social set and marketing package once the evidence is recorded, step 4; nothing to fire.)
 
 ## 4. Seller dates from the contract (Chris, Nov 25, 2026: pre-filled from the contract, never left for him to type)
 On mutual acceptance of one of OUR listings, from the signed Form 21 and addenda, log ONE TC shadow row per step, in order: C exactly
@@ -82,7 +84,7 @@ certificate for <address>, due to the buyers <date>"). The first publish of a de
 - To the auditor (To do job "audit", D "Check: <document> <address>", E "audit:<home>:<document>") once for each newly signed contract
   document, including every mutual acceptance, so dates and money get a second, independent count. Never re-hand a document already checked.
 - To the TC (job "tc") for any fix request or email, and on every confirmed mutual acceptance: D "From paperwork: mutual confirmed <date>, first
-  30 minutes" (deadline rows, the clients' congratulations, earnest money tracking, the early settlement statement).
+  30 minutes" (deadline rows; the clients' congratulations only once the Listings stage is Under contract; earnest money tracking, the early settlement statement).
 
 ## Finish
 One line per document checked and per draft. Nothing to check: "Quiet."

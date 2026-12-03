@@ -30,9 +30,9 @@ function check(name, got, want) { if (JSON.stringify(got) !== JSON.stringify(wan
 }
 
 // 2. The seller-dates form still calls it (a helper nobody calls fixes nothing)
-if (!/socialAfterDates\(n, f\.get\('pend'\), closed\)/.test(html)) fails.push('seller-dates submit no longer calls socialAfterDates');
+if (!/socialAfterDates\(n, pend, closed\)/.test(html)) fails.push('seller-dates submit no longer calls socialAfterDates with the re-checked stage (pend)');
 // 3. ...and records the ask (Hub done socnow:<n>:<ev>, as the button does), so publishing again before the set ships doesn't queue it twice
-if (!/socialAfterDates\(n, f\.get\('pend'\), closed\);[^\n]*'socnow:' \+ n \+ ':' \+ ev/.test(html)) fails.push('seller-dates submit does not record the socnow ask');
+if (!/socialAfterDates\(n, pend, closed\);[^\n]*'socnow:' \+ n \+ ':' \+ ev/.test(html)) fails.push('seller-dates submit does not record the socnow ask');
 
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Office logic: all passed');

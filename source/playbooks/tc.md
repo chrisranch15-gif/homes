@@ -29,6 +29,7 @@ Deal contacts, Seller timeline, Seller questions, Deal history. TC shadow column
 E What the TC would do | F Draft it would send | G To / CC | H Message type | I What actually happened | J Match? | K Lesson proposed | L Chris's call.
 For a Gmail draft row, E holds the full original wording (subject, then body, no signature) and F the draft's link (viewUrl); the Office may later
 swap F for an edited draft's link. Write only: TC shadow, Seller timeline (KEY DATES), Seller questions follow-ups, Deal history, Papercuts, Edits,
+To do (Change it claims and marks only, §1 "Once only"),
 the TC Standard's proposed lessons. Never change a filled cell on another tab. Due by is YYYY-MM-DD. "URGENT:" only for truly urgent items.
 
 ## 1. Chris's calls ("TC feedback": When | Address | Shadow row | Chris's call | Note)
@@ -36,6 +37,25 @@ Column C names the shadow row as "Logged · Address · first 60 characters of C"
 - **Change it** (the Office and Desk wake you the moment he taps, "Change it now"): if the message still needs to go out, make the revised version
   first, this shift: a new Gmail draft or new "Check-in ready" row worded his way, "(revised per Chris)" at the end of C. Follow the note in every
   later draft; if it's a general rule, propose it as a lesson.
+- **Once only** (Chris, Dec 3, 2026): one Change it note gets exactly one rewrite, however many runs see it (the wake, the hourly run, both at once).
+  - *The note* is TC feedback row N with When W. *Its To do rows* are every To do row whose E starts "tc|fb:N:" with the same minute as W after
+    that (any form: "12/3/2026 15:33:00", "2026-12-03 15:33", "Thu Dec 03 2026 15:33:00 GMT-0800 (…)"; compare in Pacific time). There can be
+    several: the engine's, and claims. A woken run often starts before the engine has queued one.
+  - *Done already?* Read To do and TC shadow fresh. The note is done when one of its To do rows has F "Done", or a TC shadow row's E ends with
+    "(replaces: Change it fb:N, W)". Then don't rewrite: set each of its To do rows that isn't "Done" or "Backed off…" to F "Done", G now,
+    H "Already done: " + the done row's H (another run's claim too: it sees Done at its last look and stops).
+  - *Claim it.* Not done: append ONE To do row: A now, B "tc", C the address, D "Change it claim", E "tc|fb:N:" + W exactly as the Sheet
+    shows it, F "Doing <run id> <now>", G and H blank. Run id: this session's id, or now to the second plus four random letters; the same
+    all run. Never write a claim over another row's F. Then read To do again: among this note's claim rows whose F starts "Doing" and is under
+    2 hours old, the lowest Sheet row wins. Not yours: set your claim's F "Backed off: <winner's run id> has it" and leave the note alone.
+    Claims over 2 hours old with no Done are a run that died: set their F "Backed off: stale" and don't count them.
+  - *Last look.* Right before create_draft (or the Check-in row), read To do and TC shadow once more. Done already → the rule above; your
+    claim isn't the winner any more → back off. Either way make nothing.
+  - *Make it, then mark it at once.* The revised draft or Check-in row ("(revised per Chris)" at the end of C), E ending with a blank line
+    and "(replaces: Change it fb:N, W)". Then every one of this note's To do rows not "Backed off…", your claim included: F "Done",
+    G now, H "Revised per Chris: <what you made, one line>". Times are "yyyy-MM-dd HH:mm" Pacific.
+  - *A duplicate anyway* (two revised rows for one note): keep the older; the newer's I "Superseded: duplicate of the <time> revision. Not sent."
+    Never delete a Gmail draft. File a papercut.
 - "Skipped": he chose not to send it. Rows with Address "All deals" are standing rules: always follow them.
 
 ## 2. Drafting

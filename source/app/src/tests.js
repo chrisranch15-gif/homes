@@ -421,6 +421,14 @@ var LCTests = (function () {
     return { pass: !!ny && ny.status === 'Doing' && !!txt && other === null && wm === 32 && wm2 === 10, detail: 'Eastern-time Ref matched · text Ref matched · another note’s row ignored · 7:58 PM to 8:30 AM = ' + wm + ' working minutes' };
   });
 
+  test('Change it', 'One note, several To do rows (the engine’s and a woken run’s claim) read as one: Done wins, a backed-off claim says nothing', function () {
+    var CI = CIx(), fb = ciFb('Woke your TC 2026-12-03 15:33'), eng = 'tc|fb:3:Thu Dec 03 2026 15:33:00 GMT-0800 (Pacific Standard Time)', claim = 'tc|fb:3:12/3/2026 15:33:00';
+    var woke = [['2026-12-03 15:34', 'tc', '100 Example Ln', 'Change it claim', claim, 'Done', '2026-12-03 15:39', 'Revised per Chris: check-in with the new date'], ['2026-12-03 15:41', 'tc', '100 Example Ln', 'Your note: Change it', eng, '', '', '']];
+    var racing = [['2026-12-03 15:41', 'tc', '100 Example Ln', 'Your note: Change it', eng, 'Doing', '', ''], ['2026-12-03 15:42', 'tc', '100 Example Ln', 'Change it claim', claim, 'Doing run-a 2026-12-03 15:42', '', ''], ['2026-12-03 15:42', 'tc', '100 Example Ln', 'Change it claim', claim, 'Backed off: run-a has it', '', '']];
+    var r = CI.state(fb, woke, CI_K, ciT(3, 15, 50)), d = CI.state(fb, racing, CI_K, ciT(3, 15, 50)), only = CI.state(fb, [racing[2]], CI_K, ciT(3, 15, 40));
+    return { pass: r.key === 'ready' && r.title === 'Ready 3:39 PM' && /check-in with the new date/.test(r.text) && d.key === 'doing' && only.key === 'saved', detail: [r.title, d.title, 'backed-off alone: ' + only.title].join(' · ') };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

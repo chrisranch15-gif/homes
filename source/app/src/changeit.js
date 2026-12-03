@@ -62,12 +62,17 @@ var ChangeIt = (function () {
       if (!/^change it$/i.test(String(r[3] || '').trim())) return null;
       return { row: i + 2, at: when(r[0]), note: norm(r[4]), wake: String(r[5] || '').trim() }; }
     return null; }
-  // the engine's To do row for that feedback row. Its Ref carries the note's own time (tc|fb:<row>:<When>), so a To do row
-  // left from an older note on a reused row number doesn't count.
-  function job(todo, row, at) { var hit = null;
+  // the To do rows for that feedback row. Each Ref carries the note's own time (tc|fb:<row>:<When>), so a To do row
+  // left from an older note on a reused row number doesn't count. One note can have several rows: the engine's, and the claim a
+  // woken TC run appends before it rewrites (tc.md, "Once only", Dec 3, 2026). They read as one: Done wins, then Doing, then
+  // a stop, then waiting in line. A claim that backed off ("Backed off: ...") says nothing about the note.
+  function job(todo, row, at) { var hits = [];
     (todo || []).forEach(function (r) { var m = /^tc\|fb:(\d+):(.*)$/.exec(String((r || [])[4] || '')); if (!m || +m[1] !== row) return; var t = when(m[2]), tw = when(String(m[2]).replace(/ GMT[+-]\d{4}.*$/, ''));
-      if (at && t && Math.abs(t - at) > 2 * MIN && !(tw && Math.abs(tw - at) <= 2 * MIN)) return; hit = r; });   // the same moment, or the same clock time if the Sheet and the engine disagree on the zone
-    return hit ? { at: when(hit[0]), status: String(hit[5] || '').trim(), doneAt: when(hit[6]), note: String(hit[7] || '').trim() } : null; }
+      if (at && t && Math.abs(t - at) > 2 * MIN && !(tw && Math.abs(tw - at) <= 2 * MIN)) return;   // the same moment, or the same clock time if the Sheet and the engine disagree on the zone
+      if (!/^backed off/i.test(String(r[5] || '').trim())) hits.push(r); });
+    var rank = function (r) { var s = String(r[5] || '').trim(); return /^done/i.test(s) ? 5 : /^doing/i.test(s) ? 4 : /^(waiting|blocked|failed)/i.test(s) ? 3 : s && !/^before the switch/i.test(s) ? 2 : !s ? 1 : 0; };
+    var hit = null; hits.forEach(function (r) { var k = rank(r), h = hit ? rank(hit) : -1; if (k > h || (k === h && (k === 4 || k === 3))) hit = r; });   // the first Done, the newest Doing or stop, the first in line
+    return hit ? { at: when(hit[0]), status: String(hit[5] || '').trim(), doneAt: when(hit[6]), note: String(hit[7] || '').trim(), rows: hits.length } : null; }
   function wakeKind(w) { return /^woke/i.test(w) ? 'sent' : /^no wake/i.test(w) ? 'office' : /^wake failed/i.test(w) ? 'failed' : ''; }
   // what goes in the Wake cell: the honest result of the nudge
   function wakeCell(res, now) { res = res || {};

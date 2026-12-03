@@ -54,7 +54,9 @@ Column B, except:
    - **growth** → growth-answers.md
    - **research** → researcher.md, "Research cadence" (proposes, never applies client-facing changes)
 4. Finished rows: "Done", G the time, H one plain line. Can't finish yet: "Waiting: <why>" (the engine adds a fresh row when something changes).
-   Never leave a row on "Doing". Rows a job added for another job (hand-offs) stay blank for their shift.
+   Never leave a row on "Doing". Rows a job added for another job (hand-offs) stay blank for their shift. A Change it note is claimed, skipped
+   and marked by tc.md §1 "Once only" (a woken run claims it before the engine queues it; a later run that finds it done marks its row
+   "Already done" without rewriting). Rows with D "Change it claim" are tc.md's: step 2 and the 2-hour rule leave them alone.
 5. Ship once at the end if the job changed the Office or the Desk (CLAUDE.md rule 19).
 6. **Next shift:** if step 1 would pick a job now (by the rules above), fire this same task (fire_trigger trig_01HavDAbqKXYeY9L2VnxYPoi) with
    "Next shift: <job>" naming the job step 1 would pick next. Never fire for the job this run just did unless new rows for it arrived during the run.

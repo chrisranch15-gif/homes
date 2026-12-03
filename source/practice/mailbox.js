@@ -11,7 +11,8 @@ function makeMailbox(opts) {
   const mine = a => { const e = (String(a || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/i) || [''])[0].toLowerCase(); return e === me || aliases.indexOf(e) >= 0; };
   const log = { sent: [], drafts: [], deletedDrafts: [], calls: [] };
   const threads = [], byMsg = {}, drafts = {}, handles = {};
-  let seq = 0;
+  let seq = 0, fault = null;   // fault: the next send fails, 'before' Gmail takes it or 'after' (it went, the answer is lost)
+  const trip = (go) => { const f = fault; fault = null; if (f === 'before') throw new Error('Practice: Gmail failed before taking it'); const r = go(); if (f === 'after') throw new Error('Practice: the answer from Gmail was lost'); return r; };
   const now = () => (opts.now ? opts.now() : Date.now());
 
   function Msg(t, m) {
@@ -20,8 +21,8 @@ function makeMailbox(opts) {
       getId: () => m.id, getFrom: () => m.from, getTo: () => m.to || '', getCc: () => m.cc || '', getBcc: () => m.bcc || '', getReplyTo: () => m.replyTo || '',
       getSubject: () => m.subject, getDate: () => new Date(m.date), getPlainBody: () => m.body || '', getBody: () => (m.html || m.body || ''),
       getAttachments: () => (m.files || []).map(n => ({ getName: () => n })), getThread: () => Thread(t), getRawContent: () => 'Subject: ' + m.subject + '\r\n\r\n' + (m.body || ''),
-      reply: (body, o2) => { log.calls.push('reply'); return add(t, { from: me, to: m.replyTo || m.from, subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'reply', inReplyTo: m.id }); },
-      replyAll: (body, o2) => { log.calls.push('replyAll'); return add(t, { from: me, to: [m.replyTo || m.from, m.to].filter(Boolean).join(','), cc: m.cc || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'replyAll', inReplyTo: m.id }); },
+      reply: (body, o2) => { log.calls.push('reply'); return trip(() => add(t, { from: me, to: m.replyTo || m.from, cc: (o2 && o2.cc) || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'reply', inReplyTo: m.id })); },
+      replyAll: (body, o2) => { log.calls.push('replyAll'); return trip(() => add(t, { from: me, to: [m.replyTo || m.from, m.to].filter(Boolean).join(','), cc: m.cc || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'replyAll', inReplyTo: m.id })); },
       createDraftReply: (body, o2) => { log.calls.push('createDraftReply'); return draft({ thread: t.id, to: m.replyTo || m.from, cc: (o2 && o2.cc) || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {} }); }
     };
     return o;
@@ -82,14 +83,14 @@ function makeMailbox(opts) {
       return threads.filter(t => tk.every(x => match(t, x))).sort((a, b) => Date.parse(b.messages[b.messages.length - 1].date) - Date.parse(a.messages[a.messages.length - 1].date))
         .slice(start || 0, (start || 0) + (max || 20)).map(Thread); },
     getThreadById: id => { log.calls.push('getThreadById'); const t = threads.find(x => x.id === id); return t ? Thread(t) : null; },
-    getMessageById: id => { const t = byMsg[id]; if (!t) return null; return Msg(t, t.messages.find(m => m.id === id)); },
+    getMessageById: id => { const t = byMsg[id], m = t && t.messages.find(x => x.id === id); return m ? Msg(t, m) : null; },   // a deleted message is gone
     getDraft: id => (drafts[id] ? handles[id] : null),
     getDrafts: () => Object.keys(drafts).map(id => handles[id]),
     createDraft: (to, subject, body, o2) => { log.calls.push('createDraft'); return draft({ to, subject, body, cc: (o2 && o2.cc) || '', opts: o2 || {} }); },
-    sendEmail: (to, subject, body, o2) => { log.calls.push('sendEmail'); const t = { id: 't' + (++seq), labels: [], messages: [] }; threads.push(t); add(t, { from: me, to, cc: (o2 && o2.cc) || '', subject, body, opts: o2 || {}, kind: 'new' }); },
+    sendEmail: (to, subject, body, o2) => { log.calls.push('sendEmail'); trip(() => { const t = { id: 't' + (++seq), labels: [], messages: [] }; threads.push(t); add(t, { from: me, to, cc: (o2 && o2.cc) || '', subject, body, opts: o2 || {}, kind: 'new' }); }); },
     getAliases: () => aliases.slice()
   };
-  return { GmailApp, log, threads, drafts, mine };
+  return { GmailApp, log, threads, drafts, mine, arm: f => { fault = f || null; } };
 }
 
 module.exports = { makeMailbox };

@@ -65,7 +65,8 @@ class Sheet {
       return new Range(this, r1, col(m[1]), r2 - r1 + 1, m[3] ? col(m[3]) - col(m[1]) + 1 : 1); }
     return new Range(this, a, b, c, d); }
   getDataRange() { const lr = this.getLastRow(), lc = this.getLastColumn(); return new Range(this, 1, 1, Math.max(lr, 1), Math.max(lc, 1)); }
-  appendRow(vals) { const r = this.getLastRow() + 1; vals.forEach((v, i) => this._set(r, i + 1, coerce(v))); this.book._touch(this.name, r); return this; }
+  appendRow(vals) { if (this.book.failAppend === this.name) { this.book.failAppend = null; throw new Error('Practice: the Sheet refused the write'); }   // a one-time failed write (server.js /__practice/fault?sheet=)
+    const r = this.getLastRow() + 1; vals.forEach((v, i) => this._set(r, i + 1, coerce(v))); this.book._touch(this.name, r); return this; }
   deleteRow(r) { this.rows.splice(r - 1, 1); this.book._touch(this.name, r); return this; }
   insertRowAfter(r) { this.rows.splice(r, 0, []); return this; }
   setFrozenRows() { return this; } hideSheet() { return this; } activate() { return this; }

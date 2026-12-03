@@ -4,7 +4,7 @@
  "city": "Bonney Lake",
  "state": "WA",
  "price": 465000,
- "status": "Preparing",
+ "status": "Active",
  "photo_day": "2026-11-24",
  "zip": "98391",
  "community": "Discovery Park at Tehaleh",
@@ -30,7 +30,7 @@
   "elementary": "check: Orting Elementary or Ptarmigan Ridge"
  },
  "source": "Realist public record, 2026-11-23",
- "mls": "",
+ "mls": "2607181",
  "credit": "",
  "type": "Townhouse",
  "hero": "19-13157-175th-ave-e-019",
@@ -160,7 +160,7 @@
   ],
   [
    "HOA dues",
-   "$304.34 a month (The Management Trust)"
+   "$304.34 a month"
   ],
   [
    "Taxes",

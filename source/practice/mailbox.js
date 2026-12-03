@@ -20,8 +20,8 @@ function makeMailbox(opts) {
       getId: () => m.id, getFrom: () => m.from, getTo: () => m.to || '', getCc: () => m.cc || '', getBcc: () => m.bcc || '', getReplyTo: () => m.replyTo || '',
       getSubject: () => m.subject, getDate: () => new Date(m.date), getPlainBody: () => m.body || '', getBody: () => (m.html || m.body || ''),
       getAttachments: () => (m.files || []).map(n => ({ getName: () => n })), getThread: () => Thread(t), getRawContent: () => 'Subject: ' + m.subject + '\r\n\r\n' + (m.body || ''),
-      reply: (body, o2) => { log.calls.push('reply'); return add(t, { from: me, to: m.replyTo || m.from, subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'reply' }); },
-      replyAll: (body, o2) => { log.calls.push('replyAll'); return add(t, { from: me, to: [m.replyTo || m.from, m.to].filter(Boolean).join(','), cc: m.cc || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'replyAll' }); },
+      reply: (body, o2) => { log.calls.push('reply'); return add(t, { from: me, to: m.replyTo || m.from, subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'reply', inReplyTo: m.id }); },
+      replyAll: (body, o2) => { log.calls.push('replyAll'); return add(t, { from: me, to: [m.replyTo || m.from, m.to].filter(Boolean).join(','), cc: m.cc || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'replyAll', inReplyTo: m.id }); },
       createDraftReply: (body, o2) => { log.calls.push('createDraftReply'); return draft({ thread: t.id, to: m.replyTo || m.from, cc: (o2 && o2.cc) || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {} }); }
     };
     return o;

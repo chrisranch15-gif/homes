@@ -545,7 +545,7 @@ function tcFixShownDesk(r) { return typeof ChangeIt !== 'undefined' && ChangeIt.
 function tcFixHtmlDesk(st) { const c = st.tone === 'ok' ? 'var(--ok)' : st.tone === 'bad' ? 'var(--warn)' : 'var(--accent)';
   return `<div data-fixstate="${esc(st.key)}" style="margin-top:8px;padding:10px 14px;border-left:3px solid ${c};background:var(--paper2,rgba(128,120,108,.08))"><div class="small" style="color:${c}"><b>${esc(st.title)}</b></div><div class="small muted" style="margin-top:2px">${esc(st.text)}</div>${st.note ? `<div class="small muted" style="margin-top:4px">Your note: ${esc(st.note.length > 200 ? st.note.slice(0, 199) + '…' : st.note)}</div>` : ''}</div>`; }
 function tcWaiting() { const k = homeKeyJs(street()), calls = ui.tcCalls || {};
-  const rs = (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && (tcDraftIdOf(r) || tcIsCheckin(r) || (/^gmail draft created/i.test(r[2] || '') && Date.now() - (Date.parse(String(r[0]).replace(' ', 'T')) || 0) < 3 * 864e5)) && !ChangeIt.repeat(ui.tcRows || [], r) && ((!calls[tcKey(r)] && !r[8]) || (tcFixShownDesk(r) && (!calls[tcKey(r)] || /^change it$/i.test(calls[tcKey(r)]))))).reverse();
+  const rs = (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && (tcDraftIdOf(r) || tcIsCheckin(r) || (/^gmail draft created/i.test(r[2] || '') && Date.now() - (Date.parse(String(r[0]).replace(' ', 'T')) || 0) < 3 * 864e5)) && !ChangeIt.repeat(ui.tcRows || [], r) && !(ui.tcSentNow || {})[tcKey(r)] && ((!calls[tcKey(r)] && !r[8]) || (tcFixShownDesk(r) && (!calls[tcKey(r)] || /^change it$/i.test(calls[tcKey(r)]))))).reverse();
   return rs.filter(tcIsDecision).concat(rs.filter(r => !tcIsCheckin(r)), rs.filter(r => tcIsCheckin(r) && !tcIsDecision(r))); }   // your calls first, then Gmail drafts, then check-ins
 /* Chris's Gmail signature and any quoted earlier email ride in the draft's HTML. Split them off so the text shown and edited is only his message,
    and so an edit never strips the signature (Gmail drops the photo when a draft's HTML is rewritten, so an edited draft is re-made with it). */
@@ -595,14 +595,18 @@ async function tcCheckinSendDesk(k) { const r = (ui.tcRows || []).find(x => tcKe
   if (!to.length) { ui.tcSure = null; render(); return toast('Add who it goes to first.'); }
   if (/\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { ui.tcSure = null; render(); return toast('Fill in the [Chris: …] spot first.'); }
   if (!String(ed.body || '').trim()) { ui.tcSure = null; render(); return toast('The message is empty.'); }
+  if (/^sent$/i.test(String((ui.tcCalls || {})[k] || '')) || (ui.tcSentNow || {})[k]) return toast('Already sent.');
+  if ((ui.tcSending || {})[k]) return toast('Sending…');   // a second tap while the first is still going out
   if (ui.tcSure !== k) { ui.tcSure = k; return render(); }
-  ui.tcSure = null; toast('Sending…');
+  ui.tcSure = null; toast('Sending…'); (ui.tcSending = ui.tcSending || {})[k] = 1;
   try { const msg = { to, subject: ed.subject, body: ed.body, htmlBody: tcTextHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc; if (tcReplyId(r)) msg.replyToMessageId = tcReplyId(r);   // keep a decision's answer in the email's thread
-    await callTool('Gmail', 'send_message', msg);
+    await callTool('Gmail', 'send_message', msg); (ui.tcSentNow = ui.tcSentNow || {})[k] = 1;   // sent once: a failed log write can't make it send again
     ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Sent' }); if (ui.tcCi) delete ui.tcCi[k];
     const orig = 'To: ' + c.to + (c.cc ? ' | CC: ' + c.cc : '') + '\nSubject: ' + c.subject + '\n\n' + c.body, sent = 'To: ' + to.join(', ') + (cc.length ? ' | CC: ' + cc.join(', ') : '') + '\nSubject: ' + ed.subject + '\n\n' + String(ed.body).trim();
-    await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Sent', ((tcIsDecision(r) ? 'Picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and sent it from the Desk' : 'Approved and sent this check-in from the Desk') + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 45000)], 'Sent.');
-  } catch (e) { toast('Not sent — ' + ((e && e.message) || 'try again') + '.'); }
+    const mark = ChangeIt.markOf(r[4]);   // a Change it revision: its Sent row is stamped on the Sheet clock so every screen reads the same time
+    const logged = await liveAppend("'TC feedback'", [mark ? ChangeIt.stamp(Date.now()) : liveNow(), r[1], k, 'Sent', ((tcIsDecision(r) ? 'Picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and sent it from the Desk' : 'Approved and sent this check-in from the Desk') + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 44000) + (mark ? '\n\nChange it: ' + mark : '')], 'Sent.');
+    if (!logged) toast('Sent. It didn’t log to the Sheet, so don’t send it again if it comes back.');
+  } catch (e) { toast('Not sent — ' + ((e && e.message) || 'try again') + '.'); } finally { delete ui.tcSending[k]; }
   render(); }
 /* Files on a Gmail draft, read from its RAW form (the regular view of a draft doesn't list attachments). null = couldn't read it. */
 function mimeFiles(raw) {
@@ -649,7 +653,7 @@ function tcBlock() {
   const fixOf = r => { const st = tcFixDesk(tcKey(r)); return st && st.key !== 'notsaved' && ChangeIt.visible(st, Date.now()) ? st : null; }, sendN = rs.filter(r => !fixOf(r)).length;
   const fixCard = (r, st) => { const k = tcKey(r), bad = st.key === 'failed' || st.key === 'unconfirmed';
     return `<div style="padding:14px 0 6px;border-top:1px solid var(--line)"><div><b>Your change · ${esc(String(r[2]).replace(/^(check-in ready|decision for chris|gmail draft created):\s*/i, '').replace(/\s*\(.*$/, ''))}</b></div>${tcFixHtmlDesk(st)}
-      ${st.key === 'saving' ? '' : `<div class="chips" style="margin:10px 0 0">${st.key !== 'ready' ? `<button class="chip" type="button" data-act="live-load">Check again</button>` : ''}${bad ? `<button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it again</button>` : ''}<button class="chip" type="button" data-act="tc-handled" data-k="${esc(k)}">Handled</button></div>`}${fixForm(k)}</div>`; };
+      ${st.key === 'saving' ? '' : `<div class="chips" style="margin:10px 0 0">${st.key !== 'ready' && st.key !== 'sent' ? `<button class="chip" type="button" data-act="live-load">Check again</button>` : ''}${bad ? `<button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it again</button>` : ''}<button class="chip" type="button" data-act="tc-handled" data-k="${esc(k)}">Handled</button></div>`}${fixForm(k)}</div>`; };
   const fixForm = k => ui.tcFix === k ? fix(k) : '';
   const fix = k => ui.tcFix === k ? `<form data-form="tc-fix" data-k="${esc(k)}" style="margin-top:8px"><div class="field"><label>What would you change, or say instead?</label><textarea name="note" rows="3">${esc(((ui.tcFixLocal || {})[k] || {}).text || '')}</textarea></div><div class="chips"><button class="btn" type="submit">Save</button><button class="chip" type="button" data-act="tc-fixx">Cancel</button></div><p class="small muted" style="margin-top:6px">Your TC reads this on its next run and drafts it your way from then on.</p></form>` : '';
   const decCard = r => { const k = tcKey(r), c = tcCheckinOf(r), os = tcDecOpts(r).sort((a, b) => (b.rec ? 1 : 0) - (a.rec ? 1 : 0));

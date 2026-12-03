@@ -200,6 +200,8 @@ For each:
 ## 6. Learn Chris's voice (every shift)
 a. For each earlier draft or check-in row with J blank (the inbox clerk may already have filled I from his sent mail), find what he actually did: TC feedback ("Sent"
    rows hold ORIGINAL / AS SENT, "Edited" BEFORE / AFTER, "Skipped" and "Change it" his call), then his sent mail. Nothing sent after 3 days: not used.
+   A Sent row for a Change it revision ends with a line "Change it: (replaces: ...)" after AS SENT: the screens add it to mark the revision sent;
+   it is not part of his email, so leave it out of the comparison.
 b. Compare with what he sent: greeting, sign-off, length, cuts, additions, tone per audience. I one line ("Sent as-is", "Cut the second paragraph");
    J Match / Better / Worse / Missed it. Changes also go to Edits (improve.md §2, no names or numbers).
 c. Apply it: approved (voice) lessons always; a pattern seen at least twice in his edits even before approval. A check-in kind he keeps skipping: stop

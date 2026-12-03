@@ -10,6 +10,7 @@
      queued     a To do row with a blank Status
      doing      Status "Doing"
      ready      Status "Done": the To do Note says what changed
+     sent       Chris has sent the revision (a "Sent" call whose note ends "Change it: (replaces: ...)"), whatever the To do row says
      failed     Status Waiting/Blocked/Failed, or nothing moved for too long
    The wake (fire_trigger) is a best-effort nudge. Its result is written in the feedback row's column F
    ("Wake") so the card can say what really happened, after a reload too. It never decides the state.
@@ -92,6 +93,8 @@ var ChangeIt = (function () {
     var at = f.at || local.since || now, j = job(todo, f.row, f.at), base = { row: f.row, at: at, note: f.note };
     var out = function (key, tone, title, text, more) { var o = { key: key, tone: tone, title: title, text: text }; for (var x in base) o[x] = base[x]; for (var y in (more || {})) o[y] = more[y]; return o; };
     var w = wakeKind(f.wake || (local.row === f.row ? local.wake || '' : ''));
+    var sent = sentFor(fb, f.row, f.at, (j && j.doneAt) || now);   // his Sent call ends it, whatever the To do row says (a run can stop before marking Done)
+    if (sent) { var jd = j && /^done/i.test(j.status) ? j.note : ''; return out('sent', 'ok', 'Sent ' + clock(sent, now), 'You sent the revised version' + (jd ? ': ' + jd.replace(/^revised per chris:\s*/i, '') : '.'), { queuedAt: j && j.at, doneAt: sent, changed: jd }); }
     if (!j) {
       if (now - at > LOST_MIN * MIN) return out('failed', 'bad', 'Not picked up', 'Saved at ' + clock(at, now) + ', but the 15-minute check never put it in line. The engine’s check may be off; it needs a look.');
       var by = at + CHECK_MIN * MIN;
@@ -117,11 +120,16 @@ var ChangeIt = (function () {
   // A Change it revision that repeats an earlier one (the same "(replaces: Change it fb:N, W)" line at the end of E, the same minute) is
   // hidden on both screens: Chris sees ONE revision to send whatever the runs did (tc.md "Once only"). rows: TC shadow in Sheet order.
   function revId(x) { var m = /\(replaces: Change it fb:(\d+), (.*)\)\s*$/.exec(String((x && x[4]) || '')); if (!m) return null; var t = when(m[2]); return m[1] + '|' + (t == null ? m[2] : Math.floor(t / 60000)); }
+  // the note's line on a revision row's E ("" when it isn't a Change it revision): the screens copy it into their "Sent" call
+  function markOf(e) { var m = /\(replaces: Change it fb:\d+, .*\)\s*$/.exec(String(e || '')); return m ? m[0] : ''; }
+  function sentFor(fb, n, at, fallback) { for (var i = 0; i < (fb || []).length; i++) { var r = fb[i]; if (!/^sent$/i.test(String(r[3] || '').trim())) continue;
+      var m = /\(replaces: Change it fb:(\d+), (.*)\)\s*$/.exec(String(r[4] || '')), t = m ? when(m[2]) : null;
+      if (m && +m[1] === n && t != null && at != null && Math.floor(t / MIN) === Math.floor(at / MIN)) return when(r[0]) || fallback; } return null; }
   function repeat(rows, r) { var k = revId(r); if (!k) return false;
     for (var i = 0; i < rows.length; i++) { if (rows[i] === r) return false; if (revId(rows[i]) === k) return true; } return false; }
   // a card keeps its status for 3 days; a finished one for a day after it's ready
   function visible(st, now) { if (!st) return false; if (st.key === 'saving' || st.key === 'notsaved' || st.key === 'unconfirmed') return true;
-    if (st.key === 'ready' && st.doneAt) return now - st.doneAt < READY_SHOW_MS; return now - (st.at || now) < SHOW_MS; }
+    if ((st.key === 'ready' || st.key === 'sent') && st.doneAt) return now - st.doneAt < READY_SHOW_MS; return now - (st.at || now) < SHOW_MS; }
 
   // The whole tap, the same on the Office and the Desk. row = [When, Address, Shadow row, 'Change it', Note].
   // io: append(row), fire() → { ok, why }, read() → TC feedback data rows (fresh), write(sheetRow, text) for the Wake cell.
@@ -144,6 +152,6 @@ var ChangeIt = (function () {
       });
     }, function (e) { local.failed = (e && e.message) || 'the Sheet didn’t answer'; return local; });
   }
-  return { ZONE: ZONE, when: when, clock: clock, stamp: stamp, working: working, workMinutes: workMinutes, latest: latest, job: job, wakeCell: wakeCell, state: state, visible: visible, save: save, repeat: repeat };
+  return { ZONE: ZONE, when: when, clock: clock, stamp: stamp, working: working, workMinutes: workMinutes, latest: latest, job: job, wakeCell: wakeCell, state: state, visible: visible, save: save, repeat: repeat, markOf: markOf };
 })();
 if (typeof module !== 'undefined') module.exports = ChangeIt;

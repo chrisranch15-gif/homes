@@ -539,15 +539,19 @@ async function tcCheckinSend(k) { const r = ((S.sheet && S.sheet.shadow) || []).
   if (!to.length) { S.tcSure = null; tcSheet(r[1]); return toast('Add who it goes to first.'); }
   if (/\[\s*chris\b/i.test(ed.subject + ' ' + ed.body)) { S.tcSure = null; tcSheet(r[1]); return toast('Fill in the [Chris: …] spot first.'); }
   if ((S.tcSent || {})[k]) return toast('Already sent.');
+  if ((S.tcSending || {})[k]) return toast('Sending…');   // a second tap while the first is still going out
   if (S.tcSure !== k) { S.tcSure = k; return tcSheet(r[1]); }
   S.tcSure = null; toast('Sending…');
   if (!String(ed.body || '').trim()) { tcSheet(r[1]); return toast('The message is empty.'); }
+  (S.tcSending = S.tcSending || {})[k] = 1;
+  let went = false;
   try { const msg = { to, subject: ed.subject, body: ed.body, htmlBody: textToHtml(ed.body), includeSignature: true }; if (cc.length) msg.cc = cc; if (replyIdOf(r)) msg.replyToMessageId = replyIdOf(r);   // a decision answers an email: keep it in that thread
-    await tool('Gmail', 'send_message', msg); (S.tcSent = S.tcSent || {})[k] = 1;   // sent once: a failed log write can't make it send again
+    await tool('Gmail', 'send_message', msg); went = true; (S.tcSent = S.tcSent || {})[k] = 1;   // sent once: a failed log write can't make it send again
     const orig = 'To: ' + c.to + (c.cc ? ' | CC: ' + c.cc : '') + '\nSubject: ' + c.subject + '\n\n' + c.body, sent = 'To: ' + to.join(', ') + (cc.length ? ' | CC: ' + cc.join(', ') : '') + '\nSubject: ' + ed.subject + '\n\n' + ed.body.trim();
-    await append('TC feedback', [[nowStamp(), r[1], k, 'Sent', ((isDecision(r) ? 'Chris picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and sent it from the Office' : 'Chris approved and sent this check-in from the Office') + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 45000)]]).catch(() => { });
-    if (S.tcCi) delete S.tcCi[k]; toast('Sent.'); await loadSheet(); render(); tcSheet(r[1]);
-  } catch (e) { toast('Not sent — ' + (e.message || 'try again')); tcSheet(r[1]); } }
+    const mark = typeof ChangeIt !== 'undefined' ? ChangeIt.markOf(r[4]) : '';   // a Change it revision: its Sent row is stamped on the Sheet clock so every screen reads the same time
+    const logged = await append('TC feedback', [[mark ? ChangeIt.stamp(Date.now()) : nowStamp(), r[1], k, 'Sent', ((isDecision(r) ? 'Chris picked option ' + ((c.pick && c.pick.key) || '?') + ' (' + ((c.pick && c.pick.label) || '') + ') and sent it from the Office' : 'Chris approved and sent this check-in from the Office') + (orig.trim() === sent.trim() ? ' as written' : ' with edits') + '.\n\nORIGINAL:\n' + orig + '\n\nAS SENT:\n' + sent).slice(0, 44000) + (mark ? '\n\nChange it: ' + mark : '')]]).then(() => true, () => false);
+    if (S.tcCi) delete S.tcCi[k]; toast(logged ? 'Sent.' : 'Sent. It didn’t log to the Sheet, so don’t send it again if it comes back.'); await loadSheet(); render(); tcSheet(r[1]);
+  } catch (e) { if (went) { render(); tcSheet(r[1]); } else { toast('Not sent — ' + (e.message || 'try again')); tcSheet(r[1]); } } finally { delete S.tcSending[k]; } }
 // a picked decision kept for later: saved as a Gmail draft in the same thread, and the pick is logged so the TC learns
 async function tcDecisionDraft(k, b) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return;
   const c = checkinParts(r), ed = (S.tcCi || {})[k] || c, to = emailsIn(ed.to), cc = emailsIn(ed.cc);
@@ -652,7 +656,7 @@ function tcFixHtml(st) { const c = st.tone === 'ok' ? 'var(--good)' : st.tone ==
 // a TC item with a Change it on it: what it was, where the change stands, and Handled to clear it
 function tcFixCard(r, k, st) { const t = tcShort(String(r[2]).replace(/^(check-in ready|decision for chris|gmail draft created|urgent):\s*/i, ''), 160), bad = st.key === 'failed' || st.key === 'unconfirmed';
   return `<div class="row" style="display:block"><div class="t"><span class="tag${bad ? ' now' : ''}">Your change</span> ${esc(t)}</div>${tcFixHtml(st)}
-    ${st.key === 'saving' ? '' : `<div class="acts" style="margin-top:8px">${st.key !== 'ready' ? `<button class="pill ghost" type="button" data-act="tcfixcheck" data-k="${esc(k)}">Check again</button>` : ''}${bad ? `<button class="pill ghost" type="button" data-act="tcfix" data-k="${esc(k)}">Change it again</button>` : ''}<button class="pill ghost" type="button" data-act="tccall" data-k="${esc(k)}" data-v="Handled">Handled</button></div>`}</div>`; }
+    ${st.key === 'saving' ? '' : `<div class="acts" style="margin-top:8px">${st.key !== 'ready' && st.key !== 'sent' ? `<button class="pill ghost" type="button" data-act="tcfixcheck" data-k="${esc(k)}">Check again</button>` : ''}${bad ? `<button class="pill ghost" type="button" data-act="tcfix" data-k="${esc(k)}">Change it again</button>` : ''}<button class="pill ghost" type="button" data-act="tccall" data-k="${esc(k)}" data-v="Handled">Handled</button></div>`}</div>`; }
 async function tcCall(k, call, note) { const r = ((S.sheet && S.sheet.shadow) || []).find(x => shadowKey(x) === k); if (!r) return;
   if (call === 'Change it') {   // no means not yet: the engine queues it, the wake nudges it (Chris, Dec 1, 2026); the card says which really happened
     const l = await tcChangeSave(k, r, note || ''); if (l.failed) { tcSheet(r[1]); return toast('Not saved. Try again.'); }

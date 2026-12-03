@@ -70,3 +70,6 @@ ends; a rewrite when any of the note's rows says "Done"; a claim written over an
 Check: `node source/practice/rehearse_changeit.js` passes (one revision offered and Gmail untouched in every path and every
 interleaving, Cases H to M included; the hourly check's first step on a live, a stalled and a closed claim), and
 `python3 source/practice/rehearse_changeit.py` shows the Office and the Desk on the same final card.
+`python3 source/practice/rehearse_changeit_send.py` taps Send on each screen against a pretend Gmail: nothing goes out or is drafted
+before his second tap; then exactly one message, a reply in the thread of the "Reply-to" message, with his edited words; extra taps and
+reloads send nothing more; both screens show "Sent" at the real time; a check-in with no "Reply-to" goes out as a new message, only on his tap.

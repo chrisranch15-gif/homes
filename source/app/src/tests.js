@@ -436,6 +436,19 @@ var LCTests = (function () {
     return { pass: !CI.repeat(rows, a) && CI.repeat(rows, b) && !CI.repeat(rows, other) && !CI.repeat(rows, plain), detail: 'first kept · same note hidden · another note kept · plain row kept' };
   });
 
+  test('Change it', 'Once Chris sends the revision, the card says Sent (from his own Sent call carrying the note’s replaces line), on any screen', function () {
+    var CI = CIx(), todo = ciTodo('2026-12-03 15:41', 'Done', '12/3/2026 16:31:00', 'Revised per Chris: check-in with the new date'), mark = '(replaces: Change it fb:3, 12/3/2026 15:33:00)';
+    var revE = 'Chris asked for the new date.\n\n' + mark, sentRow = ['2026-12-03 16:45', '100 Example Ln', '2026-12-03 16:31 · 100 Example Ln · Check-in ready: inspection reminder (revised per Chris)', 'Sent', 'Sent to x\n\nAS SENT:\nHi\n\nChange it: ' + CI.markOf(revE)];
+    var s = CI.state(ciFb().concat([sentRow]), todo, CI_K, ciT(3, 16, 50)), r = CI.state(ciFb(), todo, CI_K, ciT(3, 16, 50));
+    var wrongNote = CI.state(ciFb().concat([[sentRow[0], sentRow[1], sentRow[2], 'Sent', 'x\n\n(replaces: Change it fb:3, 12/3/2026 11:00:00)']]), todo, CI_K, ciT(3, 16, 50)),
+      notSent = CI.state(ciFb().concat([[sentRow[0], sentRow[1], sentRow[2], 'Change it', sentRow[4]]]), todo, CI_K, ciT(3, 16, 50));
+    var doing = CI.state(ciFb().concat([sentRow]), ciTodo('2026-12-03 15:41', 'Doing'), CI_K, ciT(3, 19, 50)), none = CI.state(ciFb().concat([sentRow]), [], CI_K, ciT(3, 17, 50)),
+      odd = CI.state(ciFb().concat([['not a time'].concat(sentRow.slice(1))]), [], CI_K, ciT(3, 17, 50));   // a run that stopped before Done, no To do row yet, an unreadable When
+    var ok = CI.markOf(revE) === mark && CI.markOf('plain check-in') === '' && s.key === 'sent' && s.title === 'Sent 4:45 PM' && /^You sent the revised version: check-in with the new date$/.test(s.text) && CI.visible(s, ciT(3, 17, 0)) && !CI.visible(s, ciT(4, 18, 0)) && r.key === 'ready' && wrongNote.key === 'ready' && notSent.key === 'ready'
+      && doing.key === 'sent' && doing.text === 'You sent the revised version.' && none.key === 'sent' && odd.key === 'sent' && odd.title === 'Sent 5:50 PM' && CI.visible(odd, ciT(3, 17, 50));
+    return { pass: ok, detail: s.title + ': ' + s.text + ' · without his Sent call: ' + r.key + ' · another note’s Sent line: ' + wrongNote.key + ' · sent while Doing / with no To do row: ' + doing.key + ' / ' + none.key };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

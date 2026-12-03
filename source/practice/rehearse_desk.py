@@ -80,7 +80,9 @@ def main():
             pa.close(); pa = open_desk(A)   # A's own work on this device, opened again
             st = pa.evaluate('__desk.status()')
             check(not errs and st['listing'] == lid, 'the Desk finds its own listing (by the Desk link, not by a street name): %s' % st['listing'])
-            mark(pa, 'A1'); r = recs()
+            pa.evaluate('v => __desk.change(v)', 'A1'); settle(pa)
+            check(len(recs()) == 0 and pa.locator('#deskfirst').count() == 1, 'opened again, the work Chris hasn’t chosen to save as the Desk is still not saved on its own; he is asked again')
+            pa.locator('#deskfirst [data-k="save"]').click(); pa.wait_for_timeout(300); settle(pa); r = recs()
             check(len(r) == 1 and r[0]['links'].get('listing') == lid and json.loads(r[0]['fields']['body'])['settings']['practiceMark'] == 'A1', 'ONE Desk state record for that listing, holding A’s change (%s, revision %s)' % (r[0]['id'] if r else '-', r[0]['revision'] if r else '-'))
 
             print('\n2. Device B opens the same Desk')
@@ -89,8 +91,8 @@ def main():
             check(pb.evaluate('__desk.status().id') == recs()[0]['id'], 'B works on the same K- record')
 
             print('\n3. B saves a change; A opens it')
-            mark(pb, 'B2'); pa.evaluate('() => __desk.sync()'); settle(pa)
-            check(seen(pa) == 'B2' and recs()[0]['revision'] == 3, 'A opens B’s change on its next look (revision %s)' % recs()[0]['revision'])
+            r_before = recs()[0]['revision']; mark(pb, 'B2'); pa.evaluate('() => __desk.sync()'); settle(pa)
+            check(seen(pa) == 'B2' and recs()[0]['revision'] == r_before + 1, 'A opens B’s change on its next look (revision %s)' % recs()[0]['revision'])
 
             print('\n4. A stale tab')
             pa2 = A.new_page(); pa2.on('pageerror', lambda e: errs.append(str(e))); pa2.goto('http://localhost:%d/desk/' % PORT)

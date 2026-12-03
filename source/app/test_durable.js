@@ -291,6 +291,41 @@ const states = D => D.waiting().map(x => x.state).join(',');
     ok(W.rec().revision === b0 + 2 && W.rec().fields.price === 700000 && W.rec().fields.status === 'Pending' && W.rec().fields.city !== 'Buckley', 'the replay overwrote nothing: the newer edit from the other device stands');
     ok(D.waiting().length === 1 && states(D) === 'conflict', 'the change not yet sent is kept (waiting for Chris as a conflict with the newer version), never dropped or forced'); }
 
+  // ---- round 4 (Codex 6164007764): sheetHeld, the connector's own check for a save half done (shared by the Office and the Desk) ----
+  { const direct = (b, fail) => async (server, name, input) => {   // the Sheets connector: reads straight from the Sheet, as text
+      const m = /^(?:'((?:[^']|'')+)'|([^!]+))!([A-Z]+)(\d+)(?::([A-Z]+)(\d*))?$/.exec(input.range), tabN = (m[1] || m[2]).replace(/''/g, "'"), sh = b.getSheetByName(tabN);
+      if (fail && fail(tabN)) throw new Error('The service is currently unavailable.'); if (!sh) throw new Error('Unable to parse range: ' + input.range);
+      const col = c => c.split('').reduce((x, ch) => x * 26 + ch.charCodeAt(0) - 64, 0), c1 = col(m[3]) - 1, c2 = m[5] ? col(m[5]) - 1 : c1, r1 = Number(m[4]) - 1, r2 = m[6] ? Number(m[6]) - 1 : Infinity;
+      return { range: input.range, values: sh.rows.slice(r1, r2 + 1).map(r => r.slice(c1, c2 + 1).map(v => v instanceof Date ? v.toISOString() : String(v == null ? '' : v))) }; };
+    const D = tab(), W = engineWorld(), P = { agent: 'chris', actor: 'office', by: 'office key' };
+    const row = (o, kind, state, receipt) => W.E.call('saveJournal_', W.E.call('saveLog_'), o, P, kind, state, receipt, '', []);
+    const none = await D.sheetHeld(direct(new Book('Q', { Listings: [['Address']] })), 'Q');
+    ok(!none.all && !Object.keys(none.ids).length && none.rows === 0, 'sheetHeld: no journal yet (the save path never ran): nothing is held');
+    const h0 = await D.sheetHeld(direct(W.b), 'P');
+    ok(!h0.all && !Object.keys(h0.ids).length && h0.rows >= 2, 'sheetHeld: only committed saves: nothing is held');
+    row('opheldaaaa1', 'save', 'needs a look', { records: [{ entity: 'listing', id: W.listing, revision: 2 }], ranges: ["'Hub done'!A5:D5"] });
+    const h1 = await D.sheetHeld(direct(W.b), 'P', h0.rows);
+    ok(h1.ids[W.listing] && h1.recordTabs.Listings && h1.tabs['Hub done'] && !h1.tabs.Listings && !h1.all, 'sheetHeld: an open save holds its records (ids, and their tabs in recordTabs) and the whole tab of each cell range');
+    ok(h1.since.Listings && h1.since['Hub done'], 'sheetHeld: since: the tabs a row added after the last check touched');
+    W.E.post({ type: 'save', key: KEY, action: 'save', op: 'opsince00001', steps: [{ append: 'To do', values: [['x']] }] });
+    const h2 = await D.sheetHeld(direct(W.b), 'P', h1.rows); ok(h2.since['To do'] && !h2.since.Listings && h2.rows === h1.rows + 1, 'sheetHeld: a committed save that landed in between is in since (whatever its state)');
+    row('opheldbbbb2', 'save', 'intent', { records: [{ entity: 'mystery', id: 'X-1' }] }); ok((await D.sheetHeld(direct(W.b), 'P')).all, 'sheetHeld: an open save naming a record type it doesn’t know holds everything');
+    const W2 = engineWorld(); W2.E.call('saveJournal_', W2.E.call('saveLog_'), 'opheldcccc3', P, 'save', 'intent', { records: [] }, '', []);
+    ok((await D.sheetHeld(direct(W2.b), 'P')).all, 'sheetHeld: an open save that names nothing holds everything');
+    const W3 = engineWorld(); W3.E.call('saveJournal_', W3.E.call('saveLog_'), 'opheldddddd4', P, 'save', 'intent', { records: [{ entity: 'listing', id: W3.listing }] }, '', []);
+    const lg = W3.b.getSheetByName('Saves'); lg.rows[lg.rows.length - 1][7] = '{broken'; ok((await D.sheetHeld(direct(W3.b), 'P')).all, 'sheetHeld: an open save whose receipt can’t be read holds everything');
+    const W4 = engineWorld(); W4.E.call('saveJournal_', W4.E.call('saveLog_'), 'migrate.x1', P, 'migrate', 'intent', { records: [] }, '', []);
+    ok(/migration/.test((await D.sheetHeld(direct(W4.b), 'P')).all), 'sheetHeld: an open migration holds everything');
+    ok(await D.sheetHeld(direct(W.b, t => t === 'Saves'), 'P').then(() => false, () => true), 'sheetHeld: a journal that can’t be read throws (the caller shows nothing new)');
+    const W5 = engineWorld(); W5.b.getSheetByName('Saves').rows[0][6] = 'Status'; ok(await D.sheetHeld(direct(W5.b), 'P').then(() => false, () => true), 'sheetHeld: a journal whose columns moved throws');
+    ok(await D.sheetHeld(async () => ({ isError: true, content: [{ text: 'quota' }] }), 'P').then(() => false, () => true), 'sheetHeld: an error answer (not thrown) also throws');
+    ok(await D.sheetHeld(async () => { throw new Error('Requested entity was not found.'); }, 'P').then(() => false, () => true), 'sheetHeld: only "no such tab" means no journal; any other "not found" throws');
+    const W7 = engineWorld(), b7 = new Book('Q', { Listings: [['Address']] }), e7 = await D.sheetHeld(direct(b7), 'Q');   // then the first save lands
+    const s7 = await D.sheetHeld(direct({ getSheetByName: n => n === 'Saves' ? W7.b.getSheetByName('Saves') : b7.getSheetByName(n) }), 'Q', e7.rows);
+    ok(e7.rows === 0 && s7.since.Listings, 'sheetHeld: since 0 (no journal yet) is a count: the first save, landing mid-read, is in since');
+    const W6 = engineWorld(), g6 = await D.sheetHeld(direct(W6.b), 'P'); W6.b.getSheetByName('Saves').rows.pop();
+    ok((await D.sheetHeld(direct(W6.b), 'P', g6.rows)).since['*'], 'sheetHeld: a journal that got shorter since: unknown (\'*\'), so the caller reads again'); }
+
   console.log((failN ? 'FAIL' : 'PASS') + ': durable saves v4 (' + pass + ' checks' + (failN ? ', ' + failN + ' failed' : '') + ': one server gate, baselines fixed when Chris makes the change, verified principal, sealed and locked storage)');
   process.exit(failN ? 1 : 0);
 })().catch(e => { console.error('FAIL: crashed', e); process.exit(1); });

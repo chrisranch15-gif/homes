@@ -46,12 +46,12 @@ async function desk(w, opts) {
   const mb = opts.mailbox ? DS.mailbox(raw, 'P', 'desk') : null;
   await D.signIn(opts.mailbox ? { principal: 'claude.ai', mailbox: mb } : { principal: 'chris:office', secret: KEY, engine });
   const t = { dev, D, notes, text: opts.text !== undefined ? opts.text : dev.store.getItem('lc.state') };
-  const fresh = t.text == null; if (fresh) t.text = state('seed');
+  const fresh = opts.fresh !== undefined ? opts.fresh : t.text == null; if (t.text == null) t.text = state('seed');
   const read = opts.mailbox ? DS.sheetReader(raw, 'P', 'chris') : DS.engineReader(engine);
   let hide = 0;
   t.ds = DS.create({ read: async (e, l) => { if (dev.down) throw new Error('offline'); if (e === 'deskState' && hide > 0) { hide--; return []; }
       const r = await read(e, l); if (e === 'deskState' && t.duringRead) { const f = t.duringRead; t.duringRead = null; await f(); } return r; },
-    save: req => D.save(req), status: op => (opts.mailbox ? mb : engine)({ action: 'status', op }), waiting: () => D.waiting(), forget: id => D.forget(id), deskUrl: opts.deskUrl || DESK, fresh, body: () => t.text,
+    save: req => D.save(req), status: op => (opts.mailbox ? mb : engine)({ action: 'status', op }), waiting: () => D.waiting(), forget: id => D.forget(id), deskUrl: opts.deskUrl || DESK, fresh, first: opts.first, cleanStart: opts.cleanStart, body: () => t.text,
     adopt: s => { t.text = s; dev.store.setItem('lc.state', s); }, notify: x => notes.push(x), store: dev.store });
   t.hideOnce = () => { hide = 1; };
   t.edit = async s => { use(dev); t.text = s; dev.store.setItem('lc.state', s); t.ds.persist(s); };   // what the Desk's save() does
@@ -216,6 +216,26 @@ const bodyOf = r => r && r.fields.body;
     await N.ds.createNow(); use(N.dev);
     ok(w2.records().length === 1 && bodyOf(w2.records()[0]) === state('new-work'), '“Save this as the Desk” makes the record');
   }
+  // ================= the starter copy stays a starter copy across reloads; edits made before the sync starts are never "saved" =================
+  { const w = world(), N = await desk(w); await N.sync();
+    ok(N.ds.status().state === 'local' && !N.notes.some(x => x.kind === 'firstsave') && w.records().length === 0, 'a new Desk with nothing on it: nothing saved, and it isn’t called synced');
+    N.dev.store.setItem('lc.state', N.text);   // the artifact's empty storage made the device keep the starter copy (snapshot handler)
+    const N2 = await desk(w, { device: N.dev }); await N2.sync();
+    ok(w.records().length === 0 && N2.ds.status().state === 'local', 'after a reload it is still the starter copy: no record is created on its own');
+    await N2.edit(state('real-work')); await N2.sync();
+    ok(w.records().length === 0 && N2.notes.some(x => x.kind === 'firstsave'), 'work on it after the reload: Chris is asked, nothing is created on its own');
+    await N2.ds.createNow(); use(N2.dev);
+    ok(w.records().length === 1 && N2.dev.store.getItem('lc.desk.fresh') === null, '“Save this as the Desk” makes the record, and the starter mark is cleared');
+  }
+  { const w = world(), A = await desk(w, { text: state('A-saved') }); await A.sync();
+    const B = await desk(w, { text: state('B-typed-while-loading'), fresh: true, first: state('seed') }); await B.sync();   // a new device: typed before the sync started
+    const n = B.notes.find(x => x.kind === 'restore');
+    ok(n && B.dev.store.getItem(n.key) === state('B-typed-while-loading') && B.text === state('A-saved'), 'edits made before the sync started are backed up and offered back, never dropped as if saved');
+    const C = await desk(w, { text: state('artifact-copy'), cleanStart: true }); await C.sync();   // opened from the artifact's storage (a saved copy)
+    ok(C.text === state('A-saved') && !C.notes.some(x => x.kind === 'restore'), 'a copy loaded from the artifact’s storage is not unsaved work: the Sheet’s newer state just opens');
+    const U = await desk(w, { text: state('U'), deskUrl: '__ARTIFACT_URL__' }); await U.sync();
+    ok(U.ds.status().state === 'unlinked' && U.notes.some(x => x.kind === 'unlinked' && /without its own address/.test(x.why)), 'a Desk built without its own address says so (never looks synced)');
+  }
   // ================= a change made while a pass waits on the network never loses its pairing with lc.state =================
   { const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
     A.duringRead = () => A.edit(state('A2-during-read'));
@@ -353,9 +373,21 @@ const bodyOf = r => r && r.fields.body;
       ok(bad.length === 0, kind + ': a save stopped after any of its writes reads as held, as the state before it (whole), or exactly as the engine reads it once recovery finished it' + (bad.length ? ': ' + bad.slice(0, 3).join(' | ') : ''));
     }
     // a save landing on every read: the Desk gives up for this pass (treated like a dropped connection), never shows what it read
-    const w = world(); let n = 0; const raw = async (s2, n2, i2) => { const r = await w.tool(s2, n2, i2); if (/Saves/.test(i2.range)) r.values = r.values.concat([['op-busy-' + (n++)]]); return r; };
+    const w = world(); let n = 0; const raw = async (s2, n2, i2) => { if (/^'Saves'!A1/.test(i2.range)) w.b.getSheetByName('Saves').appendRow(['op-busy-' + (n++), new Date(), 'chris', 'office', 'office key', 'save', 'committed', JSON.stringify({ op: 'x', records: [{ entity: 'deskState', id: 'K-' + 'a'.repeat(20), revision: n }] })]); return w.tool(s2, n2, i2); };   // another save lands on every look
     let msg = ''; try { await DS.sheetReader(raw, 'P', 'chris')('deskState', { listing: w.listing }); } catch (e) { msg = e.message; }
     ok(/landing/.test(msg), 'saves landing on every read: the read is given up for this pass and tried again on the next, never shown');
+  }
+  // ================= the mailbox turns a Desk save down: said plainly, kept on the device, not retried on its own =================
+  { const w = world({ mailbox: true }); w.E.call('saveDrain_'); const A = await desk(w, { text: state('A1') }); await A.sync();
+    const C = await desk(w, { mailbox: true }); await C.sync(); await C.edit(state('C-turned-down')); await C.sync();
+    const sh = w.b.getSheetByName('Save requests'), last = sh.getLastRow();
+    sh.rows[last - 1][4] = JSON.stringify({ ok: false, agent: 'chris', conflict: false, reason: 'the Sheet mailbox can’t change Desk state (that needs a verified key)' });   // as the drain answers under a stricter setting
+    await C.flush(); await C.sync();
+    const n = C.notes.find(x => x.kind === 'refused');
+    ok(n && /mailbox can’t change Desk state/.test(n.why) && C.ds.status().state === 'paused' && C.dev.store.getItem('lc.state') === state('C-turned-down') && bodyOf(w.records()[0]) === state('A1'),
+      'a mailbox refusal is shown with its reason; the change stays on the device and nothing is overwritten');
+    const rows = sh.getLastRow(); await C.sync(); await C.sync();
+    ok(sh.getLastRow() === rows && !C.notes.some(x => x.kind === 'stuck'), 'and it isn’t sent again on its own, nor called “retrying”');
   }
   // ================= too big: said plainly, and the mailbox answers instead of retrying forever =================
   { const w = world({ mailbox: true }); w.E.call('saveDrain_');

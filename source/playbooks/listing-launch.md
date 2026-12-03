@@ -145,6 +145,27 @@ review (the review copy and "What will be shared"), Approved, publishing, Live (
 Seller portal · Queued, Blocked (with the names-and-emails form in the Office), Ready for review (the code), or Access on (the link with
 its code). The approval buttons show only when it's Ready for review, and each asks for a second tap.
 
+### The sellers' "photo preview" email (Chris, Dec 3, 2026: the standard for every listing)
+Prepared with the gallery and the portal, worked out from the listing's own state (`email()` in preview.js), and shown to Chris in the
+Office and the Desk for review. The system never sends it and never saves it as a draft; a second tap or a Retry can't make a second one.
+Once the gallery is Live, "Open in my email" opens it in Chris's own email, where he picks the recipients and sends it himself (rule 1).
+
+> Subject: Your home photos are in
+>
+> Hi {the sellers' first names},
+>
+> The photos are in, and they look great! I put together a preview so you can take a first look.
+>
+> [View your photo preview]({that listing's gallery link}#for={first names})
+>
+> I'll send you the full listing page when it's ready to share.
+>
+> {the agent's first name, from the profile (rule 18)}
+
+Leave out photo-viewing instructions, requests for feedback and invitations to forward. A paragraph for one listing only (like 239's
+photo-cleanup note) is not in the template: Chris adds it himself before his name. Plain-text email can't carry link text, so the link
+sits on its own line under "View your photo preview". Checked by copy_check.py.
+
 "What will be shared" (Chris sees it before he publishes): the photo count and the list in order, what is held back, the exact sentence
 **"Anyone who receives this link can open and forward it. No sign-in."**, and the exact link.
 

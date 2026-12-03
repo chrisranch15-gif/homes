@@ -18,7 +18,7 @@ floor coverings, HOA dues and contact, remarks, showing instructions, condition.
 
 ## The sellers' photo preview (`preview`)
 
-`trio` and `groups` (rooms in walk-through order) set up the sellers' gallery: an unlisted page anyone with the link can open and
+`hero` (a fallback), `trio` and `groups` (rooms in walk-through order) set up the sellers' gallery: an unlisted page anyone with the link can open and
 forward (`source/public-site/drive_preview.py`, built from the listing's Drive folder; see listing-launch.md, "Photo preview from Drive").
 - The opening photo (the hero and viewer photo 1) is the first photo of the group titled Front, Outside or Exterior; `preview.hero`
   is Chris's override.

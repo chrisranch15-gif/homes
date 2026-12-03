@@ -220,6 +220,8 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
   s = await pv(); ok(s.state === 'ready' && /Ready for review/.test(s.text), '239: Gallery · Ready for review', s.text);
   const share = await page.innerText('#pvshare');
   ok(/What will be shared/.test(share) && /27 photos, no floor plan: 29, 28, 27/.test(share) && (share.split('\n')[1].split(':')[1].match(/\b\d\d\b/g) || []).length === 27 && !/\b03\b|\b11\b/.test(share.split('\n')[1] || ''), '239: What will be shared: 27 photos and the list, opening on 29', share);
+  { const em = await page.$$eval('#pvemail', els => els.map(e => [e.dataset.open, !!e.querySelector('[data-act="pvmail"]'), (e.querySelector('textarea') || {}).value || '']));
+    ok(em.length === 1 && em[0][0] === '0' && !em[0][1] && /^Hi Pat and Lee,/.test(em[0][2]), '239: the sellers\' email is prepared for review with the gallery; it can\'t be opened to send until the gallery is live', JSON.stringify(em)); }
   ok(/2 photos held back for your OK/.test(share), '239: says what is held back, without details', share);
   ok(await page.innerText('#pvforward') === 'Anyone who receives this link can open and forward it. No sign-in.', '239: the forward warning, word for word');
   ok(await page.innerText('#pvurl') === r239.live_url, '239: the exact link it will have');
@@ -276,10 +278,14 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
   // 9. Both links on the right listing, in the Office and the Desk, after a refresh at phone size
   await page.reload(); await page.waitForSelector('#listings .lrow');
   for (const [home, rep] of [[H239, r239], [H42, r42]]) {
-    { const rt = await page.innerText(`#listings .lrow[data-a="${home}"]`); ok(/gallery live · portal on/.test(rt), home + ': the listing row says gallery live · portal on', rt + ' | job ' + JSON.stringify(jobsFor(home)) + ' | listing ' + JSON.stringify(PK.listing(tabRows('Listings'), home))); }
+    { await page.waitForFunction(h => { const el = document.querySelector(`#listings .lrow[data-a="${h}"]`); return el && /gallery live · portal on/.test(el.innerText); }, home, { timeout: 20000 }).catch(() => { });   // the fresh read, after the cached one
+    const rt = await page.innerText(`#listings .lrow[data-a="${home}"]`); ok(/gallery live · portal on/.test(rt), home + ': the listing row says gallery live · portal on', rt + ' | job ' + JSON.stringify(jobsFor(home)) + ' | listing ' + JSON.stringify(PK.listing(tabRows('Listings'), home))); }
     await openListing(home);
     ok(await page.getAttribute('#pvstate a.pv-live', 'href') === rep.live_url, home + ': Office, after a refresh: its own gallery link');
     ok(await page.getAttribute('#pvportal a.pv-portal', 'href') === 'https://homes.ranchpnw.com/sellers#code=' + sellersFor(home)[0].Code, home + ': Office, after a refresh: its own portal link with its code');
+    { const first = home === H239 ? 'Pat and Lee' : 'Sam and Alex', em = await page.$$eval('#pvemail', els => els.map(e => [e.dataset.open, (e.querySelector('textarea') || {}).value || '', !!e.querySelector('[data-act="pvmail"]')]));
+      ok(em.length === 1 && em[0][0] === '1' && em[0][2] && em[0][1].startsWith('Hi ' + first + ',\n\n') && em[0][1].includes(rep.live_url + '#for=' + encodeURIComponent(first)) && em[0][1].endsWith('\n\nChris'),
+        home + ': one photo-preview email for Chris to review: its sellers\' first names, its own gallery link, signed from the profile', JSON.stringify(em)); }
     await page.click('[data-act="close"]');
   }
   await shot('02-office-live');
@@ -294,7 +300,9 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
     const links = async () => { await desk.waitForSelector('#preview a.pv-live', { timeout: 20000 }).catch(() => { }); return [await desk.getAttribute('#preview a.pv-live', 'href').catch(() => null), await desk.getAttribute('#preview a.pv-portal', 'href').catch(() => null)]; };
     await desk.goto(BASE + '/desk/#desk'); let [live, portal] = await links();
     const want = [rep.live_url, 'https://homes.ranchpnw.com/sellers#code=' + sellersFor(home)[0].Code];
-    ok(n > 0 && live === want[0] && portal === want[1], home + ': Desk: its own gallery and portal links', live + ' / ' + portal);
+    ok(n > 0 && live === want[0] && portal === want[1], home + ': Desk: its own gallery and portal links', live + ' / ' + portal + ' | n=' + n + ' | ' + (await desk.$eval('#preview', el => el.outerHTML.slice(0, 600)).catch(() => 'no #preview: ' + desk.url())) + ' | ' + derrs.join(' | '));
+    { const first = home === H239 ? 'Pat and Lee' : 'Sam and Alex', body = await desk.$eval('#pvebody', t => t.value).catch(() => '');
+      ok(body.startsWith('Hi ' + first + ',') && body.includes(rep.live_url + '#for=' + encodeURIComponent(first)) && await desk.$$eval('#pvemail', x => x.length) === 1, home + ': Desk: the same sellers\' email for review, its own names and link', body.slice(0, 80)); }
     await desk.reload(); [live, portal] = await links();
     ok(live === want[0] && portal === want[1], home + ': Desk, after a refresh at phone size: still there', live + ' / ' + portal);
     if (SHOTS) await desk.screenshot({ path: path.join(SHOTS, '04-desk-' + home.slice(0, 4).trim() + '.png') });
@@ -319,8 +327,8 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
   const sh = sheet(), hi = sh.Sellers[0].indexOf('Access'), ri = sh.Sellers.findIndex(x => PK.hk(x[2]) === PK.hk(H42));
   await eng({ op: 'tool', server: 'Google Sheets', name: 'update_values', input: { range: "'Sellers'!" + PK.col(hi) + (ri + 1), values: [['Off']] } });
   let api = await portalApi(s42[0].Code); ok(!api.ok && /isn’t open yet/.test(api.reason) && !JSON.stringify(api).includes('Sam and Alex'), 'portal with the right code before Access is On: refused, no seller data', JSON.stringify(api));
-  await sp.goto(BASE + '/sellers.html#code=' + s42[0].Code); await sp.waitForSelector('#lf'); await sp.click('#lf button'); await sp.waitForTimeout(800);
-  ok(/isn’t open yet/.test(await sp.innerText('body')) && !/Sam and Alex/.test(await sp.innerText('body')), 'the portal page says it isn\'t open yet, and shows nothing else');
+  await sp.goto(BASE + '/sellers.html#code=' + s42[0].Code); await sp.waitForSelector('#lf'); await sp.fill('#code', s42[0].Code); await sp.click('#lf button'); await sp.waitForTimeout(800);   // the same page: only the hash changed
+  ok(/isn’t open yet/.test(await sp.innerText('body')) && !/Sam and Alex/.test(await sp.innerText('body')), 'the portal page says it isn\'t open yet, and shows nothing else', (await sp.innerText('body')).slice(0, 300));
   r = await (await fetch(ENGINE, { method: 'POST', body: JSON.stringify({ type: 'seller-message', code: s42[0].Code, name: 'x', question: 'hello', page: '4242', listing: H42 }) })).json();
   ok(!r.ok, 'a closed portal\'s code can\'t send a message either', JSON.stringify(r));
   await eng({ op: 'tool', server: 'Google Sheets', name: 'update_values', input: { range: "'Sellers'!" + PK.col(hi) + (ri + 1), values: [['On']] } });

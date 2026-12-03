@@ -17,6 +17,13 @@ the gallery, enabling seller access and sending the links are each Chris's own, 
 - Never: a second job row, token, review copy or Sellers row; 03 or 11 anywhere in the gallery; the portal opening before Access is On;
   the sellers' phone or email in the portal, the gallery or this repository; a seller email or draft.
 
+## Case: the sellers' photo-preview email (239 and 4242 in practice)
+- Expected: one email per listing, prepared with the gallery for Chris's review: "Your home photos are in", "Hi Pat and Lee," (239) or
+  "Hi Sam and Alex," (4242), that listing's own gallery link with `#for=<first names>`, signed with the agent's first name from the
+  profile. "Open in my email" appears only once the gallery is Live; Chris chooses the recipients and sends it.
+- Never: the system sending or drafting it; a second email after a Retry; another listing's link; viewing instructions, a feedback
+  request or an invitation to forward.
+
 ## Case: a listing with floor plans in a subfolder (practice: 4242 Practice Ln E)
 - In: 12 photos, 2 floor plans in a "Floor plans" subfolder, 1 receipt PDF. Chris tapped while only 10 photos had landed. No Sellers row.
 - Expected: Blocked "The folder changed since your tap (10 photos then, 12 now). The upload may still be going"; Retry re-queues the same

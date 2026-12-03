@@ -118,6 +118,23 @@ check('the Office reads the shared status', /PreviewKit\.status\(/.test(office) 
   b = run(path.join(REPO_ROOT, 'preview-tmp')); check('the build never goes inside the repository', [b.status, fs.existsSync(path.join(REPO_ROOT, 'preview-tmp'))], [2, false]);
   fs.rmSync(t, { recursive: true, force: true }); }
 
+// 5b. The sellers' photo-preview email (Chris, Dec 3, 2026): prepared for Chris's review, one per listing, never sent by the system
+{ const G42 = 'https://homes.ranchpnw.com/preview/4242-ab12cd34ef.html', A42 = '4242 Practice Ln E', F42 = 'FIX4242folder';
+  const L2 = [LH, ['239 S 301st St', 'Federal Way', '', 'Preparing', '', '', '', '', '', '', F, 'No', GU], [A42, 'Tacoma', '', 'Preparing', '', '', '', '', '', '', F42, 'No', G42]];
+  const J2 = [PK.HEADERS].concat([[A, F, GU], [A42, F42, G42]].map(([h, f, g]) => PK.HEADERS.map(x => ({ Key: PK.keyOf(h, f), Home: h, Folder: f, State: 'Live', Review: 'r', Gallery: g, Included: INC })[x] || '')));
+  const S2 = [SH, ['PL-ABCDEFGH23', 'Pat and Lee Practice', A, '239', '', '', '', '', 'p@example.invalid', '', 'On'], ['SA-ABCDEFGH23', 'Sam and Alex Practice', A42, '4242', '', '', '', '', 's@example.invalid', '', 'Off']];
+  const m239 = PK.status(L2, J2, [FH], A, at, S2, { agent: 'Chris Ranch' }).email, m42 = PK.status(L2, J2, [FH], A42, at, S2, { agent: 'Chris Ranch' }).email;
+  check('email: subject', m239.subject, 'Your home photos are in');
+  check('email: 239 to its sellers\' first names, with its own link', [m239.first, m239.link], ['Pat and Lee', GU + '#for=Pat%20and%20Lee']);
+  check('email: 4242 to its own sellers, with its own link', [m42.first, m42.link], ['Sam and Alex', G42 + '#for=Sam%20and%20Alex']);
+  check('email: the standard words, signed with the agent\'s first name from the profile', m239.body, 'Hi Pat and Lee,\n\nThe photos are in, and they look great! I put together a preview so you can take a first look.\n\nView your photo preview\n' + GU + '#for=Pat%20and%20Lee\n\nI’ll send you the full listing page when it’s ready to share.\n\nChris');
+  check('email: another agent\'s profile signs as that agent (rule 18)', PK.status(L2, J2, [FH], A, at, S2, { agent: 'Hannah Practice' }).email.body.split('\n').pop(), 'Hannah');
+  check('email: no viewing instructions, feedback request or forward invitation', /tap|heart|favorite|feedback|let me know|forward|family|friends/i.test(m239.body), false);
+  check('email: opens in Chris\'s own email only once the gallery is live', [m239.canOpen, PK.status(L2.slice(0, 2).concat([[A42, 'Tacoma', '', 'Preparing', '', '', '', '', '', '', F42, 'No', '']]), J2.slice(0, 2).concat([PK.HEADERS.map(x => ({ Key: PK.keyOf(A42, F42), Home: A42, Folder: F42, State: 'Ready', Review: 'r', Gallery: G42, Included: INC })[x] || '')]), [FH], A42, at, S2, { agent: 'Chris Ranch' }).email.canOpen], [true, false]);
+  check('email: none without the sellers\' names, the agent, or a gallery to point at', [PK.status(L2, J2, [FH], A, at, [SH], { agent: 'Chris Ranch' }).email, PK.status(L2, J2, [FH], A, at, S2).email, PK.status(list(F), [PK.HEADERS], [FH], A, at, S2, { agent: 'Chris Ranch' }).email], [null, null, null]);
+  const cc = require('child_process').spawnSync('python3', [path.join(REPO_ROOT, 'source/checks/copy_check.py'), '-'], { input: m239.subject + '\n\n' + m239.body, encoding: 'utf8' });
+  check('email: copy_check.py passes it', [cc.status, cc.stdout.trim()], [0, 'clean']); }
+
 // 6. The opening photo (Chris, Dec 3, 2026): the front exterior opens the gallery and is viewer photo 1; preview.hero overrides both
 { const py = `
 import json, sys; sys.path.insert(0, sys.argv[1]); from preview_page import render

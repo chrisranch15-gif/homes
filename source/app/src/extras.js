@@ -320,7 +320,7 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1:Z400" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Photo folders'!A1:L200" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Sellers'!A1:Z300" }).catch(() => null)
-    ]).then(r => { ui.pjobRows = r[13] ? liveRows(r[13]) : ui.pjobRows; ui.pfRows = r[14] ? liveRows(r[14]) : ui.pfRows; ui.sellerRows = r[15] ? PreviewKit.sellerSlim(liveRows(r[15])) : ui.sellerRows;   // slimmed: no emails kept ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+    ]).then(r => { ui.pjobRows = r[13] ? liveRows(r[13]) : ui.pjobRows; ui.pfRows = r[14] ? liveRows(r[14]) : ui.pfRows; ui.sellerRows = r[15] ? PreviewKit.sellerSlim(liveRows(r[15])) : ui.sellerRows; /* slimmed: no emails kept */ ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -366,7 +366,7 @@ function photoBlock() {
 function whenMs(v) { const t = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t) || /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t); if (!m) return 0;   // sheet dates in either shape, read the same on every browser
   const [y, mo, d] = /\//.test(t) ? [m[3], m[1], m[2]] : [m[1], m[2], m[3]]; return new Date(+y, +mo - 1, +d, +(m[4] || 12), +(m[5] || 0)).getTime(); }
 /* ---------- Photos are in Drive: the sellers' gallery and portal, the same status and buttons as the Office (PreviewKit, preview.js) ---------- */
-function previewNow() { return typeof PreviewKit === 'undefined' || !ui.listRows ? null : PreviewKit.status(ui.listRows, ui.pjobRows || [], ui.pfRows || [], street(), Date.now(), ui.sellerRows || []); }
+function previewNow() { return typeof PreviewKit === 'undefined' || !ui.listRows ? null : PreviewKit.status(ui.listRows, ui.pjobRows || [], ui.pfRows || [], street(), Date.now(), ui.sellerRows || [], { agent: (T().agent || {}).name || '' }); }
 function previewBlock() {
   const st = previewNow(); if (!st || !isStaff()) return '';
   const btn = (t, act, extra, ghost) => `<button class="${ghost ? 'chip' : 'btn'}" data-act="${act}"${extra || ''} ${ui.busy === 'preview' ? 'disabled' : ''}>${t}</button>`;
@@ -384,11 +384,16 @@ function previewBlock() {
   const portal = `<div id="pvportal" data-state="${esc(p.state)}" style="margin-top:12px"><div class="t" style="font-size:15px">Seller portal · ${esc(p.text)}</div>
     ${p.detail ? `<p class="small muted" style="margin:4px 0 0">${esc(p.detail)}</p>` : ''}${p.needsPeople ? '<p class="small muted" style="margin:4px 0 0">Add the sellers’ names and emails on the listing in the Office.</p>' : ''}${p.names || p.phone ? `<p class="small" id="pvcontact" style="margin:4px 0 0">${esc(p.names)}${p.names && p.phone ? ' · ' : ''}${p.tel ? `<a class="pv-tel" href="tel:${esc(p.tel)}">${esc(p.phone)}</a>` : esc(p.phone)}</p>` : ''}
     ${p.link ? `<p class="small" style="margin:4px 0 0"><a class="pv-portal" href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.link)}</a></p>` : ''}${pacts ? `<div class="chips" style="margin-top:8px">${pacts}</div>` : ''}</div>`;
+  const m = st.email;   // the sellers' photo-preview email, for Chris to review: never sent or drafted by the system (rule 1)
+  const mail = m ? `<div id="pvemail" data-open="${m.canOpen ? 1 : 0}" style="margin-top:12px"><div class="t" style="font-size:15px">Email to the sellers · for your review</div>
+    <p class="small muted" style="margin:4px 0 0">Subject: <span id="pvesub">${esc(m.subject)}</span></p>
+    <textarea id="pvebody" rows="9" style="width:100%;margin-top:6px;font:inherit;font-size:14px;line-height:1.45;padding:8px;border:1px solid var(--line);border-radius:8px">${esc(m.body)}</textarea>
+    <p class="small muted" style="margin:4px 0 0">${esc(m.note)}</p>${m.canOpen ? `<div class="chips" style="margin-top:8px">${btn('Open in my email', 'preview-mail')}</div>` : ''}</div>` : '';
   return `<div class="sharebar" id="preview" data-state="${esc(st.state)}"><div class="eyebrow">Sellers’ photos and portal</div>
     <div class="t" style="margin-top:6px">Gallery · ${esc(st.text)}${links ? ' · ' + links : ''}</div>
     ${st.detail ? `<p class="small muted" style="margin:6px 0 0">${esc(st.detail)}</p>` : ''}${st.suggest ? `<p class="small" style="margin:6px 0 0">${esc(st.suggest)}</p>` : ''}
     ${st.state === 'none' ? '<p class="small muted" style="margin:6px 0 0">Link the folder from the listing in the Office.</p>' : ''}
-    <div class="chips" style="margin-top:12px">${acts}</div>${share}${portal}<p class="small muted" style="margin-top:10px">Publishing the gallery and opening the portal each wait for your tap. Nothing goes to the sellers: you send the links yourself.</p></div>`;
+    <div class="chips" style="margin-top:12px">${acts}</div>${share}${portal}${mail}<p class="small muted" style="margin-top:10px">Publishing the gallery and opening the portal each wait for your tap. Nothing goes to the sellers: you send the links yourself.</p></div>`;
 }
 async function previewSheet(range) { return liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range })); }
 async function previewIn(el, act) {   // the same taps as the Office: the engine when it can be reached (office.ranchpnw.com/desk), else the same cells written for it
@@ -825,6 +830,7 @@ Object.assign(A, {
   'preview-in': el => previewIn(el),
   'preview-publish': el => previewIn(el, 'preview-publish'),
   'preview-access': el => previewIn(el, 'preview-access'),
+  'preview-mail': () => { const t = document.getElementById('pvebody'), s = document.getElementById('pvesub'); location.href = 'mailto:?subject=' + encodeURIComponent(s ? s.textContent : '') + '&body=' + encodeURIComponent(t ? t.value : ''); },   // Chris's own email, his recipients, his Send
   'social-sync': () => socialSync(),
   'live-load': () => liveLoad(),
   'share-listing': async () => { try { if (navigator.share) { await navigator.share({ title: '19917 145th St E · Tehaleh', text: SHARE_TEXT, url: PUBLIC_PAGE }); return; } } catch (e) { if (e && e.name === 'AbortError') return; } copy(PUBLIC_PAGE); },

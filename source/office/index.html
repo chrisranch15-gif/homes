@@ -1183,7 +1183,8 @@ function stageOf(a) {
    the PORTAL (private; one Sellers row with a code, Access Off). Publishing the gallery and turning on access are each Chris's own tap,
    recorded with who and when. Sending either link to the sellers is always his own step: nothing here sends or drafts. ---------- */
 const pvBy = () => AGENT_NAME_OFFICE.split(' ')[0];   // who approved, on the job row (the agent's own name)
-function previewOf(a) { const sh = S.sheet || {}; return typeof PreviewKit === 'undefined' || !sh.listraw ? null : PreviewKit.status(sh.listraw, sh.pjobs || [], sh.pfolders || [], a, Date.now(), sh.sellers || []); }
+function previewOf(a) { const sh = S.sheet || {}; return typeof PreviewKit === 'undefined' || !sh.listraw ? null : PreviewKit.status(sh.listraw, sh.pjobs || [], sh.pfolders || [], a, Date.now(), sh.sellers || [], { agent: pvAgent() }); }
+function pvAgent() { try { return SIG.name; } catch (e) { return ''; } }   // the agent's own name from the profile (rule 18); SIG loads later in the page
 function pvShort(a) { const st = previewOf(a); if (!st) return ''; const g = { queued: 'gallery queued', building: 'gallery building', ready: 'gallery ready for review', publishing: 'gallery publishing', live: 'gallery live', blocked: 'gallery blocked' }[st.state];
   return g ? 'Photos: ' + g + (st.portal.state === 'on' ? ' · portal on' : st.portal.state === 'ready' ? ' · portal ready for review' : st.portal.state === 'blocked' ? ' · portal blocked' : '') : st.suggest ? 'Photos look finished' : ''; }
 function pvSure(a, act) { return S.pvSure && S.pvSure.a === a && S.pvSure.act === act && Date.now() - S.pvSure.t < 15000; }
@@ -1195,6 +1196,13 @@ function pvActs(st, a) {
   if (st.state === 'live') return go('Photos are in Drive', 1);
   if (st.state === 'none') return `<button class="pill ghost" type="button" data-act="listing" data-a="${esc(a)}">Link the folder</button>`;
   return go('Photos are in Drive');
+}
+function pvEmailHtml(st, n) {   // the sellers' photo-preview email, for Chris to review: never sent or drafted by the system (rule 1)
+  const m = st.email; if (!m) return '';
+  return `<div class="row plain" id="pvemail" data-open="${m.canOpen ? 1 : 0}"><div class="body"><div class="t" style="font-size:15px">Email to the sellers · for your review</div>
+    <div class="s">Subject: <span id="pvesub">${esc(m.subject)}</span></div>
+    <textarea id="pvebody-${n}" class="pvebody" rows="9" style="width:100%;margin-top:6px;font:inherit;font-size:14px;line-height:1.45;padding:8px;border:1px solid var(--line);border-radius:8px">${esc(m.body)}</textarea>
+    <div class="s">${esc(m.note)}</div></div><div class="acts">${m.canOpen ? `<a class="pill" id="pvemailgo" href="#" data-act="pvmail" data-n="${esc(n)}">Open in my email</a>` : ''}</div></div>`;
 }
 function pvShareHtml(st) {   // "What will be shared": the count, the photos, what's held back, the forward warning, the exact link
   const sh = st.share; if (!sh) return '';
@@ -1220,7 +1228,7 @@ function pvBlock(a) {
     ${chk ? `<p class="s" style="margin:-4px 0 10px">${chk.ok ? `Found <b>${esc(chk.name)}</b>: ${esc(chk.counts)}. Is that the right folder?` : esc(chk.reason)}</p>` : st.folderName ? `<p class="s" style="margin:-4px 0 10px">Linked: ${esc(st.folderName)}</p>` : ''}
     <div class="acts">${chk && chk.ok ? `<button class="pill" type="button" data-act="pvfolder" data-save="1" data-a="${esc(a)}">Yes, link it</button>` : `<button class="pill ghost" type="button" data-act="pvfolder" data-a="${esc(a)}">${st.folder ? 'Change folder' : 'Check the folder'}</button>`}
     <label style="display:flex;align-items:center;gap:8px;font-size:14px;min-height:44px;cursor:pointer"><input type="checkbox" data-act="pvplan" data-a="${esc(a)}" ${st.required ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--accent)">Floor plan required</label></div></form>`;
-  return `<h4 class="mini" style="margin-top:16px">Sellers’ photos and portal</h4><div class="group">${line}${pvShareHtml(st)}${pvPortalHtml(st, a, n)}</div>${folder}<p class="note" style="margin:6px 0 0">Publishing the gallery and opening the portal each wait for your tap. Nothing goes to the sellers: you send the links yourself.</p>`;
+  return `<h4 class="mini" style="margin-top:16px">Sellers’ photos and portal</h4><div class="group">${line}${pvShareHtml(st)}${pvPortalHtml(st, a, n)}${pvEmailHtml(st, n)}</div>${folder}<p class="note" style="margin:6px 0 0">Publishing the gallery and opening the portal each wait for your tap. Nothing goes to the sellers: you send the links yourself.</p>`;
 }
 async function pvReload(a) { try { await loadSheet(); } catch (e) { } render(); if ($('#sheet') && a) deskView(a); }
 async function pvCell(a, name, value, tab) {   // claude.ai (no engine key here): write one cell by its header, the header too if it's new
@@ -1872,6 +1880,7 @@ document.addEventListener('click', async e => {
   else if (a === 'socopen') socSheet(b.dataset.k);
   else if (a === 'socnow') { const n = (String(b.dataset.a).match(/^\d{3,6}/) || [b.dataset.a])[0]; runSocialNow(b.dataset.a, b.dataset.m); append('Hub done', [[nowStamp(), 'socnow:' + n + ':' + b.dataset.m, 'asked for ' + b.dataset.m + ' posts', '']]).then(() => loadSheet().then(render)).catch(() => {}); toast('Making them now. They’ll show up here for your OK in a few minutes. Nothing posts until you approve.'); }
   else if (a === 'pvsent') { markDone({ id: 'pv:' + b.dataset.k, subject: b.dataset.t }, 'sent'); append('Marketing', [[nowStamp(), b.dataset.t, 'Photo preview sent', '', '']]).catch(() => { }); render(); toast('Nice. Marked sent.'); }
+  else if (a === 'pvmail') { const t = $('#pvebody-' + b.dataset.n); b.href = 'mailto:?subject=' + encodeURIComponent($('#pvesub').textContent) + '&body=' + encodeURIComponent(t ? t.value : ''); }   // Chris's own email, his recipients, his Send
   else if (a === 'pvin' || a === 'pvfolder' || a === 'pvplan' || a === 'pvpub' || a === 'pvaccess' || a === 'pvpeople') pvAct(b);
   else if (a === 'allup') { S.allUp = !S.allUp; render(); }
   else if (a === 'upkind') { S.upKind = S.upKind === b.dataset.k ? '' : b.dataset.k; render(); }

@@ -12,6 +12,7 @@ var PreviewKit = (function () {
   // Same order as PREVIEW_HEADERS in Code.gs (source/checks/test_preview_status.js holds them equal)
   var HEADERS = ['Key', 'Home', 'Folder', 'State', 'Reason', 'Queued', 'Updated', 'Tries', 'Photos', 'Floor plans', 'Other', 'Newest change', 'Manifest', 'Review', 'Note', 'Floor plan required', 'Folder name', 'Gallery', 'Included', 'Approved', 'Portal', 'Portal reason', 'Access approved'];
   var FORWARD = 'Anyone who receives this link can open and forward it. No sign-in.';
+  var EMAIL_SUBJECT = 'Your home photos are in';
   var PORTAL_NEEDS = 'Needs the sellers’ names and emails';   // = PORTAL_NEEDS in Code.gs
   var PORTAL = 'https://homes.ranchpnw.com/sellers';
   var EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/;
@@ -110,7 +111,26 @@ var PreviewKit = (function () {
       o.suggest = 'Looks finished: ' + plural(f.Photos, 'photo') + ', no change in ' + mins + ' min. Tap ' + (o.state === 'blocked' ? 'Retry' : 'Photos are in Drive');
     }
     o.portal = portal(job, sellerOf(sellerRows, L.Address), opts);
+    o.email = email(o, opts && opts.agent);
     return o;
+  }
+  // The sellers' "photo preview" email (Chris, Dec 3, 2026): prepared with the gallery and the portal for Chris to review. It is never
+  // sent or saved as a draft by the system: Chris reads it (and may add a paragraph for this listing before the sign-off), and only once
+  // the gallery is live does the screen offer to open it in his own email, where he picks the recipients and sends it himself (rule 1).
+  // One per listing, worked out from the listing's own state, so a second tap or a Retry can never make a second one.
+  function firstNames(names) {
+    var parts = String(names || '').trim().split(/\s*(?:,|&|\band\b)\s*/i).filter(Boolean);
+    var firsts = parts.map(function (p) { return p.split(/\s+/)[0]; }).filter(Boolean);
+    return firsts.length > 1 ? firsts.slice(0, -1).join(', ') + ' and ' + firsts[firsts.length - 1] : (firsts[0] || '');
+  }
+  function email(o, agent) {
+    var first = firstNames(o.portal && o.portal.names), url = o.galleryUrl, me = String(agent || '').trim().split(/\s+/)[0];
+    if (!first || !url || !me || !/^(ready|publishing|live)$/.test(o.state)) return null;
+    var link = url + '#for=' + encodeURIComponent(first);
+    var body = ['Hi ' + first + ',', 'The photos are in, and they look great! I put together a preview so you can take a first look.',
+      'View your photo preview\n' + link, 'I’ll send you the full listing page when it’s ready to share.', me].join('\n\n');
+    return { subject: EMAIL_SUBJECT, first: first, link: link, body: body, canOpen: o.state === 'live',
+      note: o.state === 'live' ? 'Add a line for this listing before your name if you like. It opens in your email; you choose who it goes to and send it.' : 'Ready to send once the gallery is live.' };
   }
   // Where the engine can't be reached (claude.ai), the page queues the request on the same row the engine would: same key, Tries + 1,
   // no manifest yet. The engine counts the folder and prepares the portal on its next pass (every 15 minutes); only then is it built.
@@ -135,6 +155,6 @@ var PreviewKit = (function () {
   }
   function col(i) { var t = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) t = String.fromCharCode(65 + (i - 1) % 26) + t; return t; }   // 0 -> A, 26 -> AA
   return { HEADERS: HEADERS, FORWARD: FORWARD, PORTAL_NEEDS: PORTAL_NEEDS, hk: hk, folderId: folderId, table: table, listing: listing, keyOf: keyOf, nextCheck: nextCheck,
-    status: status, request: request, approve: approve, access: access, sellerSlim: sellerSlim, col: col };
+    status: status, request: request, email: email, firstNames: firstNames, EMAIL_SUBJECT: EMAIL_SUBJECT, approve: approve, access: access, sellerSlim: sellerSlim, col: col };
 })();
 if (typeof module !== 'undefined') module.exports = PreviewKit;

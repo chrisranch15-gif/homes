@@ -36,6 +36,10 @@ adapter = r'''<script>
     if (/Metricool|Drive/.test(server)) return Promise.reject({ message: server + ' opens from claude.ai for now.' });
     return engine({ op: 'tool', server: server, name: name, input: input }).then(function (j) { return j.result; });
   } };
+  // the one save path: the engine's own answer (a conflict is an answer), and the principal the engine verified for this key
+  window.RANCH_SAVE = { key: key,
+    principal: function () { return engine({ op: 'ping' }); },
+    post: function (body) { body.type = 'save'; body.key = key; return fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }); } };
   var sample = function () { return Promise.reject({ message: 'Writing help isn’t in the office yet.' }); };
   sample.json = function (prompt) { return engine({ op: 'ai', prompt: prompt }).then(function (j) { return j.result; }); };
   window.claude = { use: function (n) {

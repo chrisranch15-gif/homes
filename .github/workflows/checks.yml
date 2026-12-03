@@ -27,8 +27,8 @@ jobs:
         run: |
           cd source/app
           node -e "const LC=require('./src/engine.js');const T=require('./src/tests.js');const r=T.run(LC);const f=r.filter(x=>!x.pass);console.log((r.length-f.length)+'/'+r.length+' tests');if(f.length){console.log(JSON.stringify(f,null,1));process.exit(1)}"
-      - name: Saving tests (a change is confirmed, or kept; sent at most once on its own, never dropped)
-        run: node source/app/test_durable.js
+      - name: Saving tests (one server gate; kept changes sealed, ordered and sent once; the engine's save path stopped at every write)
+        run: node source/app/test_durable.js && node source/apps-script/test_save_path.js
       - name: Engine tests
         run: |
           node source/apps-script/test_party_mail.js

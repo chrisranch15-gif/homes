@@ -1,62 +1,89 @@
 /* ============================================================
-   DURABLE SAVES, v3 (Dec 2, 2026). Founder's mandate: "I should never have to wonder whether something I entered, approved, corrected or
-   created will still be there tomorrow." Reviewed by ChatGPT (homes#2, rounds 1 and 2).
-   Shared by the Office and the Desk. Only Google Sheets append_values / update_values go through here.
+   DURABLE SAVES, v4 (Dec 3, 2026). Founder's mandate: "I should never have to wonder whether something I entered, approved, corrected or
+   created will still be there tomorrow." Shared by the Office and the Desk. Reviewed in homes#2 (three rounds); v4 answers the Dec 2 verdict.
 
-   What this promises, and what it doesn't:
-   - Nothing Chris saves disappears quietly. Every write is kept on this device before any network call, and stays visible until the
-     Sheet confirms it or Chris decides.
-   - A write is sent AUTOMATICALLY at most once. It is retried automatically only while it has provably never been sent (the read it needs
-     first failed, or the device was offline). Once a send was attempted and the answer wasn't a valid receipt, it is never re-sent on its
-     own: either a strict read-back proves it landed, or it becomes "uncertain" and Chris chooses "It's in the Sheet" or "Send it again".
-   - NOT exactly-once across devices. The Google Sheets connector has no server-side operation ID or compare-and-set, so two devices (or
-     a person editing the Sheet) can still race between our read and our write. Updates check the cells' "before" value first and never
-     overwrite a change they can see; they can't stop a change made in the same instant. A server-side operation ledger would need every
-     writer to go through the engine; that is an infrastructure decision for Chris, not something this file claims.
+   Two ways out, one promise (nothing is lost quietly; nothing is applied twice; nothing newer is overwritten):
+   1. THE SAVE PATH (preferred; office.ranchpnw.com and its Desk today, every writer at cutover). Writes go to the engine's one save endpoint
+      (saveEndpoint_ in Code.gs; source/design/save-path.md). Each kept change carries an operation ID made when Chris made the change, and
+      the revision (or, for an old-style cell write, the cell values) he was looking at. The SERVER checks the key, takes the lock, compares,
+      writes once and returns a receipt. Sending the same operation again is always safe (the server answers with the first receipt), so these
+      are retried automatically until the server gives a definite answer. A conflict comes back with the newer version; nothing is
+      overwritten, and this file never decides what is "newer".
+   2. THE SHEETS CONNECTOR (the claude.ai copies until they move to the save path). No server-side operation ID exists there, so:
+      sent automatically at most once; an update's "before" is read WHEN CHRIS MAKES THE CHANGE and never re-read later (a stale queued edit
+      can't overwrite a newer one; "Send it again" keeps the original baseline); an append that wasn't confirmed is never "proved" by
+      reading rows back (another writer's identical row could fool it), it goes to Chris. Automatic retries of these only with Web Locks.
 
-   APPEND  1. count the tab's rows (base). Read fails: kept, never sent, retried later.
-           2. mark "sending" ON THIS DEVICE FIRST (if the device can't store that, nothing is sent), then send once.
-           3. valid receipt (exactly the rows asked for) = saved. Otherwise: saved only if the tab now has exactly base + n rows and those
-              rows equal ours cell for cell; anything else = uncertain, shown to Chris.
-   UPDATE  1. read the cells (before). Read fails: kept, never sent. Already the new values: saved without sending.
-           2. mark "sending" first, then send once.
-           3. valid receipt = saved. Otherwise read back: new values = saved; still "before" = uncertain (the write may yet land);
-              anything else = conflict (someone changed it): never overwritten, shown to Chris.
-   A page that closes mid-send comes back with that write as "uncertain", never re-sent blindly.
-   One browser tab at a time works the list, and the whole load / send / settle cycle runs inside that lock. Writes to a tab wait behind
-   any earlier unsettled write to the same tab, so a later change never overtakes an earlier one.
+   Storage: each kept change is its own localStorage key (ranch.outbox.v4.<id>), so two tabs never overwrite each other's list. Every
+   change to it happens inside the lock (one in this page; Web Locks across tabs where the browser has them). A change being worked is
+   "claimed" by this tab with a lease, so another tab, or a page starting up, leaves it alone until the lease runs out. If the device
+   can't store a change, nothing is sent and the caller is told plainly; nothing is kept only in memory.
+
+   Who: nothing is sent, retried or shown until signIn() names a principal the server verified (the Office's ping) or claude.ai verified
+   (its own sign-in). Each change is bound to that principal and only ever sent or shown for it. With a sign-in secret (the office
+   password), the change's content is sealed with a key derived from it (AES-GCM): after sign-out, or for anyone else on a shared device,
+   it is unreadable, and it opens again when the same person signs back in.
    ============================================================ */
 const Durable = (function () {
-  const KEY = 'ranch.outbox.v3';
-  let raw = null, onChange = null, enabled = () => true, connected = () => true, timer = null, cannotKeep = false, mem = null, scope = '';
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-  function loadAll() { if (mem) return mem.slice(); try { const l = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
-  const mine = x => (x.scope || '') === scope;
-  const load = () => loadAll().filter(mine);
-  function show() { const l = load(); try { (onChange || bar)(l.filter(x => x.state === 'pending').length, l.filter(x => x.state === 'uncertain' || x.state === 'conflict').length); } catch (e) {} }
-  function keepAll(list) {   // true only if the list is really stored on this device
-    let ok = true;
-    try { localStorage.setItem(KEY, JSON.stringify(list)); mem = null; cannotKeep = false; } catch (e) { mem = list.slice(); cannotKeep = true; ok = false; }
-    show(); return ok;
-  }
-  // Replace in place, so an item keeps its place in line; new items go to the end.
-  const put = item => { const l = loadAll(), i = l.findIndex(x => x.id === item.id); if (i >= 0) l[i] = item; else l.push(item); return keepAll(l); };
-  const drop = id => keepAll(loadAll().filter(x => x.id !== id));
-  const fresh = id => loadAll().find(x => x.id === id) || null;
+  const PRE = 'ranch.outbox.v4.', LEASE = 120000, me = Math.random().toString(36).slice(2, 10);
+  let raw = null, engine = null, onChange = null, enabled = () => true, connected = () => true, scope = '', who = null, aes = null, timer = null, cannotKeep = false, sealedAway = 0, seq = 0;
+  const now = () => Date.now();
+  const hasLocks = () => typeof navigator !== 'undefined' && !!(navigator.locks && navigator.locks.request);
   const isWrite = (server, name) => server === 'Google Sheets' && (name === 'append_values' || name === 'update_values');
   const tabOf = range => String(range || '').split('!')[0].replace(/^'|'$/g, '').replace(/''/g, "'");
   const quote = t => "'" + t.replace(/'/g, "''") + "'";
+  const newOp = () => { const a = new Uint8Array(12); try { crypto.getRandomValues(a); } catch (e) { for (let i = 0; i < 12; i++) a[i] = Math.floor(Math.random() * 256); } return 'op' + Array.from(a, b => ('0' + b.toString(16)).slice(-2)).join(''); };
 
-  // ---- receipts: only an exact, recognized answer counts ----
-  function receipt(res, it) {
-    if (!res || typeof res !== 'object' || res.error || res.isError) return false;
-    const n = it.input.values.length;
-    if (res.ok === true && Object.keys(res).length === 1) return true;   // the engine: the write ran synchronously in Apps Script or it threw
-    const u = it.name === 'append_values' ? res.updates : res;
-    return !!u && typeof u === 'object' && u.updatedRows === n;
+  // ---- storage: one key per change; failures are reported, never papered over ----
+  function list() {   // every change on this device, oldest first (throws if storage can't be read)
+    const out = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf(PRE) === 0) { try { const x = JSON.parse(localStorage.getItem(k)); if (x && x.id) out.push(x); } catch (e) {} } }
+    return out.sort((a, b) => a.at - b.at || a.seq - b.seq || (a.id < b.id ? -1 : 1));
+  }
+  const get = id => { const s = localStorage.getItem(PRE + id); return s ? JSON.parse(s) : null; };
+  function put(it) { try { localStorage.setItem(PRE + it.id, JSON.stringify(it)); cannotKeep = false; return true; } catch (e) { cannotKeep = true; return false; } }
+  function drop(id) { try { localStorage.removeItem(PRE + id); return true; } catch (e) { return false; } }
+  const mine = x => who && x.principal === who.principal && (x.scope || '') === scope;
+  const safeList = () => { try { return list(); } catch (e) { cannotKeep = true; return []; } };
+  const waitingStates = { pending: 1, claimed: 1, sending: 1 };
+  function show() {
+    const l = who ? safeList().filter(mine) : [];
+    try { (onChange || bar)(l.filter(x => waitingStates[x.state]).length, l.filter(x => !waitingStates[x.state]).length); } catch (e) {}
   }
 
-  // ---- strict comparison: how the Sheet shows a value vs how we wrote it. Unsure = not equal. ----
+  // ---- sealing: content readable only with the signed-in person's secret ----
+  const te = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null, td = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
+  const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+  const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  async function deriveKey(secret, principal) {
+    const s = crypto.subtle, base = await s.importKey('raw', te.encode(secret), 'PBKDF2', false, ['deriveKey']);
+    return s.deriveKey({ name: 'PBKDF2', salt: te.encode('ranch.outbox|' + principal), iterations: 150000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+  async function seal(it, body) {
+    delete it.body; delete it.iv; delete it.ct;
+    if (!aes) { it.body = body; return it; }
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    it.iv = b64(iv); it.ct = b64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, te.encode(JSON.stringify(body))))); return it;
+  }
+  async function open(it) {
+    if (it.body) return it.body; if (!aes || !it.ct) return null;
+    try { return JSON.parse(td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(it.iv) }, aes, unb64(it.ct)))); } catch (e) { return null; }
+  }
+
+  // ---- the lock: everything that reads-and-changes the kept changes runs inside it ----
+  let chain = Promise.resolve();
+  function withLock(fn) {
+    const cross = () => hasLocks() ? navigator.locks.request('ranch-outbox', () => fn()) : fn();
+    const run = chain.then(cross, cross); chain = run.catch(() => {}); return run;
+  }
+  async function claim(id) {   // take one change for this tab (lease); another tab's live claim is left alone
+    const it = get(id); if (!it || !mine(it) || it.state !== 'pending') return null;
+    it.state = 'claimed'; it.owner = me; it.until = now() + LEASE; if (!put(it)) return null;
+    if (!hasLocks()) { await new Promise(r => setTimeout(r, 40)); const again = get(id); if (!again || again.owner !== me) return null; }   // best effort without Web Locks (sheet-kind changes aren't retried then)
+    return it;
+  }
+
+  // ---- strict comparison of what the Sheet shows vs what we wrote (connector path only) ----
   function dateKey(s) {
     const p = n => ('0' + n).slice(-2);
     let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/), h, mi, se;
@@ -72,174 +99,286 @@ const Durable = (function () {
   }
   function norm(v) {
     let s = String(v == null ? '' : v).trim();
-    if (s.charAt(0) === "'") return 'S' + s.slice(1);                   // forced text stays text: '001 is not 1
+    if (s.charAt(0) === "'") return 'S' + s.slice(1);
     if (s === '') return '';
     const d = dateKey(s); if (d) return 'D' + d;
-    if (/^-?0\d/.test(s)) return 'S' + s;                                // leading zeros are an identifier, not a number
-    const m = /^(-)?\$?((?:\d{1,3}(?:,\d{3})+)|\d+)(\.\d+)?(%)?$/.exec(s);  // plain or correctly grouped numbers only
+    if (/^-?0\d/.test(s)) return 'S' + s;
+    const m = /^(-)?\$?((?:\d{1,3}(?:,\d{3})+)|\d+)(\.\d+)?(%)?$/.exec(s);
     if (m) return 'N' + (m[1] || '') + parseFloat(m[2].replace(/,/g, '') + (m[3] || '')) + (m[4] || '');
     if (/^(true|false)$/i.test(s)) return 'B' + s.toLowerCase();
     return 'S' + s.replace(/\r\n/g, '\n');
   }
-  const hasFormula = rows => rows.some(r => r.some(c => /^=/.test(String(c == null ? '' : c))));   // a formula's result can't be predicted, so read-back can't prove it
-  const cellEq = (have, want) => norm(have) === norm(want);
-  const rowEq = (have, want) => { const n = Math.max((have || []).length, (want || []).length); for (let i = 0; i < n; i++) if (!cellEq((have || [])[i], (want || [])[i])) return false; return true; };
+  const hasFormula = rows => rows.some(r => r.some(c => /^=/.test(String(c == null ? '' : c))));
+  const rowEq = (have, want) => { const n = Math.max((have || []).length, (want || []).length); for (let i = 0; i < n; i++) if (norm((have || [])[i]) !== norm((want || [])[i])) return false; return true; };
   const blockEq = (have, want) => want.length === (have || []).length && want.every((r, i) => rowEq(have[i] || [], r));
-
-  // ---- reads: a reply only counts if it has the right shape ----
   async function read(sheet, range) {
     try {
       const r = await raw('Google Sheets', 'get_values', { spreadsheetId: sheet, range });
       if (!r || typeof r !== 'object' || Array.isArray(r) || r.error || r.isError) return { ok: false };
       if (Array.isArray(r.values) && r.values.every(Array.isArray)) return { ok: true, values: r.values };
-      if (r.values === undefined && typeof r.range === 'string') return { ok: true, values: [] };   // the Sheets API leaves out values for empty cells
+      if (r.values === undefined && typeof r.range === 'string') return { ok: true, values: [] };
       return { ok: false };
     } catch (e) { return { ok: false }; }
   }
-  async function rowCount(sheet, tab) { const r = await read(sheet, quote(tab) + '!A:A'); return r.ok ? r.values.length : null; }
   const colNum = s => s.toUpperCase().split('').reduce((x, c) => x * 26 + c.charCodeAt(0) - 64, 0);
   const colName = n => { let s = ''; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
-  function span(range, want) {   // exactly the cells an update covers: 'Tab'!B5 + 2x3 values -> 'Tab'!B5:D6
+  function span(range, want) {
     const i = String(range).lastIndexOf('!'), t = String(range).slice(0, i), a = String(range).slice(i + 1), m = /^([A-Z]+)(\d+)/i.exec(a);
     const cols = Math.max.apply(null, want.map(r => r.length));
-    if (!m) return { range, cols };
-    return { range: t + '!' + m[1].toUpperCase() + m[2] + ':' + colName(colNum(m[1]) + cols - 1) + (Number(m[2]) + want.length - 1), cols };
+    if (!m) return { range, cols, ok: false };
+    return { range: t + '!' + m[1].toUpperCase() + m[2] + ':' + colName(colNum(m[1]) + cols - 1) + (Number(m[2]) + want.length - 1), cols, ok: true };
   }
-  const pad = (rows, n, cols) => Array.from({ length: n }, (_, i) => { const r = (rows[i] || []).slice(0, cols); while (r.length < cols) r.push(''); return r; });
+  const pad = (rows, n, cols) => Array.from({ length: n }, (_, i) => { const r = (rows[i] || []).slice(0, cols).map(v => String(v == null ? '' : v)); while (r.length < cols) r.push(''); return r; });
+  function receipt(res, n, name) {
+    if (!res || typeof res !== 'object' || res.error || res.isError) return false;
+    if (res.ok === true && Object.keys(res).length === 1) return true;
+    const u = name === 'append_values' ? res.updates : res;
+    return !!u && typeof u === 'object' && u.updatedRows === n;
+  }
 
-  async function appendLanded(it) {   // strict: the tab grew by exactly our rows, and they are ours cell for cell
-    const want = it.input.values;
-    if (hasFormula(want)) return false;
-    const n = await rowCount(it.sheet, it.tab); if (n !== it.base + want.length) return false;
-    const cols = Math.max.apply(null, want.map(r => r.length));
-    const r = await read(it.sheet, quote(it.tab) + '!A' + (it.base + 1) + ':' + colName(Math.max(cols, 1) + 5) + (it.base + want.length));
-    return r.ok && blockEq(pad(r.values, want.length, cols + 5).map(x => x.slice(0, cols)), want) &&
-      r.values.every(x => x.slice(cols).every(c => String(c) === ''));
+  // ---- one pass at one claimed change. Returns { how, current?, receipt? } ----
+  async function stepEngine(it, body) {
+    let res;
+    try { res = await engine(Object.assign({ action: 'save', op: it.op }, body.req)); } catch (e) { return { how: 'kept' }; }   // network: same operation goes again later
+    if (!res || typeof res !== 'object') return { how: 'kept' };
+    if (res.ok === true && res.receipt && res.receipt.op === it.op) return { how: 'saved', receipt: res.receipt, records: res.records };
+    if (res.busy || res.unknown || res.maint) return { how: 'kept' };
+    if (res.reason === 'locked') return { how: 'kept', signedOut: true };
+    if (res.conflict) return { how: 'conflict', current: res.current, reason: res.reason };
+    return { how: 'refused', reason: String(res.reason || res.state || (res.stale ? 'A newer run took over.' : 'Not saved.')).slice(0, 300), stale: !!res.stale };
   }
-  async function updateState(it) {   // 'done' | 'before' | 'conflict' | 'unknown'
-    const want = it.input.values, sp = span(it.input.range, want), r = await read(it.sheet, sp.range);
-    if (!r.ok || hasFormula(want)) return 'unknown';
-    const now = pad(r.values, want.length, sp.cols);
-    if (blockEq(now, want)) return 'done';
-    if (blockEq(now, it.before)) return 'before';
-    return 'conflict';
-  }
-  async function send(it) { try { return receipt(await raw(it.server, it.name, it.input), it); } catch (e) { return false; } }
-  function mark(it, state) { it.state = state; return put(it); }   // false = this device couldn't store it
-
-  // One pass at one pending write: 'saved' | 'kept' (never sent) | 'uncertain' | 'conflict'.
-  async function step(it) {
-    if (it.name === 'append_values') {
-      const b = await rowCount(it.sheet, it.tab); if (b == null) return 'kept';
-      it.base = b;
-      if (!mark(it, 'sending')) { it.base = null; mark(it, 'pending'); return 'kept'; }   // can't record that we're sending: don't send
-      if (await send(it)) return 'saved';
-      await sleep(600);
-      return (await appendLanded(it)) ? 'saved' : 'uncertain';
+  async function stepSheet(it, body) {
+    const inp = body.input, want = inp.values;
+    if (body.name === 'append_values') {
+      if (!markSending(it)) return { how: 'kept' };
+      try { if (receipt(await raw(body.server, body.name, inp), want.length, body.name)) return { how: 'saved' }; } catch (e) {}
+      return { how: 'uncertain' };   // never "proved" by reading rows back
     }
-    const want = it.input.values, sp = span(it.input.range, want), r = await read(it.sheet, sp.range);
-    if (!r.ok) return 'kept';
-    it.before = pad(r.values, want.length, sp.cols);
-    if (!hasFormula(want) && blockEq(it.before, want)) return 'saved';
-    if (!mark(it, 'sending')) { it.before = null; mark(it, 'pending'); return 'kept'; }
-    if (await send(it)) return 'saved';
-    await sleep(600);
-    const s = await updateState(it);
-    return s === 'done' ? 'saved' : s === 'conflict' ? 'conflict' : 'uncertain';
+    if (!body.before) return { how: 'unbased' };
+    const sp = span(inp.range, want); if (!sp.ok) return { how: 'unbased' };
+    if (body.guard) { const g = await read(it.sheet, body.guard.range); if (!g.ok) return { how: 'kept' };   // best effort here (no server lock on this path)
+      const gv = body.guard.values; if (!blockEq(pad(g.values, gv.length, Math.max.apply(null, gv.map(x => x.length))), gv)) return { how: 'conflict', current: [{ range: body.guard.range, values: g.values }] }; }
+    const r = await read(it.sheet, sp.range); if (!r.ok) return { how: 'kept' };
+    const cur = pad(r.values, want.length, sp.cols);
+    if (!hasFormula(want) && blockEq(cur, want)) return { how: 'saved' };
+    if (!blockEq(cur, body.before)) return { how: 'conflict', current: [{ range: sp.range, values: cur }] };   // changed since Chris made his change: never overwritten
+    if (!markSending(it)) return { how: 'kept' };
+    try { if (receipt(await raw(body.server, body.name, inp), want.length, body.name)) return { how: 'saved' }; } catch (e) {}
+    const back = await read(it.sheet, sp.range); if (!back.ok || hasFormula(want)) return { how: 'uncertain' };
+    const now2 = pad(back.values, want.length, sp.cols);
+    return blockEq(now2, want) ? { how: 'saved' } : blockEq(now2, body.before) ? { how: 'uncertain' } : { how: 'conflict', current: [{ range: sp.range, values: now2 }] };
   }
-  function settle(it, how) {   // the stored state always matches what happened
-    if (how === 'saved') return drop(it.id), 'saved';
-    if (how === 'kept') { it.state = 'pending'; it.base = null; it.before = null; put(it); return 'kept'; }
-    it.state = how; put(it); return how;
+  function markSending(it) { it.state = 'sending'; it.until = now() + LEASE; return put(it); }   // recorded on the device before the network call
+  const done = {};   // what this tab saved, so a caller whose change was saved by an earlier flush still gets its answer
+  async function settle(it, out, body) {
+    if (out.how === 'saved') { drop(it.id); done[it.id] = out; if (out.receipt) rebaseAfter(it, out.receipt); return 'saved'; }
+    if (out.how === 'kept') { it.state = 'pending'; delete it.owner; delete it.until; put(it); return 'kept'; }
+    it.state = out.how; delete it.owner; delete it.until; it.reason = out.reason || ''; it.stale = !!out.stale;
+    if (out.current) { body.current = out.current; await seal(it, body); }
+    put(it); return out.how;
   }
-  let chain = Promise.resolve();
-  function withLock(fn) {   // one at a time in this page (a promise chain), and one browser tab at a time (Web Locks, where the browser has them)
-    const cross = () => (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) ? navigator.locks.request('ranch-outbox', () => fn()) : fn();
-    const run = chain.then(cross, cross); chain = run.catch(() => {}); return run;
+  // Two changes to the same record made on this device, the second before the first reached the server: once the server's receipt
+  // proves revision n+1 is our own first change, the second (made on n) moves onto n+1. Nothing else is ever rebased automatically.
+  function rebaseAfter(done, rc) {
+    const revs = {}; (rc.records || []).forEach(r => { revs[r.id] = r.revision; });
+    safeList().filter(x => mine(x) && x.kind === 'engine' && x.at >= done.at && x.id !== done.id && x.state === 'pending' && x.keys).forEach(x => {
+      x.rebase = x.rebase || []; x.keys.forEach(k => { const id = k.split(':')[1]; if (revs[id]) x.rebase.push({ id, from: revs[id] - 1, to: revs[id] }); }); put(x); });
   }
-  // Works the list in order, inside the lock. A tab with an unsettled earlier write is blocked: later writes to it wait their turn.
-  // Returns what happened to each id it touched.
-  async function work(onlyUpTo) {
+  function keysOf(kind, body) {   // what a change touches, so a later change to the same thing waits its turn
+    if (kind === 'sheet') return ['tab:' + body.sheet + ':' + tabOf(body.input.range)];
+    return (body.req.steps || []).map(s => s.entity ? 'rec:' + (s.id || 'new') : 'tab:' + tabOf(s.range || s.append + '!A1'));
+  }
+  async function step(it) {
+    const body = await open(it); if (!body) return { how: 'kept' };
+    if (it.kind === 'engine') {
+      if (!engine) return { how: 'kept' };
+      if (it.rebase && it.rebase.length) { (body.req.steps || []).forEach(s => { const r = it.rebase.filter(x => x.id === s.id && Number(s.base) === x.from).pop(); if (r) s.base = r.to; }); it.rebase = []; await seal(it, body); put(it); }
+      return stepEngine(it, body);
+    }
+    return stepSheet(it, body);
+  }
+  // Works this principal's changes in order, inside the lock. A later change waits behind an earlier one to the same thing whose outcome
+  // isn't known yet (not sent, being sent, uncertain, or held without a baseline). A conflict or refusal is a definite "nothing was
+  // written", so it waits for Chris without holding up later changes.
+  const definite = { conflict: 1, refused: 1 };
+  async function work(onlyId, byHand) {
     const out = {};
     await withLock(async () => {
+      if (!who) return;
       const blocked = new Set();
-      for (const id of load().map(x => x.id)) {
-        const it = fresh(id); if (!it || !mine(it)) continue;
-        const key = it.sheet + '\u0001' + it.tab;
-        if (it.state !== 'pending' || blocked.has(key)) { blocked.add(key); if (id === onlyUpTo) break; continue; }
-        if (!connected()) { blocked.add(key); out[id] = 'kept'; if (id === onlyUpTo) break; continue; }
-        const how = await step(it).catch(() => it.state === 'sending' ? 'uncertain' : 'kept');
-        out[id] = settle(it, how);
-        if (out[id] !== 'saved') blocked.add(key);
-        if (id === onlyUpTo) break;
+      for (const x of safeList().filter(mine)) {
+        const keys = x.keys || [];
+        const isBlocked = keys.some(k => blocked.has(k));
+        const take = x.state === 'pending' && !isBlocked && (x.kind === 'engine' || hasLocks() || byHand || x.id === onlyId);   // connector changes are retried on their own only with Web Locks
+        if (!take) { if (!definite[x.state]) keys.forEach(k => blocked.add(k)); if (x.id === onlyId) break; continue; }
+        if (!connected()) { keys.forEach(k => blocked.add(k)); out[x.id] = 'kept'; if (x.id === onlyId) break; continue; }
+        const it = await claim(x.id); if (!it) { keys.forEach(k => blocked.add(k)); continue; }
+        let res; try { res = await step(it); } catch (e) { res = { how: it.state === 'sending' ? (it.kind === 'engine' ? 'kept' : 'uncertain') : 'kept' }; }
+        const body = res.current ? await open(it) : null;
+        out[x.id] = await settle(it, res, body); out[x.id + ':res'] = res;
+        if (out[x.id] !== 'saved' && !definite[out[x.id]]) keys.forEach(k => blocked.add(k));
+        if (x.id === onlyId) break;
       }
     });
-    return out;
+    show(); return out;
   }
-  async function call(server, name, input) {
-    if (!raw) throw new Error('Saving isn’t ready yet. Try again in a moment.');
-    if (!isWrite(server, name) || !enabled()) return raw(server, name, input);   // reads, and anyone who isn't Chris: straight through
-    const it = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), at: Date.now(), scope, server, name, input, tab: tabOf(input.range), sheet: input.spreadsheetId, base: null, before: null, state: 'pending' };
-    if (!put(it)) {   // couldn't keep a copy: don't pretend it's kept, and don't leave a phantom in memory
-      if (mem) mem = mem.filter(x => x.id !== it.id); cannotKeep = true; show();
-      const e = new Error('Not saved, and this device couldn’t keep a copy. Please try again.'); e.queued = false; throw e;
-    }
-    const how = (await work(it.id).catch(() => ({})))[it.id] || 'kept';
-    if (how === 'saved') return { ok: true, saved: true };
-    const kept = !!fresh(it.id) && !mem;
-    if (how === 'conflict') { const e = new Error('Not saved: this was changed somewhere else since. Your version is kept for you to look at.'); e.conflict = true; e.queued = kept; throw e; }
-    if (how === 'uncertain') { const e = new Error('I couldn’t confirm this saved. It’s kept for you to check before anything is sent again.'); e.uncertain = true; e.queued = kept; throw e; }
-    const e = new Error(kept ? 'Not saved yet. It’s kept on this device and will keep trying.' : 'Not saved, and this device couldn’t keep a copy. Please try again.'); e.queued = kept; throw e;
+  async function keep(kind, body, label) {   // stored (sealed) before any network call, inside the lock
+    if (!who && signingIn) await signingIn.catch(() => {});
+    return withLock(async () => {
+      if (!who) { const e = new Error('Not signed in, so nothing was saved. Sign in and try again.'); e.queued = false; throw e; }
+      const it = { id: now().toString(36) + Math.random().toString(36).slice(2, 7), seq: ++seq, op: newOp(), at: now(), principal: who.principal, scope, kind, label: String(label || '').slice(0, 60), state: body.before === null ? 'unbased' : 'pending', keys: keysOf(kind, body), sheet: body.sheet || '' };
+      await seal(it, body);
+      if (!put(it)) { show(); const e = new Error('Not saved, and this device couldn’t keep a copy. Please try again.'); e.queued = false; throw e; }
+      return it;
+    });
   }
-  let busy = false;
-  async function flush() {
-    const open = () => load().filter(x => x.state === 'pending').length;
-    if (busy || !raw || !enabled() || !connected()) return open();
-    busy = true;
-    try { await work(null); } catch (e) {} finally { busy = false; }
-    return open();
-  }
-  const forget = id => drop(id);   // "It's in the Sheet" / "I've handled it", only after Chris has looked
-  function again(id) {             // "Send it again": Chris's explicit choice for an uncertain write
-    const it = fresh(id); if (!it || it.state !== 'uncertain') return false;
-    it.state = 'pending'; it.base = null; it.before = null; it.retriedByChris = Date.now(); put(it); flush(); return true;
+  function fail(how, res, kept, kind) {
+    const msg = {
+      conflict: 'Not saved: this was changed somewhere else since you opened it. Your version is kept for you to look at; nothing was overwritten.',
+      uncertain: 'I couldn’t confirm this saved. It’s kept for you to check before anything is sent again.',
+      refused: 'Not saved: ' + ((res && res.reason) || 'the save was refused.') + ' Your version is kept for you to look at.',
+      unbased: 'Not sent: I couldn’t check this against the Sheet when you made it, so it’s kept for you to look at before it goes.'
+    }[how] || (!kept ? 'Not saved, and this device couldn’t keep a copy. Please try again.' : kind === 'sheet' && !hasLocks() ? 'Not saved yet. It’s kept on this device; tap Retry to send it.' : 'Not saved yet. It’s kept on this device and will keep trying.');
+    const e = new Error(msg); e.queued = kept; e[how] = true; if (res && res.current) e.current = res.current; return e;
   }
 
-  // The bar: shows only while something is kept or needs a look. Never says "saved" unless the Sheet confirmed it. No pop-up dialogs.
+  async function outcome(it, out) {   // this change's result, even if another pass (this tab or another) finished it first
+    if (out[it.id]) return { how: out[it.id], res: out[it.id + ':res'] };
+    if (done[it.id]) return { how: 'saved', res: done[it.id] };
+    const now2 = get(it.id); if (now2) return { how: now2.state === 'pending' || now2.state === 'claimed' ? 'kept' : now2.state, res: { reason: now2.reason } };
+    if (it.kind === 'engine' && engine) { try { const st = await engine({ action: 'status', op: it.op }); if (st && st.ok && st.receipt) return { how: 'saved', res: { receipt: st.receipt } }; } catch (e) {} }
+    return { how: 'saved', res: {} };   // a change leaves this device only when it was saved (or Chris discarded it)
+  }
+  // ---- the two entry points ----
+  /** Record-addressed save through the engine. req: { steps:[{entity,id?,base?,changes,links}], requires, fence, label } */
+  async function save(req) {
+    if (!engine) throw new Error('Saving through the engine isn’t available in this copy yet.');
+    const it = await keep('engine', { req }, req.label || (req.steps || []).map(s => s.entity || tabOf(s.range || s.append + '!A1')).join(', '));
+    const o = await outcome(it, await work(it.id));
+    if (o.how === 'saved') return { ok: true, saved: true, receipt: o.res.receipt, records: o.res.records };
+    throw fail(o.how, o.res, !!get(it.id), 'engine');
+  }
+  /** Old-style Sheets writes. Through the engine when this copy has it; else the connector, at most once on its own. */
+  async function call(server, name, input) {
+    if (!raw) throw new Error('Saving isn’t ready yet. Try again in a moment.');
+    if (!isWrite(server, name) || !enabled()) return raw(server, name, input);
+    if (!who && signingIn) await signingIn.catch(() => {});   // a change made while sign-in is finishing waits for it
+    if (!who) { const e = new Error('Not signed in, so nothing was saved. Sign in and try again.'); e.queued = false; throw e; }
+    // input.guard (optional): { range, values } the row's identity as the screen showed it; checked before writing (by the server on the save path)
+    const guard = input.guard || null; if (guard) { input = Object.assign({}, input); delete input.guard; }
+    const tab = tabOf(input.range), want = input.values || [[]];
+    let before = undefined;
+    if (name === 'update_values') {   // what the cells hold NOW, when Chris makes the change: the baseline for ever after
+      const sp = span(input.range, want), r = sp.ok && connected() ? await read(input.spreadsheetId, sp.range) : { ok: false };
+      before = r.ok ? pad(r.values, want.length, sp.cols) : null;
+    }
+    let it;
+    if (engine) {
+      const st = name === 'append_values' ? { append: tab, values: want } : { range: input.range, values: want, expect: before };
+      if (guard && name === 'update_values') st.guard = guard;
+      it = await keep('engine', { req: { steps: [st], label: tab }, before: name === 'update_values' ? before : undefined, sheet: input.spreadsheetId }, tab);
+    } else it = await keep('sheet', { server, name, input, before: before === undefined ? undefined : before, sheet: input.spreadsheetId, guard: guard || undefined }, tab);
+    if (it.state === 'unbased') { show(); throw fail('unbased', null, true); }
+    const o = await outcome(it, await work(it.id));
+    if (o.how === 'saved') return { ok: true, saved: true, receipt: o.res.receipt };
+    throw fail(o.how, o.res, !!get(it.id), it.kind);
+  }
+  let flushing = Promise.resolve();
+  function flush(byHand) {   // flushes queue behind each other (never "already busy, return"): the caller sees the finished state
+    const open2 = () => (who ? safeList().filter(x => mine(x) && x.state === 'pending').length : 0);
+    const run = flushing.then(async () => { if (!who || !enabled() || !connected()) return open2(); try { await work(null, !!byHand); } catch (e) {} return open2(); });
+    flushing = run.catch(() => {}); return run;
+  }
+  // Chris's choices on a change that needs a look. Each runs inside the lock and re-reads the change first.
+  const act = fn => id => withLock(async () => { const it = get(id); if (!it || !mine(it)) return false; const r = await fn(it); show(); return r; });
+  const forget = act(async it => drop(it.id));                                   // "It's in the Sheet" / "Discard mine"
+  const again = act(async it => {                                                // "Send it again": same baseline, same operation
+    if (it.state !== 'uncertain' && it.state !== 'unbased') return false;
+    if (it.state === 'unbased') { const body = await open(it); if (!body) return false;   // Chris chose to send without a baseline: take today's cells, shown to him
+      const inp = body.input || {}, sp = span(inp.range || (body.req.steps[0] || {}).range, (inp.values || body.req.steps[0].values)), r = await read(it.sheet || inp.spreadsheetId, sp.range); if (!r.ok) return false;
+      const b = pad(r.values, (inp.values || body.req.steps[0].values).length, sp.cols); if (body.req) body.req.steps[0].expect = b; else body.before = b; await seal(it, body); }
+    it.state = 'pending'; it.retriedByChris = now(); return put(it);
+  });
+  const useMine = act(async it => {                                              // a conflict on a record: put mine on top of the newer version (Chris saw it)
+    if (it.state !== 'conflict' || it.kind !== 'engine') return false;
+    const body = await open(it); if (!body || !body.current) return false;
+    const revs = {}; body.current.forEach(c => { if (c.id) revs[c.id] = c.revision; });
+    body.req.steps.forEach(s => { if (s.id && revs[s.id] !== undefined) s.base = revs[s.id]; if (s.range) { const c = body.current.find(x => x.range); if (c) s.expect = c.values; } });
+    delete body.current; it.op = newOp(); it.state = 'pending'; it.at = now(); await seal(it, body); return put(it);
+  });
+
+  // ---- sign-in, sign-out ----
+  let signingIn = null;
+  // Changes kept by v3 (one shared list, no principal) move into v4 the first time a verified person signs in here, in their state:
+  // never-sent updates had no baseline from when they were made, so they wait for a look instead of going on their own.
+  async function importV3() {
+    let l = null; try { l = JSON.parse(localStorage.getItem('ranch.outbox.v3') || 'null'); } catch (e) { return; }
+    if (!Array.isArray(l) || !l.length) return;
+    const left = [];
+    for (const x of l) {
+      if ((x.scope || '') !== scope || !x.input) { left.push(x); continue; }
+      const kind = 'sheet', body = { server: x.server, name: x.name, input: x.input, before: x.name === 'update_values' ? null : undefined, sheet: x.sheet };
+      const st = x.state === 'pending' ? (x.name === 'update_values' ? 'unbased' : 'pending') : x.state === 'sending' ? 'uncertain' : x.state;
+      const it = { id: 'v3' + x.id, seq: ++seq, op: newOp(), at: x.at || now(), principal: who.principal, scope, kind, label: String(x.tab || '').slice(0, 60), state: st, keys: keysOf(kind, body), sheet: x.sheet || '' };
+      await seal(it, body); if (!put(it)) left.push(x);
+    }
+    try { if (left.length) localStorage.setItem('ranch.outbox.v3', JSON.stringify(left)); else localStorage.removeItem('ranch.outbox.v3'); } catch (e) {}
+  }
+  function signIn(o) { signingIn = signIn_(o); return signingIn; }
+  async function signIn_(o) {
+    o = o || {}; if (!o.principal) throw new Error('signIn needs the principal the server (or claude.ai) verified');
+    aes = null; if (o.secret && typeof crypto !== 'undefined' && crypto.subtle && te) aes = await deriveKey(String(o.secret), String(o.principal));
+    engine = o.engine || null; who = { principal: String(o.principal) };
+    // a page that stopped while working a change: once its lease runs out, a claimed change was never sent (pending again);
+    // a "sending" one goes again through the engine (safe), or to Chris if it went through the connector.
+    await withLock(async () => { await importV3(); safeList().filter(mine).forEach(x => { if ((x.state === 'claimed' || x.state === 'sending') && !(x.until > now())) {
+      x.state = x.state === 'claimed' || x.kind === 'engine' ? 'pending' : 'uncertain'; delete x.owner; delete x.until; put(x); } }); });
+    sealedAway = 0; for (const x of safeList().filter(mine)) if (!(await open(x))) sealedAway++;
+    show();
+    if (!timer && typeof setInterval !== 'undefined') timer = setInterval(() => { if (who && safeList().some(x => mine(x) && x.state === 'pending')) flush(); }, 60000);
+    if (safeList().some(x => mine(x) && x.state === 'pending')) setTimeout(() => flush(), 1500);
+    return { kept: safeList().filter(mine).length, unreadable: sealedAway };
+  }
+  function signOut() { who = null; aes = null; engine = null; signingIn = null; if (timer) { clearInterval(timer); timer = null; } show(); }   // kept changes stay on the device, sealed
+
+  // The bar: shows only while something is kept or needs a look. Never says "saved" unless the server or Sheet confirmed it. No pop-ups.
   function bar(n, c) {
     if (typeof document === 'undefined' || !document.body) return;
     let el = document.getElementById('savebar');
-    if (!n && !c && !cannotKeep) { if (el) el.remove(); return; }
+    if (!n && !c && !cannotKeep && !sealedAway) { if (el) el.remove(); return; }
     const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
     const btn = (a, t) => '<button type="button" data-a="' + a + '" style="all:unset;cursor:pointer;text-decoration:underline">' + t + '</button>';
     if (!el) { el = document.createElement('div'); el.id = 'savebar'; el.setAttribute('role', 'alert');
       el.setAttribute('style', 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:60;max-width:calc(100vw - 24px);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:10px 16px;border-radius:22px;background:#7A2E1F;color:#FBF7F2;font:500 14px Inter,system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25)');
-      el.addEventListener('click', e => { const a = e.target.dataset.a; if (!a) return;
-        const c = load().filter(x => x.state !== 'pending')[0];
-        if (a === 'retry') { e.target.textContent = 'Saving…'; flush(); }
-        if (a === 'look' && c) { const text = c.tab + ': ' + c.input.values.map(r => r.join(' | ')).join(' / ');
+      el.addEventListener('click', async e => { const a = e.target.dataset.a; if (!a) return;
+        const c = who ? safeList().filter(x => mine(x) && !waitingStates[x.state])[0] : null;
+        if (a === 'retry') { e.target.textContent = 'Saving…'; flush(true); }
+        if (a === 'look' && c) { const body = await open(c) || {}, vals = body.input ? body.input.values : ((body.req && body.req.steps) || []).map(s => s.values ? s.values.map(r => r.join(' | ')).join(' / ') : JSON.stringify(s.changes || {}));
+          const text = c.label + ': ' + (Array.isArray(vals) ? vals.map(r => Array.isArray(r) ? r.join(' | ') : r).join(' / ') : '');
           try { navigator.clipboard.writeText(text); } catch (x) {}
-          const why = c.state === 'conflict' ? 'Not saved, because ' + esc(c.tab) + ' changed since.' : 'I couldn’t confirm this reached ' + esc(c.tab) + '. Please check the Sheet before sending it again.';
-          el.innerHTML = '<span style="white-space:normal;max-width:520px">' + why + ' Your version (copied): ' + esc(text.slice(0, 300)) + '</span>' +
-            (c.state === 'conflict' ? btn('clear', 'I’ve handled it') : btn('clear', 'It’s in the Sheet') + btn('again', 'Send it again')) + btn('keep', 'Later'); }
-        if (a === 'clear' && c) forget(c.id);
-        if (a === 'again' && c) again(c.id);
-        if (a === 'keep') show(); });
+          const why = { conflict: 'Not saved, because ' + esc(c.label) + ' changed since you opened it.', refused: 'Not saved: ' + esc(c.reason || 'refused') + '.', unbased: 'Not sent: I couldn’t check ' + esc(c.label) + ' against the Sheet when you made this.', uncertain: 'I couldn’t confirm this reached ' + esc(c.label) + '. Please check before sending it again.' }[c.state] || '';
+          const acts = c.state === 'conflict' ? (c.kind === 'engine' && !(body.req && body.req.steps.some(s => s.range || s.append)) ? btn('mine', 'Use mine on the newer version') + btn('clear', 'Discard mine') : btn('clear', 'I’ve handled it'))
+            : c.state === 'uncertain' ? btn('clear', 'It’s in the Sheet') + btn('again', 'Send it again') : c.state === 'unbased' ? btn('again', 'Check and send') + btn('clear', 'Discard') : btn('clear', 'Discard');
+          el.innerHTML = '<span style="white-space:normal;max-width:520px">' + why + ' Your version (copied): ' + esc(text.slice(0, 300)) + '</span>' + acts + btn('keep', 'Later'); el.dataset.item = c.id; }
+        const id = el.dataset.item;
+        if (a === 'clear' && id) await forget(id);
+        if (a === 'again' && id) { await again(id); flush(true); }
+        if (a === 'mine' && id) { await useMine(id); flush(true); }
+        if (a === 'keep' || a === 'clear' || a === 'again' || a === 'mine') { delete el.dataset.item; show(); } });
       document.body.appendChild(el); }
     const parts = [];
     if (n) parts.push('<span>' + n + ' change' + (n > 1 ? 's' : '') + ' not saved yet</span>' + btn('retry', 'Retry'));
     if (c) parts.push('<span>' + c + ' change' + (c > 1 ? 's' : '') + ' need' + (c > 1 ? '' : 's') + ' a look</span>' + btn('look', 'Look'));
+    if (sealedAway) parts.push('<span>' + sealedAway + ' kept change' + (sealedAway > 1 ? 's' : '') + ' from an earlier sign-in can’t be opened with this password</span>');
     if (cannotKeep) parts.push('<span>This device can’t keep unsaved changes</span>');
     el.innerHTML = parts.join('<span aria-hidden="true">·</span>');
   }
+  /** start(rawCall, changed, isEnabled, isConnected, scopeName): wiring only. Nothing is sent or shown until signIn(). */
   function start(rawCall, changed, isEnabled, isConnected, scopeName) {
     raw = rawCall; onChange = changed || null; enabled = isEnabled || enabled; connected = isConnected || connected; scope = String(scopeName || '');
-    // A page that closed mid-send: that write may or may not have landed. Never re-send it blindly.
-    const l = loadAll(); let moved = false; l.forEach(x => { if (mine(x) && x.state === 'sending') { x.state = 'uncertain'; moved = true; } });
-    if (moved) keepAll(l); else show();
-    if (!timer) timer = setInterval(() => { if (load().some(x => x.state === 'pending')) flush(); }, 60000);
-    if (load().some(x => x.state === 'pending')) setTimeout(flush, 1500);
   }
-  return { start, call, flush, bar, forget, again, waiting: () => load(), count: () => load().filter(x => x.state === 'pending').length, _norm: norm, _rowEq: rowEq };
+  return { start, signIn, signOut, call, save, flush, bar, forget, again, useMine,
+    waiting: () => (who ? safeList().filter(mine) : []), count: () => (who ? safeList().filter(x => mine(x) && x.state === 'pending').length : 0),
+    principal: () => (who ? who.principal : null), _norm: norm, _rowEq: rowEq, _open: open };
 })();
 if (typeof module !== 'undefined') module.exports = Durable;

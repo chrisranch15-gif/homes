@@ -2223,11 +2223,12 @@ function saveDeskLinkWhy_(P, ctx, s, lid) {
   const want = saveDeskUrl_(s.desk), no = why => ({ ok: false, relinked: true, reason: why + '. Nothing was saved.' });
   if (want.indexOf('http') !== 0) return no('this Desk has no address of its own');
   const spec = SAVE_TYPES.listing, t = saveCtxTab_(ctx, 'listing', false); if (!t) return no('no listing points to this Desk');
-  const di = spec.fields.indexOf('desk'), n = t.sh.getLastRow(), hits = [];
-  for (let r = 2; r <= n; r++) { const x = saveRow_(t.sh, t.c, r, spec); if (!x.id || x.agent !== P.agent) continue;
-    const hw = ctx.held && saveHeldWhy_(ctx.held, 'listing', x.id);
-    if (hw && (x.id === lid || saveDeskUrl_(x.fields[di]) === want)) return { ok: false, held: true, reason: hw + '. Nothing was saved.' };   // can't be checked yet: kept, tried later
-    if (saveDeskUrl_(x.fields[di]) === want) hits.push(x.id); }
+  const di = spec.fields.indexOf('desk'), n = t.sh.getLastRow(), hits = [], c = t.c;
+  const rows = n < 2 ? [] : t.sh.getRange(2, 1, n - 1, c.width).getValues();   // one read, under the lock
+  for (const v of rows) { const id = String(v[c['Record ID'] - 1] || ''); if (!id || String(v[c.Agent - 1]) !== P.agent) continue;
+    const hw = ctx.held && saveHeldWhy_(ctx.held, 'listing', id);
+    if (hw) return { ok: false, held: true, reason: hw + '. Nothing was saved.' };   // any listing held: which one the link names isn't settled yet; kept, tried later
+    if (saveDeskUrl_(v[di]) === want) hits.push(id); }
   if (hits.length !== 1) return no(hits.length ? 'two listings point to this Desk' : 'no listing points to this Desk now');
   if (hits[0] !== lid) return no('this Desk now points to another listing');
   return null;

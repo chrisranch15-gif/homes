@@ -432,6 +432,27 @@ const bodyOf = r => r && r.fields.body;
     relink(w, w.listing, w.other); await N.edit(state('after')); await N.sync();
     ok(onL(w, w.other).length === 0 && N.notes.filter(x => x.kind === 'firstsave').length >= 2, 'after the link moves, he is asked again for the new listing (an earlier choice never carries over)');
   }
+  const backups = dev => Object.keys(dev.store.m).filter(k => k.indexOf('lc.desk.backup.') === 0).map(k => dev.store.m[k]);
+  { // edits made while unlinked (link doubled), then the link is fixed: never replaced without a backup
+    const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    setDesk(w, w.other, DESK); await A.edit(state('during-1')); await A.sync(); await A.edit(state('during-2-newest')); await A.sync();
+    setDesk(w, w.other, 'https://claude.ai/artifact/another-desk'); await A.sync();
+    ok(backups(A.dev).includes(state('during-2-newest')) && A.notes.some(x => x.kind === 'relinked' && x.opened && x.key), 'link fixed: the newest edits made while unlinked are backed up before the saved Desk opens, and Chris is told');
+  }
+  { // after the move Chris chooses "Save this as the Desk", but another device made that listing's Desk first
+    const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    relink(w, w.listing, w.other); await A.sync(); await A.edit(state('chosen-for-new'));
+    w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.other, body: state('other-device') }, links: { listing: w.other } }] });
+    await A.ds.createNow(); use(A.dev); await A.sync();
+    ok(backups(A.dev).includes(state('chosen-for-new')) && A.text === state('other-device'), 'his chosen content is backed up (a conflict, not a silent drop) before the other device’s Desk opens');
+  }
+  { // after the move, the engine turns the chosen save down: said once, never re-sent on its own
+    const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
+    relink(w, w.listing, w.other); await A.sync();
+    const orig = w.post; let n = 0; w.post = b => (b.action === 'save' && b.steps && b.steps[0].entity === 'deskState' ? (n++, { ok: false, reason: 'turned down' }) : orig(b));
+    await A.ds.createNow(); use(A.dev); for (let i = 0; i < 4; i++) await A.sync(); w.post = orig;
+    ok(n === 1 && A.notes.some(x => x.kind === 'refused') && A.ds.status().state === 'paused', 'a refused save after the move is sent once, shown as refused, and not retried on its own');
+  }
   { // a reload with stored metadata; the new listing already has its Desk state
     const w = world(), A = await desk(w, { text: state('A1') }); await A.sync();
     const B = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.other, body: state('other-desk') }, links: { listing: w.other } }] }); ok(B.ok, 'the other listing has its own Desk state');
@@ -461,6 +482,11 @@ const bodyOf = r => r && r.fields.body;
     ok(!r.ok && r.relinked && /another listing/.test(r.reason) && w.records()[0].revision === K.revision, 'engine: a save on the current revision is still refused once the Desk link points elsewhere');
     const c = w.post({ action: 'save', op: w.op(), steps: [{ entity: 'deskState', changes: { listing: w.listing, body: '{}' }, links: { listing: w.listing }, desk: DESK }] });
     ok(!c.ok && c.relinked, 'engine: and so is a new Desk state for the old listing');
+    const o = 'op-stopped-listing' + Math.random().toString(36).slice(2, 8);   // a stopped save holds the other listing (whose link it may have changed)
+    w.E.call('saveJournal_', w.E.call('saveLog_'), o, { agent: 'chris', actor: 'office', by: 'office key' }, 'adopt', 'needs a look', { op: o, records: [{ entity: 'listing', id: w.listing, revision: 9 }] }, '', [{ t: 'adopt', e: 'listing', id: w.listing, base: 8, rev: 9, hash: 'x' }]);
+    const K2 = w.records().find(r => r.links.listing === w.other) || null;
+    const hd = w.post({ action: 'save', op: w.op(), steps: [K2 ? { entity: 'deskState', id: K2.id, base: K2.revision, changes: { body: '{}' }, desk: DESK } : { entity: 'deskState', changes: { listing: w.other, body: '{}' }, links: { listing: w.other }, desk: DESK }] });
+    ok(!hd.ok && hd.held, 'engine: while any of the agent’s listings is held, which listing the link names isn’t settled: the save is kept (held), not written');
   }
   // ================= #2 round 5: the connector gate, and the engine's own operation IDs =================
   { const w = world({ mailbox: true }); w.E.call('saveDrain_'); const A = await desk(w, { text: state('A1') }); await A.sync();

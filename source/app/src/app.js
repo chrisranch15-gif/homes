@@ -191,7 +191,22 @@ function deskFirstSave() {   // a Desk that started from nothing: its first save
 function deskNotice(n) {
   const once = deskNotice.seen = deskNotice.seen || {};
   if (n.kind === 'loaded') return toast('I opened the newer version of this Desk, saved on another device or tab.');
-  if (n.kind === 'relinked') n = Object.assign({}, n, { kind: 'restore', text: n.to ? 'This Desk now points to a different listing in your Sheet, so I kept a copy of what was here on this device and didn’t move it over.' : 'No listing (or more than one) points to this Desk now, so I kept a copy of what was here on this device and stopped saving it to the Sheet.' });
+  if (n.kind === 'relinked') {   // the Desk link moved (or doubled): its own notice, below the first-save one; never a one-tap move between deals
+    deskFirstSave.later = false;   // an earlier "Later" was about the old listing: ask again for this one
+    let el = document.getElementById('deskmoved'); if (el) el.remove();
+    el = document.createElement('div'); el.id = 'deskmoved'; el.setAttribute('role', 'alert');
+    el.setAttribute('style', 'position:fixed;left:50%;transform:translateX(-50%);top:calc(68px + env(safe-area-inset-top));z-index:60;max-width:calc(100vw - 24px);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:10px 16px;border-radius:22px;background:#1E2327;color:#F7F5F1;font:500 14px Inter,system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25)');
+    const b = (a, t) => '<button type="button" data-k="' + a + '" style="all:unset;cursor:pointer;text-decoration:underline">' + t + '</button>';
+    const text = !n.to ? 'No listing (or more than one) points to this Desk now, so I stopped saving it to the Sheet and kept what was here on this device.'
+      : n.opened ? 'This Desk now points to a different listing in your Sheet, so I opened that listing’s saved Desk.' + (n.key ? ' What was here is kept as a copy on this device.' : '')
+      : 'This Desk now points to a different listing in your Sheet. I kept a copy of what was here on this device and didn’t move it over.';
+    el.innerHTML = '<span style="white-space:normal;max-width:520px">' + esc(text) + '</span>' + (n.key && n.opened ? b('use', 'Open my copy here instead') : '') + b('ok', 'OK');
+    el.addEventListener('click', e => { const a = e.target.dataset.k; if (!a) return;
+      if (a === 'use' && !confirm('This puts the copy from the earlier listing on this Desk and saves it to the new listing’s Desk, replacing what is open now. Do that?')) return;
+      if (a === 'use') { if (restoreBackup(n.key)) toast('Done. Saving it to this listing’s Desk.'); else toast('I couldn’t find that copy on this device.'); }
+      el.remove(); });
+    document.body.appendChild(el); return;
+  }
   if (n.kind === 'restore') {
     let el = document.getElementById('deskbar'); if (el) el.remove();
     el = document.createElement('div'); el.id = 'deskbar'; el.setAttribute('role', 'alert');

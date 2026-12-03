@@ -178,14 +178,15 @@ const DeskState = (function () {
     async function listingId(q) {
       const want = normUrl(o.deskUrl); if (!want || want.indexOf('http') !== 0) { state = 'unlinked'; why = 'this Desk was built without its own address'; o.notify({ kind: 'unlinked', why }); return null; }
       const all = await o.read('listing'), hits = all.filter(r => !r.held && normUrl(r.fields.desk) === want);
-      if (all.some(r => r.held && (hits.length !== 1 || r.id === me.listing))) { state = 'held'; why = 'a listing is held by a save that stopped part way'; o.notify({ kind: 'held' }); return null; }
+      if (all.some(r => r.held)) { state = 'held'; why = 'a listing is held by a save that stopped part way'; o.notify({ kind: 'held' }); return null; }
       const now = hits.length === 1 ? hits[0].id : null;
       if (me.listing && now !== me.listing) {   // relinked, or the link is gone or doubled
         const k = backup(o.body()); if (!k) { state = 'paused'; why = 'the Desk link moved, and I couldn’t keep a backup of this Desk on this device'; o.notify({ kind: 'nobackup' }); return null; }
-        const from = me.listing; Object.assign(me, { listing: null, id: null, base: 0, ack: null, sent: null, op: null, moved: true }); allowCreate = false; persist(o.body());   // an earlier "Save this as the Desk" was for the old listing
+        const from = me.listing; Object.assign(me, { listing: null, id: null, base: 0, ack: null, sent: null, op: null, moved: Date.now() }); allowCreate = false; persist(o.body());   // an earlier "Save this as the Desk" was for the old listing
         o.notify({ kind: 'relinked', key: k, from, to: now });
       }
-      if (me.moved) for (const c of (q || []).filter(x => x.state !== 'pending' && x.state !== 'claimed' && x.state !== 'sending')) await o.forget(c.id);   // its content is in the backup
+      // saves queued for the old listing, now settled (refused by the engine): their content is in the backup. Never one made since.
+      if (me.moved) for (const c of (q || []).filter(x => x.state !== 'pending' && x.state !== 'claimed' && x.state !== 'sending' && Number(x.at) < Number(me.moved))) await o.forget(c.id);
       if (!now) { state = 'unlinked'; why = hits.length ? 'two listings point to this Desk' : 'no listing points to this Desk now'; o.notify({ kind: 'unlinked', why }); return null; }
       return (me.listing = now);
     }
@@ -226,7 +227,9 @@ const DeskState = (function () {
         if (rec && rec.fields.body !== text && !clean) { if (!(await conflictWith(rec, text))) return; await o.forget(c.id); state = 'synced'; return; }
         await o.forget(c.id);   // nothing of ours would be lost: the same content, or nothing unsaved here
       }
-      if (rec && me.moved && !me.id) { adoptRemote(rec); me.moved = false; persist(o.body()); o.notify({ kind: 'loaded' }); state = 'synced'; return; }   // the new listing's Desk (this one is backed up)
+      if (rec && me.moved && !me.id) {   // the new listing's Desk: opened, and what this Desk has now is backed up first (edits since the move too)
+        const k = rec.fields.body === text ? 'same' : backup(text); if (!k) { state = 'paused'; why = 'couldn’t keep a backup on this device, so the new listing’s Desk wasn’t loaded'; o.notify({ kind: 'nobackup' }); return; }
+        adoptRemote(rec); o.notify({ kind: 'relinked', key: k === 'same' ? null : k, to: lid, opened: true }); state = 'synced'; return; }
       if (!rec && me.moved && !allowCreate) { state = 'local'; why = 'the Desk link moved to a listing with no saved Desk yet'; o.notify({ kind: 'firstsave' }); return; }   // never moved over on its own
       if (!rec && fresh && !me.id && !allowCreate) {   // nothing saved anywhere yet: starter data never goes out on its own
         if (h(text) === seed) { state = 'local'; why = 'nothing saved yet: this Desk is still the starter copy'; return; }   // never "synced": nothing is saved anywhere
@@ -251,7 +254,7 @@ const DeskState = (function () {
       } catch (e) {
         if (e && e.conflict) { me.sent = null; persist(o.body()); again = true; return; }   // not saved: handled on the next pass (backup first, then the newer version)
         state = e && e.queued ? 'sending' : 'paused'; why = (e && e.message) || 'not saved';   // kept: Durable sends the same operation again
-        if (state === 'paused' && !(e && e.held)) { me.sent = null; persist(o.body()); o.notify({ kind: 'refused', why }); }   // turned down (e.g. what the mailbox may change): said plainly, never retried on its own
+        if (state === 'paused' && !(e && e.held)) { me.sent = null; allowCreate = false; persist(o.body()); o.notify({ kind: 'refused', why }); }   // turned down (e.g. what the mailbox may change): said plainly, never retried on its own
         if (e && e.queued && e.op) { me.op = e.op; persist(o.body()); }   // this Desk's own operation (never another tab's): its receipt can be asked for later, even after a reload
       }
     }

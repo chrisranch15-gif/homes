@@ -203,7 +203,7 @@ def main():
             now = [r for r in recs() if r['links'].get('listing') == lid]
             check(len(now) == 1 and now[0]['revision'] == before['revision'] and not [r for r in recs() if r['links'].get('listing') == other], 'nothing more reaches the old listing, and nothing is moved to the new one on its own (revision stays %s)' % before['revision'])
             for name, pg, mk in (('office Desk', pa, 'A-after-relink'), ('claude.ai Desk', pc, 'C-after-relink')):
-                check(pg.locator('#deskbar').count() == 1 and pg.locator('#deskfirst').count() == 1 and pg.evaluate("m => Object.keys(localStorage).filter(k => k.indexOf('lc.desk.backup.') === 0).some(k => (JSON.parse(localStorage.getItem(k)).settings || {}).practiceMark === m)", mk),
+                check(pg.locator('#deskmoved').is_visible() and pg.locator('#deskfirst').is_visible() and pg.evaluate("m => Object.keys(localStorage).filter(k => k.indexOf('lc.desk.backup.') === 0).some(k => (JSON.parse(localStorage.getItem(k)).settings || {}).practiceMark === m)", mk),
                       'the %s backs up its work, says the link moved, and asks before saving to the new listing' % name)
             check(not errs, 'no page errors' + ('' if not errs else ': ' + errs[0][:200]))
             b.close()

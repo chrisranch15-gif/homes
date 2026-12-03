@@ -103,7 +103,7 @@ function deskPractice(what, req, res) {
       if (what === 'midsave') { mid = d.steps ? { steps: d.steps, mark: d.mark } : mid; return reply(mid ? { armed: !!mid.steps, fired: !!mid.fired, half: !!mid.half, savesReadsAfter: mid.savesReadsAfter || 0, ok: !!(mid.result && mid.result.ok) } : {}); }
       if (what === 'drain') return reply({ n: E.call('saveDrain_') });   // the engine's timer, on demand
       if (what === 'hold') { const op = 'op-practice-stopped-' + Date.now().toString(36);   // written as the engine writes a stopped save: signed, on its open list
-        E.call('saveJournal_', E.call('saveLog_'), op, { agent: 'chris', actor: 'office', by: 'office key' }, 'adopt', 'needs a look', { op, records: [{ entity: 'deskState', id: d.id, revision: d.revision }] }, '', [{ t: 'adopt', e: 'deskState', id: d.id, base: d.revision - 1, rev: d.revision, hash: 'x' }]);
+        E.call('saveJournal_', E.call('saveLog_'), op, { agent: E.props.OWNER_AGENT || 'owner', actor: 'office', by: 'office key' }, 'adopt', 'needs a look', { op, records: [{ entity: 'deskState', id: d.id, revision: d.revision }] }, '', [{ t: 'adopt', e: 'deskState', id: d.id, base: d.revision - 1, rev: d.revision, hash: 'x' }]);
         return reply({ op }); }
       reply({ error: 'unknown practice call ' + what });
     } catch (e) { reply({ error: String(e && e.message || e) }); }

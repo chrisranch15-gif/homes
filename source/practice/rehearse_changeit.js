@@ -115,11 +115,11 @@ let s5 = { sheet: queued, procs: [wake('run-wake')].map(p => Object.assign({}, p
 s5 = dies(s5, 0, op => op.op === 'append' && op.tab === 'TC shadow');
 s5.procs.push(Object.assign(proc('later', () => dispatch('run-later', N, clockOf(3 * 3600e3), false)), { got: [] })); while (!s5.procs[1].done) s5 = step(s5, 1);
 v = verdict(s5); check(good(v), line(v) + ' (the "(replaces: ...)" line tells it the rewrite is made)');
-for (const [label, from] of [['before the 15-minute check queued anything', snap0], ['after the engine queued its row', queued]]) {
-console.log('\n6. The run dies right after its claim, ' + label + '; the claim goes stale; the engine checks; a run three hours later');
+for (const [label, from, eng] of [['before the 15-minute check queued anything', snap0, 1], ['after the engine queued its row', queued, 1], ['and the 15-minute check is off', snap0, 0]]) {
+console.log('\n6. The run dies right after its claim, ' + label + '; the claim goes stale; a run three hours later');
 let s6 = { sheet: from, procs: [wake('run-wake')].map(p => Object.assign({}, p, { got: [] })), trace: [] };
 s6 = dies(s6, 0, op => op.op === 'append' && op.tab === 'To do');
-s6.procs.push(Object.assign(engine(), { got: [] })); while (!s6.procs[1].done) s6 = step(s6, 1);
+s6.procs.push(Object.assign(eng ? engine() : proc('engine', function* () { yield { op: 'read', tab: 'To do' }; return 'off'; }), { got: [] })); while (!s6.procs[1].done) s6 = step(s6, 1);
 s6.procs.push(Object.assign(proc('later', () => dispatch('run-later', N, clockOf(3 * 3600e3), false)), { got: [] })); while (!s6.procs[2].done) s6 = step(s6, 2);
 v = verdict(s6); check(good(v) && v.todo.some(r => /^Backed off: stale/.test(r[5])), line(v) + ' · the dead claim: ' + (v.todo.find(r => /^Backed off/.test(r[5])) || [])[5]);
 }

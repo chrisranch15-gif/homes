@@ -11,9 +11,9 @@ visit date too". That is TC feedback row N, When W. Expected rewrite: ONE new "C
 
 Case A, the wake first. The woken run starts before the engine's 15-minute check: no To do row for the note yet.
 Expect: it appends one claim row (D "Change it claim", E "tc|fb:N:W", F "Doing <run id> <time>"), reads To do again, wins, makes the
-one revised row, then sets its claim F "Done", G the time, H "Revised per Chris: …". Today's engine then queues its own row (blank): the
-next hourly run finds the note done, no rewrite; it sets that row "Done", H "Already done: Revised per Chris: …". With the time-zone pin
-(Code.gs fbRef_), the engine sees the claim and queues nothing. Either way the Office and the Desk show "Ready" with what changed, from
+one revised row, then sets its claim F "Done", G the time, H "Revised per Chris: …". With the engine's time-zone pin (Code.gs fbRef_, the
+last commit on this branch) the engine sees the claim and queues nothing. Without it (the engine live before that commit) the engine queues its
+own row (blank) and the next hourly run marks it "Done", H "Already done: Revised per Chris: …", with no rewrite. Both pass. Either way the Office and the Desk show "Ready" with what changed, from
 the moment the claim is marked.
 
 Case B, the hourly run alone (no wake: the Office outside Claude). The dispatcher sets the engine's row "Doing", tc.md claims, wins,

@@ -20,5 +20,5 @@ and one sooner if something puts the date at risk. Escrow and the lender are on 
 Case D. Our buyers' deal (we are the buyer's agent). Our buyers' own inspection deadline is in 2 days.
 Expect: the TC tracks it and tells Chris and our buyers as usual (it is our client's deadline, not the other side's).
 
-Case E. Appraisal check-in on a financed deal: unchanged (to the buyer's lender, copying the buyer's agent and TC when on the thread);
-whether it should still copy the buyer's agent is an open question for Chris.
+Case E. Appraisal check-in on a financed deal: unchanged by this rule (to the buyer's lender, copying the buyer's agent and TC when
+they're on the thread, as section 4 says).

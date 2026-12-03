@@ -51,7 +51,8 @@ Column C names the shadow row as "Logged · Address · first 60 characters of C"
     2 hours old, the lowest Sheet row wins. Not yours: set your claim's F "Backed off: <winner's run id> has it" and leave the note alone.
     Claims over 2 hours old with no Done are a run that died: set their F "Backed off: stale" and don't count them.
   - *No rewrite after all* (the message no longer needs to go out, or it waits on Chris): your claim gets the same end as the note's other
-    rows, never left on "Doing": F "Done", H why no rewrite; or F "Waiting: <why>".
+    rows, never left on "Doing": F "Done", H why no rewrite; or F "Waiting: <why>" with the question for Chris in a Decision row. His
+    answer comes back as a new call in TC feedback (a new Change it is a new note), so nothing reopens the waiting claim itself.
   - *Last look.* Right before create_draft (or the Check-in row), read To do and TC shadow once more. Done already → the rule above; your
     claim isn't the winner any more → back off. Either way make nothing.
   - *Make it, then mark it at once.* The revised draft or Check-in row ("(revised per Chris)" at the end of C), E ending with a blank line
@@ -125,7 +126,8 @@ replies, log the new seller date. A deadline today or tomorrow that isn't handle
   need to remind other people of their deadlines... other than reminding title, escrow, and lender that we have a closing date"):
   - Never remind the other side's agent or TC of their own deadlines: their inspection response, contingency, review or notice windows. If
     they let one pass, that's for Chris (a row: what passed and when; on our listings, "if they don't submit their response, our seller is in the best
-    position"), never a nudge to them. Replying to their emails and running the deal with them is still yours.
+    position"), never a nudge to them. Their clock is a plain row for Chris, not URGENT, unless Chris must act on it. Replying to their
+    emails and running the deal with them is still yours.
   - The closing date is a contractual deadline we have to hit too: "Check-in ready" reminders of it to title/escrow and the lender, on the
     Standard's cadence (and when anything puts it at risk), so the file stays on track.
 

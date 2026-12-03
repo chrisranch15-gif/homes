@@ -20,13 +20,14 @@ Column B, except:
 ## Not waiting right now
 - seller-question rows between 8 PM and 8 AM Pacific (quiet hours): don't pick them and don't count them in step 0.
 - Weekends and Washington legal holidays: a tc "Deadline check" row with nothing due today or the next business day gets "Waiting: weekend".
-- A "Doing" row older than 2 hours means a shift died: set it back to blank and take it.
+- A "Doing" row older than 2 hours means a shift died: set it back to blank and take it. Not a "Change it claim" row (D): one stuck on
+  "Doing <run id> <time>" over 2 hours counts as waiting tc work as it is, and tc.md backs it off as stale.
 
 ## Each run
 0. **The cheap check comes first** (in the task's message): no waiting row and no job named in the message means the run already ended "Quiet."
 1. **Pick the job.** A job named in the message (from the Office, the Desk or a previous shift's "Next shift: <job>") goes first. Otherwise the
    first of these with a waiting row:
-   1. **tc** rows that are Change it notes or "Your note" (Chris is waiting on a redo)
+   1. **tc** rows that are Change it notes or "Your note" (Chris is waiting on a redo), stale Change it claims included
    2. **inbox** (new deal mail is read first; the clerk hands on what needs doing)
    3. **seller-question**, then **launch** (sellers waiting: portal answers, their photo preview)
    4. **paperwork**

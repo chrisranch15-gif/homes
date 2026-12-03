@@ -1204,7 +1204,7 @@ async function pvReload(a) { try { await loadSheet(); } catch (e) { } render(); 
 async function pvCell(a, name, value) {   // claude.ai (no engine key here): write one Listings cell by its header, the header too if it's new
   const all = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Listings!A1:Z60' })), head = (all[0] || []).map(h => String(h || '').trim());
   let c = head.indexOf(name); const L = PreviewKit.listing(all, a); if (!L) throw new Error('Listing not found');
-  const col = i => String.fromCharCode(65 + i);
+  const col = i => { let t = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) t = String.fromCharCode(65 + (i - 1) % 26) + t; return t; };   // 0 -> A, 26 -> AA
   if (c < 0) { c = head.length; await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Listings!' + col(c) + '1', values: [[name]] }); }
   await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Listings!' + col(c) + L._row, values: [[value]] });
 }
@@ -1224,17 +1224,18 @@ async function pvAct(b) {
       toast('Saved. Your engine checks the folder and shows its name within 15 minutes.'); return pvReload(a);
     }
     if (act === 'pvplan') {
-      if (S.officeMode) await engine({ op: 'planRequired', address: a, value: b.checked ? 'Yes' : 'No' }); else await pvCell(a, 'Floor plan required', b.checked ? 'Yes' : 'No');
+      if (S.officeMode) { const r = await engine({ op: 'planRequired', address: a, value: b.checked ? 'Yes' : 'No' }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.'); } else await pvCell(a, 'Floor plan required', b.checked ? 'Yes' : 'No');
       toast(b.checked ? 'A floor plan is required: the preview waits for one.' : 'No floor plan needed: the preview says so if there isn’t one.'); return pvReload(a);
     }
     if (act === 'pvin') {
       if (S.officeMode) {
         const r = await engine({ op: 'photosIn', address: a, retry: !!b.dataset.retry });
+        if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.');
         if (r.state === 'Queued') { fireNow('preview · ' + a); toast(`Queued: ${r.photos} photo${r.photos === 1 ? '' : 's'}${r.plans ? ', ' + r.plans + ' floor plan' + (r.plans === 1 ? '' : 's') : ', no floor plan'}. It builds at the next check.`); }
         else toast('Blocked: ' + r.reason);
         return pvReload(a);
       }
-      const all = S.sheet || {}, fresh = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A1:Q400" }).catch(() => ({ values: [PreviewKit.HEADERS] })));   // read fresh: one row per key, even from two devices
+      const all = S.sheet || {}, fresh = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A1:Q400" }).catch(e => { if (/unable to parse range|not found/i.test(String(e && e.message))) return { values: [PreviewKit.HEADERS] }; throw new Error('Couldn\u2019t read the preview jobs. Try again.'); }));   // read fresh: one row per key, even from two devices. A failed read never saves (it would add a second row)
       const q = PreviewKit.request(all.listraw || [], fresh.length ? fresh : [PreviewKit.HEADERS], a, nowStamp()); if (!q) throw new Error('Listing not found');
       if (q.row) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A" + q.row + ':Q' + q.row, values: [q.values] });
       else await append('Preview jobs', [q.values]);

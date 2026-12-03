@@ -10,7 +10,7 @@ const args = process.argv.slice(2), arg = (k, d) => { const i = args.indexOf(k);
 const ENGINE = arg('--engine'), KEY = arg('--key'), DRIVE = arg('--drive'), IMAGES = arg('--images'), ROOT = arg('--root'), PHASE = arg('--phase', 'all');
 const LISTINGS = arg('--listings', path.join(__dirname, '../listings')).split(','), BUILDER = path.join(__dirname, '../public-site/drive_preview.py');
 const H = require('../app/src/preview.js').HEADERS, C = {}; H.forEach((h, i) => { C[h] = i; });
-const col = i => String.fromCharCode(65 + i);
+const col = i => { let t = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) t = String.fromCharCode(65 + (i - 1) % 26) + t; return t; };   // 0 -> A, 26 -> AA
 
 async function sheets(name, input) {   // the Google Sheets connector's twin
   const r = await fetch(ENGINE, { method: 'POST', body: JSON.stringify({ type: 'office', key: KEY, op: 'tool', server: 'Google Sheets', name, input: Object.assign({ spreadsheetId: 'P' }, input) }) });

@@ -17,6 +17,12 @@ check('headers match the engine', PK.HEADERS, ctx.PREVIEW_HEADERS);
   .forEach(u => check('folder link ' + u, PK.folderId(u), ctx.folderId_(u)));
 check('a folder link gives its id', PK.folderId('https://drive.google.com/drive/u/0/folders/1HgcMTWlStu4pKLbhV0X3GwEua28LxZJ0'), '1HgcMTWlStu4pKLbhV0X3GwEua28LxZJ0');
 
+// 1b. What counts as a floor plan (by file name, or a folder named like one): a photo of a floor, or a "Main Floor" folder, is not one
+const FRX = eval(/const FLOOR_RX = (\/[^\n]+?\/i);/.exec(gs)[1]);
+[['Floor plan 1.pdf', true], ['floorplans', true], ['Floor plans', true], ['FLOOR-PLAN.jpg', true], ['Plans', true], ['239_FP.jpg', true], ['site plan.png', true],
+ ['hardwood-floor.jpg', false], ['Main Floor', false], ['Upper floor 2.jpg', false], ['Explanation.pdf', false], ['Planter box.jpg', false], ['12-239 S 301st St 012.jpg', false]]
+  .forEach(([n, want]) => check('floor plan? ' + n, FRX.test(n), want));
+
 // 2. Each state reads honestly from the one job row
 const LH = ['Address', 'City', 'Price', 'Status', 'Sellers', 'Page', 'Desk', 'Portal code', 'Listed', 'Photo', 'Photos folder', 'Floor plan required', 'Preview'];
 const F = 'FIX239drive00folder', A = '239 S 301st St', K = 'preview|239 s 301st|' + F, at = Date.UTC(2026, 11, 3, 22, 5);   // 2:05 PM Pacific
@@ -56,6 +62,17 @@ check('request: values fill every column', PK.request(list(F), [PK.HEADERS], A, 
 const office = fs.readFileSync(path.join(__dirname, '..', 'office', 'index.html'), 'utf8');
 check('no auto-start on shoot-ready', /pvstart:|runLaunchNow\(x\.address, true\)|data-act="pvgo"|>Start it again</.test(office), false);
 check('the Office reads the shared status', /PreviewKit\.status\(/.test(office) && /\/\*__PREVIEW_KIT__\*\//.test(office), true);
+
+// 5. The builder fails closed: a held-back photo that matches no file stops the build, and it never clears a folder that isn't its own
+{ const os = require('os'), { spawnSync } = require('child_process'), t = fs.mkdtempSync(path.join(os.tmpdir(), 'pv-guard-')), files = path.join(t, 'drive'); fs.mkdirSync(files);
+  fs.writeFileSync(path.join(t, 'L.json'), JSON.stringify({ address: '239 S 301st St', preview: { held: [{ photo: '11-239-s-301st-st-011', why: 'privacy' }] } }));
+  const man = n => { fs.writeFileSync(path.join(files, 'f1.jpg'), 'x'); fs.writeFileSync(path.join(t, 'm.json'), JSON.stringify([{ id: 'f1', name: n, kind: 'photo' }])); };
+  const run = out => spawnSync('python3', [path.join(__dirname, '..', 'public-site', 'drive_preview.py'), '--listing', path.join(t, 'L.json'), '--manifest', path.join(t, 'm.json'), '--files', files, '--out', out], { encoding: 'utf8' });
+  man('239 S 301st St-11.jpg'); let b = run(path.join(t, 'site'));
+  check('a renamed held-back photo stops the build', [b.status, /held-back photo/.test(b.stdout)], [5, true]);
+  const mine = path.join(t, 'mine'); fs.mkdirSync(mine); fs.writeFileSync(path.join(mine, 'keep.txt'), 'Chris'); fs.writeFileSync(path.join(t, 'L.json'), JSON.stringify({ address: '239 S 301st St', preview: {} }));
+  b = run(mine); check('a folder with other files is never cleared', [b.status !== 0, fs.existsSync(path.join(mine, 'keep.txt'))], [true, true]);
+  fs.rmSync(t, { recursive: true, force: true }); }
 
 if (fails.length) { console.log('Preview status: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Preview status: all passed');

@@ -379,9 +379,9 @@ function previewBlock() {
 async function previewIn(el) {   // the same tap as the Office: the engine when it can be reached (office.ranchpnw.com/desk), else the same row queued for it
   ui.busy = 'preview'; render();
   try {
-    if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE({ op: 'photosIn', address: street(), retry: !!(el && el.dataset.retry) }); toast(r.state === 'Queued' ? 'Queued: ' + r.photos + ' photos. It builds at the next check.' : 'Blocked: ' + r.reason); }
+    if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE({ op: 'photosIn', address: street(), retry: !!(el && el.dataset.retry) }); if (!r || !r.ok) throw new Error((r && r.reason) || 'try again'); toast(r.state === 'Queued' ? 'Queued: ' + r.photos + ' photos. It builds at the next check.' : 'Blocked: ' + r.reason); }
     else {
-      const fresh = liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1:Q400" }).catch(() => ({ values: [PreviewKit.HEADERS] })));
+      const fresh = liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1:Q400" }).catch(e => { if (/unable to parse range|not found/i.test(String(e && e.message))) return { values: [PreviewKit.HEADERS] }; throw new Error('couldn’t read the preview jobs'); }));   // a failed read never saves: it would add a second row
       const q = PreviewKit.request(ui.listRows || [], fresh.length ? fresh : [PreviewKit.HEADERS], street(), liveNow()); if (!q) throw new Error('Listing not found');
       if (q.row) await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A" + q.row + ':Q' + q.row, values: [q.values] });
       else await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1", values: [q.values] });

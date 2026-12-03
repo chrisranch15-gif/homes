@@ -1769,7 +1769,7 @@ const PREVIEW_HEADERS = ['Key', 'Home', 'Folder', 'State', 'Reason', 'Queued', '
 const PHOTO_FOLDER_HEADERS = ['Home', 'Folder', 'Name', 'Photos', 'Floor plans', 'Other', 'Newest change', 'Steady since', 'Checked', 'Delivered', 'Looks finished', 'Unchanged since (ms)'];
 const LISTING_PREVIEW_COLS = ['Photos folder', 'Floor plan required', 'Preview'];
 const PJ = {}; PREVIEW_HEADERS.forEach((h, i) => { PJ[h] = i; });
-const FLOOR_RX = /floor|\bplans?\b|(^|[^a-z0-9])fp([^a-z0-9]|$)/i;
+const FLOOR_RX = /floor[\s_-]*plans?|(^|[^a-z0-9])(plans?|fp)([^a-z0-9]|$)/i;   // 'Floor plan 1.pdf', 'floorplans', 'Plans', '239_FP.jpg'; never 'hardwood-floor.jpg' or a 'Main Floor' folder
 function stamp_(d) { return Utilities.formatDate(d || new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'); }
 const txt_ = s => s ? "'" + s : '';   // kept as text in the Sheet, so a later pass compares it exactly (Sheets would turn it into a date)
 function folderId_(s) {   // a Drive folder link or a bare id; anything else is not a folder
@@ -1872,7 +1872,11 @@ function previewTick_(force) {
   if (!force && Date.now() - last < 14 * 60000) return; props.setProperty('previewTick', String(Date.now()));
   if (js) {   // 1 + 2
     const v = js.getDataRange().getValues(), seenKey = {};
-    for (let i = v.length - 1; i >= 1; i--) { const k = String(v[i][0] || ''); if (!k) continue; if (seenKey[k]) { js.deleteRow(i + 1); continue; } seenKey[k] = 1; }   // later duplicates go; the first row (and its private link) stays
+    const drop = [];
+    for (let i = 1; i < v.length; i++) { const k = String(v[i][0] || ''); if (!k) continue;   // the first row per key stays; later duplicates go
+      if (seenKey[k]) { drop.push(i + 1); if (!v[seenKey[k] - 1][PJ.Preview] && v[i][PJ.Preview]) { v[seenKey[k] - 1][PJ.Preview] = v[i][PJ.Preview]; js.getRange(seenKey[k], PJ.Preview + 1).setValue(String(v[i][PJ.Preview])); } }   // keep the one private link
+      else seenKey[k] = i + 1; }
+    drop.reverse().forEach(r => js.deleteRow(r));
     js.getDataRange().getValues().forEach((r, i) => { if (i && /^queued$/i.test(String(r[PJ.State])) && !String(r[PJ.Manifest] || '').trim()) try { photosInLocked_(String(r[PJ.Home]), 'Photos are in Drive (from claude.ai)', true); } catch (e) { console.log('preview count: ' + e); } });
   }
   const lv = ls.getDataRange().getValues(), cols = listingCols_(ls, false); if (!cols['Photos folder']) return;

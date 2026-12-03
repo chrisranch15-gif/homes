@@ -74,8 +74,17 @@ def main():
         fail('no photos in the manifest')
 
     held = held_slugs(L.get('preview', {}))
+    lost = sorted(held - {s for s, _, _ in items})
+    if lost:                        # privacy fails closed: a held-back photo renamed in a new delivery must never slip through
+        fail('held-back photo(s) ' + ', '.join(lost) + ' match no file in the folder. Check the names and update "held" in '
+             + os.path.basename(a.listing) + ' before the preview is built', 5)
     if os.path.exists(out) and os.listdir(out):
-        shutil.rmtree(out)          # a retry rebuilds the same gallery from scratch: nothing from an older folder survives
+        mine = {'index.html', 'photos', 'build.json'}
+        if set(os.listdir(out)) - mine:
+            fail('--out already holds other files. Use a new, empty folder (only an earlier preview build is cleared)')
+        for n in os.listdir(out):   # a retry rebuilds the same gallery from scratch: nothing from an older folder survives
+            pth = os.path.join(out, n)
+            shutil.rmtree(pth) if os.path.isdir(pth) else os.remove(pth)
     os.makedirs(os.path.join(out, 'photos'), exist_ok=True)
     used = []
     for s, f, src in items:

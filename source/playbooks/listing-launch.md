@@ -97,7 +97,9 @@ Each run, for every To do row with B "preview" that's waiting:
 4. **Build:** save the Manifest cell as manifest.json next to it and run
    `python3 source/public-site/drive_preview.py --listing source/listings/<key>.json --manifest manifest.json --files <that folder> --out <a new folder outside the repo>`.
    It builds the same design as the 239 preview, leaves out the listing's held-back photos (`preview.held` in the listing file: waiting on
-   Chris, separate from `skip`), leaves out the floor-plan section when there are none, and refuses a folder inside the repository. If the
+   Chris, separate from `skip`), leaves out the floor-plan section when there are none, and refuses a folder inside the repository or one
+   that holds other files. A held-back photo whose name matches no file in the folder stops the build (privacy fails closed): Blocked,
+   Reason "Build error: held-back photo ... matches no file", and never rename or drop a held entry to get past it; that is Chris's call. If the
    listing has no facts file yet, make a minimal one (address, city, state, photo day, credit) first. Look at it on a phone before
    publishing, like a senior designer. A build error: State "Blocked", Reason "Build error: <one plain line>".
 5. **Publish privately.** Publish the built folder (index.html, photos/) as a **private** claude.ai artifact. If the job row's Preview

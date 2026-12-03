@@ -20,9 +20,9 @@ const tick = () => new Promise(r => realTimeout(r, 30));
 // ---- the real engine on a practice Sheet ----
 const KEY = 'practice-office-key-0001';
 function engineWorld() {
-  const b = new Book('P', F.data()), E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY, OWNER_AGENT: 'chris', SAVE_PATH: 'on' } });
-  const net = { down: false, loseAnswer: false, sent: 0 };
-  const send = async body => { if (net.down) throw new Error('offline'); net.sent++; const r = E.post(Object.assign({ type: 'save', key: KEY }, body)); if (net.loseAnswer) { net.loseAnswer = false; throw new Error('timeout after the server answered'); } return r; };
+  const b = new Book('P', F.data()), E = loadEngine({ books: { P: b }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY, OWNER_AGENT: 'chris', SAVE_PATH: 'on', SAVE_SECRET: 'practice-only-secret-not-for-live-use-0001' } });
+  const net = { down: false, loseAnswer: false, sent: 0, busy: false };
+  const send = async body => { if (net.down) throw new Error('offline'); if (net.busy) return { ok: false, busy: true, reason: 'Busy for a moment.' }; net.sent++; const r = E.post(Object.assign({ type: 'save', key: KEY }, body)); if (net.loseAnswer) { net.loseAnswer = false; throw new Error('timeout after the server answered'); } return r; };
   const tool = async (server, name, input) => { if (net.down) throw new Error('offline'); const r = E.post({ type: 'office', key: KEY, op: 'tool', server, name, input }); if (!r.ok) throw new Error(r.reason); return r.result; };
   const listing = E.post({ type: 'save', key: KEY, action: 'save', op: 'seed' + Math.random().toString(36).slice(2, 12), steps: [{ entity: 'listing', changes: { address: '4242 Practice Ln E', status: 'Active', price: 650000 } }] }).receipt.records[0].id;
   const rec = () => E.post({ type: 'save', key: KEY, action: 'read', entity: 'listing', id: listing }).records[0];
@@ -107,7 +107,7 @@ const states = D => D.waiting().map(x => x.state).join(',');
     await up(D, "'To do'!F2:G2", [['Done', '12/3/2026']]);
     ok(sh.rows[1][5] === 'Done' && W.b.getSheetByName('Saves').rows.some(r => r[5] === 'save' && /To do/.test(r[7])), 'F1: the Office’s old cell writes go through the engine’s gate too (journal receipt)');
     // the engine is busy when he taps; meanwhile the cell is changed elsewhere; the kept change carries what he saw, so it can't overwrite
-    W.E.lock.busy = true; const r = await settled(up(D, "'To do'!F2:G2", [['Snoozed', '']])); W.E.lock.busy = false;
+    W.net.busy = true; const r = await settled(up(D, "'To do'!F2:G2", [['Snoozed', '']])); W.net.busy = false;
     ok(r.err && r.err.queued && states(D) === 'pending', 'setup: busy, kept with the cells as Chris saw them');
     sh.rows[1][5] = 'Reopened';
     await D.flush(); ok(sh.rows[1][5] === 'Reopened' && states(D) === 'conflict', 'F1: when it goes later, the server compares with what Chris saw and refuses (nothing overwritten)');
@@ -264,14 +264,32 @@ const states = D => D.waiting().map(x => x.state).join(',');
     const D2 = tab(); D2.start(W.tool, () => {}, () => true, () => true, 'office');
     D2.signIn(Promise.reject(new Error('ping failed')).then(null, () => ({ principal: 'owner:office', secret: KEY, engine: null })));
     const r2 = await settled(D2.call('Google Sheets', 'append_values', { spreadsheetId: 'P', range: "'To do'!A1", values: [['12/3/2026', 'Ping failed check', 'x', '', 'r5', 'Open', '', '']] }));
-    ok(r2.ok && D2.principal() === 'owner:office', 'if the ping fails, the Desk still signs in (the office key’s connector route) instead of refusing every change'); }
+    const toDo = W.b.getSheetByName('To do').rows;
+    ok(!r2.ok && D2.principal() === 'owner:office' && !toDo.some(x => x[1] === 'Ping failed check') && D2.waiting().length === 1 && states(D2) === 'refused', 'if the ping fails, the Desk still signs in; while the save path is on, the old connector write is refused by the engine (nothing written): a definite "not saved" kept for Chris, never "uncertain"');
+    const r3 = await settled(D2.call('Google Sheets', 'append_values', { spreadsheetId: 'P', range: "'To do'!A1", values: [['12/3/2026', 'Second', 'x', '', 'r6', 'Open', '', '']] }));
+    ok(!r3.ok && D2.waiting().length === 2 && states(D2) === 'refused,refused', 'and it doesn\u2019t hold up the next change (each gets its own answer)'); }
 
   { store = {}; withLocks(true); const W = engineWorld(), D = tab(); D.start(W.tool, () => {}, () => true, () => true, 'office'); await D.signIn({ principal: 'chris:office', secret: KEY, engine: W.send });
-    W.b.getSheetByName('Saves').appendRow(['op-held-durable-1', new Date(), 'chris', 'office', 'office key', 'save', 'needs a look', JSON.stringify({ records: [{ entity: 'listing', id: W.listing, revision: 2 }] }), '', '', '~[]']);
+    W.E.call('saveJournal_', W.E.call('saveLog_'), 'op-held-durable-1', { agent: 'chris', actor: 'office', by: 'office key' }, 'save', 'needs a look', { records: [{ entity: 'listing', id: W.listing, revision: 2 }] }, '', []);   // a save that stopped, as the engine journals it
     const r = await settled(D.save({ steps: [{ entity: 'listing', id: W.listing, base: 1, changes: { status: 'Pending' } }] }));
     ok(r.err && r.err.queued && states(D) === 'pending', 'a save to a record a stopped save still holds is kept on the device (not refused for good)');
-    W.E.post({ type: 'save', key: KEY, action: 'resolve', op: 'op-held-durable-1' }); await D.flush();
+    const seen = W.E.post({ type: 'save', key: KEY, action: 'read', entity: 'listing', id: W.listing, inspect: true }).records[0];
+    W.E.post({ type: 'save', key: KEY, action: 'resolve', op: 'op-held-durable-1', outcome: 'reconcile', records: [{ entity: 'listing', id: W.listing, revision: seen.revision, hash: seen.contentHash }] }); await D.flush();
     ok(!D.waiting().length && W.rec().fields.status === 'Pending', 'once it is closed, the kept change goes, once'); }
+
+  // Codex (Dec 3, #3): a replay after another device committed a newer edit never shows (or overwrites) over it, and unsent changes stay
+  { store = {}; withLocks(true); const W = engineWorld(), D = tab(); let online = true, replies = [];
+    const send = async b => { const r = await W.send(b); replies.push(r); return r; };
+    D.start(W.tool, () => {}, () => true, () => online, 'office'); await D.signIn({ principal: 'chris:office', secret: KEY, engine: send });
+    const b0 = W.rec().revision; W.net.loseAnswer = true;
+    const r1 = await settled(D.save({ steps: [{ entity: 'listing', id: W.listing, base: b0, changes: { status: 'Pending' } }] }));   // committed; the answer is lost
+    online = false; await settled(D.save({ steps: [{ entity: 'listing', id: W.listing, base: b0, changes: { city: 'Buckley' } }] }));   // made before the answer came: not sent yet
+    const other = W.E.post({ type: 'save', key: KEY, action: 'save', op: 'otherdevice' + Math.random().toString(36).slice(2, 10), steps: [{ entity: 'listing', id: W.listing, base: b0 + 1, changes: { price: 700000 } }] });   // another device, newer
+    online = true; await D.flush();
+    const rep = replies.find(r => r && r.repeat);
+    ok(r1.err && r1.err.queued && other.ok && rep && rep.records[0].revision === b0 + 1 && rep.latest[0].revision === b0 + 2, 'setup: the resent operation is answered as committed then (revision ' + (b0 + 1) + ') with the latest revision (' + (b0 + 2) + ')');
+    ok(W.rec().revision === b0 + 2 && W.rec().fields.price === 700000 && W.rec().fields.status === 'Pending' && W.rec().fields.city !== 'Buckley', 'the replay overwrote nothing: the newer edit from the other device stands');
+    ok(D.waiting().length === 1 && states(D) === 'conflict', 'the change not yet sent is kept (waiting for Chris as a conflict with the newer version), never dropped or forced'); }
 
   console.log((failN ? 'FAIL' : 'PASS') + ': durable saves v4 (' + pass + ' checks' + (failN ? ', ' + failN + ' failed' : '') + ': one server gate, baselines fixed when Chris makes the change, verified principal, sealed and locked storage)');
   process.exit(failN ? 1 : 0);

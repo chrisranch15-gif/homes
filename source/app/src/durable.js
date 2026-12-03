@@ -148,17 +148,27 @@ const Durable = (function () {
     let res;
     try { res = await engine(Object.assign({ action: 'save', op: it.op }, body.req)); } catch (e) { return { how: 'kept' }; }   // network: same operation goes again later
     if (!res || typeof res !== 'object') return { how: 'kept' };
-    if (res.ok === true && res.receipt && res.receipt.op === it.op) return { how: 'saved', receipt: res.receipt, records: res.records };
+    if (res.ok === true && res.receipt && res.receipt.op === it.op) {
+      let records = res.records;   // a replay (res.repeat) answers as committed then: only records still at that revision are shown; a newer one is read, never overwritten
+      if (res.repeat) { const now = {}; (res.latest || []).forEach(l => { now[l.id] = l.revision; }); records = (records || []).filter(r => now[r.id] === r.revision && !r.omitted); }
+      return { how: 'saved', receipt: res.receipt, records, latest: res.latest };
+    }
     if (res.busy || res.unknown || res.maint || res.held) return { how: 'kept' };   // held: a stopped save still has this record open; nothing was written, try again later
     if (res.reason === 'locked') return { how: 'kept', signedOut: true };
     if (res.conflict) return { how: 'conflict', current: res.current, reason: res.reason };
     return { how: 'refused', reason: String(res.reason || res.state || (res.stale ? 'A newer run took over.' : 'Not saved.')).slice(0, 300), stale: !!res.stale };
   }
+  // The engine's save path is on but this copy signed in without it (its ping failed): the engine refuses the old write before touching
+  // anything. That is a definite "not saved", never "uncertain", so it doesn't hold later changes; reloading signs in with the save path.
+  const pathRefusal = e => /go through the save path/.test(String(e && e.message || e));
   async function stepSheet(it, body) {
+    try { return await stepSheet_(it, body); } catch (e) { if (pathRefusal(e)) return { how: 'refused', reason: String(e.message || e).slice(0, 300) }; throw e; }
+  }
+  async function stepSheet_(it, body) {
     const inp = body.input, want = inp.values;
     if (body.name === 'append_values') {
       if (!(await markSending(it))) return { how: 'kept' };
-      try { if (receipt(await raw(body.server, body.name, inp), want.length, body.name)) return { how: 'saved' }; } catch (e) {}
+      try { if (receipt(await raw(body.server, body.name, inp), want.length, body.name)) return { how: 'saved' }; } catch (e) { if (pathRefusal(e)) throw e; }
       return { how: 'uncertain' };   // never "proved" by reading rows back
     }
     if (!body.before) return { how: 'unbased' };
@@ -170,7 +180,7 @@ const Durable = (function () {
     if (!hasFormula(want) && blockEq(cur, want)) return { how: 'saved' };
     if (!blockEq(cur, body.before)) return { how: 'conflict', current: [{ range: sp.range, values: cur }] };   // changed since Chris made his change: never overwritten
     if (!(await markSending(it))) return { how: 'kept' };
-    try { if (receipt(await raw(body.server, body.name, inp), want.length, body.name)) return { how: 'saved' }; } catch (e) {}
+    try { if (receipt(await raw(body.server, body.name, inp), want.length, body.name)) return { how: 'saved' }; } catch (e) { if (pathRefusal(e)) throw e; }
     const back = await read(it.sheet, sp.range); if (!back.ok || hasFormula(want)) return { how: 'uncertain' };
     const now2 = pad(back.values, want.length, sp.cols);
     return blockEq(now2, want) ? { how: 'saved' } : blockEq(now2, body.before) ? { how: 'uncertain' } : { how: 'conflict', current: [{ range: sp.range, values: now2 }] };
@@ -292,7 +302,7 @@ const Durable = (function () {
     if (!engine) throw new Error('Saving through the engine isn’t available in this copy yet.');
     const it = await keep('engine', { req }, req.label || (req.steps || []).map(s => s.entity || tabOf(s.range || s.append + '!A1')).join(', '));
     const o = await outcome(it, await workFor(it.id));
-    if (o.how === 'saved') return { ok: true, saved: true, receipt: o.res.receipt, records: o.res.records };
+    if (o.how === 'saved') return { ok: true, saved: true, receipt: o.res.receipt, records: o.res.records, latest: o.res.latest };
     throw fail(o.how, o.res, !!get(it.id), 'engine');
   }
   /** Old-style Sheets writes. Through the engine when this copy has it; else the connector, at most once on its own. */

@@ -99,6 +99,8 @@ function doPost_(e) {
     return out_({ ok: true, saved: rows.length });
   }
   if (d.website) return out_({ ok: true });               // hidden field: bots only
+  if (/^(buyer-(answer|home|take|pass)|seller-(prep|facts|checkin|message))$/.test(type) && saveMode_() !== 'off' && !saveInGate_)   // the portals read records: never mid-save
+    return saveLegacy_(() => doPost_(e), () => out_(SAVE_MAINT()), SAVE_RECORD_READ);
   if (/^buyer-(answer|home|take|pass)$/.test(type)) return out_(buyerPost_(type, d));
   if (type === 'seller-prep') return out_(sellerPrep_(d));
   if (type === 'seller-facts') return out_(sellerFacts_(d));
@@ -149,7 +151,7 @@ function doPost_(e) {
   if (cache.get(key) && !d.update) return out_({ ok: true, duplicate: true });   // a guest correcting their details always goes through
   cache.put(key, '1', 120);
 
-  const lock = LockService.getScriptLock();
+  const lock = scriptLock_();
   if (!lock.tryLock(15000)) return out_({ ok: false, reason: 'Busy for a moment \u2014 please try again.' });
   try {
     const details = details_(type, v);
@@ -172,6 +174,11 @@ function doGet(e) {   // a broken moment shows "maintenance" on the portals, nev
 function doGet_(e) {
   const p = (e && e.parameter) || {};
   if (p.api === 'ping') return out_({ ok: true, at: new Date().toISOString() });
+  if (/^(seller|buyer|openhouses|status)$/.test(String(p.api)) && saveMode_() !== 'off' && !saveInGate_) {   // while the save path is on: under its lock, after recovery, never mid-save
+    const ck = p.api === 'status' ? 'st:' + String(p.page || '').trim().toLowerCase() : p.api === 'openhouses' ? 'oh:' + String(p.page || '').trim() : '', c = ck ? CacheService.getScriptCache().get(ck) : null;
+    if (c && saveMode_() === 'on') return out_(JSON.parse(c));   // a cached answer was read under the lock
+    return saveLegacy_(() => doGet_(e), () => out_(SAVE_MAINT()), SAVE_RECORD_READ);
+  }
   if (p.api === 'seller') { if (sellerAuth_(p.code)) freshen_(); return out_(sellerView_(p.code)); }   // only a real portal code can wake the engine
   if (p.api === 'buyer') { if (buyerAuth_(p.code)) freshen_(); return out_(buyerView_(p.code)); }
   if (p.api === 'openhouses') return out_(openHouses_(p.page));
@@ -250,7 +257,7 @@ function parseShowing_(subject, body) {
     end: tm ? tm[2] : '', agent: A[0] && !/\d/.test(A[0]) ? A[0] : '', brokerage: A[1] && !/\d{3}/.test(A[1]) ? A[1] : '', phone, email };
 }
 function syncShowings() {
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return;
+  const lock = scriptLock_(); if (!lock.tryLock(20000)) return;
   try {
     const rank = { Requested: 1, Rescheduled: 1, Confirmed: 2, Declined: 3, Cancelled: 3 };
     const sched = tab_('Showing schedule', SCHEDULE_HEADERS), agents = tab_('Showing agents', SHOWING_AGENT_HEADERS);
@@ -277,16 +284,18 @@ function syncShowings() {
     });
   } finally { lock.releaseLock(); }
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
-  try { watch_(); } catch (e) { console.log('watch: ' + e); }
-  try { titleWatch_(); } catch (e) { console.log('title: ' + e); }
-  try { sendFollowerNotices_(); } catch (e) { console.log('notices: ' + e); }
-  try { ohReminders_(); } catch (e) { console.log('oh reminders: ' + e); }
-  try { dealContactsWatch_(); } catch (e) { console.log('contacts: ' + e); }
-  try { draftLinks_(); } catch (e) { console.log('draft links: ' + e); }
-  { const l = LockService.getScriptLock(); if (l.tryLock(20000)) { try { ripple_(); } catch (e) { console.log('ripple: ' + e); } finally { l.releaseLock(); } } }   // never two at once (freshen_ takes the same lock)
+  watchers_();
+}
+// They read the record tabs: while the save path is on each runs on its own under the gate (never mid-save, never while a save it reads is
+// held), so the lock is held for one job at a time, not the whole pass.
+function watchers_() {
+  const on = saveMode_() !== 'off' && !saveInGate_, tabs = SAVE_RECORD_READ.concat(['To do', 'Marketing', 'What happened']);
+  const run = (name, fn) => { if (!on) { try { fn(); } catch (e) { console.log(name + ': ' + e); } return; }
+    saveLegacy_(() => { try { fn(); } catch (e) { console.log(name + ': ' + e); } }, why => console.log('watchers skipped (' + name + '): ' + why), tabs); };
+  run('watch', watch_); run('title', titleWatch_); run('notices', sendFollowerNotices_); run('oh reminders', ohReminders_); run('contacts', dealContactsWatch_); run('draft links', draftLinks_);
+  if (on) run('ripple', saveRipple_); else { const l = scriptLock_(); if (l.tryLock(20000)) { try { ripple_(); } catch (e) { console.log('ripple: ' + e); } finally { l.releaseLock(); } } }   // never two at once (freshen_ takes the same lock)
   try { neighborsTick_(); } catch (e) { console.log('neighbors: ' + e); }
 }
-
 /* ---------- Rainier Real Estate Photography (HD Photo Hub): orders and finished photos, from email ---------- */
 const SHOOT_HEADERS = ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment'];
 const SHOOT_PHOTO_HEADERS = ['Key', 'Address', 'N', 'Title', 'Original'];
@@ -451,7 +460,7 @@ function titleWatch_() {
     }));
   });
   if (!add.length) return;
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) { p.deleteProperty('titleLast'); return; }
+  const lock = scriptLock_(); if (!lock.tryLock(10000)) { p.deleteProperty('titleLast'); return; }
   try { done = doneNow(); const rows = add.filter(r => !done[homeKey_(r[1])]); if (rows.length) mk.getRange(mk.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows); } finally { lock.releaseLock(); }
 }
 const DEAL_CONTACT_HEADERS = ['Home', 'Role', 'Name', 'Email', 'Phone', 'Company', 'Source', 'Updated'];   // Chris only: never in a seller view
@@ -540,7 +549,7 @@ function dealContactsWatch_() {   // at mutual acceptance: the people on the dea
   });
   p.setProperty('dcRun', String(Date.now()));
   if (!add.length) return;
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) { p.deleteProperty('dcLast'); p.deleteProperty('dcRun'); return; }
+  const lock = scriptLock_(); if (!lock.tryLock(10000)) { p.deleteProperty('dcLast'); p.deleteProperty('dcRun'); return; }
   try { const now = {}; tab.getDataRange().getValues().slice(1).forEach(r => { if (r[3]) now[keyOf(r)] = 1; });
     const rows = add.filter(r => !now[keyOf(r)]).map(r => r.map(v => /^[=+\-@]/.test(String(v)) ? "'" + v : v));
     if (rows.length) tab.getRange(tab.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows); } finally { lock.releaseLock(); }
@@ -805,7 +814,7 @@ function prepView_(code) {
 // one row per seller + item; only the fields in patch change. onlyFrom: refuse unless the row came from that person
 function prepSet_(code, home, key, patch, onlyFrom) {
   if (!/^[\w-]{1,40}$/.test(key)) return false;
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return false;
+  const lock = scriptLock_(); if (!lock.tryLock(10000)) return false;
   try {
     const sh = tab_('Seller prep', PREP_HEADERS), rows = sh.getDataRange().getValues();
     for (let i = 1; i < rows.length; i++) if (String(rows[i][0]).toUpperCase() === code && String(rows[i][2]) === key) {
@@ -848,7 +857,7 @@ function sellerFacts_(d) {
   const norm = v => clean_(String(v || '').replace(/\r?\n/g, ' / '), 1000), f = d.facts || {}, vals = FACT_FIELDS.map(x => norm(f[x[0]]));
   const orig = d.orig && typeof d.orig === 'object' ? FACT_FIELDS.map(x => norm(d.orig[x[0]])) : null;   // what this person's page showed when they started
   const names = String(sel.names || '').split(/\s*(?:,|&|\band\b)\s*/i).map(x => x.trim()).filter(Boolean), by = names.filter(n => n.toLowerCase() === String(d.by || '').trim().toLowerCase())[0] || '';
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
+  const lock = scriptLock_(); if (!lock.tryLock(10000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
   const changed = [];
   try {
     const sh = tab_('Home facts', FACT_HEADERS), rows = sh.getDataRange().getDisplayValues();   // display text: no lost ' guards, no dates turned into long strings
@@ -973,7 +982,7 @@ function knownHome_(listing) {   // the home's own address from the Listings tab
   return row ? String(row[0]).split(',')[0].replace(/[^\w .#'-]/g, '').slice(0, 60) : 'the home';
 }
 function mailBudget_(email, kind) {   // one shared limit for every automatic email to the public: 25 an hour, one per person per kind a day
-  const lk = LockService.getScriptLock(), held = lk.hasLock(); if (!held && !lk.tryLock(5000)) return false;   // already inside the queue's lock: don't take or release it again
+  const lk = scriptLock_(), held = lk.hasLock(); if (!held && !lk.tryLock(5000)) return false;   // already inside the queue's lock: don't take or release it again
   try { const c = CacheService.getScriptCache(), h = 'confh:' + Math.floor(Date.now() / 3600000), n = Number(c.get(h) || 0), once = 'conf1:' + kind + ':' + String(email || '').toLowerCase();
     if (n >= 25 || c.get(once)) return false; c.put(h, String(n + 1), 3700); c.put(once, '1', 86400); return true; } finally { if (!held) lk.releaseLock(); }
 }
@@ -1011,7 +1020,7 @@ function queueConfirm_(type, v) {
   } catch (err) { console.error('timer', err); flushConfirms_(true); }   // no timer allowed: send now rather than never
 }
 function flushConfirms_(all) {
-  const lk = LockService.getScriptLock();
+  const lk = scriptLock_();
   if (!lk.tryLock(10000)) { try { ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'flushConfirms_').forEach(t => ScriptApp.deleteTrigger(t)); ScriptApp.newTrigger('flushConfirms_').timeBased().after(60 * 1000).create(); } catch (e) { } return; }   // busy: try again in a minute
   try { flushConfirmsLocked_(all); } finally { lk.releaseLock(); } }
 function flushConfirmsLocked_(all) {
@@ -1027,7 +1036,7 @@ function flushConfirmsLocked_(all) {
 }
 function openHouseUpdate_(v, d) {
   const prev = clean_(d.prevEmail, 120).toLowerCase() || v.email, emails = [prev, v.email], day = 864e5, now = Date.now();
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(15000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
+  const lock = scriptLock_(); if (!lock.tryLock(15000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
   let before = null;
   try {
     const sh = tab_('Leads', LEAD_HEADERS), rows = sh.getDataRange().getValues();
@@ -1105,7 +1114,7 @@ function followerNotice_(home, key, title, message) {
   } catch (e) { console.log('notice: ' + e); return false; } }
 function sendFollowerNotices_() {
   const tz = 'America/Los_Angeles', hour = Number(Utilities.formatDate(new Date(), tz, 'H')); if (hour < 8 || hour >= 20) return;   // quiet hours: it waits for 8 AM
-  const lk = LockService.getScriptLock(), held = lk.hasLock(); if (!held && !lk.tryLock(20000)) return;   // one pass at a time: never twice
+  const lk = scriptLock_(), held = lk.hasLock(); if (!held && !lk.tryLock(20000)) return;   // one pass at a time: never twice
   try {
     const sh = tab_('Follower notices', NOTICE_HEADERS), v = sh.getDataRange().getValues(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), live = ohLive_();
     for (let i = 1; i < v.length; i++) {
@@ -1131,6 +1140,7 @@ function ohReminders_() {   // "I'll send one reminder before the open house": t
     const a = pageHome[r[1]]; followerNotice_(a, 'ohr:' + id, 'Open house reminder', 'A quick reminder: there\u2019s an open house at ' + a.split(',')[0] + ' on ' + d.label + '. We look forward to seeing you there.'); }); }
 /* Run from the editor when something changes, e.g. notifyFollowers('19917 145th St E', 'New price', '19917 145th St E is now $760,000.') */
 function notifyFollowers(listing, title, message, key, done) {   // run by hand for one home: only that home's followers hear about it
+  if (saveMode_() !== 'off' && !saveInGate_) return saveLegacy_(() => notifyFollowers(listing, title, message, key, done), why => 'Not now (' + why + '). Try again in a few minutes.');
   if (!listing || !title || !message) return 'Name the home, a title and a message.';
   const seen = {}, props = PropertiesService.getScriptProperties(), page = pageOf_(listing); done = done || {};
   audience_(listing, key || '').forEach(email => { if (done[email]) return; seen[email] = 1;
@@ -1345,10 +1355,30 @@ function officeAi_(prompt, opts) {
 }
 function officePost_(d) {
   if (!officeOk_(d.key)) return { ok: false, reason: 'locked' };
+  const mode = saveMode_(), sheetTool = d && d.op === 'tool' && d.server === 'Google Sheets';
+  if (mode !== 'off' && !saveInGate_ && d && d.op && d.op !== 'ping') {   // the save path is on (or its setting is wrong): the old record paths are confined
+    if (d.op === 'ai' || (d.op === 'tool' && !sheetTool)) return officePostIn_(d);   // mail, calendar and AI never touch the record tabs
+    if (sheetTool && d.name !== 'get_values') return { ok: false, reason: 'Sheet changes go through the save path now. Nothing was saved. Reload to sign in again.' };
+    let tabs = SAVE_RECORD_READ; if (sheetTool) { const t = saveRangeTab_(d.input && d.input.range); tabs = t ? [t] : null; }
+    if (d.op === 'ask' || d.op === 'askReport') {   // the Concierge reads records then waits on a model: checked under the lock, then run without holding it (read-only)
+      const why = saveLegacy_(() => '', w => w, tabs); if (why) return { ok: false, held: true, reason: why === 'busy' ? 'Busy for a moment. Try again.' : 'Waiting: ' + why + '. Nothing was changed.' };
+      return officePostIn_(d);
+    }
+    return saveLegacy_(() => { freshen_(); return officePostIn_(d); }, why => ({ ok: false, held: true, reason: why === 'busy' ? 'Busy for a moment. Try again.' : 'Waiting: ' + why + '. Nothing was changed.' }), tabs);
+  }
   if (d && d.op && d.op !== 'ping') freshen_();
+  return officePostIn_(d);
+}
+function officePostIn_(d) {
   try {
     if (d.op === 'ping') { const me = Session.getEffectiveUser().getEmail(); let al = []; try { al = GmailApp.getAliases(); } catch (e) { } return { ok: true, me: me, emails: [me].concat(al).map(x => String(x).toLowerCase()), ai: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY'), principal: saveOn_() ? (PropertiesService.getScriptProperties().getProperty('OWNER_AGENT') || 'owner') + ':office' : undefined }; }   // a principal only when the save path is on: that is what switches the screens over
     if (d.op === 'tool') return { ok: true, result: officeCall_(d.server, d.name, d.input) };
+    if (d.op === 'listingStatus' && saveInGate_) {         // the save path is on: the same change, as a save (revision, journal, receipt)
+      const want = String(d.address || '').trim(); return saveLegacyRecord_('listing', x => String(x.fields[0]).trim() === want, { status: clean_(d.status, 20) || 'Removed' }, 'listing status') || { ok: false, reason: 'Listing not found' };
+    }
+    if (d.op === 'photoDay' && saveInGate_) {
+      const code = String(d.code || '').toUpperCase(); return saveLegacyRecord_('seller', x => String(x.fields[0]).toUpperCase() === code, { photoDay: d.date ? new Date(d.date + 'T12:00:00') : '' }, 'photo day') || { ok: false, reason: 'No seller with that code' };
+    }
     if (d.op === 'listingStatus') {                       // remove (or restore) a listing: the row stays, only Status changes
       const sh = tab_('Listings', ['Address']), v = sh.getRange(1, 1, sh.getLastRow(), 1).getDisplayValues(), want = String(d.address || '').trim();
       let row = -1; v.forEach((r, i) => { if (i && String(r[0]).trim() === want) row = i + 1; });
@@ -1472,7 +1502,7 @@ function buyerFiles_(b, what, files) {
 function buyerPost_(type, d) {
   if (type === 'buyer-pass') return buyerPass_(d);
   const b = buyerAuth_(d.code); if (!b) return { ok: false, reason: 'Please sign in again.' };
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(15000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
+  const lock = scriptLock_(); if (!lock.tryLock(15000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
   try {
     if (type === 'buyer-answer') {
       const key = clean_(d.key, 60), ans = clean_(d.answer, 1500), q = clean_(d.question, 300);
@@ -1504,7 +1534,7 @@ function buyerPass_(d) {
   const name = clean_(d.name, 80), email = clean_(d.email, 120).toLowerCase(), phone = clean_(d.phone, 30);
   if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return { ok: false, reason: 'Please sign in first.' };
   if (/^yes/i.test(String(d.agent || ''))) return { ok: false, reason: 'Your Buyer Pass is for buyers not already working with an agent.' };
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(15000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
+  const lock = scriptLock_(); if (!lock.tryLock(15000)) return { ok: false, reason: 'Busy for a moment \u2014 please try again.' };
   try {
     const sh = tab_('Buyers', BUYER_HEADERS), rows = sh.getDataRange().getValues();
     for (let i = 1; i < rows.length; i++) if (String(rows[i][10]).toLowerCase() === email) {   // never hand an existing code to whoever types that email: Chris sends it himself
@@ -1535,7 +1565,8 @@ function bigPut_(props, name, text) { const size = 8000, n = Math.ceil(text.leng
   props.setProperties(o); props.deleteProperty(name); }
 function freshen_() {
   const c = CacheService.getScriptCache(); if (c.get('freshened')) return; c.put('freshened', '1', 60);
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(3000)) return;
+  if (saveMode_() !== 'off') { if (saveInGate_) try { saveRipple_(); } catch (e) { console.log('freshen: ' + e); } return; }   // on: only inside saveLegacy_ (lock held, recovered)
+  const lock = scriptLock_(); if (!lock.tryLock(3000)) return;
   try { ripple_(); } catch (e) { console.log('freshen: ' + e); } finally { lock.releaseLock(); }
 }
 function ripple_() {
@@ -1716,7 +1747,7 @@ function neighbors_() {
     }
     clients.push({ name: String(r[0] || ''), email: String(r[1] || '').trim(), phone: String(r[2] || ''), address: String(r[3]), lat, lng, id: nbId_(r[1], r[3]) });
   }
-  if (put.length) { const lock = LockService.getScriptLock(); if (lock.tryLock(10000)) { try { put.forEach(x => pc.getRange(x[0], 6, 1, 2).setValues([[x[1], x[2]]])); } finally { lock.releaseLock(); } } }
+  if (put.length) { const lock = scriptLock_(); if (lock.tryLock(10000)) { try { put.forEach(x => pc.getRange(x[0], 6, 1, 2).setValues([[x[1], x[2]]])); } finally { lock.releaseLock(); } } }
   if (waiting) return waiting + ' past clients still to look up';
   // 2. the homes in the alerts we haven't looked at yet
   const homes = [];
@@ -1746,7 +1777,7 @@ function neighbors_() {
     once[id] = 1; const n = nbNote_(f.h.kind, nbFirst_(f.c.name), f.h.street, f.h.price);
     out.push([new Date(), f.h.kind, clean_(f.h.street + ', ' + f.h.city, 120), clean_(f.h.price, 20), clean_(f.c.name, 80), /^home:/.test(id) ? '' : clean_(f.c.email, 120), clean_(f.c.phone, 30), Math.round(f.d * 100) / 100, clean_(key, 200), n.subject, clean_(n.note, 1000), clean_(f.c.address, 120), clean_(id, 120)]);
   });
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return 'Busy; will try again';   // a short hold, only for the writes
+  const lock = scriptLock_(); if (!lock.tryLock(10000)) return 'Busy; will try again';   // a short hold, only for the writes
   try { if (out.length) mt.getRange(mt.getLastRow() + 1, 1, out.length, out[0].length).setValues(out); bigPut_(p, 'nbSeen', JSON.stringify(seen)); } finally { lock.releaseLock(); }
   return out.length + ' neighbor notes ready';
 }
@@ -1770,9 +1801,16 @@ function neighbors_() {
    - One part per record in an operation (and a tab changed as records or by cells, never both), so each record gets exactly one new
      revision. Reads run under the same lock, after recovery: anything a stopped save still has open reads and saves as "held".
    - Leases: the holder is the verified caller; a fence holds only for that caller's current, unexpired claim, and only on its job and
-     the job's listing. A replay answers with what was committed (or granted) then. */
+     the job's listing. A replay answers with what was committed (or granted) then, plus each record's latest revision.
+   - Journal rows and record hashes carry a server-side check (SAVE_SECRET). Only the engine decides which saves are open; a journal row
+     or record that doesn't check out is never acted on, and the records it could touch stay held until the owner closes it.
+   - A save that stopped and couldn't be finished or undone stays held until the owner closes it (saveResolve_) with an outcome that
+     is carried out and checked: rolled back, finished, or reconciled against a set of record revisions he names. Never by a flag alone.
+   - The old readers and writers (portals, Office ops, the 15-minute jobs) run, while the path is on, only under the same lock, after
+     recovery, never while a record they read is held (saveLegacy_). Any SAVE_PATH value other than on/off closes both paths. */
 const SAVE_COLS = ['Record ID', 'Revision', 'Agent', 'Saved hash', 'Links'];
-const SAVES_HEADERS = ['Op', 'When', 'Agent', 'Actor', 'Verified by', 'Kind', 'State', 'Receipt', 'Request hash', 'Note', 'Plan'];   // a long plan continues in the columns after Plan
+const SAVES_HEADERS = ['Op', 'When', 'Agent', 'Actor', 'Verified by', 'Kind', 'State', 'Receipt', 'Request hash', 'Note', 'Signature', 'Plan'];   // a long plan continues in the columns after Plan
+const SAVE_PLAN_AT = 11;   // 0-based column of the first plan cell
 const SAVE_REQUEST_HEADERS = ['When', 'Op', 'From', 'Request', 'Result'];
 const SAVE_PART = 45000, SAVE_PLAN_CELLS = 12, SAVE_DESK_PARTS = 4;
 const SAVE_TYPES = {
@@ -1793,11 +1831,19 @@ const SAVE_TYPES = {
 function saveDigest_(s) { return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8)).replace(/=+$/, ''); }
 function saveImg_(v) { return v instanceof Date ? { $d: v.getTime() } : v; }                       // a Date survives the journal as a Date
 function saveUnimg_(v) { return v && typeof v === 'object' && '$d' in v ? new Date(v.$d) : v; }
-function saveHash_(vals) { return saveDigest_(JSON.stringify(vals.map(v => v instanceof Date ? 'D' + v.getTime() : typeof v + ':' + String(v)))).slice(0, 22); }
+function saveSecret_() {   // fails closed: nothing is checked, signed or saved without it
+  const s = String(PropertiesService.getScriptProperties().getProperty('SAVE_SECRET') || '');
+  if (s.length < 32) { const e = new Error('the save path is not set up yet'); e.saveStarted = false; throw e; }
+  return s;
+}
+function saveMac_(s) { return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(String(s), saveSecret_())).replace(/=+$/, ''); }
+function saveHash_(vals) { return saveMac_('rec|' + JSON.stringify(vals.map(v => v instanceof Date ? 'D' + v.getTime() : typeof v + ':' + String(v)))).slice(0, 22); }
+function saveSig_(op, agent, actor, by, kind, state, receiptS, reqHash, planS) { return 'v1.' + saveMac_('row|' + JSON.stringify([op, agent, actor, by, kind, state, receiptS, reqHash, planS])); }
 function saveText_(v, n) {   // like clean_, but keeps line breaks; never a formula
   if (v === null || v === undefined) return '';
   if (typeof v === 'number') { if (!isFinite(v)) throw new Error('not a number'); return v; }
   if (typeof v === 'boolean') return v;
+  if (v instanceof Date) { if (isNaN(v.getTime())) throw new Error('not a date'); return v; }   // an engine-made date (the Office's photo day) stays a date
   const t = String(v).replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').replace(/\s+$/, '').slice(0, n || 5000);
   return /^([=+@]|-\S)/.test(t) ? "'" + t : t;
 }
@@ -1872,23 +1918,59 @@ function saveBigGet_(f) {
 /* ---- the journal ---- */
 function saveLog_() { return tab_('Saves', SAVES_HEADERS); }
 function saveLogFind_(log, op) { const n = log.getLastRow(); if (n < 2) return 0; const v = log.getRange(2, 1, n - 1, 1).getValues(); for (let i = 0; i < v.length; i++) if (String(v[i][0]) === op) return i + 2; return 0; }
-function saveLogRead_(log, row) {
-  const v = log.getRange(row, 1, 1, Math.max(log.getLastColumn(), SAVES_HEADERS.length)).getValues()[0];
-  let plan = null; try { plan = JSON.parse(v.slice(10).map(x => String(x == null ? '' : x).replace(/^~/, '')).join('')); } catch (e) { plan = null; }
-  let receipt = null; try { receipt = JSON.parse(String(v[7] || 'null')); } catch (e) { receipt = null; }
-  return { row, op: String(v[0]), agent: String(v[2]), actor: String(v[3]), by: String(v[4]), kind: String(v[5]), state: String(v[6]), receipt, reqHash: String(v[8]), note: String(v[9]), plan };
+function saveLogRead_(log, row) {   // j.signed: the row is exactly as the engine wrote it
+  const v = log.getRange(row, 1, 1, Math.max(log.getLastColumn(), SAVES_HEADERS.length)).getValues()[0], s = x => String(x == null ? '' : x);
+  const planS = v.slice(SAVE_PLAN_AT).map(x => s(x).replace(/^~/, '')).join(''), receiptS = s(v[7]);
+  let plan = null; try { plan = JSON.parse(planS); } catch (e) { plan = null; }
+  let receipt = null; try { receipt = JSON.parse(receiptS || 'null'); } catch (e) { receipt = null; }
+  const j = { row, op: s(v[0]), agent: s(v[2]), actor: s(v[3]), by: s(v[4]), kind: s(v[5]), state: s(v[6]), receipt, receiptS, reqHash: s(v[8]), note: s(v[9]), plan, planS };
+  j.signed = s(v[10]) === saveSig_(j.op, j.agent, j.actor, j.by, j.kind, j.state, receiptS, j.reqHash, planS);
+  return j;
 }
-function saveLogState_(log, row, state, receipt, note) {   // one write: state, receipt and note together
-  const cur = log.getRange(row, 7, 1, 4).getValues()[0];
-  log.getRange(row, 7, 1, 4).setValues([[state, receipt ? JSON.stringify(receipt) : cur[1], cur[2], note == null ? cur[3] : note]]);
+function saveCells_(planS) {   // "~" first: a slice that starts with = or ' is never read as a formula
+  const cells = []; for (let i = 0; i < planS.length; i += SAVE_PART - 1) cells.push('~' + planS.slice(i, i + SAVE_PART - 1));
+  if (cells.length > SAVE_PLAN_CELLS) throw new Error('this change is too big for one save');
+  return cells.length ? cells : [''];
+}
+function saveLogState_(log, row, state, receipt, note, plan) {   // one write: state, receipt, note and the row's check together (and the plan, when it is compacted)
+  const j = saveLogRead_(log, row); if (!j.signed) throw new Error('journal row ' + row + ' does not check out; nothing was changed');
+  saveLogWrite_(log, j, state, receipt ? JSON.stringify(receipt) : j.receiptS, note == null ? j.note : note, plan ? JSON.stringify(plan) : j.planS);
+}
+// The owner closing a row that doesn't check out (or is missing its save): its own words and a fresh check; what it says is never applied.
+function saveLogForce_(log, j, state, receipt, note) { saveLogWrite_(log, j, state, JSON.stringify(receipt), note, j.planS); }
+function saveLogWrite_(log, j, state, receiptS, note, planS) {
+  let vals = [state, receiptS, j.reqHash, note, saveSig_(j.op, j.agent, j.actor, j.by, j.kind, state, receiptS, j.reqHash, planS)];
+  if (planS !== j.planS) { const cells = saveCells_(planS), w = Math.max(log.getLastColumn() - SAVE_PLAN_AT, cells.length); vals = vals.concat(cells, Array(w - cells.length).fill('')); }
+  if (SAVE_OPEN[state]) saveOpenSet_(j.op, true);    // opened on the server before the row says so
+  log.getRange(j.row, 7, 1, vals.length).setValues([vals]);
+  if (!SAVE_OPEN[state]) saveOpenSet_(j.op, false);  // closed on the server only after the row says so
+}
+// Which saves are open is kept by the engine (a Script property no Sheet edit reaches), not read off the journal: a row that claims to be
+// open but isn't on this list, or an open save whose row doesn't check out, closes saving until the owner looks.
+const SAVE_OPEN_PROP = 'SAVE_OPEN_OPS';
+function saveOpenGet_() { try { const a = JSON.parse(PropertiesService.getScriptProperties().getProperty(SAVE_OPEN_PROP) || '[]'); return Array.isArray(a) ? a.map(String) : null; } catch (e) { return null; } }
+function saveOpenSet_(op, open) {
+  const a = saveOpenGet_(); if (!a) throw new Error('the list of open saves can’t be read; nothing was changed');
+  const i = a.indexOf(op); if (open === (i >= 0)) return;
+  if (open) a.push(op); else a.splice(i, 1);
+  PropertiesService.getScriptProperties().setProperty(SAVE_OPEN_PROP, JSON.stringify(a));
 }
 function saveIdsEverUsed_(log) { const seen = {}; const n = log.getLastRow(); if (n < 2) return seen; log.getRange(2, 8, n - 1, 1).getValues().forEach(r => { try { (JSON.parse(String(r[0] || '{}')).records || []).forEach(x => { seen[x.id] = 1; }); } catch (e) { } }); return seen; }
 
 /* ---- the endpoint ---- */
 /** { type:'save', key, action:'save'|'read'|'status'|'lease', ... } -> see source/design/save-path.md */
-function saveOn_() { return PropertiesService.getScriptProperties().getProperty('SAVE_PATH') === 'on'; }
+// 'off' (unset or "off"): today's paths. 'on': every record write goes through here. Anything else ("On", "yes", on without its secret)
+// is 'bad': both paths stay closed until it is fixed, so a typo never half-opens either one.
+function saveMode_() {
+  const p = PropertiesService.getScriptProperties(), v = p.getProperty('SAVE_PATH');
+  if (v === null || v === undefined || v === '' || v === 'off') return 'off';
+  return v === 'on' && String(p.getProperty('SAVE_SECRET') || '').length >= 32 ? 'on' : 'bad';
+}
+function saveOn_() { return saveMode_() === 'on'; }
 function saveEndpoint_(d) {
-  if (!saveOn_()) return { ok: false, off: true, reason: 'the save path is off' };
+  const mode = saveMode_();
+  if (mode === 'bad') return { ok: false, maint: true, reason: 'Saving is closed until its setting is fixed. Nothing was saved.' };
+  if (mode !== 'on') return { ok: false, off: true, reason: 'the save path is off' };
   const P = savePrincipal_(d.key); if (!P) return { ok: false, reason: 'locked' };
   const action = String(d.action || 'save');
   try {
@@ -1909,9 +1991,26 @@ function saveEndpoint_(d) {
 // so it is not an identity: any mailbox row of the same agent gets the same answer for the same op (and request).
 const saveMine_ = (P, j) => j.agent === P.agent && (P.mailbox ? /^sheet-/.test(j.actor) && /unverified/.test(j.by) : j.actor === P.actor);
 function saveStatus_(P, op) {
-  const log = saveLog_(), row = saveLogFind_(log, String(op || '')); if (!row) return { ok: true, known: false };
-  const j = saveLogRead_(log, row); if (!saveMine_(P, j)) return { ok: true, known: false };
-  return { ok: /^committed/.test(j.state), known: true, state: j.state, receipt: j.receipt, note: j.note };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, busy: true, reason: 'Busy for a moment. Try again.' };
+  try {
+    saveRecover_();
+    const log = saveLog_(), row = saveLogFind_(log, String(op || '')); if (!row) return { ok: true, known: false };
+    const j = saveLogRead_(log, row);
+    if (!j.signed) return { ok: false, known: true, held: true, reason: 'That operation’s journal row doesn’t check out, so it waits for the owner. Keep the change.' };
+    if (!saveMine_(P, j)) return { ok: true, known: false };
+    const out = { ok: /^committed/.test(j.state), known: true, state: j.state, receipt: j.receipt, note: j.note, latest: saveLatest_(P, j.receipt) };
+    if (SAVE_OPEN[j.state]) out.held = true;
+    if (j.receipt && j.receipt.reconciledBy) out.reconciled = j.receipt.set;
+    return out;
+  } finally { lock.releaseLock(); }
+}
+// Each record's revision now, so a replayed answer is never shown over a newer revision.
+function saveLatest_(P, receipt) {
+  const ctx = { tabs: {} };
+  return ((receipt && receipt.records) || []).filter(x => SAVE_TYPES[x.entity]).map(x => { const t = saveCtxTab_(ctx, x.entity, false), hit = t ? saveFind_(t.sh, t.c, String(x.id)) : [];
+    const r = hit.length === 1 ? saveRow_(t.sh, t.c, hit[0], SAVE_TYPES[x.entity]) : null;
+    if (!r || r.agent !== P.agent) return { entity: x.entity, id: x.id, revision: null };
+    return r.hash === saveHash_(saveImage_(r)) ? { entity: x.entity, id: x.id, revision: r.revision } : { entity: x.entity, id: x.id, revision: r.revision + 1, drift: true }; });   // changed outside the path: its next revision
 }
 // A read runs under the same lock as every save, after recovery, so it only ever sees committed records. A record that a stopped save
 // still has open (recovery couldn't finish or undo it) is reported as held, with no fields: never a half-applied state.
@@ -1927,7 +2026,9 @@ function saveReadIn_(P, d, held) {   // the caller holds the lock
   const c = saveCols_(sh, spec, false); if (!c) return { ok: true, records: [] };   // reading never writes
   const out = [], n = sh.getLastRow();
   for (let r = 2; r <= n; r++) { const rec = saveRow_(sh, c, r, spec); if (!rec.id || rec.agent !== P.agent) continue; if (d.id && rec.id !== d.id) continue;
-    const h = saveHeldWhy_(held, d.entity, rec.id); out.push(h ? { entity: d.entity, id: rec.id, held: true, reason: h } : saveView_(d.entity, rec)); }
+    const h = saveHeldWhy_(held, d.entity, rec.id);
+    if (h && P.owner && d.inspect) { const v = saveView_(d.entity, rec); v.held = true; v.reason = h; v.contentHash = saveHash_(saveImage_(rec)); out.push(v); continue; }   // the owner looks before he closes it
+    out.push(h ? { entity: d.entity, id: rec.id, held: true, reason: h } : saveView_(d.entity, rec)); }
   if (d.id && out.length > 1) return { ok: false, reason: 'that record is duplicated; fix it before saving' };
   return { ok: true, records: out };
 }
@@ -1935,7 +2036,7 @@ function saveReadIn_(P, d, held) {   // the caller holds the lock
 /** The one write. d: { op, steps:[{ entity, id?, base?, changes:{}, links:{} } | { range, values, expect } | { append, values }], requires:[{entity,id,revision}], fence:{job,generation}, label }
     -> { ok:true, receipt, records } | { ok:false, conflict:true, current } | { ok:false, stale:true } | { ok:false, busy:true } | { ok:false, reason } */
 function saveRun_(P, d, internal) {   // internal: called by the engine itself, already holding the lock (saveLease_)
-  const op = String(d.op || ''); if (!/^[A-Za-z0-9_-]{8,80}$/.test(op)) return { ok: false, reason: 'each save needs its own operation id' };
+  const op = String(d.op || ''); if (!/^(?=.*[A-Za-z])[A-Za-z0-9_-]{8,80}$/.test(op)) return { ok: false, reason: 'each save needs its own operation id (8 to 80 letters, digits, - or _, with at least one letter)' };
   let steps = Array.isArray(d.steps) ? d.steps : []; if (!steps.length || steps.length > 12) return { ok: false, reason: 'a save has 1 to 12 parts' };
   if (!internal) steps = steps.map(s => { const o = {}; Object.keys(s || {}).forEach(k => { if (k.charAt(0) !== '_') o[k] = s[k]; }); return o; });   // the server-only switches can't come from outside
   // One part per target: a record is named by at most one part of an operation, and a tab is changed either as records or by cells,
@@ -1965,10 +2066,14 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
     const log = saveLog_(), prior = saveLogFind_(log, op);
     if (prior) {   // the same operation again: never applied twice
       const j = saveLogRead_(log, prior);
+      if (!j.signed) return { ok: false, held: true, reason: 'That operation\u2019s journal row doesn\u2019t check out, so it waits for the owner. Keep the change; nothing was saved again.' };
       if (!saveMine_(P, j)) return { ok: false, reason: 'no such operation' };
       if (j.reqHash !== reqHash) return { ok: false, reason: 'that operation id was already used for a different change; nothing was saved' };
       const ok = /^committed/.test(j.state);   // the answer is what was committed then (from the journal), never today's view
-      return { ok, repeat: true, state: j.state, receipt: j.receipt, records: ok ? saveJournalViews_(j) : [] };
+      const out = { ok, repeat: true, state: j.state, receipt: j.receipt, records: ok ? saveJournalViews_(j) : [], latest: saveLatest_(P, j.receipt) };   // latest: never show records over a newer revision
+      if (SAVE_OPEN[j.state]) out.held = true;   // still waiting for recovery or the owner: keep the change
+      if (j.receipt && j.receipt.reconciledBy) out.reconciled = j.receipt.set;
+      return out;
     }
     const held = saveHeld_(log, P.agent);
     if (held.all) return { ok: false, held: true, reason: held.all + '. Nothing was saved.' };
@@ -2024,7 +2129,10 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
       }
       const base = rec ? rec.revision : 0;
       (ctx.planned = ctx.planned || {})[id] = base + 1;
-      plan.push({ t: 'rec', e: s.entity, id, created, row: rec ? rec.row : 0, base, rev: base + 1, beforeHash: rec ? saveHash_(before) : '', before: before.map(saveImg_), after: after.map(saveImg_), lease: !!s._lease });
+      // A one-part save of a large body (the Desk's state) lands in one write, so it keeps only a check of what it replaced: recovery
+      // finishes it or leaves it untouched, and only rolling it back (refused for it) would need the old body.
+      const slim = spec.big && rec && steps.length === 1;
+      plan.push({ t: 'rec', e: s.entity, id, created, row: rec ? rec.row : 0, base, rev: base + 1, beforeHash: rec ? saveHash_(before) : '', before: slim ? undefined : before.map(saveImg_), after: after.map(saveImg_), lease: !!s._lease });
     }
     if (current.length) return { ok: false, conflict: true, current, reason: 'Changed since you opened it. Here is the newer version; nothing was overwritten.' };
     const box = p => ({ tab: p.tab, r1: p.t === 'append' ? p.at : p.r1, c1: p.t === 'append' ? 1 : p.c1, h: p.after.length, w: Math.max.apply(null, p.after.map(r => r.length)), name: p.a1 || p.tab + ' (new rows)' });
@@ -2039,7 +2147,7 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
     started = true;
     const jrow = saveJournal_(log, op, P, receipt.kind, 'intent', receipt, reqHash, plan);   // 1. intent, with everything needed to finish or undo it
     plan.forEach(p => saveApply_(P, p));                                                    // 2. each record / range
-    saveLogState_(log, jrow, 'committed', receipt, '');                                     // 3. committed
+    saveLogState_(log, jrow, 'committed', receipt, '', saveCompact_(plan));                 // 3. committed, and the images it no longer needs dropped
     return { ok: true, receipt, records: saveViews_(P, receipt) };   // read back under the same lock: exactly what was just committed
   } catch (e) { if (e && typeof e === 'object' && e.saveStarted === undefined) e.saveStarted = started; throw e; }
   finally { if (!internal) lock.releaseLock(); }
@@ -2064,8 +2172,19 @@ function saveViews_(P, receipt) {
   if (!receipt || !receipt.records) return [];
   return receipt.records.map(x => { const r = saveReadIn_(P, { entity: x.entity, id: x.id }, { ids: {}, tabs: {} }); return r.ok && r.records[0] ? r.records[0] : null; }).filter(Boolean);
 }
+// Once committed, a save keeps what a replay answers with (each record's ID, revision and, for small records, its fields as committed)
+// and a digest of the full plan; the before and after images (up to a few hundred KB for the Desk) are no longer needed by anything.
+function saveCompact_(plan) {
+  const keep = plan.map(p => p.t === 'rec' ? { t: 'rec', e: p.e, id: p.id, rev: p.rev, created: p.created, lease: p.lease || undefined, after: SAVE_TYPES[p.e].big ? undefined : p.after }
+    : { t: p.t, tab: p.tab, a1: p.a1, at: p.at, rows: (p.after || []).length });
+  if (JSON.stringify(keep).length > SAVE_PART - 200) keep.forEach(p => { delete p.after; });   // one cell at most
+  keep.push({ t: 'digest', of: saveDigest_(JSON.stringify(plan)).slice(0, 22) });
+  return keep;
+}
 function saveJournalViews_(j) {   // the records exactly as an operation committed them (its journal after-images)
-  return (j.plan || []).filter(p => p.t === 'rec').map(p => { const spec = SAVE_TYPES[p.e], n = spec.fields.length, a = p.after.map(saveUnimg_);
+  return (j.plan || []).filter(p => p.t === 'rec').map(p => { const spec = SAVE_TYPES[p.e], n = spec.fields.length;
+    if (!p.after) return { entity: p.e, id: p.id, revision: p.rev, revId: p.id + '@' + p.rev, asCommitted: true, omitted: true };   // a large body: the caller sent it (the request hash matched)
+    const a = p.after.map(saveUnimg_);
     const f = a.slice(0, n).map(x => typeof x === 'string' && x.charAt(0) === "'" ? x.slice(1) : x);   // the Sheet drops the apostrophe that keeps text as text
     const v = saveView_(p.e, { id: p.id, revision: p.rev, hash: '', fields: f, links: String(a[n] || '') }); v.asCommitted = true; return v; });
 }
@@ -2073,19 +2192,27 @@ function saveRangeTab_(range) { const m = /^(?:'((?:[^']|'')+)'|([^!]+))!/.exec(
 /* ---- held: what a stopped save still has open. Nobody reads or saves those records until the save is finished, undone or resolved ---- */
 const SAVE_OPEN = { intent: 1, undoing: 1, 'needs a look': 1 };
 function saveHeld_(log, agent) {
-  const held = { all: '', ids: {}, tabs: {}, cellTabs: {} }; if (!log) return held;   // cellTabs: tabs holding a held record (no cell write may reach it)
-  const n = log.getLastRow(); if (n < 2) return held;
-  const v = log.getRange(2, 1, n - 1, 8).getValues();
-  v.forEach((r, i) => {
-    if (!SAVE_OPEN[String(r[6])]) return;
-    const kind = String(r[5]), op = String(r[0]);
-    if (/^migrate/.test(kind)) { held.all = held.all || 'Saving is closed until the one-time ID migration finishes and checks out (' + op.split('.')[0] + ')'; return; }
-    if (String(r[2]) !== agent) return;
-    const j = saveLogRead_(log, i + 2), why = 'Waiting for a look: a save that stopped part way (' + op + ') still has this open', before = Object.keys(held.ids).length + Object.keys(held.tabs).length;
-    (j.plan || []).forEach(p => { if (p.id) held.ids[p.id] = why; if (p.tab) held.tabs[p.tab] = why; if (p.e && SAVE_TYPES[p.e]) held.cellTabs[SAVE_TYPES[p.e].tab] = why; });
+  const held = { all: '', ids: {}, tabs: {}, cellTabs: {} };   // cellTabs: tabs holding a held record (no cell write may reach it)
+  const open = saveOpenGet_(); if (!open) { held.all = 'Saving is closed: the list of open saves can’t be read; it waits for the owner'; return held; }
+  const n = log ? log.getLastRow() : 0, v = n >= 2 ? log.getRange(2, 1, n - 1, 7).getValues() : [], rowOf = {};
+  v.forEach((r, i) => { const op = String(r[0]); if (!op) return;
+    if (rowOf[op]) held.all = held.all || 'Saving is closed: two journal rows name the same save (' + op + '); it waits for the owner';
+    rowOf[op] = i + 2;
+    if (SAVE_OPEN[String(r[6])] && open.indexOf(op) < 0) held.all = held.all || 'Saving is closed: a journal row (' + op + ') shows an open save the engine never opened; it waits for the owner'; });
+  open.forEach(op => {
+    const row = rowOf[op];
+    if (!row) { held.all = held.all || 'Saving is closed: an open save (' + op + ') has no journal row; it waits for the owner'; return; }
+    const j = saveLogRead_(log, row);
+    if (!j.signed) { held.all = held.all || 'Saving is closed: the journal row of an open save (' + op + ') doesn’t check out; it waits for the owner'; return; }
+    if (!SAVE_OPEN[j.state]) return;   // closed in the journal; recovery takes it off the list
+    if (/^migrate/.test(j.kind)) { held.all = held.all || 'Saving is closed until the one-time ID migration finishes and checks out (' + op.split('.')[0] + ')'; return; }
+    if (j.agent !== agent) return;
+    const why = 'Waiting for a look: a save that stopped part way (' + op + ') still has this open', before = Object.keys(held.ids).length + Object.keys(held.tabs).length;
+    (j.plan || []).forEach(p => { if (p.id) held.ids[p.id] = why; if (p.tab) held.tabs[p.tab] = why; if (p.e && SAVE_TYPES[p.e]) held.cellTabs[SAVE_TYPES[p.e].tab] = why;
+      if (p.t === 'reconcile' && p.set) (p.set.records || []).forEach(x => { held.ids[x.id] = why; if (SAVE_TYPES[x.entity]) held.cellTabs[SAVE_TYPES[x.entity].tab] = why; }); });
     ((j.receipt && j.receipt.records) || []).forEach(x => { held.ids[x.id] = why; if (SAVE_TYPES[x.entity]) held.cellTabs[SAVE_TYPES[x.entity].tab] = why; });
     ((j.receipt && j.receipt.ranges) || []).forEach(x => { const t = String(x).split('!')[0].replace(/^'|'$/g, '').replace(/''/g, "'"); if (t) held.tabs[t] = why; });
-    if (!j.plan && Object.keys(held.ids).length + Object.keys(held.tabs).length === before) held.all = held.all || 'Saving is closed: a save that stopped part way (' + op + ') can\u2019t be read, so what it touched is unknown; it waits for the owner';
+    if (!j.plan && Object.keys(held.ids).length + Object.keys(held.tabs).length === before) held.all = held.all || 'Saving is closed: a save that stopped part way (' + op + ') can’t be read, so what it touched is unknown; it waits for the owner';
   });
   return held;
 }
@@ -2095,24 +2222,130 @@ function saveHeldWhy_(held, entity, id, tab) {
   if (id && held.ids[id]) return held.ids[id];
   const t = tab || (entity && SAVE_TYPES[entity] ? SAVE_TYPES[entity].tab : ''); return t && held.tabs[t] ? held.tabs[t] : '';
 }
-/** Chris closes a save that waits for a look ("needs a look"), after checking its records. Owner only. d: { op } */
+/** The owner closes a save that stopped part way and waits for a look. Owner only. Nothing is released by a flag: the outcome is carried
+    out and checked, and the save stays held unless the check passes.
+    d: { op, outcome: 'rollback' | 'forward' | 'reconcile' | 'setaside', records:[{entity,id,revision}], cells:[{range,values}], all }
+    - rollback: every part it landed is put back, then every part is checked to be exactly as it was before. Refused if a part changed since.
+    - forward: every part not yet landed is applied, then every part is checked to be exactly what the save wrote. Refused likewise.
+    - reconcile: the owner names the revision of every record (and the cells of every range) the save touched, as he has checked them;
+      the server checks each is exactly that now, with a matching saved hash, journals the set and only then closes the save. all:true
+      (for a row that is missing or doesn't check out, so what it touched is unknown) checks every record of the agent instead.
+    - setaside: a row that claims to be open but the engine never opened (or that doesn't check out and isn't open): marked, never applied. */
 function saveResolve_(P, d) {
   if (!P.owner) return { ok: false, reason: 'only the owner can close a save that needs a look' };
+  const how = String(d.outcome || '');
+  if (['rollback', 'forward', 'reconcile', 'setaside'].indexOf(how) < 0) return { ok: false, reason: 'Say how to close it: rollback, forward or reconcile. Nothing was changed.' };
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, busy: true, reason: 'Busy for a moment. Try again.' };
   try {
-    const log = book_().getSheetByName('Saves'), row = log ? saveLogFind_(log, String(d.op || '')) : 0; if (!row) return { ok: false, reason: 'no such operation' };
-    const j = saveLogRead_(log, row); if (j.agent !== P.agent) return { ok: false, reason: 'no such operation' };
-    if (/^migrate/.test(j.kind)) return { ok: false, reason: 'the migration is closed by running it again, once its problems are fixed' };
-    if (j.state !== 'needs a look') return { ok: false, reason: 'that save does not need a look (' + j.state + ')' };
-    saveLogState_(log, row, 'resolved by the owner', null, (j.note ? j.note + ' | ' : '') + 'closed by ' + P.actor + ' on ' + new Date().toISOString());
-    return { ok: true, op: j.op, state: 'resolved by the owner' };
+    saveRecover_();
+    const op = String(d.op || ''), log = book_().getSheetByName('Saves'), row = log && op ? saveLogFind_(log, op) : 0, open = saveOpenGet_() || [], isOpen = open.indexOf(op) >= 0;
+    const j = row ? saveLogRead_(log, row) : null, when = new Date().toISOString();
+    if (how === 'setaside') {
+      if (!j) return { ok: false, reason: 'no such operation' };
+      if (isOpen) return { ok: false, reason: 'That save is open: roll it back, finish it or reconcile it. Nothing was changed.' };
+      if (j.signed && !SAVE_OPEN[j.state]) return { ok: false, reason: 'That journal row checks out (' + j.state + '); there is nothing to set aside.' };
+      saveLogForce_(log, j, 'set aside · never applied', { op, state: 'set aside' }, 'set aside by ' + P.actor + ' on ' + when + (j.signed ? '' : '; the row did not check out'));
+      return { ok: true, op, state: 'set aside · never applied' };
+    }
+    if (!isOpen) return { ok: false, reason: j ? 'That save is not open (' + j.state + '). Nothing was changed.' : 'no such operation' };
+    if (j && j.signed && j.agent !== P.agent) return { ok: false, reason: 'no such operation' };
+    if (j && j.signed && /^migrate/.test(j.kind)) return { ok: false, reason: 'the migration is closed by running it again, once its problems are fixed' };
+    if (!j || !j.signed || !j.plan) {
+      if (how !== 'reconcile' || d.all !== true) return { ok: false, untrusted: true, reason: 'This save’s journal row is missing or doesn’t check out, so what it touched isn’t known. Only a reconciliation of every record (all: true) can close it. Nothing was changed.' };
+      return saveReconcile_(P, log, op, j, null);
+    }
+    if (j.state !== 'needs a look') return { ok: false, premature: true, reason: 'Recovery hasn’t finished with that save yet (' + j.state + '). Try again in a moment. Nothing was changed.' };
+    if (how === 'reconcile') return saveReconcile_(P, log, op, j, d);
+    if (j.kind !== 'save' && j.kind !== 'transition') return { ok: false, reason: 'A ' + j.kind + ' is closed by reconciling it. Nothing was changed.' };
+    const P2 = { agent: j.agent, actor: j.actor }, st = j.plan.map(p => saveStepState_(P2, p)), name = p => p.id || p.a1 || p.tab;
+    if (how === 'rollback') {
+      const why = j.plan.map((p, k) => st[k] === 'diverged' ? name(p) + ' changed since' : (st[k] === 'done' || st[k] === 'nohash') && p.t === 'rec' && !p.created && !p.before ? name(p) + ' kept only a check of what it replaced' : '').filter(Boolean);
+      if (why.length) return { ok: false, reason: 'Can’t roll this back: ' + why.join('; ') + '. Finish it or reconcile it. Nothing was changed.' };
+      saveLogState_(log, j.row, 'undoing', null, 'rollback by ' + P.actor + ' on ' + when);
+      const done = saveBack_(P2, log, saveLogRead_(log, j.row), 'rolled back by the owner', 'rolled back by ' + P.actor + ' on ' + when + ' and checked');
+      const after = saveLogRead_(log, j.row); return done ? { ok: true, op, state: after.state } : { ok: false, op, state: after.state, reason: after.note };
+    }
+    const why = j.plan.map((p, k) => st[k] === 'todo' || st[k] === 'done' || st[k] === 'nohash' ? '' : name(p) + (/^undone/.test(st[k]) ? ' was already undone' : ' changed since')).filter(Boolean);
+    if (why.length) return { ok: false, reason: 'Can’t finish this: ' + why.join('; ') + '. Roll it back or reconcile it. Nothing was changed.' };
+    const done = saveForward_(P2, log, j, st, 'committed · finished by the owner', 'finished by ' + P.actor + ' on ' + when + ' and checked');
+    const after = saveLogRead_(log, j.row); return done ? { ok: true, op, state: after.state } : { ok: false, op, state: after.state, reason: after.note };
   } finally { lock.releaseLock(); }
 }
+const saveCellName_ = p => p.t === 'append' ? p.tab + '!' + p.at + ':' + (p.at + (p.rows || p.after.length) - 1) : p.a1;
+function saveCellNow_(p) {
+  const sh = book_().getSheetByName(p.tab); if (!sh) return null;
+  const h = p.after.length, w = Math.max.apply(null, p.after.map(r => r.length)), r1 = p.t === 'append' ? p.at : p.r1, c1 = p.t === 'append' ? 1 : p.c1;
+  return r1 + h - 1 > sh.getMaxRows() ? Array.from({ length: h }, () => Array(w).fill('')) : sh.getRange(r1, c1, h, w).getDisplayValues();
+}
+const saveBlock_ = (rows, h, w) => JSON.stringify(Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, k) => String(((rows || [])[i] || [])[k] == null ? '' : rows[i][k]))));
+function saveReconcileCheck_(agent, set, adopt) {   // '' when every record holds exactly the content named (by its hash) at the revision named, and every range what was named
+  const ctx = { tabs: {} }, bad = [];
+  (set.records || []).forEach(x => { const spec = SAVE_TYPES[x.entity], t = spec && saveCtxTab_(ctx, x.entity, false), hit = t ? saveFind_(t.sh, t.c, String(x.id)) : [];
+    if (hit.length !== 1) { bad.push(x.id + ' is missing or duplicated'); return; }
+    const r = saveRow_(t.sh, t.c, hit[0], spec), h = saveHash_(saveImage_(r));
+    if (r.agent !== agent) bad.push(x.id + ' is missing or duplicated');
+    else if (h !== String(x.hash)) bad.push(x.id + ' doesn\u2019t hold the content named');
+    else if (r.revision === Number(x.revision)) { if (adopt && r.hash !== h) saveAdopt_({ agent }, adopt, x.entity, t, r); }   // changed by hand: kept as its own revision
+    else if (!(adopt && r.revision === Number(x.revision) + 1 && r.hash === h)) bad.push(x.id + ' is at revision ' + r.revision + ' now, not ' + x.revision); });
+  (set.cells || []).forEach(x => { const p = x.part, now = saveCellNow_(p), w = Math.max.apply(null, p.after.map(r => r.length));
+    if (!now || saveBlock_(now, p.after.length, w) !== saveBlock_(x.values, p.after.length, w)) bad.push(x.range + ' doesn\u2019t hold what was named'); });
+  return bad.join('; ');
+}
+function saveReconcile_(P, log, op, j, d) {
+  const set = { records: [], cells: [] }, why = [];
+  if (!d) {   // what the save touched is unknown: every record of this agent, each with a matching saved hash
+    Object.keys(SAVE_TYPES).forEach(e => { const spec = SAVE_TYPES[e], sh = saveTab_(spec, false), c = sh && saveCols_(sh, spec, false); if (!c) return; const seen = {};
+      for (let r = 2; r <= sh.getLastRow(); r++) { const x = saveRow_(sh, c, r, spec); if (!x.id || x.agent !== P.agent) continue;
+        if (seen[x.id]) why.push(x.id + ' is on two rows'); seen[x.id] = 1;
+        if (!x.hash) why.push(x.id + ' is half written (no saved hash)');
+        set.records.push({ entity: e, id: x.id, revision: x.revision, hash: saveHash_(saveImage_(x)) }); } });
+  } else {
+    const named = {}, namedCells = {}, want = {}, wantCells = {};
+    (Array.isArray(d.records) ? d.records : []).forEach(x => { if (x && x.id) named[String(x.id)] = x; });
+    (Array.isArray(d.cells) ? d.cells : []).forEach(x => { if (x && x.range) namedCells[String(x.range)] = x; });
+    const gone = p => { const t = saveCtxTab_({ tabs: {} }, p.e, false); return p.created && (!t || !saveFind_(t.sh, t.c, p.id).length); };   // a record the save would have made, never made
+    j.plan.forEach(p => { if (p.t === 'adopt') want[p.id] = { e: p.e }; else if (p.t === 'rec') { if (!gone(p)) want[p.id] = p; } else if (p.t === 'range' || p.t === 'append') wantCells[saveCellName_(p)] = p; });
+    const inPlan = {}; j.plan.forEach(p => { if (p.id) inPlan[p.id] = 1; });
+    ((j.receipt && j.receipt.records) || []).forEach(x => { if (x && x.id && SAVE_TYPES[x.entity] && !inPlan[x.id]) want[x.id] = { e: x.entity }; });   // and every record its receipt names
+    Object.keys(want).forEach(id => { if (!named[id]) why.push(id + ' isn’t named'); else set.records.push({ entity: want[id].e, id, revision: Number(named[id].revision), hash: String(named[id].hash || '') }); });
+    Object.keys(wantCells).forEach(a => { if (!namedCells[a]) why.push(a + ' isn’t named'); else set.cells.push({ range: a, values: namedCells[a].values, part: wantCells[a] }); });
+    Object.keys(named).concat(Object.keys(namedCells)).forEach(k => { if (!want[k] && !wantCells[k]) why.push(k + ' isn’t part of that save'); });
+  }
+  if (!why.length) { const bad = saveReconcileCheck_(P.agent, set); if (bad) why.push(bad); }
+  if (why.length) return { ok: false, stale: why.some(w => /at revision/.test(w)), reason: 'Not reconciled: ' + why.slice(0, 8).join('; ') + '. Look again; nothing was changed.' };
+  const rop = 'reconcile-' + Utilities.getUuid().replace(/-/g, '').slice(0, 16), at = new Date().toISOString();
+  const receipt = { op: rop, kind: 'reconcile', state: 'committed', target: op, actor: P.actor, agent: P.agent, verifiedBy: P.by, at };
+  if (d) { receipt.records = set.records.map(x => ({ entity: x.entity, id: x.id, revision: x.revision, revId: x.id + '@' + x.revision })); receipt.ranges = set.cells.map(x => x.range); }
+  else receipt.count = set.records.length;
+  const rrow = saveJournal_(log, rop, P, 'reconcile', 'intent', receipt, '', [{ t: 'reconcile', target: op, all: !d, set }]);   // 1. the set, journaled
+  const done = saveReconcileFinish_(log, saveLogRead_(log, rrow));                                                               // 2. checked again, then the save closed
+  const r = saveLogRead_(log, rrow);
+  return done ? { ok: true, op, state: 'reconciled by the owner', reconcile: rop, records: receipt.records || [], count: set.records.length } : { ok: false, op, reconcile: rop, state: r.state, reason: r.note };
+}
+// Also run by recovery when a reconciliation stopped part way: the set is checked again; the target is closed only if it still holds.
+function saveReconcileFinish_(log, rj) {
+  const part = rj.plan && rj.plan[0];
+  if (!part || part.t !== 'reconcile') { saveLogState_(log, rj.row, 'failed · not understood', null, 'nothing was changed'); return false; }
+  const trow = saveLogFind_(log, part.target), tj = trow ? saveLogRead_(log, trow) : null;
+  const already = tj && tj.signed && tj.receipt && tj.receipt.reconciledBy === rj.op;
+  if (!already) {
+    const bad = saveReconcileCheck_(rj.agent, part.set, log);   // checked again, and a record changed by hand is kept as its own revision
+    if (bad) { saveLogState_(log, rj.row, 'failed · changed before it finished', Object.assign({}, rj.receipt || {}, { state: 'failed' }), bad.slice(0, 1000)); return false; }   // the target stays held
+    if (tj) saveLogForce_(log, tj, 'reconciled by the owner', Object.assign({}, tj.signed && tj.receipt ? tj.receipt : { op: part.target }, { state: 'reconciled', reconciledBy: rj.op,
+      set: part.all ? { all: true, count: (part.set.records || []).length } : { records: part.set.records, ranges: (part.set.cells || []).map(x => x.range) } }), (tj.note ? tj.note + ' | ' : '') + 'reconciled by ' + rj.actor + ' (' + rj.op + ')');
+  }
+  saveOpenSet_(part.target, false);
+  saveLogState_(log, rj.row, 'committed', null, '');
+  return true;
+}
 function saveJournal_(log, op, P, kind, state, receipt, reqHash, plan) {
-  const s = JSON.stringify(plan), cells = []; for (let i = 0; i < s.length; i += SAVE_PART - 1) cells.push('~' + s.slice(i, i + SAVE_PART - 1));   // "~" first: a slice that starts with = or ' is never read as a formula
-  if (cells.length > SAVE_PLAN_CELLS) throw new Error('this change is too big for one save');
-  const row = [op, new Date(), P.agent, P.actor, P.by, kind, state, JSON.stringify(receipt), reqHash, ''].concat(cells.length ? cells : ['']);
-  const at = log.getLastRow() + 1; log.getRange(at, 1, 1, row.length).setValues([row]); return at;
+  const planS = JSON.stringify(plan), recS = JSON.stringify(receipt), cells = saveCells_(planS), f = x => String(x == null ? '' : x);
+  const row = [op, new Date(), f(P.agent), f(P.actor), f(P.by), kind, state, recS, f(reqHash), '', saveSig_(op, f(P.agent), f(P.actor), f(P.by), kind, state, recS, f(reqHash), planS)].concat(cells);
+  if (SAVE_OPEN[state]) saveOpenSet_(op, true);   // on the engine's list first: a row that lands without it is never trusted
+  const at = log.getLastRow() + 1;
+  try { log.getRange(at, 1, 1, row.length).setValues([row]); }
+  catch (e) { if (SAVE_OPEN[state]) try { if (!saveLogFind_(log, op)) saveOpenSet_(op, false); } catch (e2) { } throw e; }   // the row never landed: nothing of it was applied, so it isn't open
+  return at;
 }
 // A record changed outside the save path (its hash no longer matches): recorded as its own revision first, so no stale save overwrites it.
 function saveAdopt_(P, log, entity, t, rec) {
@@ -2175,7 +2408,7 @@ function saveFence_(P, f, held) {
 function saveLease_(P, d) {
   if (!saveMayWrite_(P, 'job')) return { ok: false, reason: 'not allowed to run jobs' };
   const kind = saveText_(d.kind, 40), listing = String(d.listing || ''); if (!kind || !/^L-[a-z0-9]{8,40}$/.test(listing)) return { ok: false, reason: 'a job needs a kind and a listing ID' };
-  const op = String(d.op || ''); if (!/^[A-Za-z0-9_-]{8,80}$/.test(op)) return { ok: false, reason: 'each lease needs its own operation id' };
+  const op = String(d.op || ''); if (!/^(?=.*[A-Za-z])[A-Za-z0-9_-]{8,80}$/.test(op)) return { ok: false, reason: 'each lease needs its own operation id (with at least one letter)' };
   const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return { ok: false, busy: true, reason: 'Busy for a moment. Try again.' };
   try {
     saveRecover_();
@@ -2219,7 +2452,7 @@ function saveSame_(shown, wrote) {
   const dt = s => { const t = Date.parse(String(s).replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/, '$3/$1/$2')); return isNaN(t) ? NaN : Math.floor(t / 60000); };
   return !isNaN(dt(a)) && /\d{4}/.test(b) && dt(a) === dt(b);
 }
-function saveStepState_(P, p) {   // 'todo' | 'done' | 'nohash' | 'diverged'
+function saveStepState_(P, p) {   // 'todo' | 'done' | 'nohash' | 'undone' | 'undone-nohash' | 'diverged'
   const ss = book_();
   if (p.t === 'append' || p.t === 'range') {
     const sh = ss.getSheetByName(p.tab); if (!sh) return 'diverged';
@@ -2227,7 +2460,7 @@ function saveStepState_(P, p) {   // 'todo' | 'done' | 'nohash' | 'diverged'
     if (r1 + p.after.length - 1 > sh.getMaxRows()) return p.t === 'append' ? 'todo' : 'diverged';   // the rows it needs were never added: it never landed
     const now = sh.getRange(r1, c1, p.after.length, w).getDisplayValues(), want = p.after.map(r => r.map(saveUnimg_));
     const before = p.t === 'append' ? want.map(r => r.map(() => '')) : p.before;
-    if (now.every((r, i) => r.every((v, j) => String(v) === String((before[i] || [])[j] == null ? '' : before[i][j])))) return 'todo';
+    if (now.every((r, i) => r.every((v, j) => String(v) === String((before[i] || [])[j] == null ? '' : before[i][j])))) return 'todo';   // as it was (never landed, or put back)
     if (now.every((r, i) => r.every((v, j) => saveSame_(v, (want[i] || [])[j])))) return 'done';
     return 'diverged';
   }
@@ -2237,55 +2470,74 @@ function saveStepState_(P, p) {   // 'todo' | 'done' | 'nohash' | 'diverged'
   if (!hit.length) return p.created ? 'todo' : 'diverged';
   const r = saveRow_(sh, c, hit[0], spec), h = saveHash_(saveImage_(r));
   if (r.revision === p.rev) return !r.hash ? 'nohash' : r.hash === h ? 'done' : 'diverged';
-  if (!p.created && r.revision === p.base && h === p.beforeHash) return 'todo';
+  if (!p.created && r.revision === p.base && h === p.beforeHash && r.hash === h) return 'todo';
+  const was = p.created ? saveHash_(spec.fields.map(() => '').concat([''])) : p.beforeHash;   // put back: a NEW revision holding exactly the old content
+  if (r.revision === p.rev + 1 && h === was) return !r.hash ? 'undone-nohash' : r.hash === h ? 'undone' : 'diverged';
   return 'diverged';
 }
+function saveFixHash_(p) { const spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = saveCols_(sh, spec, false), row = saveFind_(sh, c, p.id)[0]; sh.getRange(row, c['Saved hash']).setValue(saveHash_(saveImage_(saveRow_(sh, c, row, spec)))); }
 function saveUndo_(P, p) {   // put a landed part back the way it was (a record gets a NEW revision holding its old content)
   const ss = book_();
   if (p.t === 'append') { ss.getSheetByName(p.tab).getRange(p.at, 1, p.after.length, Math.max.apply(null, p.after.map(r => r.length))).clearContent(); return; }
   if (p.t === 'range') { const b = (p.beforeRaw || p.before).map(r => r.map(saveUnimg_)); ss.getSheetByName(p.tab).getRange(p.r1, p.c1, b.length, b[0].length).setValues(b); return; }
-  saveApply_(P, Object.assign({}, p, { after: p.before, before: p.after, rev: p.rev + 1 }));
+  const before = p.before || (p.created ? SAVE_TYPES[p.e].fields.map(() => '').concat(['']) : null);
+  if (!before) throw new Error(p.id + ' kept only a check of what it replaced, so it can’t be put back');
+  saveApply_(P, Object.assign({}, p, { after: before, before: p.after, rev: p.rev + 1 }));
 }
-/** Finish or undo every operation that stopped part way (a timeout, a Google error). Idempotent: running it again changes nothing more. */
+// Finishing a save: what hasn't landed is applied, then every part is checked to be exactly what the save wrote. Only then committed.
+function saveForward_(P, log, j, st, state, note) {
+  j.plan.forEach((p, k) => { if (st[k] === 'todo') saveApply_(P, p); else if (st[k] === 'nohash') saveFixHash_(p); });
+  const now = j.plan.map(p => saveStepState_(P, p)), off = j.plan.filter((p, k) => now[k] !== 'done').map(p => p.id || p.a1 || p.tab);
+  if (off.length) { saveLogState_(log, j.row, 'needs a look', null, 'finishing it didn’t check out (' + off.join(', ') + '); it stays held'); return false; }
+  saveLogState_(log, j.row, state, Object.assign({}, j.receipt || {}, { state: 'committed' }), note, saveCompact_(j.plan)); return true;
+}
+// Rolling a save back: every landed part is put back, then every part is checked to be exactly as it was before. Only then released.
+function saveBack_(P, log, j, state, note) {
+  const st = j.plan.map(p => saveStepState_(P, p));
+  j.plan.forEach((p, k) => { if (st[k] === 'done' || st[k] === 'nohash') saveUndo_(P, p); else if (st[k] === 'undone-nohash') saveFixHash_(p); });
+  const now = j.plan.map(p => saveStepState_(P, p)), off = j.plan.filter((p, k) => now[k] !== 'todo' && now[k] !== 'undone').map(p => p.id || p.a1 || p.tab);
+  if (off.length) { saveLogState_(log, j.row, 'needs a look', null, (j.note ? j.note + ' | ' : '') + 'not back as it was: ' + off.join(', ') + ' (changed meanwhile); the rest was put back. It stays held until the owner closes it.'); return false; }
+  saveLogState_(log, j.row, state, Object.assign({}, j.receipt || {}, { state: 'rolled back' }), note); return true;
+}
+/** Finish or undo every operation that stopped part way (a timeout, a Google error). Idempotent: running it again changes nothing more.
+    Only saves on the engine's open list are touched, and only from rows that check out. */
 function saveRecover_() {
-  const log = book_().getSheetByName('Saves'); if (!log) return 0; const n = log.getLastRow(); if (n < 2) return 0;
-  const states = log.getRange(2, 6, n - 1, 2).getValues(); let fixed = 0;
-  for (let i = 0; i < states.length; i++) {
-    const st = String(states[i][1]); if (st !== 'intent' && st !== 'undoing') continue;
-    if (/^migrate/.test(String(states[i][0]))) continue;   // a stopped migration is settled by running the migration again (saveMigrate_)
-    try { fixed += saveRecoverOne_(log, i + 2, st); }
+  const open = saveOpenGet_(); if (!open || !open.length) return 0;
+  const log = book_().getSheetByName('Saves'); if (!log) return 0;   // held (saveHeld_): an open save with no row waits for the owner
+  let fixed = 0;
+  open.forEach(op => {
+    const row = saveLogFind_(log, op); if (!row) return;
+    const j = saveLogRead_(log, row); if (!j.signed) return;                          // never acted on; held until the owner closes it
+    if (!SAVE_OPEN[j.state]) { saveOpenSet_(op, false); return; }                      // closed in the journal just before a stop
+    if (/^migrate/.test(j.kind) || (j.state !== 'intent' && j.state !== 'undoing')) return;   // a stopped migration is settled by running it again
+    try { fixed += saveRecoverOne_(log, j); }
     catch (e) { try {   // one bad row never stops every later save: it is tried again next time, and after 3 failed tries it waits for Chris
-      const k = (Number((/^recovery try (\d+)/.exec(String(log.getRange(i + 2, 10).getValue())) || [])[1]) || 0) + 1, why = String(e && e.message || e).slice(0, 160);
-      if (k >= 3) saveLogState_(log, i + 2, 'needs a look', null, 'recovery could not finish or undo this after 3 tries (' + why + '); nothing more was changed');
-      else log.getRange(i + 2, 10).setValue('recovery try ' + k + ' failed: ' + why);
+      const k = (Number((/^recovery try (\d+)/.exec(String(log.getRange(row, 10).getValue())) || [])[1]) || 0) + 1, why = String(e && e.message || e).slice(0, 160);
+      if (k >= 3) saveLogState_(log, row, 'needs a look', null, 'recovery could not finish or undo this after 3 tries (' + why + '); nothing more was changed');
+      else log.getRange(row, 10).setValue('recovery try ' + k + ' failed: ' + why);
     } catch (e2) { } }
-  }
+  });
   return fixed;
 }
-function saveRecoverOne_(log, row, st) {
-  {
-    const j = saveLogRead_(log, row), P = { agent: j.agent, actor: j.actor };
-    if (!j.plan) { saveLogState_(log, j.row, 'needs a look', null, 'journal row unreadable; nothing was changed by recovery'); return 0; }
-    if (j.kind === 'adopt') { const p = j.plan[0], spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = sh && saveCols_(sh, spec, false), hit = c ? saveFind_(sh, c, p.id) : [];
-      if (hit.length === 1) { const r = saveRow_(sh, c, hit[0], spec); if (r.revision === p.base) sh.getRange(r.row, c.Revision, 1, 3).setValues([[p.rev, r.agent, saveHash_(saveImage_(r))]]); }
-      saveLogState_(log, j.row, 'committed', null, 'finished on recovery'); return 1; }
-    const st2 = j.plan.map(p => saveStepState_(P, p));
-    if (st === 'intent' && st2.indexOf('diverged') < 0) {   // roll forward: every part is either landed or exactly as it was
-      j.plan.forEach((p, k) => { if (st2[k] === 'todo') saveApply_(P, p); else if (st2[k] === 'nohash') { const spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = saveCols_(sh, spec, false), row = saveFind_(sh, c, p.id)[0]; sh.getRange(row, c['Saved hash']).setValue(saveHash_(saveImage_(saveRow_(sh, c, row, spec)))); } });
-      saveLogState_(log, j.row, 'committed', null, 'finished on recovery'); return 1;
-    }
-    // something else changed one of its records since: undo the parts that landed, keep the other change, and show Chris
-    if (st === 'intent') saveLogState_(log, j.row, 'undoing', null, 'undoing: ' + j.plan.filter((p, k) => st2[k] === 'diverged').map(p => p.id || p.a1 || p.tab).join(', ') + ' changed meanwhile');
-    j.plan.forEach((p, k) => { if (st2[k] === 'done' || st2[k] === 'nohash') saveUndo_(P, p); });
-    const rec = Object.assign({}, j.receipt || {}, { state: 'rolled back' });
-    saveLogState_(log, j.row, 'rolled back · needs a look', rec, null); return 1;
-  }
+function saveRecoverOne_(log, j) {
+  const P = { agent: j.agent, actor: j.actor };
+  if (!j.plan) { saveLogState_(log, j.row, 'needs a look', null, 'journal row unreadable; nothing was changed by recovery'); return 0; }
+  if (j.kind === 'reconcile') return saveReconcileFinish_(log, j) ? 1 : 0;
+  if (j.kind === 'adopt') { const p = j.plan[0], spec = SAVE_TYPES[p.e], sh = saveTab_(spec, false), c = sh && saveCols_(sh, spec, false), hit = c ? saveFind_(sh, c, p.id) : [];
+    if (hit.length === 1) { const r = saveRow_(sh, c, hit[0], spec); if (r.revision === p.base) sh.getRange(r.row, c.Revision, 1, 3).setValues([[p.rev, r.agent, saveHash_(saveImage_(r))]]); }
+    saveLogState_(log, j.row, 'committed', null, 'finished on recovery'); return 1; }
+  const st = j.plan.map(p => saveStepState_(P, p));
+  if (j.state === 'intent' && st.every(x => x === 'todo' || x === 'done' || x === 'nohash')) return saveForward_(P, log, j, st, 'committed', 'finished on recovery') ? 1 : 0;   // roll forward
+  // something else changed one of its parts since: undo the parts that landed, keep the other change, and hold it for Chris
+  if (j.state === 'intent') saveLogState_(log, j.row, 'undoing', null, 'undoing: ' + j.plan.filter((p, k) => st[k] === 'diverged').map(p => p.id || p.a1 || p.tab).join(', ') + ' changed meanwhile');
+  return saveBack_(P, log, saveLogRead_(log, j.row), 'rolled back', 'rolled back on recovery and checked') ? 1 : 0;
 }
 
 /* ---- the mailbox: writers that can only reach the Sheet (the claude.ai copies, AI jobs through the Sheets connector) ---- */
 // They append one row to "Save requests": [when, op, from, JSON {steps,...}, '']. The engine applies it here, under the same lock and
 // journal, and writes the result back on that row. Appending the same op twice is harmless: the second is answered with the same receipt.
 function saveDrain_() {
+  if (!saveOn_()) return 0;
   const ss = book_(), sh = ss.getSheetByName('Save requests'); if (!sh || sh.getLastRow() < 2) return 0;
   const props = PropertiesService.getScriptProperties(), owner = props.getProperty('OWNER_AGENT') || 'owner';
   const v = sh.getRange(2, 1, sh.getLastRow() - 1, SAVE_REQUEST_HEADERS.length).getValues(); let n = 0;
@@ -2296,7 +2548,8 @@ function saveDrain_() {
     let req = null; try { req = JSON.parse(String(r[3] || '')); } catch (e) { req = null; }
     let res; try { res = req ? saveRun_(P, Object.assign({}, req, { op: String(r[1]) })) : { ok: false, reason: 'request not understood' }; } catch (e) { res = { ok: false, unknown: true, reason: String(e.message || e).slice(0, 200) }; }
     if (res.busy || res.unknown || res.held) return;   // left for the next pass (held: until the stopped save it waits on is finished or closed)
-    sh.getRange(i + 2, 5).setValue(JSON.stringify(res.ok ? { ok: true, receipt: res.receipt } : { ok: false, conflict: !!res.conflict, reason: res.reason }).slice(0, SAVE_PART)); n++;
+    // agent: the agent this mailbox saves as (the Desk reads it here; see save-path.md)
+    sh.getRange(i + 2, 5).setValue(JSON.stringify(res.ok ? { ok: true, agent: owner, receipt: res.receipt } : { ok: false, agent: owner, conflict: !!res.conflict, reason: res.reason }).slice(0, SAVE_PART)); n++;
   });
   return n;
 }
@@ -2391,12 +2644,13 @@ function saveMigrate_(opts) {
 // returned, to be closed once this run has checked every ID.
 function saveMigrateSettle_(log, dry) {
   const out = { problems: [], parents: [] }; if (!log || log.getLastRow() < 2) return out;
-  const v = log.getRange(2, 1, log.getLastRow() - 1, 7).getValues();
+  const v = log.getRange(2, 1, log.getLastRow() - 1, 7).getValues(), open = saveOpenGet_() || [];
   v.forEach((r, i) => {
-    const kind = String(r[5]), st = String(r[6]); if (!SAVE_OPEN[st]) return;
+    const kind = String(r[5]), st = String(r[6]); if (!SAVE_OPEN[st] || !/^migrate/.test(kind)) return;
+    const j = saveLogRead_(log, i + 2), part = j.plan && j.plan[0];
+    if (!j.signed || open.indexOf(j.op) < 0) { out.problems.push('journal row ' + (i + 2) + ' (' + r[0] + ') doesn\u2019t check out'); return; }
     if (kind === 'migrate') { out.parents.push(i + 2); return; }
     if (kind !== 'migrate-tab') return;
-    const j = saveLogRead_(log, i + 2), part = j.plan && j.plan[0];
     if (!part || part.t !== 'migtab') { out.problems.push('journal row ' + (i + 2) + ' (' + r[0] + ') can\u2019t be read'); return; }
     const sh = book_().getSheetByName(part.tab), spec = SAVE_TYPES[part.e], c = sh && saveCols_(sh, spec, false), count = {};
     if (c && sh.getLastRow() > 1) sh.getRange(2, c['Record ID'], sh.getLastRow() - 1, 1).getValues().forEach(r => { const k = String(r[0]); count[k] = (count[k] || 0) + 1; });   // one read per chunk
@@ -2431,4 +2685,80 @@ function saveMigrateVerify_(ss, written) {
     Object.keys(L || {}).forEach(k => { const to = String(L[k]).split('@')[0], t = recs[to], want = (spec.links || {})[k];
       if (!want || !t || t.e !== want || t.agent !== x.agent) bad.push(x.tab + ' row ' + x.row + ': link ' + k + ' names no ' + (want || k) + ' record of the same agent'); }); });
   return bad;
+}
+
+/* ---- a verified restore (cutover doc, "Going back"): a fingerprint of every tab before the cutover, and a full check after ---- */
+// Run from the editor just before the Sheet is copied (cutover step 3b). Keep the printed fingerprint with the copy.
+function saveFingerprint_() {
+  const out = {};
+  book_().getSheets().forEach(sh => { const v = sh.getDataRange().getValues().map(r => r.map(x => x instanceof Date ? 'D' + x.getTime() : typeof x + ':' + String(x)));
+    out[sh.getName()] = saveMac_('tab|' + sh.getName() + '|' + JSON.stringify(v)).slice(0, 22); });
+  return out;
+}
+// After a restore (and any time): with a fingerprint, every tab must be exactly as it was copied; nothing may be open; every journal row
+// must check out; every record must have one well-formed ID, a revision, an agent and links that resolve. Records whose content no
+// longer matches their saved hash are listed as "outside" (changed by hand or by an old writer): their next save adopts them.
+function saveVerify_(fingerprint) {
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(30000)) return { ok: false, problems: ['busy'] };
+  try {
+    const ss = book_(), problems = [], outside = [], open = saveOpenGet_();
+    if (!open) problems.push('the list of open saves can’t be read'); else if (open.length) problems.push('open saves: ' + open.join(', ') + ' (after a restore, clear the Script property ' + SAVE_OPEN_PROP + ')');
+    const log = ss.getSheetByName('Saves');
+    if (log && log.getLastRow() > 1) { const ops = log.getRange(2, 1, log.getLastRow() - 1, 1).getValues(), seen = {};
+      ops.forEach((r, i) => { const op = String(r[0]); if (!op) return; if (seen[op]) problems.push('journal: ' + op + ' is on two rows'); seen[op] = 1;
+        const j = saveLogRead_(log, i + 2); if (!j.signed) problems.push('journal row ' + (i + 2) + ' (' + op + ') doesn’t check out'); else if (SAVE_OPEN[j.state]) problems.push('journal row ' + (i + 2) + ' (' + op + ') is still open'); }); }
+    saveMigrateVerify_(ss, {}).forEach(x => problems.push(x));
+    Object.keys(SAVE_TYPES).forEach(e => { const spec = SAVE_TYPES[e], sh = ss.getSheetByName(spec.tab), c = sh && saveCols_(sh, spec, false); if (!c) return;
+      for (let r = 2; r <= sh.getLastRow(); r++) { const x = saveRow_(sh, c, r, spec); if (x.id && x.hash !== saveHash_(saveImage_(x))) outside.push(spec.tab + ' ' + x.id); } });
+    if (fingerprint) { const now = saveFingerprint_();
+      Object.keys(fingerprint).forEach(t => { if (!(t in now)) problems.push('tab ' + t + ' is missing'); else if (now[t] !== fingerprint[t]) problems.push('tab ' + t + ' is not as it was copied'); });
+      Object.keys(now).forEach(t => { if (!(t in fingerprint)) problems.push('tab ' + t + ' was not in the copy'); }); }
+    return { ok: !problems.length, problems, outside };
+  } finally { lock.releaseLock(); }
+}
+
+/* ---- the old paths while the save path is on (save-path.md, "Who still uses the old paths") ----
+   The portals, the Office's old ops, the 15-minute jobs and ripple_ read the record tabs directly. While the path is on they run only:
+   under the save lock (never in the middle of a save), after recovery, never while a save they could see is held, and never on a Sheet
+   that holds another agent's records (they don't know about agents). Off: exactly as before. A setting that isn't on/off: never. */
+var saveInGate_ = false;
+// Inside the gate this run already holds the script lock: a nested take/release (titleWatch_, prepSet_, buyerPost_, …) must neither wait
+// on it nor let it go early. Every old path takes the lock through here.
+const SAVE_HELD_LOCK = { tryLock: () => true, waitLock: () => { }, releaseLock: () => { }, hasLock: () => true };
+function scriptLock_() { return saveInGate_ ? SAVE_HELD_LOCK : LockService.getScriptLock(); }
+const SAVE_RECORD_READ = ['Listings', 'Sellers', 'Offers', 'Buyer deals'];   // what the portals, the Office's old ops and ripple_ read of the record tabs
+function saveLegacy_(fn, closed, tabs) {
+  const mode = saveMode_();
+  if (mode === 'off' || saveInGate_) return fn();
+  if (mode === 'bad') return closed('the save setting isn’t understood');
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return closed('busy');
+  try {
+    saveRecover_(); const why = saveLegacyWhy_(tabs); if (why) return closed(why);
+    saveInGate_ = true; try { return fn(); } finally { saveInGate_ = false; }
+  } finally { lock.releaseLock(); }
+}
+function saveLegacyWhy_(tabs) {   // '' when an old reader or writer of these tabs (null: any) can run now; the caller holds the lock
+  const owner = PropertiesService.getScriptProperties().getProperty('OWNER_AGENT') || 'owner', ss = book_(), held = saveHeld_(ss.getSheetByName('Saves'), owner);
+  if (held.all) return held.all;
+  const hit = tabs ? tabs.filter(t => held.cellTabs[t] || held.tabs[t]) : Object.keys(held.cellTabs).concat(Object.keys(held.tabs));
+  if (hit.length) return 'a save that stopped part way still has ' + hit[0] + ' open';
+  for (const e of Object.keys(SAVE_TYPES)) { const spec = SAVE_TYPES[e]; if (tabs && tabs.indexOf(spec.tab) < 0) continue;
+    const sh = ss.getSheetByName(spec.tab), c = sh && saveCols_(sh, spec, false); if (!c || sh.getLastRow() < 2) continue;
+    if (sh.getRange(2, c.Agent, sh.getLastRow() - 1, 1).getValues().some(r => String(r[0]) && String(r[0]) !== owner)) return spec.tab + ' holds another agent’s records'; }
+  return '';
+}
+const SAVE_MAINT = () => ({ ok: false, maint: true, reason: 'Down for a few minutes of maintenance.' });   // what a client sees: never the why
+function saveRipple_() { if (saveMode_() === 'off' || (saveInGate_ && !saveLegacyWhy_(null))) ripple_(); }   // ripple_ writes record tabs: only when nothing anywhere is held
+// The Office's two old record writes, through the save path while it is on: a listing's status, a seller's photo day.
+function saveLegacyRecord_(entity, match, changes, label) {
+  const owner = PropertiesService.getScriptProperties().getProperty('OWNER_AGENT') || 'owner', P = { id: owner + ':office', actor: 'office', agent: owner, by: 'office key', owner: true };
+  const spec = SAVE_TYPES[entity], sh = saveTab_(spec, false), c = sh && saveCols_(sh, spec, false); if (!c) return { ok: false, reason: 'Run the one-time ID migration first. Nothing was saved.' };
+  const rows = []; for (let r = 2; r <= sh.getLastRow(); r++) { const x = saveRow_(sh, c, r, spec); if (match(x)) rows.push(x); }
+  if (!rows.length) return null;
+  const hit = rows[rows.length - 1];   // as before: the last matching row (a relisted home's newer row)
+  if (!hit.id) return { ok: false, reason: 'That row has no record ID yet; run the one-time ID migration first. Nothing was saved.' };
+  if (hit.agent !== owner) return null;
+  const rec = saveAdopt_(P, saveLog_(), entity, { sh, c }, hit);
+  const r = saveRun_(P, { op: 'office-' + Utilities.getUuid().replace(/-/g, '').slice(0, 20), steps: [{ entity, id: rec.id, base: rec.revision, changes }], label }, true);
+  return r.ok ? { ok: true, row: rec.row, receipt: r.receipt } : { ok: false, held: !!r.held, reason: r.reason || 'Not saved.' };
 }

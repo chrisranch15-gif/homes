@@ -1062,15 +1062,18 @@ function sheet(html) { const old = $('#sheet'), oc = old && old.querySelector('.
     const back = (fk && el.querySelector(fk)) || el.querySelector('input[type=password]'); if (back) back.focus({ preventScroll: true }); return; }   // a form re-drawn after a wrong entry keeps its field in focus
   const f = el.querySelector('input,textarea,button'); if (f) f.focus({ preventScroll: true }); }
 function close() { const s = $('#sheet'); if (s) s.remove(); TCDEAL = ''; }
+let READS = 0;   // each Read gets its own token: a slow or failed answer only lands on the sheet it was asked for
 function readSheet(m) {
   const head = `<p class="date">${esc(m.deal || 'Email')}</p><h3>${esc(m.subject)}</h3>`;
   sheet(head + '<div class="s">Opening the email…</div>');
+  const tok = String(m.id) + '#' + (++READS), mine = () => { const s = $('#sheet'); return !!s && s.dataset.read === tok; };   // closed, or another sheet or thread opened since: not ours
+  $('#sheet').dataset.read = tok;
   tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'PLAIN_TEXT' }).then(g => {
-    if (!$('#sheet') || !$('#sheet h3') || $('#sheet h3').textContent !== m.subject) return;   // he moved on
+    if (!mine()) return;   // he moved on
     const ms = (g && g.messages) || [];
     sheet(head + ms.map(x => `<div class="draftbox"><div class="s" style="margin-bottom:6px"><b style="color:var(--text)">${esc(String(x.sender || '').replace(/<.*>/, '').replace(/"/g, '').trim())}</b> · ${esc(new Date(x.date).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div>${esc(String(x.plaintextBody || x.snippet || '').replace(/\n\s*On .{10,120}wrote:[\s\S]*$/, '').replace(/\n{3,}/g, '\n\n').trim()).replace(/\n/g, '<br>')}${(x.attachments || []).length ? `<div class="s" style="margin-top:6px">Attached: ${x.attachments.map(f => esc(f.filename)).join(', ')}</div>` : ''}</div>`).join('')
       + `<div class="acts" style="margin-top:12px">${m.kind !== 'auto' ? `<button class="pill" data-act="reply" data-id="${esc(m.id)}">Reply</button>` : ''}${m.url ? `<a class="pill ghost" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>` : ''}<button type="button" class="pill ghost" data-act="close">Close</button></div>`);
-  }).catch(e => sheet(head + `<div class="s">Couldn’t open it here (${esc(e.message || 'try again')}).${m.url ? ` <a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>` : ''}</div>`));
+  }).catch(e => mine() && sheet(head + `<div class="s">Couldn’t open it here (${esc(e.message || 'try again')}).${m.url ? ` <a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>` : ''}</div>`));
 }
 function replySheet(m) {
   sheet(`<p class="date">Reply</p><h3>${esc(m.subject)}</h3><p class="s" style="margin:-4px 0 14px">${esc(m.from)}</p>

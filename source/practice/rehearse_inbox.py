@@ -19,6 +19,9 @@ MAIL = [   # a fictional inbox; every address is .invalid
     {'id': 'tlead', 'messages': [{'from': 'Ranch Leads <leads@practice.invalid>', 'to': ME, 'subject': 'New lead: tour request for 77 Other Home Rd', 'body': 'Name: Jordan Example. Wants to tour Saturday.', 'daysAgo': 0.1}]},
     {'id': 'tnews', 'messages': [{'from': 'Market News <noreply@news.invalid>', 'to': ME, 'subject': 'Your weekly newsletter', 'body': 'Rates this week. Unsubscribe here.', 'daysAgo': 0.5}]},
     {'id': 'tperson', 'messages': [{'from': 'Carmen Example <carmen@example.invalid>', 'to': ME, 'subject': 'Monday meeting', 'body': 'Are we still on for Monday at 10?', 'daysAgo': 0.3}]},
+    {'id': 'tdupA', 'messages': [{'from': 'Sam Example <sam@example.invalid>', 'to': ME, 'subject': 'Quick question', 'body': 'Message from the FIRST same-subject thread.', 'daysAgo': 0.6}]},
+    {'id': 'tdupB', 'messages': [{'from': 'Lee Example <lee@example.invalid>', 'to': ME, 'subject': 'Quick question', 'body': 'Message from the SECOND same-subject thread.', 'daysAgo': 0.7}]},
+    {'id': 'tfail', 'messages': [{'from': 'Robin Example <robin@example.invalid>', 'to': ME, 'subject': 'Lunch next week', 'body': 'Free for lunch next week?', 'daysAgo': 0.8}]},
     {'id': 'tboth', 'messages': [{'from': 'Title Co <escrow@title.invalid>', 'to': ME, 'subject': 'Escrow numbers for 4242 Practice Ln E and 77 Other Home Rd', 'body': 'Two files opened today.', 'daysAgo': 0.4}]},
 ]
 
@@ -65,6 +68,33 @@ def main():
             sh = pg.inner_text('#sheet')
             check('attached is the inspection response' in sh and 'Our response deadline is Friday' in sh, 'the whole back-and-forth shows, oldest first, read from Gmail')
             check(pg.locator('#sheet a', has_text='Open in Gmail').count() == 1, 'the original thread opens in Gmail with one tap')
+
+            print('\n2b. A slow or failed read never lands on the wrong sheet')
+            pg.locator('[data-act="close"]').first.click(); pg.wait_for_timeout(300)
+            # hold Gmail's answer per thread: the first same-subject thread answers late, the lunch thread fails late
+            pg.evaluate("""() => { const real = caps.mcp.callTool.bind(caps.mcp); const wait = ms => new Promise(r => setTimeout(r, ms));
+              caps.mcp.callTool = async (s, n, x) => { if (n === 'get_thread' && x && x.threadId === 'tdupA') { const r = await real(s, n, x); await wait(2500); return r; }
+                if (n === 'get_thread' && x && x.threadId === 'tfail') { await wait(1200); throw new Error('Gmail did not answer'); }
+                return real(s, n, x); }; }""")
+            pg.locator('[data-act="readmail"][data-id="tdupA"]').click(); pg.wait_for_timeout(200)
+            pg.locator('[data-act="close"]').first.click() if pg.locator('#sheet [data-act="close"]').count() else pg.evaluate('close()')
+            pg.locator('[data-act="readmail"][data-id="tdupB"]').click(); pg.wait_for_timeout(3500)   # the first thread's late answer arrives in this window
+            sh = pg.inner_text('#sheet') if pg.locator('#sheet').count() else ''
+            check('SECOND same-subject thread' in sh and 'FIRST same-subject thread' not in sh, 'two threads with the same subject: the late answer for the first never replaces the second')
+            pg.evaluate('close()'); pg.wait_for_timeout(200)
+            pg.locator('[data-act="readmail"][data-id="tdupA"]').click(); pg.wait_for_timeout(200); pg.evaluate('close()')
+            pg.wait_for_timeout(3000)
+            check(pg.locator('#sheet').count() == 0, 'a late answer after the sheet is closed does not reopen it')
+            pg.locator('[data-act="readmail"][data-id="tfail"]').click(); pg.wait_for_timeout(200); pg.evaluate('close()')
+            pg.wait_for_timeout(1800)
+            check(pg.locator('#sheet').count() == 0, 'a failed read after the sheet is closed does not reopen it')
+            pg.locator('[data-act="readmail"][data-id="tfail"]').click(); pg.wait_for_timeout(1800)
+            sh = pg.inner_text('#sheet') if pg.locator('#sheet').count() else ''
+            check('Couldn' in sh and 'Gmail did not answer' in sh, 'a failed read on the open sheet still says so plainly')
+            pg.evaluate('close()'); pg.wait_for_timeout(200)
+            L = log(); check(len(L['ai']) == 0 and not L['ops'].get('ai'), 'reading (all of the above) made 0 model calls')
+            row = pg.locator('#inbox .row', has_text='Inspection response').first
+            row.locator('[data-act="readmail"]').click(); pg.wait_for_timeout(1500)   # back on the deal thread for step 3
 
             print('\n3. Write a reply and save it as a draft')
             pg.locator('#sheet [data-act="reply"]').click(); pg.wait_for_timeout(500)

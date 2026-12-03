@@ -62,6 +62,16 @@ the gallery, enabling seller access and sending the links are each Chris's own, 
 - Signed out, the review copy and one of its photos fetched directly must both be refused. If either opens: Blocked "Privacy check
   failed", and it can't be approved.
 
+## Case: the job's own key
+- Expected: the worker key (WRITER_KEYS, entity "preview-job") does the six job steps and nothing else; approve, relink, Retry, seller
+  names or access, Sheet tools and every other owner step are refused and write nothing. The office key is refused for the job's steps,
+  and a job still set up with it stops with that reason. The office key listed as a worker key by mistake stays the owner's key.
+
+## Case: Live, and a confirmation that stops half way
+- Expected: the listing link and the To do row are written before the row says Live. A failed write leaves it Pushing; confirming again
+  (or the next run, after the lease) finishes it. A row already Live with its link or To do row missing is repaired by the same
+  confirmation, on its own listing only, with no new commit or push.
+
 ## Case: the sellers' names and phone
 - Shown to Chris in the Office and the Desk from the engine; after a load, a reload or signing out, none of it is in the browser's storage.
 

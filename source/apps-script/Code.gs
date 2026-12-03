@@ -1346,8 +1346,30 @@ function officeAi_(prompt, opts) {
   const t = (j.content || []).map(c => c.text || '').join('').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
   return JSON.parse(t);
 }
+// The gallery job's own credential (Codex review, Dec 3, 2026): the job never holds the office key. Shaped like the save path's writer
+// keys (source/design/save-path.md on claude/durable-saves): Script property WRITER_KEYS = JSON { <SHA-256 of the key, base64 web-safe,
+// no padding>: { actor, agent, entities } }. A key whose entities include "preview-job" may call the six worker steps below and nothing
+// else. The office key is refused for them on purpose: a job that still runs with Chris's key fails loudly instead of keeping owner power.
+const PREVIEW_WORKER_OPS = { previewClaim: d => previewClaim_(d), previewBeat: d => previewBeat_(d), previewReady: d => previewReady_(d),
+  previewPushing: d => previewPushing_(d), previewLive: d => previewLive_(d), previewFail: d => previewFail_(d) };
+function keyDigest_(s) { return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8)).replace(/=+$/, ''); }   // = saveDigest_
+function writerKey_(key) {   // the named worker a key stands for, or null. The stored value is the key's hash, never the key.
+  if (typeof key !== 'string' || key.length < 20) return null;
+  if (key === PropertiesService.getScriptProperties().getProperty('OFFICE_KEY')) return null;   // the office key is the owner's, even if it was added here by mistake
+  let keys = {}; try { keys = JSON.parse(PropertiesService.getScriptProperties().getProperty('WRITER_KEYS') || '{}'); } catch (e) { return null; }
+  const w = keys && Object.prototype.hasOwnProperty.call(keys, keyDigest_(key)) ? keys[keyDigest_(key)] : null;
+  if (!w || !/^[a-z0-9-]{2,40}$/.test(String(w.actor || ''))) return null;
+  return { actor: String(w.actor), agent: String(w.agent || 'owner'), entities: Array.isArray(w.entities) ? w.entities.map(String) : [] };
+}
+function workerPost_(d, W) {
+  if (W.entities.indexOf('preview-job') < 0 || !Object.prototype.hasOwnProperty.call(PREVIEW_WORKER_OPS, d.op)) return { ok: false, reason: 'This key can’t do that.' };
+  if (d.op === 'previewClaim') freshen_();   // as the office's calls do: relinks and counts are brought up to date before a job is handed out
+  try { return PREVIEW_WORKER_OPS[d.op](d); } catch (err) { return { ok: false, reason: String(err && err.message || err).slice(0, 300) }; }
+}
 function officePost_(d) {
+  const W = writerKey_(d.key); if (W) return workerPost_(d, W);   // checked first: a worker key never counts as a wrong office password
   if (!officeOk_(d.key)) return { ok: false, reason: 'locked' };
+  if (Object.prototype.hasOwnProperty.call(PREVIEW_WORKER_OPS, d.op)) return { ok: false, reason: 'The gallery job’s steps take the job’s own key (WRITER_KEYS), not the office key.' };
   if (d && d.op && d.op !== 'ping') freshen_();
   try {
     if (d.op === 'ping') { const me = Session.getEffectiveUser().getEmail(); let al = []; try { al = GmailApp.getAliases(); } catch (e) { } return { ok: true, me: me, emails: [me].concat(al).map(x => String(x).toLowerCase()), ai: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY') }; }
@@ -1361,12 +1383,6 @@ function officePost_(d) {
     if (d.op === 'photosFolder') return photosFolder_(d);   // link (or just check) a listing's Drive folder
     if (d.op === 'planRequired') return planRequired_(d);
     if (d.op === 'photosIn') return photosIn_({ id: d.id, address: d.address }, d.retry ? 'Chris tapped Retry' : '');   // "Photos are in Drive": one job per listing and folder
-    if (d.op === 'previewClaim') return previewClaim_(d);       // the gallery job's worker: one job, one lease, the current generation
-    if (d.op === 'previewBeat') return previewBeat_(d);
-    if (d.op === 'previewReady') return previewReady_(d);
-    if (d.op === 'previewPushing') return previewPushing_(d);
-    if (d.op === 'previewLive') return previewLive_(d);
-    if (d.op === 'previewFail') return previewFail_(d);
     if (d.op === 'galleryApprove') return galleryApprove_(d);   // Chris's "Publish gallery": recorded with who and when; the next job run publishes it
     if (d.op === 'portalSellers') return portalSellers_(d);     // the sellers' names and emails, from Chris
     if (d.op === 'portalAccess') return portalAccess_(d);       // Chris's "Enable seller access"
@@ -2027,7 +2043,8 @@ function previewTick_(force) {
 }
 
 /* ---------------- the gallery job's worker: claim, review, publish, each fenced by generation and lease ----------------
-   The job runner (listing-launch.md, "Photos are in Drive") calls these with the office key ("key"), naming its job row by "job"; it never writes a job row itself.
+   The job runner (listing-launch.md, "Photos are in Drive") calls these with its own worker key ("key", see writerKey_; never the office
+   key), naming its job row by "job"; it never writes a job row itself.
    - previewClaim: the engine hands ONE worker ONE job with a lease (20 minutes) for its current generation. A second worker gets nothing.
    - previewBeat: before each outside write (the review copy, the push) the worker checks it still holds the current lease.
    - previewReady / previewPushing / previewLive / previewFail land only for the current generation and lease. A worker whose job was
@@ -2102,15 +2119,25 @@ function previewLive_(d) {
     const js = book_().getSheetByName('Preview jobs'), j = js ? jobRow_(js, String(d.job || '')) : { row: 0 }; if (!j.row) return { ok: false, stale: true, reason: 'This job is gone' };
     const r = j.vals, st = String(r[PJ.State]);
     if (Number(r[PJ.Generation]) !== Number(d.gen) || String(r[PJ.Commit] || '') !== String(d.commit || '') || Number(r[PJ['Approved gen']]) !== Number(d.gen)) return { ok: false, stale: true, reason: 'Stale: not this generation’s publication' };
-    if (/^live$/i.test(st)) return { ok: true, already: true };
-    if (!/^pushing$/i.test(st) && !(/^publishing$/i.test(st) && d.reconciled)) return { ok: false, stale: true, reason: 'Not publishing' };
-    const url = String(r[PJ.Gallery] || ''), lid = String(r[PJ['Listing ID']] || ''), L = listingFind_({ id: lid });   // the push happened: Live either way
-    js.getRange(j.row, PJ.State + 1, 1, 2).setValues([['Live', '']]); js.getRange(j.row, PJ.Updated + 1).setValue(txt_(stamp_())); js.getRange(j.row, PJ.Lease + 1, 1, 2).setValues([['', '']]);
-    js.getRange(j.row, PJ['Published gen'] + 1).setValue(Number(d.gen));
+    const live = /^live$/i.test(st);
+    if (!live && !/^pushing$/i.test(st) && !(/^publishing$/i.test(st) && d.reconciled)) return { ok: false, stale: true, reason: 'Not publishing' };
+    // What Live means everywhere, written first and repaired on every repeat (same generation, folder and commit): the listing's Gallery
+    // cell (only its own listing, only while this folder is linked) and the job's To do row. The row says Live last, so a run that stops
+    // half way is still Pushing and is confirmed again; and a row already Live with a missing link is put right here, never republished.
+    const url = String(r[PJ.Gallery] || ''), lid = String(r[PJ['Listing ID']] || ''), L = listingFind_({ id: lid });
     const mine = L.ok && L.cols['Gallery'] && folderId_(L.vals[L.cols['Photos folder'] - 1]) === String(r[PJ.Folder]);
-    if (mine) L.ls.getRange(L.row, L.cols['Gallery']).setValue(url);   // only now, and only on its own listing
-    else js.getRange(j.row, PJ.Reason + 1).setValue('Live, but the link isn’t on the listing: ' + (L.ok ? 'another folder is linked now' : L.reason));
-    previewDone_(String(r[0]), 'Gallery live: ' + url);
+    const fixed = mine && String(L.vals[L.cols['Gallery'] - 1] || '') !== url;
+    if (fixed) L.ls.getRange(L.row, L.cols['Gallery']).setValue(url);   // only now, and only on its own listing
+    const td = book_().getSheetByName('To do'), open = td && td.getDataRange().getValues().some((t, k) => k && String(t[4]) === String(r[0]) && !/^done$/i.test(String(t[5])));
+    if (open) previewDone_(String(r[0]), 'Gallery live: ' + url);
+    const why = mine ? '' : 'Live, but the link isn’t on the listing: ' + (L.ok ? 'another folder is linked now' : L.reason);
+    if (live) {   // also what an older engine (Live written first) may have left: Published gen, the lease
+      const gap = Number(r[PJ['Published gen']]) !== Number(d.gen) || String(r[PJ.Lease] || '') !== '';
+      if (gap) { js.getRange(j.row, PJ['Published gen'] + 1).setValue(Number(d.gen)); js.getRange(j.row, PJ.Lease + 1, 1, 2).setValues([['', '']]); }
+      if (String(r[PJ.Reason] || '') !== why) js.getRange(j.row, PJ.Reason + 1).setValue(why);
+      return { ok: true, already: true, repaired: !!(fixed || open || gap), url: url, linked: !!mine }; }
+    js.getRange(j.row, PJ['Published gen'] + 1).setValue(Number(d.gen)); js.getRange(j.row, PJ.Updated + 1).setValue(txt_(stamp_())); js.getRange(j.row, PJ.Lease + 1, 1, 2).setValues([['', '']]);
+    js.getRange(j.row, PJ.State + 1, 1, 2).setValues([['Live', why]]);
     return { ok: true, url: url, linked: !!mine };
   });
 }

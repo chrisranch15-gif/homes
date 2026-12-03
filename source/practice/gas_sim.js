@@ -41,8 +41,9 @@ class Range {
   getDisplayValues() { return this.getValues().map(r => r.map(display)); }
   getValue() { return this.sheet._get(this.row, this.col); }
   getDisplayValue() { return display(this.getValue()); }
-  setValue(v) { this.sheet._set(this.row, this.col, coerce(v)); this.sheet.book._touch(this.sheet.name, this.row); return this; }
+  setValue(v) { this.sheet.book._fault(this.sheet.name); this.sheet._set(this.row, this.col, coerce(v)); this.sheet.book._touch(this.sheet.name, this.row); return this; }
   setValues(vals) {
+    this.sheet.book._fault(this.sheet.name);
     if (vals.length !== this.nr || vals.some(r => r.length !== this.nc)) throw new Error('The number of rows or columns in the data does not match the range');
     vals.forEach((r, i) => r.forEach((v, j) => this.sheet._set(this.row + i, this.col + j, coerce(v)))); this.sheet.book._touch(this.sheet.name, this.row); return this; }   // one call = one write, as in Sheets
   clearContent() { for (let r = 0; r < this.nr; r++) for (let c = 0; c < this.nc; c++) this.sheet._set(this.row + r, this.col + c, ''); this.sheet.book._touch(this.sheet.name, this.row); return this; }
@@ -74,6 +75,7 @@ class Sheet {
 class Book {
   constructor(id, data) { this.id = id; this.sheets = {}; this.order = []; this.writes = 0; this.onWrite = null;
     Object.keys(data || {}).forEach(n => { this.sheets[n] = new Sheet(this, n, data[n].map(r => r.map(v => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v)) ? new Date(v) : v))); this.order.push(n); }); }
+  _fault(name) { const n = (this.faults || {})[name]; if (n > 0) { this.faults[name] = n - 1; throw new Error('Practice: injected failure writing ' + name); } }   // a write that fails (rehearses a run that stops half way)
   _touch(name, row) { this.writes++; if (this.onWrite) this.onWrite(name, row); }
   getId() { return this.id; } getUrl() { return 'practice://sheet/' + this.id; } getName() { return 'Practice Sheet'; }
   getSheetByName(n) { return this.sheets[n] || null; }

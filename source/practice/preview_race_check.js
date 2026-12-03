@@ -13,7 +13,7 @@
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto'), { spawn, spawnSync } = require('child_process');
 const REPO = path.resolve(__dirname, '../..'), KEEP = process.argv.includes('--keep');
 const PK = require('../app/src/preview.js'), FX = require('./fixture'), { makeWorker } = require('./preview_worker.js');
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-race-')), ROOT = path.join(TMP, 'site'), KEY = 'practice-office-key-456', PORT = 8900 + Math.floor(Math.random() * 90);
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-race-')), ROOT = path.join(TMP, 'site'), KEY = 'practice-office-key-456', WKEY = 'practice-preview-worker-key-456', PORT = 8900 + Math.floor(Math.random() * 90);
 const BASE = 'http://localhost:' + PORT, ENGINE = BASE + '/engine', DRIVE = path.join(TMP, 'drive.json'), IMAGES = path.join(TMP, 'images'), STATE = path.join(TMP, 'sheet.json');
 let fails = 0; const ok = (cond, what, more) => { console.log((cond ? 'ok    ' : 'FAIL  ') + what + (more && !cond ? ' :: ' + more : '')); if (!cond) fails++; return cond; };
 const repoStatus = () => spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: REPO, encoding: 'utf8' }).stdout, REPO_BEFORE = repoStatus();
@@ -58,23 +58,29 @@ data.Sellers.push(['', 'Rae and Kit Practice', U4 + ', Tacoma, WA 98402', '1200u
 // a Preview jobs tab from before listing ids: the old 23 columns, and a Maple row keyed by the short home key, Ready, with a To do row
 const OLDH = PK.HEADERS.slice(0, PK.HEADERS.indexOf('Listing ID')), OLDKEY = 'preview|1200 maple st|' + HOMES[MP].folder;
 data['Preview jobs'] = [OLDH, OLDH.map(h => ({ Key: OLDKEY, Home: MP, Folder: HOMES[MP].folder, State: 'Ready', Review: 'https://claude.ai/artifact/old', Gallery: 'https://homes.ranchpnw.com/preview/1200mp-0123456789.html', Included: '["x"]' })[h] || '')];
-data['To do'] = [['When', 'Type', 'Home', 'What', 'Key', 'Waiting', 'Done', 'Note'], ['2026-12-01 10:00', 'preview', MP, 'Photos are in Drive', OLDKEY, '', '', '']];
+data['To do'] = [['When', 'Job', 'Address', 'Why', 'Ref', 'Status', 'Done at', 'Note'], ['2026-12-01 10:00', 'preview', MP, 'Photos are in Drive', OLDKEY, '', '', '']];
 fs.writeFileSync(STATE, JSON.stringify(data));
 const tab = n => PK.table((JSON.parse(fs.readFileSync(STATE, 'utf8'))[n] || []).map(r => r.map(v => v == null ? '' : String(v))));
 const idOf = a => (PK.listing(JSON.parse(fs.readFileSync(STATE, 'utf8')).Listings.map(r => r.map(v => v == null ? '' : String(v))), a) || {})['Listing ID'];
 const jobOf = a => tab('Preview jobs').filter(j => j['Listing ID'] === idOf(a) && !/^replaced$/i.test(j.State)).pop() || {};
 const listingOf = a => PK.table(JSON.parse(fs.readFileSync(STATE, 'utf8')).Listings.map(r => r.map(v => v == null ? '' : String(v)))).find(r => r['Listing ID'] === idOf(a)) || {};
 
-const server = spawn('node', [path.join(__dirname, 'server.js'), '--root', ROOT, '--state', STATE, '--drive', DRIVE, '--office-key', KEY, '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn('node', [path.join(__dirname, 'server.js'), '--root', ROOT, '--state', STATE, '--drive', DRIVE, '--office-key', KEY, '--worker-key', WKEY, '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
 let serverLog = ''; server.stdout.on('data', d => serverLog += d); server.stderr.on('data', d => serverLog += d);
-const eng = async body => (await (await fetch(ENGINE, { method: 'POST', body: JSON.stringify(Object.assign({ type: 'office', key: KEY }, body)) })).json());
+const call = k => async body => (await (await fetch(ENGINE, { method: 'POST', body: JSON.stringify(Object.assign({ type: 'office', key: k }, body)) })).json());
+const eng = call(KEY), wop = call(WKEY);   // Chris's office key; the gallery job's own key
 const later = min => fetch(BASE + '/__practice/ripple?preview=1&clock=' + min);   // the engine's clock moves on (a lease runs out)
-const W = (name, hooks) => makeWorker({ engine: ENGINE, key: KEY, drive: DRIVE, images: IMAGES, root: ROOT, origin: BASE, name, hooks: hooks || {} });
+const W = (name, hooks) => makeWorker({ engine: ENGINE, key: WKEY, drive: DRIVE, images: IMAGES, root: ROOT, origin: BASE, name, hooks: hooks || {} });
 const run = (phase, hooks, name) => W(name || 'worker', hooks).run(phase);
 const tap = a => eng({ op: 'photosIn', address: a, id: idOf(a) });
 const approve = a => eng({ op: 'galleryApprove', address: a, id: idOf(a), gen: Number(jobOf(a).Generation), by: 'Chris' });
 const head = () => git('rev-parse', 'HEAD').stdout.trim();
 const pageOf = a => { const g = jobOf(a).Gallery || ''; const p = path.join(ROOT, 'preview', g.split('/').pop()); return g && fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''; };
+const pushes = () => fs.existsSync(path.join(ROOT, 'artifacts/pushes.log')) ? fs.readFileSync(path.join(ROOT, 'artifacts/pushes.log'), 'utf8') : '';
+const fault = (tab, n) => fetch(BASE + '/__practice/fault?tab=' + encodeURIComponent(tab) + '&n=' + n);   // the next n writes to that tab fail
+const cell = async (tab, rowMatch, col, v) => { const all = JSON.parse(fs.readFileSync(STATE, 'utf8'))[tab], h = all[0], ri = all.findIndex((x, i) => i && rowMatch(x, h));
+  return eng({ op: 'tool', server: 'Google Sheets', name: 'update_values', input: { range: "'" + tab + "'!" + PK.col(h.indexOf(col)) + (ri + 1), values: [[v]] } }); };
+const todoOf = key => tab('To do').filter(t => t.Ref === key).pop() || {};
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const ids = j => { try { return JSON.parse(j.Included || '[]').map(x => x.id); } catch (e) { return []; } };
 
@@ -89,7 +95,7 @@ const ids = j => { try { return JSON.parse(j.Included || '[]').map(x => x.id); }
     ok(JSON.stringify(hd.slice(0, PK.HEADERS.length)) === JSON.stringify(PK.HEADERS), 'an old Preview jobs tab gets the new column names (the screens read by name)', JSON.stringify(hd.slice(20)));
     ok(oj.Key === PK.keyOf(idOf(MP), HOMES[MP].folder) && oj['Listing ID'] === idOf(MP) && oj.State === 'Blocked' && /Tap Retry/.test(oj.Reason) && Number(oj.Generation) === 1,
       'an old job row is re-keyed to its listing\'s id; what it had reviewed (not pinned) needs a new review', JSON.stringify(oj));
-    ok(tab('To do').filter(t => t.Key === oj.Key).length === 1 && !tab('To do').some(t => t.Key === OLDKEY), 'its To do row follows it to the new key'); }
+    ok(tab('To do').filter(t => t.Ref === oj.Key).length === 1 && !tab('To do').some(t => t.Ref === OLDKEY), 'its To do row follows it to the new key'); }
   for (const a of [U4, U5, MP]) { const r = await eng({ op: 'photosFolder', address: a, id: idOf(a), folder: HOMES[a].folder, save: true }); ok(r.ok && r.saved, a + ': its folder is linked', JSON.stringify(r)); }
   const lids = [U4, U5, MP].map(idOf);
   ok(lids.every(x => /^L-[A-Z0-9]{10}$/.test(x)) && new Set(lids).size === 3, 'each home has its own stable Listing ID (two units and a same-number home)', JSON.stringify(lids));
@@ -160,6 +166,16 @@ const ids = j => { try { return JSON.parse(j.Included || '[]').map(x => x.id); }
   done = await run('build'); r = await approve(U5); done = await run('publish');
   const live5 = pageOf(U5);
   ok(done[0] && done[0][1] === 'live' && live5 && listingOf(U5).Gallery === jobOf(U5).Gallery && jobOf(U5)['Published gen'] === jobOf(U5).Generation, 'unit 5 publishes once approved for its current generation', JSON.stringify(done.map(x => x.slice(0, 2))));
+  // Live is written last: a confirmation that stops half way leaves the row Pushing, and confirming it again finishes it. A row already
+  // Live whose listing link or To do row didn't land (the old order wrote Live first) is put right by the same confirmation: no rebuild, no push.
+  { const k5 = jobOf(U5), h5 = head(), p5 = pushes();
+    await cell('Listings', (x, h) => x[h.indexOf('Listing ID')] === idOf(U5), 'Gallery', ''); await cell('To do', (x, h) => x[h.indexOf('Ref')] === k5.Key, 'Status', '');
+    ok(!listingOf(U5).Gallery && todoOf(k5.Key).Status === '' && jobOf(U5).State === 'Live', 'set up: unit 5 Live, but its listing link and To do row missing (a run stopped right after the Live write)');
+    r = await wop({ op: 'previewLive', job: k5.Key, gen: Number(k5.Generation), commit: k5.Commit });
+    ok(r.ok && r.already && r.repaired && listingOf(U5).Gallery === k5.Gallery && /^done$/i.test(todoOf(k5.Key).Status) && head() === h5 && pushes() === p5,
+      'confirming it again restores its own listing\'s link and completes its To do row, with no new commit or push', JSON.stringify([r, listingOf(U5).Gallery, todoOf(k5.Key).Status]));
+    r = await wop({ op: 'previewLive', job: k5.Key, gen: Number(k5.Generation), commit: k5.Commit }); ok(r.ok && r.already && !r.repaired, 'and again: nothing left to repair, nothing written');
+    ok(listingOf(U4).Gallery !== k5.Gallery && listingOf(MP).Gallery !== k5.Gallery, 'the repair wrote only unit 5\'s own listing'); }
   // A Sellers row from before ids: the portal still finds its gallery, but only when exactly one row fits
   { const sv = JSON.parse(fs.readFileSync(STATE, 'utf8')).Sellers, h = sv[0], ri = sv.findIndex(x => x[h.indexOf('Listing ID')] === idOf(U5)), code = sv[ri][h.indexOf('Code')];
     const put = async (col, v) => eng({ op: 'tool', server: 'Google Sheets', name: 'update_values', input: { range: "'Sellers'!" + PK.col(h.indexOf(col)) + (ri + 1), values: [[v]] } });
@@ -179,13 +195,46 @@ const ids = j => { try { return JSON.parse(j.Included || '[]').map(x => x.id); }
   await later(21); const h2 = head(), page4 = pageOf(U4);
   done = await run('all');
   ok(done[0] && done[0][1] === 'live' && jobOf(U4).State === 'Live' && listingOf(U4).Gallery === jobOf(U4).Gallery && head() === h2 && pageOf(U4) === page4, 'after the lease: confirmed Live from the site, nothing rebuilt or re-pushed', JSON.stringify([done, jobOf(U4).State]));
-  r = await eng({ op: 'previewLive', job: jobOf(U4).Key, gen: Number(jobOf(U4).Generation), commit: commit4 }); ok(r.ok && r.already, 'confirming it again changes nothing', JSON.stringify(r));
-  r = await eng({ op: 'previewLive', job: jobOf(U4).Key, gen: Number(jobOf(U4).Generation) - 1, commit: commit4 }); ok(!r.ok && r.stale, 'an older generation can\'t claim it', JSON.stringify(r));
+  r = await wop({ op: 'previewLive', job: jobOf(U4).Key, gen: Number(jobOf(U4).Generation), commit: commit4 }); ok(r.ok && r.already, 'confirming it again changes nothing', JSON.stringify(r));
+  r = await wop({ op: 'previewLive', job: jobOf(U4).Key, gen: Number(jobOf(U4).Generation) - 1, commit: commit4 }); ok(!r.ok && r.stale, 'an older generation can\'t claim it', JSON.stringify(r));
+  // The listing write fails while confirming Live: once, then the worker's repeat finishes it; every time, then the row stays Pushing
+  // and the next run (after the lease) confirms it from the site. Neither rebuilds or pushes again.
+  { await cell('Listings', (x, h) => x[h.indexOf('Listing ID')] === idOf(U4), 'Gallery', ''); await tap(U4); await run('build'); await approve(U4);
+    const p0 = pushes(); await fault('Listings', 1); done = await run('publish');
+    ok(done[0] && done[0][1] === 'live' && jobOf(U4).State === 'Live' && listingOf(U4).Gallery === jobOf(U4).Gallery && pushes().split('\n').length === p0.split('\n').length + 1,
+      'a listing write that fails once while confirming: the repeat confirms it, one push, the link written', JSON.stringify([done.map(x => x.slice(0, 2)), jobOf(U4).State]));
+    await cell('Listings', (x, h) => x[h.indexOf('Listing ID')] === idOf(U4), 'Gallery', ''); await tap(U4); await run('build'); await approve(U4);
+    await fault('Listings', 50); done = await run('publish'); const h4 = head(), p4 = pushes();
+    ok(done[0] && done[0][1] === 'ack-lost' && jobOf(U4).State === 'Pushing' && !listingOf(U4).Gallery, 'the listing write fails every time: not marked Live, the row stays Pushing', JSON.stringify([done, jobOf(U4).State]));
+    await fault('Listings', 0); await later(21); done = await run('all');
+    ok(done[0] && done[0][1] === 'live' && jobOf(U4).State === 'Live' && listingOf(U4).Gallery === jobOf(U4).Gallery && head() === h4 && pushes() === p4, 'the next run confirms it from the site: Live, the link written, no new commit or push', JSON.stringify([done, jobOf(U4).State])); }
   // A push that fails: the gallery that was live stays exactly as it was
   const before4 = sha(pageOf(U4)), link4 = listingOf(U4).Gallery, h3 = head();
   await tap(U4); await run('build'); await approve(U4);
   done = await run('publish', { failPush: true });
   ok(done[0] && done[0][1] === 'blocked' && sha(pageOf(U4)) === before4 && head() === h3 && listingOf(U4).Gallery === link4 && /Push error/.test(jobOf(U4).Reason), 'a failed push: Blocked, and the live gallery, the commit and the link are unchanged', JSON.stringify([done, jobOf(U4).Reason]));
+
+  // ---------- 5. The job's own key: only the six job steps; the office key can't run them ----------
+  { const sellersBefore = JSON.stringify(JSON.parse(fs.readFileSync(STATE, 'utf8')).Sellers), listingsBefore = JSON.stringify(JSON.parse(fs.readFileSync(STATE, 'utf8')).Listings);
+    const owner = [['galleryApprove', { address: U5, id: idOf(U5), gen: Number(jobOf(U5).Generation), by: 'Chris' }], ['photosFolder', { address: U5, id: idOf(U5), folder: 'FIXu4second0folder', save: true }],
+      ['photosIn', { address: U5, id: idOf(U5) }], ['portalAccess', { address: U5, id: idOf(U5), by: 'x' }], ['portalSellers', { address: U5, id: idOf(U5), names: 'X', emails: 'x@example.invalid' }],
+      ['planRequired', { address: U5, id: idOf(U5), value: 'Yes' }], ['listingStatus', { address: U5, status: 'Removed' }], ['ping', {}],
+      ['tool', { server: 'Google Sheets', name: 'update_values', input: { range: "'Sellers'!A2", values: [['HACKED']] } }], ['photoDay', { code: 'XX', date: '2026-12-09' }], ['prepItem', { code: 'XX', action: 'add', text: 'x' }]];
+    const res = []; for (const [op, body] of owner) res.push([op, await wop(Object.assign({ op }, body))]);
+    ok(res.every(([, x]) => !x.ok && /can’t do that/.test(x.reason)), 'the job\'s key is refused for approve, relink, retry, seller access, seller names, Sheet tools and every other owner step', JSON.stringify(res.filter(([, x]) => x.ok || !/can’t do that/.test(x.reason))));
+    ok(JSON.stringify(JSON.parse(fs.readFileSync(STATE, 'utf8')).Sellers) === sellersBefore && JSON.stringify(JSON.parse(fs.readFileSync(STATE, 'utf8')).Listings) === listingsBefore, 'nothing it asked for was written (Sellers codes and Access, Listings)');
+    const ownerRuns = []; for (const op of ['previewClaim', 'previewBeat', 'previewReady', 'previewPushing', 'previewLive', 'previewFail']) ownerRuns.push(await eng({ op, phase: 'all', job: jobOf(U5).Key, gen: 1 }));
+    ok(ownerRuns.every(x => !x.ok && /job’s own key/.test(x.reason)), 'the office key is refused for the job\'s steps (a job still holding it fails loudly)', JSON.stringify(ownerRuns));
+    r = await call('not-the-office-or-worker-key-000')({ op: 'previewClaim' }); ok(!r.ok && r.reason === 'locked', 'any other key: locked');
+    r = await wop({ op: 'previewClaim', phase: 'all' }); ok(r.ok, 'the job\'s key claims (nothing waiting here)', JSON.stringify(r));
+    r = await eng({ op: 'ping' }); ok(r.ok, 'the office key still opens the Office');
+    let thrown = ''; try { await makeWorker({ engine: ENGINE, key: KEY, drive: DRIVE, images: IMAGES, root: ROOT, origin: BASE }).run('all'); } catch (e) { thrown = e.message; }
+    ok(/refused this job/.test(thrown), 'a job still set up with the office key stops with the engine\'s reason (never "nothing to do")', thrown);
+    // the office key added to WRITER_KEYS by mistake: it stays the owner's key, and the Office keeps working
+    const { loadEngine, Book } = require('./gas_sim'), K2 = 'practice-office-key-mistake-0001', h2 = crypto.createHash('sha256').update(K2).digest('base64url');
+    const E2 = loadEngine({ books: { P: new Book('P', FX.data()) }, props: { SHEET_ID: 'P', OFFICE_KEY: K2, WRITER_KEYS: JSON.stringify({ [h2]: { actor: 'preview-job', entities: ['preview-job'] } }) }, drive: () => ({ folders: {} }) });
+    const p2 = E2.post({ type: 'office', key: K2, op: 'ping' }), c2 = E2.post({ type: 'office', key: K2, op: 'previewClaim' });
+    ok(p2.ok && !c2.ok && /job’s own key/.test(c2.reason), 'the office key listed as a worker key by mistake: still the owner (the Office works), still refused for the job', JSON.stringify([p2.ok, c2])); }
 
   // ---------- 3. Pinning: what Chris reviewed is exactly what is published ----------
   const live5sha = sha(pageOf(U5)), f5 = files[HOMES[U5].folder];

@@ -1,13 +1,14 @@
 // Practice stand-in for the job in listing-launch.md ("Photos are in Drive"): the same steps, in the same order, against the practice
 // engine. Where the real run uses Claude's connectors and git, this uses their practice twins:
-//   the engine's worker ops (previewClaim, previewBeat, previewReady, previewPushing, previewLive, previewFail) -> the same ops, with the office key
+//   the engine's worker ops (previewClaim, previewBeat, previewReady, previewPushing, previewLive, previewFail) -> the same ops, with the job's own worker key
+//                              (WRITER_KEYS, entity "preview-job"), never the office key: the engine refuses that key for these steps
 //   Google Drive connector  -> the pretend Drive file (gas_sim.js driveApp) and a folder of images named by file id
 //   private claude.ai artifact (Chris's review copy) -> <root>/artifacts/<id>/g<generation>/, which server.js serves only to the signed-in owner
 //   commit and push to main -> gallery_publish.py into <root> (a practice git repo served by server.js), a commit, private_paths.py, then
 //                              the "push" (recorded in <root>/artifacts/pushes.log)
 // Every write that matters goes through the engine's fence: a worker whose job was tapped again, relinked or re-approved meanwhile is told
 // "stale" and throws its work away. Nothing is linked, published or pushed for an old generation.
-//   node source/practice/preview_worker.js --engine URL --key KEY --drive drive.json --images DIR --root DIR [--listings DIR] [--origin URL] [--phase build|publish|all]
+//   node source/practice/preview_worker.js --engine URL --key WORKER_KEY --drive drive.json --images DIR --root DIR [--listings DIR] [--origin URL] [--phase build|publish|all]
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto'), { spawnSync } = require('child_process');
 const BUILDER = path.join(__dirname, '../public-site/drive_preview.py'), PUBLISHER = path.join(__dirname, '../public-site/gallery_publish.py'), GUARD = path.join(__dirname, '../checks/private_paths.py');
@@ -50,9 +51,10 @@ function makeWorker(o) {
     return { site, lf: lf.path, rep: JSON.parse(fs.readFileSync(path.join(site, 'build.json'), 'utf8')) };
   }
   async function privacyGate(url, asset) {   // signed out, the review copy and its photos must not open
-    const st = async u => { try { return (await fetch(u, { redirect: 'manual' })).status; } catch (e) { return 0; } };
-    const deny = s => s === 401 || s === 403 || s === 404 ? 'denied' : 'open';
-    return { page: deny(await st(url)), asset: deny(await st(asset)) };
+    // denied = 401, 403 or 404, or a redirect to a sign-in page; anything else (200, a redirect elsewhere, no answer) counts as open
+    const deny = async u => { try { const r = await fetch(u, { redirect: 'manual' }), loc = r.headers.get('location') || '';
+      return [401, 403, 404].includes(r.status) || (r.status >= 300 && r.status < 400 && /log-?in|sign-?in|auth/i.test(loc)) ? 'denied' : 'open'; } catch (e) { return 'open'; } };
+    return { page: await deny(url), asset: await deny(asset) };
   }
   const fail = (job, reason, phase) => op({ op: 'previewFail', job: job.key, gen: job.gen, lease: job.lease, reason, phase });
 
@@ -76,7 +78,8 @@ function makeWorker(o) {
     && git('merge-base', '--is-ancestor', commit, 'HEAD').status === 0;
   async function doPublish(job) {
     if (onSite(job.commit)) {   // this generation was already pushed (its acknowledgement was lost): confirm it, never publish over it
-      const lv = await op({ op: 'previewLive', job: job.key, gen: job.gen, commit: job.commit, reconciled: true }); return lv.ok ? ['live', job.gallery] : 'stale'; }
+      let lv = {}; for (let n = 0; n < 3; n++) { lv = await op({ op: 'previewLive', job: job.key, gen: job.gen, commit: job.commit, reconciled: true }); if (lv.ok || lv.stale) break; }
+      return lv.ok ? ['live', job.gallery] : lv.stale ? 'stale' : 'ack-lost'; }
     const m = /^(.+?) · (\d{4}-\d\d-\d\d)/.exec(job.approved || ''); if (!m) { await fail(job, 'No approval on the row. Tap Publish gallery again'); return 'blocked'; }
     const b = await build(job, job.held); if (b.error) { await fail(job, b.error); return 'blocked'; }
     const head = git('rev-parse', 'HEAD').stdout.trim(), undo = () => { git('reset', '-q', '--hard', head); git('clean', '-qfd', 'preview', 'photos'); };   // the gallery that was live stays live
@@ -92,18 +95,21 @@ function makeWorker(o) {
     if (hooks.failPush) { undo(); await fail(job, 'Push error: the site didn’t take it. The gallery that was live is unchanged'); return 'blocked'; }
     fs.appendFileSync(path.join(ROOT, 'artifacts', 'pushes.log'), commit + ' ' + job.key + ' ' + b.rep.page + '\n');   // the push
     if (hooks.loseAck) return 'ack-lost';   // the push went through; the engine never heard
-    const lv = await op({ op: 'previewLive', job: job.key, gen: job.gen, commit });
-    return lv.ok ? ['live', b.rep.live_url, b.rep] : 'stale';
+    let lv = {}; for (let n = 0; n < 3; n++) { lv = await op({ op: 'previewLive', job: job.key, gen: job.gen, commit }); if (lv.ok || lv.stale) break; }   // idempotent: safe to repeat
+    return lv.ok ? ['live', b.rep.live_url, b.rep] : lv.stale ? 'stale' : 'ack-lost';   // not confirmed: the row stays Pushing and the next run confirms it
   }
   async function doReconcile(job) {   // a row left Pushing: is its commit on the site? Then it's Live. If not, publish it again.
     if (onSite(job.commit)) {
-      const lv = await op({ op: 'previewLive', job: job.key, gen: job.gen, commit: job.commit }); return lv.ok ? ['live', job.gallery] : 'stale'; }
+      let lv = {}; for (let n = 0; n < 3; n++) { lv = await op({ op: 'previewLive', job: job.key, gen: job.gen, commit: job.commit }); if (lv.ok || lv.stale) break; }
+      return lv.ok ? ['live', job.gallery] : lv.stale ? 'stale' : 'ack-lost'; }
     await fail(job, 'Not on the site yet', 'reconcile'); return 'republish';
   }
   async function run(phase) {
     const done = [];
     for (let n = 0; n < 20; n++) {
-      const c = await op({ op: 'previewClaim', phase: phase || 'all', worker: name }); if (!c.ok || !c.job) break;
+      const c = await op({ op: 'previewClaim', phase: phase || 'all', worker: name });
+      if (!c.ok) throw new Error('The engine refused this job: ' + (c.reason || 'no reason'));   // a wrong or office key fails loudly, never "nothing to do"
+      if (!c.job) break;
       const j = c.job, res = c.phase === 'build' ? await doBuild(j) : c.phase === 'publish' ? await doPublish(j) : await doReconcile(j);
       done.push([j.key, Array.isArray(res) ? res[0] : res].concat(Array.isArray(res) ? res.slice(1) : []));
       if (o.once) break;

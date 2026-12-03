@@ -125,9 +125,11 @@ when the count stops changing; Chris's tap stays the trigger.
 - To do: the job's one row, B "preview", E = the job key.
 
 ### Each run: the job's steps, every one through the engine's fence
-The job never writes the Preview jobs row itself. It calls the engine's worker ops with Chris's office key (saved as a secret on the job's
-environment, never in a file or chat): **previewClaim**, **previewBeat**, **previewReady**, **previewPushing**, **previewLive**,
-**previewFail**. Each names its row by `job` (the key) and carries the `gen` and `lease` the claim handed out; the engine finds the row by
+The job never writes the Preview jobs row itself. It calls the engine's worker ops with **its own worker key, never Chris's office key**:
+**previewClaim**, **previewBeat**, **previewReady**, **previewPushing**, **previewLive**, **previewFail**. That key can do those six steps
+and nothing else (no approve, relink, Retry, seller names or access, Sheet tools or any other owner step), and the engine refuses the
+office key for these six, so a job still set up with Chris's key fails loudly instead of running with owner power. Without the worker
+key the job does nothing: nothing is built or published. Each names its row by `job` (the key) and carries the `gen` and `lease` the claim handed out; the engine finds the row by
 its key wherever it has moved, and refuses ("stale") anything whose generation or lease isn't the current one. **Stale means stop: throw
 the work away and write nothing anywhere.**
 1. **Claim.** `previewClaim` (phase build, publish or all) hands this worker ONE job with a 20-minute lease, or nothing. A second worker
@@ -152,6 +154,7 @@ the work away and write nothing anywhere.**
    another account, open the review copy's link **and one of its photos directly**: both must be refused. Record `{page, asset}` as
    "denied" or "open". Anything that opens: `previewReady` turns the row Blocked "Privacy check failed…", and nothing is shared. A hidden
    or unlinked page is not private. This gate is about the review copy and its direct assets only; the live gallery is unlisted by design.
+   Before the first real review copy, the real host must have passed `source/design/preview-privacy-proof.md` (Chris approves and runs it).
    (Photos already in the public repository that were held back, such as photos/239 03 and 11, are a separate cleanup that waits for
    Chris's approval: do not touch them here.)
 7. **Ready for review.** `previewReady` with Review, Gallery (the link it will have), Included and Held (build.json's pins), the privacy
@@ -171,6 +174,22 @@ the work away and write nothing anywhere.**
    if that commit is on the site (in main and pushed), `previewLive` with it (it is idempotent: a second call changes nothing); if not,
    `previewFail` with phase reconcile, which puts it back to Publishing to publish again. Never publish a different build over it. A tap
    while it is being confirmed is refused ("Publishing right now").
+   `previewLive` writes what Live means everywhere first (the listing's Gallery cell, only on its own listing while this folder is linked,
+   and the job's To do row) and sets the row Live last. If it errors, call it again with the same `gen` and commit: it finishes the
+   rest, and on a row that is already Live it repairs a missing link or open To do row (`repaired: true`) without rebuilding or pushing.
+
+**The worker key (Chris's step; never done by the job, never in chat or a file).** Shaped like the save path's writer keys
+(`source/design/save-path.md`, claude/durable-saves), so the two use one Script property:
+1. Chris makes a long random key (32+ characters) on his own computer, e.g. `openssl rand -base64 33`.
+2. He saves it as a secret named **`PREVIEW_WORKER_KEY`** on the job's environment (the one the preview job runs in). The job reads that
+   secret and sends it as `"key"` in every worker call's JSON body (`{"type": "office", "key": <PREVIEW_WORKER_KEY>, "op": ..., ...}`),
+   never logs or prints it, and never uses the office key. If the secret is missing, or the engine answers "locked" or "take the job's own
+   key", the job stops and reports that line to Chris (it never treats it as "nothing to do").
+3. He computes its SHA-256, base64 web-safe without `=` padding: `printf %s '<key>' | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '='`.
+4. In the engine's Project Settings → Script properties, he adds to `WRITER_KEYS` (JSON; create it as `{}` if missing) the entry
+   `"<that hash>": {"actor": "preview-job", "agent": "owner", "entities": ["preview-job"]}`. Only the hash is stored, never the key.
+   It must be a new key: the office key is never a worker key (the engine ignores it there, so the Office keeps working).
+5. To revoke it: delete that entry. The job's next call is refused ("locked"), and nothing it started can land.
 
 What Chris sees (the Office and the Desk read every state through `source/app/src/preview.js`): Gallery · Queued, Building, Ready for
 review (the review copy and "What will be shared"), Approved, publishing, Live (the live link), or Blocked: <reason> with Retry; and

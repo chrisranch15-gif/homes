@@ -18,7 +18,9 @@ if (!fs.existsSync(STATE)) save();
 const PROPS = STATE + '.props';   // the engine's Script properties survive a restart too (ripple memory, keys)
 let CLOCK = 0; { const real = Date.now; Date.now = () => real() + CLOCK; }   // practice only: "15 minutes later" without waiting 15 minutes
 const DRIVE = arg('--drive', '');   // a pretend Drive (gas_sim.js driveApp), re-read on every call so a test can keep "uploading"
-const E = loadEngine({ books: { P: book }, props: fs.existsSync(PROPS) ? JSON.parse(fs.readFileSync(PROPS, 'utf8')) : Object.assign({ SHEET_ID: 'P' }, arg('--office-key', '') ? { OFFICE_KEY: arg('--office-key', '') } : {}),
+const E = loadEngine({ books: { P: book }, props: fs.existsSync(PROPS) ? JSON.parse(fs.readFileSync(PROPS, 'utf8')) : Object.assign({ SHEET_ID: 'P' }, arg('--office-key', '') ? { OFFICE_KEY: arg('--office-key', '') } : {},
+  // --worker-key: the gallery job's own key, stored the way Chris would store it (only its SHA-256, in WRITER_KEYS), limited to the job's steps
+  arg('--worker-key', '') ? { WRITER_KEYS: JSON.stringify({ [require('crypto').createHash('sha256').update(arg('--worker-key', '')).digest('base64url')]: { actor: 'preview-job', agent: 'owner', entities: ['preview-job'] } }) } : {}),
   drive: () => (DRIVE && fs.existsSync(DRIVE) ? JSON.parse(fs.readFileSync(DRIVE, 'utf8')) : { folders: {} }) });
 const OWNER = encodeURIComponent(arg('--office-key', 'practice-owner'));
 const saveProps = () => fs.writeFileSync(PROPS, JSON.stringify(E.props));
@@ -36,6 +38,7 @@ http.createServer((req, res) => {
   if (u.pathname === '/__practice/ripple') {   // the engine's 15-minute timer, on demand; clock=N moves the engine's clock N minutes ahead first
     if (u.query.clock) CLOCK += Number(u.query.clock) * 60000;
     E.cache.clear(); if (u.query.preview) E.props.previewTick = '0'; E.call('ripple_'); saveProps(); res.writeHead(200); return res.end('ok'); }   // the engine's 15-minute timer, on demand
+  if (u.pathname === '/__practice/fault') { book.faults = Object.assign(book.faults || {}, { [String(u.query.tab)]: Number(u.query.n || 1) }); res.writeHead(200); return res.end('ok'); }   // the next n writes to that tab fail
   if (u.pathname === '/__practice/log') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ mail: E.log.mail, drafts: E.log.drafts, fetches: E.log.fetches, writes })); }
   // Chris's private review copies (the practice twin of a private claude.ai artifact): only for the signed-in owner, page and photos alike
   if (/^\/artifacts(\/|$)/.test(u.pathname) && !new RegExp('(^|;\\s*)practice_owner=' + OWNER + '(;|$)').test(req.headers.cookie || '')) { res.writeHead(403); return res.end('sign in'); }

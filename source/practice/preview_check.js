@@ -11,7 +11,7 @@ const fs = require('fs'), path = require('path'), os = require('os'), { spawn, s
 const REPO = path.resolve(__dirname, '../..'), args = process.argv.slice(2), KEEP = args.includes('--keep'), SHOTS = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : '';
 let chromium; try { ({ chromium } = require('playwright')); } catch (e) { try { ({ chromium } = require('/opt/node-tools/node_modules/playwright')); } catch (e2) { console.log('FAIL  Playwright (Node) is not installed here: the release check cannot run'); process.exit(1); } }
 const PK = require('../app/src/preview.js');
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-check-')), ROOT = path.join(TMP, 'site'), KEY = 'practice-office-key-123', PORT = 8790 + Math.floor(Math.random() * 100);
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-check-')), ROOT = path.join(TMP, 'site'), KEY = 'practice-office-key-123', WKEY = 'practice-preview-worker-key-123', PORT = 8790 + Math.floor(Math.random() * 100);
 const BASE = 'http://localhost:' + PORT, ENGINE = BASE + '/engine';
 let fails = 0, r; const ok = (cond, what, more) => { console.log((cond ? 'ok    ' : 'FAIL  ') + what + (more && !cond ? ' :: ' + more : '')); if (!cond) fails++; return cond; };
 const repoStatus = () => spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: REPO, encoding: 'utf8' }).stdout;
@@ -89,12 +89,12 @@ b = spawnSync('python3', [path.join(REPO, 'source/public-site/build_sellers.py')
 ok(b.status === 0 && /id="yourphotos"|yourphotos/.test(fs.readFileSync(path.join(ROOT, 'sellers.html'), 'utf8')), 'the seller portal builds, with its Your photos card', b.stderr);
 
 // ---------- the practice engine ----------
-const server = spawn('node', [path.join(__dirname, 'server.js'), '--root', ROOT, '--state', STATE, '--drive', DRIVE, '--office-key', KEY, '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn('node', [path.join(__dirname, 'server.js'), '--root', ROOT, '--state', STATE, '--drive', DRIVE, '--office-key', KEY, '--worker-key', WKEY, '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
 let serverLog = ''; server.stdout.on('data', d => serverLog += d); server.stderr.on('data', d => serverLog += d);
 const eng = async body => (await (await fetch(ENGINE, { method: 'POST', body: JSON.stringify(Object.assign({ type: 'office', key: KEY }, body)) })).json());
 const tick = async (min) => { await fetch(BASE + '/__practice/ripple?preview=1' + (min ? '&clock=' + min : '')); };
 // the job (listing-launch.md, "Photos are in Drive"), as preview_worker.js runs it: claims through the engine's fence, phase build or publish
-const worker = (phase, hooks) => require('./preview_worker.js').makeWorker({ engine: ENGINE, key: KEY, drive: DRIVE, images: IMAGES, root: ROOT,
+const worker = (phase, hooks) => require('./preview_worker.js').makeWorker({ engine: ENGINE, key: WKEY, drive: DRIVE, images: IMAGES, root: ROOT,
   listings: path.join(ROOT, 'source/listings'), origin: BASE, hooks: hooks || {} }).run(phase);
 const jobsFor = home => PK.table(tabRows('Preview jobs')).filter(j => PK.sk(j.Home) === PK.sk(home));
 const todosFor = key => tabRows('To do').filter(x => x[4] === key);

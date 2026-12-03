@@ -286,7 +286,8 @@ function plainSort(t, ls, AUTO) {
 // The inbox shows from Gmail's summaries first, in one wait (the two inbox searches and the sent search, side by side), and
 // reads whole threads only where the summary can't settle the sort: a back-and-forth whose newest message is an automated
 // notice, one the sent search marks answered though someone else wrote last, and threads that look like deals (to see every
-// home they name). Those rows say "Checking the thread" until that read lands; they are never folded away while unchecked.
+// home they name). Those rows say "Checking the thread" until that read lands; a thread the summary may have misread (newest
+// message automated, or answered-or-not unclear) is never folded under FYI until it is read.
 // The full conversation itself loads when Read is tapped (readSheet). (Chris, Dec 3, 2026: summaries first, the whole thread on Read.)
 let INBOX_LOAD = 0;   // each load gets its own number: a slow check from an older load never lands on a newer list
 function sortInbox(th, AUTO) {   // plain rules, no AI (Chris, Dec 2, 2026: opening or refreshing the inbox makes zero model calls; AI help is a button he taps)
@@ -304,10 +305,11 @@ async function loadInbox() {
     const q2 = `in:inbox newer_than:14d -from:me (${DEAL_WORDS}${nums.length ? ' OR ' + nums.join(' OR ') : ''})`;
     const [p1, p2, sp] = await Promise.all([q1, q2, 'in:sent newer_than:14d'].map(q => tool('Gmail', 'search_threads', { query: q, pageSize: 50, view: 'THREAD_VIEW_SUMMARY' }).catch(() => null)));
     if (!mine()) return;
+    if (!p1 && !p2) throw new Error('Gmail didn’t answer. Tap Refresh to try again.');   // never "caught up" when the inbox wasn't read
     const seen = {}, th = [];
     [p2, p1].forEach(p => ((p && p.threads) || []).forEach(t => { if (seen[t.id]) return; seen[t.id] = 1;
       const m = (t.messages || []).slice(-1)[0] || {}; if (!m.id) return;
-      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 1, url: t.viewUrl || m.viewUrl, replied: ME.test(m.sender || '') }); }));
+      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 0, url: t.viewUrl || m.viewUrl, replied: ME.test(m.sender || '') }); }));
     // threads Chris has answered since their last incoming message
     const sent = {}; ((sp && sp.threads) || []).forEach(t => { const ds = (t.messages || []).map(m => Date.parse(m.date)).filter(n => !isNaN(n)); sent[t.id] = ds.length ? Math.max(...ds) : Infinity; });
     th.forEach(t => { if (t.id in sent) { const got = Date.parse(t.date); if (isNaN(got) || sent[t.id] >= got) t.answered = true; } });
@@ -315,12 +317,12 @@ async function loadInbox() {
     // in a back-and-forth, the last word that counts is the last one a person wrote (auto-replies and archive notices don't count)
     const AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;
     const DEALISH = new RegExp(DEAL_WORDS.replace(/[()"]/g, '').split(' OR ').join('|') + (nums.length ? '|' + nums.join('|') : ''), 'i');
-    const recheck = th.filter(t => t.count > 1 && (AUTO.test(t.from) || (t.answered && !t.replied))).slice(0, 15);
+    const recheck = th.filter(t => t.count !== 1 && (AUTO.test(t.from) || (t.answered && !t.replied))).slice(0, 15), early = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
     // first screen: the summary's own answer, never hiding a thread that is still being checked (an unconfirmed "answered" stays open)
-    th.forEach(t => { if (t.answered && recheck.indexOf(t) < 0) t.replied = true; t.checking = recheck.indexOf(t) >= 0 || DEALISH.test(t.subject + ' ' + t.snippet); });
+    th.forEach(t => { if (t.answered && recheck.indexOf(t) < 0) t.replied = true; t.checking = recheck.indexOf(t) >= 0 && (t.count > 1 || t.answered) ? 'recheck' : recheck.indexOf(t) >= 0 || early.indexOf(t) >= 0 ? 'read' : ''; });   // with no message count, an automated notice is checked but stays folded
     S.inbox = sortInbox(th, AUTO); S.inboxAt = Date.now(); S.busy.inbox = false; render();
     // then, behind the list: read only what the summary couldn't settle
-    await Promise.all(recheck.map(async t => { try {
+    await Promise.all(recheck.map(async t => { if (!mine()) return; try {
       const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'MINIMAL' });
       const ms = ((g && g.messages) || []).filter(m => !AUTO.test(m.sender || ''));
       const last = ms[ms.length - 1]; if (last) { t.replied = ME.test(last.sender || ''); if (!t.replied) { t.from = last.sender || t.from; t.snippet = last.snippet || t.snippet; t.date = last.date || t.date; } }
@@ -329,13 +331,14 @@ async function loadInbox() {
     if (!mine()) return;
     // read the back-and-forth on threads that look like deals, so the sort knows where each one stands and every home they name
     const dealish = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
-    await Promise.all(dealish.map(async t => { try { const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'PLAIN_TEXT' });
+    await Promise.all(dealish.map(async t => { if (!mine()) return; try { const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'PLAIN_TEXT' });
       t.convo = ((g && g.messages) || []).slice(-4).map(m => `${ME.test(m.sender || '') ? 'CHRIS' : m.sender}: ${String(m.plaintextBody || m.snippet || '').replace(/\n>.*$/gs, '').replace(/\s+/g, ' ').slice(0, 500)}`).join('\n'); } catch (e) { } }));
     if (!mine()) return;
     th.forEach(t => { delete t.checking; delete t.answered; });
-    S.inbox = sortInbox(th, AUTO); S.inboxAt = Date.now();
+    const was = (S.inbox || []).map(t => t.id).join();
+    S.inbox = sortInbox(th, AUTO); S.inboxAt = Date.now(); if (S.inbox.map(t => t.id).join() !== was) S.inboxMoved = Date.now();   // rows moved: a ✕ aimed at the old spot waits (see 'mdone')
     store('inbox', JSON.stringify({ at: S.inboxAt, items: S.inbox }));
-  } catch (e) { if (mine()) S.err.inbox = e.message || String(e); }
+  } catch (e) { if (mine()) { S.err.inbox = e.message || String(e); (S.inbox || []).forEach(t => { delete t.checking; }); } }
   if (mine()) { S.busy.inbox = false; render(); }
 }
 /* ---------- emails that didn't go through (Chris, Nov 30, 2026: "smart enough to know who I'm actually trying to get a hold of") ---------- */
@@ -831,7 +834,7 @@ function mailRow(m, faded) {
 }
 function inboxHtml() {
   if (S.inbox == null) return `<div class="group"><div class="empty">${S.busy.inbox ? 'Loading your inbox…' : esc(S.err.inbox || 'Not loaded yet.')}</div></div>`;
-  const v = inboxView(), up = m => m.urgency === 'now' || m.urgency === 'today' || m.checking, main = v.open.filter(up), later = v.open.filter(m => !up(m)), past = v.replied.concat(v.cleared);
+  const v = inboxView(), up = m => m.urgency === 'now' || m.urgency === 'today' || m.checking === 'recheck', main = v.open.filter(up), later = v.open.filter(m => !up(m)), past = v.replied.concat(v.cleared);
   const showLater = S.showLater || !main.length, rows = main.concat(showLater ? later : []);
   return `<div class="group">${rows.length ? rows.map(m => mailRow(m)).join('') : '<div class="empty">You’re caught up. Nothing needs a reply.</div>'}</div>
     <div class="moreline">${!showLater && later.length ? `<button class="linkbtn" data-act="later">${later.length} FYI or can wait · show</button>` : ''}${past.length ? `<button class="linkbtn" data-act="past">${S.showPast ? 'Hide' : 'Show'} ${v.replied.length ? v.replied.length + ' replied' : ''}${v.replied.length && v.cleared.length ? ' · ' : ''}${v.cleared.length ? v.cleared.length + ' cleared' : ''}</button>` : ''}</div>
@@ -1771,6 +1774,7 @@ document.addEventListener('click', async e => {
       catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
     else { try { await navigator.clipboard.writeText(o.body); toast('Details copied. Paste into Rainier’s form.'); } catch (e) { } window.open(RAINIER.order, '_blank', 'noopener'); shootLog(o.d, 'site'); }
   }
+  else if (a === 'mdone' && Date.now() - (S.inboxMoved || 0) < 700) toast('The list just updated. Check the email and tap ✕ again.');
   else if (a === 'mdone') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) { markDone(m, 'cleared'); render(); toast('Cleared. It’s under “cleared” if you need it.'); } }
   else if (a === 'later') { S.showLater = true; render(); }
   else if (a === 'past') { S.showPast = !S.showPast; render(); }

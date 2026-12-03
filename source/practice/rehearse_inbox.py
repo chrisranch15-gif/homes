@@ -61,6 +61,10 @@ def main():
             pg.locator('[data-act="inbox"]').click(); pg.wait_for_timeout(2500)
             pg.evaluate('() => loadInbox()'); pg.wait_for_timeout(2500)   # the same load the 5-minute quiet refresh runs
             L = log(); check(len(L['ai']) == 0 and not L['ops'].get('ai'), 'refreshing twice (the button and the 5-minute refresh) still made 0 model calls')
+            check(not pg.evaluate("() => (S.inbox || []).some(m => m.checking)"), 'once the checks land, no row still says it is being checked')
+            pg.evaluate('() => { S.inboxMoved = Date.now(); }')   # the rows were just re-sorted under his finger
+            pg.locator('[data-act="mdone"][data-id="tlead"]').evaluate('b => b.click()'); pg.wait_for_timeout(200)
+            check('tlead' not in pg.evaluate("() => JSON.parse(store('done') || '[]')"), 'a ✕ tapped just as the list re-sorted clears nothing (he is asked to tap again)')
 
             print('\n2. Read the original thread inside the Office')
             row = pg.locator('#inbox .row', has_text='Inspection response').first

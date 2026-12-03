@@ -60,7 +60,7 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
 { const li = grab('loadInbox'), shown = li.indexOf('S.busy.inbox = false; render();'), read = li.indexOf("'get_thread'");
   if (shown < 0 || read < 0 || shown > read) fails.push('the inbox waits on whole-thread reads before showing the list');
   if ((li.slice(0, shown).match(/await /g) || []).length !== 1) fails.push('the first inbox screen waits on more than one round of Gmail requests');
-  if (!/up = m => m\.urgency === 'now' \|\| m\.urgency === 'today' \|\| m\.checking/.test(html)) fails.push('rows still being checked can be folded under FYI'); }
+  if (!/up = m => m\.urgency === 'now' \|\| m\.urgency === 'today' \|\| m\.checking === 'recheck',/.test(html)) fails.push('rows still being checked can be folded under FYI'); }
 
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Office logic: all passed');

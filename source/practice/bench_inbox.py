@@ -16,7 +16,7 @@ HOME, OTHER = '4242 Practice Ln E', '77 Other Home Rd'
 
 
 def mailbox():
-    """A made-up mailbox (every address .invalid): 8 deal threads, 1 lead, 26 everyday threads. Deterministic."""
+    """A made-up mailbox (every address .invalid): 8 deal threads, 1 lead, 27 everyday threads (one a promotion that says "offer"). Deterministic."""
     me = 'Chris Ranch <' + ME + '>'
     T = []
     def th(tid, msgs): T.append({'id': tid, 'messages': [dict(zip(('from', 'subject', 'body', 'daysAgo'), m), to=ME) for m in msgs]})
@@ -55,6 +55,7 @@ def mailbox():
                                 ('Calendar <notifications@cal.invalid>', 'Updated invitation'), ('Gym <noreply@gym.invalid>', 'Class schedule'),
                                 ('Podcast <noreply@pod.invalid>', 'New episode'), ('Airline <no-reply@air.invalid>', 'Trip reminder')]):
         th('tn%d' % i, [(w, s, 'Details inside. Unsubscribe here.', 0.3 + i * 0.45)])
+    th('tpromo', [('Store <noreply@store.invalid>', 'Special offer: 20% off this weekend', 'Our best offer of the year. Unsubscribe here.', 0.05)])   # a deal word in a promotion
     return T
 
 
@@ -64,12 +65,13 @@ def build(html, root):
     p = os.path.join(root, 'office/index.html'); h = open(p).read().replace('__MY_EMAILS__', '[]'); open(p, 'w').write(h)
 
 
-# In the page: Gmail answers after a fixed wait per request kind, and every request and model call is logged.
-WRAP = """([searchMs, threadMs]) => { const real = caps.mcp.callTool.bind(caps.mcp); const wait = ms => new Promise(r => setTimeout(r, ms));
+# In the page (--no-count also drops each summary's message count, as a connector might): Gmail answers after a fixed wait per request kind, and every request and model call is logged.
+WRAP = """([searchMs, threadMs, noCount]) => { const real = caps.mcp.callTool.bind(caps.mcp); const wait = ms => new Promise(r => setTimeout(r, ms));
   window.__gm = []; window.__ai = 0; window.__wait = { search_threads: searchMs, get_thread: threadMs };
   caps.mcp.callTool = async (s, n, x) => { if (s !== 'Gmail') return real(s, n, x);
     const e = { n, f: (x && x.messageFormat) || (x && x.view) || '', t0: performance.now(), t1: 0 }; window.__gm.push(e);
-    try { await wait(window.__wait[n] || threadMs); return await real(s, n, x); } finally { e.t1 = performance.now(); } };
+    try { await wait(window.__wait[n] || threadMs); const r = await real(s, n, x);
+      if (noCount && n === 'search_threads') ((r && r.threads) || []).forEach(t => { delete t.messageCount; }); return r; } finally { e.t1 = performance.now(); } };
   if (caps.sample) { const rs = caps.sample.json.bind(caps.sample); caps.sample.json = (...a) => { window.__ai++; return rs(...a); }; } }"""
 # Start one run: nothing cached, then the tap. A frame loop records the first painted frame with a tappable Read button.
 ARM = """() => { S.inbox = null; store('inbox', ''); S.err.inbox = ''; render(); window.__gm = []; window.__t = { tap: 0, usable: 0 };
@@ -96,6 +98,7 @@ class Build:
         for _ in range(60):
             try: self.log(); break
             except Exception: time.sleep(0.1)
+        else: raise SystemExit('practice server for build %s did not start on port %d: %s' % (name, port, self.srv.stdout.read(2000) if self.srv.poll() is not None else 'no answer'))
         self.runs = []
 
     def log(self): return json.loads(urllib.request.urlopen('http://localhost:%d/__practice/log' % self.port, timeout=10).read())
@@ -107,7 +110,7 @@ class Build:
         pg.goto('http://localhost:%d/office/' % self.port); pg.wait_for_timeout(1200)
         pg.fill('#keyf [name=k]', KEY); pg.locator('#keyf').evaluate('f => f.requestSubmit()')
         pg.wait_for_function('() => S.inbox != null && !S.busy.inbox', timeout=30000)
-        pg.evaluate(WRAP, [a.search_ms, a.thread_ms])
+        pg.evaluate(WRAP, [a.search_ms, a.thread_ms, a.no_count])
         self.quiet()
 
     def quiet(self, ms=1500):   # no Gmail request in flight for ms (the background checks, if any, are done)
@@ -136,7 +139,9 @@ class Build:
     def close(self):
         try: self.ctx.close()
         except Exception: pass
-        self.srv.terminate(); self.srv.wait(5)
+        self.srv.terminate()
+        try: self.srv.wait(5)
+        except subprocess.TimeoutExpired: self.srv.kill()
 
 
 def rounds(calls, t0):   # how many waits in a row the first screen sat through (requests that overlap count as one)
@@ -156,22 +161,23 @@ def summary(rs):
 
 
 AMB = 'Mentions more than one of your homes'
-def verify(name, rs):   # what must hold on every run, on the first screen and once the checks are done
+def verify(name, rs, no_count=False):   # what must hold on every run, on the first screen and once the checks are done
     bad = []
     for i, r in enumerate(rs, 1):
         first, final = {x[0]: x for x in r['first']}, {x[0]: x for x in r['final']}
         def need(ok, what):
             if not ok: bad.append('run %d: %s' % (i, what))
         for k in ('tdeal', 'tboth', 'thidden', 'tdocu', 'tclose', 'tlead'):
-            need(k in r['first_main_ids'], k + ' is on the first screen (not folded away)')
+            if not (no_count and k == 'tdocu'): need(k in r['first_main_ids'], k + ' is on the first screen (not folded away)')
             need(k in r['main_ids'], k + ' is on the settled screen')
         need(final['tdeal'][1:4] == ['deal', 'now', 'About ' + HOME], 'the inspection thread is a deal about ' + HOME)
         need(first['tboth'][3] == AMB and final['tboth'][3] == AMB and not final['tboth'][4], 'two homes in the subject: flagged on the first screen and after, no home guessed')
         need(final['thidden'][3] == AMB and not final['thidden'][4], 'two homes only in earlier messages: flagged once the thread is read, no home guessed')
         need(first['thidden'][3] == AMB or first['thidden'][6], 'two homes only in earlier messages: until read, the row says it is still being checked')
         need(final['tdocu'][1:3] == ['deal', 'now'], 'a deal thread whose newest message is automated still surfaces as a deal')
-        need(first['tdocu'][1] == 'deal' or first['tdocu'][6], 'that thread, until read, is shown as still being checked')
+        need(first['tdocu'][1] == 'deal' or first['tdocu'][6], 'that thread, until read, is shown as still being checked' + (' (with no message count it may wait in the fold until read)' if no_count else ''))
         need(not any(x[6] for x in r['final']), 'no row is left saying it is being checked')
+        need('tpromo' not in r['first_main_ids'] and 'tpromo' not in r['main_ids'], 'a promotion that says "offer" stays folded under FYI')
         need(r['ai_page'] + r['ai_engine'] + r['ai_engine_ops'] == 0, 'opening made 0 model calls')
     print('%s verify: %s' % (name, 'ok (%d runs)' % len(rs) if not bad else 'FAIL\n  ' + '\n  '.join(bad[:12])))
     return not bad
@@ -180,12 +186,14 @@ def verify(name, rs):   # what must hold on every run, on the first screen and o
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--a'); ap.add_argument('--b'); ap.add_argument('--runs', type=int, default=7)
     ap.add_argument('--search-ms', type=int, default=1200); ap.add_argument('--thread-ms', type=int, default=600)
-    ap.add_argument('--shots'); ap.add_argument('--out'); a = ap.parse_args()
+    ap.add_argument('--no-count', action='store_true', help='Gmail summaries without a message count (as some connectors send)'); ap.add_argument('--shots'); ap.add_argument('--out'); a = ap.parse_args()
     from playwright.sync_api import sync_playwright
     tmp = tempfile.mkdtemp(prefix='inbox-bench-'); mail = os.path.join(tmp, 'mail.json'); json.dump(mailbox(), open(mail, 'w'))
-    builds = [Build(n, h, p, mail, tmp) for n, h, p in (('A', a.a, 8781), ('B', a.b, 8782)) if h]
+    builds = []
     if a.shots: os.makedirs(a.shots, exist_ok=True)
     try:
+        for n, h, port in (('A', a.a, 8781), ('B', a.b, 8782)):
+            if h: builds.append(Build(n, h, port, mail, tmp))
         with sync_playwright() as p:
             chrome = shutil.which('google-chrome') or shutil.which('chromium')
             br = p.chromium.launch(**({'executable_path': chrome} if chrome else {}))
@@ -203,7 +211,7 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
     out = {'latency': {'search_threads_ms': a.search_ms, 'get_thread_ms': a.thread_ms}, 'builds': {b.name: {'html': (a.a if b.name == 'A' else a.b), 'summary': summary(b.runs), 'runs': b.runs, 'errors': b.errs} for b in builds}}
     for b in builds: print(b.name, json.dumps(out['builds'][b.name]['summary']))
-    ok = all([verify(b.name, b.runs) for b in builds])
+    ok = all([verify(b.name, b.runs, a.no_count) for b in builds])
     if a.out: json.dump(out, open(a.out, 'w'), indent=1)
     sys.exit(0 if ok else 1)
 

@@ -40,10 +40,10 @@ if (!/socialAfterDates\(n, f\.get\('pend'\), closed\);[^\n]*'socnow:' \+ n \+ ':
   const homeOf = new Function(grab('homeOf') + '; return homeOf;')();
   const plainSort = new Function('DEAL_WORDS', 'homeOf', grab('plainSort') + '; return plainSort;')(DEAL_WORDS, homeOf);
   const AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;
-  const ls = [{ address: '19917 145th St E' }, { address: '13157 175th Ave SE' }, { address: '239 S 301st St' }, { address: '77 Other Home Rd' }];
+  const ls = [{ address: '19917 145th St E' }, { address: '13157 175th Ave SE' }, { address: '500 S 300th St' }, { address: '77 Other Home Rd' }];
   const s = (subject, snippet, from, extra) => plainSort(Object.assign({ subject, snippet, from: from || 'Pat <pat@x.com>' }, extra || {}), ls, AUTO);
   check('inbox: address names the listing', s('Inspection response - 19917 145th St E', '').deal, '19917 145th St E');
-  check('inbox: directional street', s('Escrow for 239 S 301st', '').deal, '239 S 301st St');
+  check('inbox: directional street', s('Escrow for 500 S 300th', '').deal, '500 S 300th St');
   check('inbox: a bare number (a price) is not a listing', s('Offer at 19917 dollars over', '').deal, '');
   check('inbox: deal words make it a deal', [s('Earnest money receipt', '').kind, s('Earnest money receipt', '').urgency], ['deal', 'now']);
   check('inbox: two listings are flagged, not guessed', [s('Files for 19917 145th and 13157 175th', '').deal, s('Files for 19917 145th and 13157 175th', '').why], ['', 'Mentions more than one of your homes']);

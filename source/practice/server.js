@@ -19,6 +19,7 @@ const PROPS = STATE + '.props';   // the engine's Script properties survive a re
 const E = loadEngine({ books: { P: book }, props: fs.existsSync(PROPS) ? JSON.parse(fs.readFileSync(PROPS, 'utf8')) : { SHEET_ID: 'P' } });
 const saveProps = () => fs.writeFileSync(PROPS, JSON.stringify(E.props));
 
+let sheetFail = '', landAfter = 0, landSave = null;
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 http.createServer((req, res) => {
   const u = url.parse(req.url, true), cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' };
@@ -30,6 +31,36 @@ http.createServer((req, res) => {
     return;
   }
   if (u.pathname === '/__practice/ripple') { E.cache.clear(); E.call('ripple_'); saveProps(); res.writeHead(200); return res.end('ok'); }   // the engine's 15-minute timer, on demand
+  // The claude.ai copy's Sheets connector, for rehearsals: reads straight from the Sheet, outside the engine and its lock (as the real
+  // connector does). sheetFail: a tab whose reads fail; landAfter: after that many reads, the engine commits a save (one landing mid-read).
+  if (u.pathname === '/__practice/sheet') {
+    const m = /^(?:'((?:[^']|'')+)'|([^!]+))!([A-Z]+)(\d+)(?::([A-Z]+)(\d*))?$/.exec(String(u.query.range || '')), reply = o => { res.writeHead(200, Object.assign({ 'Content-Type': 'application/json' }, cors)); res.end(JSON.stringify(o)); };
+    if (!m) return reply({ error: 'Unable to parse range: ' + u.query.range });
+    const tab = (m[1] || m[2]).replace(/''/g, "'"), sh = book.getSheetByName(tab);
+    if (sheetFail && tab === sheetFail) return reply({ error: 'The service is currently unavailable.' });
+    if (!sh) return reply({ error: 'Unable to parse range: ' + u.query.range });
+    const col = c => c.split('').reduce((x, ch) => x * 26 + ch.charCodeAt(0) - 64, 0), c1 = col(m[3]) - 1, c2 = m[5] ? col(m[5]) - 1 : c1, r1 = Number(m[4]) - 1, r2 = m[6] ? Number(m[6]) - 1 : (m[5] ? Infinity : r1);
+    const values = sh.rows.slice(r1, r2 + 1).map(r => r.slice(c1, c2 + 1).map(v => v instanceof Date ? v.toISOString() : String(v == null ? '' : v)));
+    reply({ range: u.query.range, values });
+    if (landAfter && --landAfter === 0 && landSave) { E.post(landSave); saveProps(); }
+    return;
+  }
+  // A save that stopped part way and waits for a look: one listing's status changed on the Sheet, its journal row open. release: Chris
+  // reconciles it (names the record as he checked it), so it reads again.
+  if (u.pathname === '/__practice/hold' || u.pathname === '/__practice/release') {
+    const key = E.props.OFFICE_KEY, owner = E.props.OWNER_AGENT || 'owner', done = o => { save(); saveProps(); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+    let sh = book.getSheetByName('Listings'); if (sh.rows[0].indexOf('Record ID') < 0) E.call('saveMigrate_');
+    const ci = sh.rows[0].indexOf('Record ID'), row = sh.rows.find((r, i) => i && r[0] === String(u.query.home || '')); if (!row) return done({ ok: false, reason: 'no such home' });
+    const id = row[ci], rev = Number(row[ci + 1]) || 1, op = String(u.query.op || 'practice-held-1');
+    if (u.pathname === '/__practice/release') { const v = E.post({ type: 'save', key, action: 'read', entity: 'listing', id, inspect: true }).records[0];
+      return done(E.post({ type: 'save', key, action: 'resolve', op, outcome: 'reconcile', records: [{ entity: 'listing', id, revision: v.revision, hash: v.contentHash }] })); }
+    E.call('saveJournal_', E.call('saveLog_'), op, { agent: owner, actor: 'office', by: 'office key' }, 'save', 'needs a look', { op, records: [{ entity: 'listing', id, revision: rev + 1 }] }, '', []);
+    row[3] = String(u.query.status || 'Pending'); return done({ ok: true, id, revision: rev });
+  }
+  if (u.pathname === '/__practice/drain') { const n = E.call('saveDrain_'); save(); saveProps(); res.writeHead(200); return res.end(String(n)); }   // the mailbox's timer, on demand
+  if (u.pathname === '/__practice/mailbox') { E.props.SAVE_MAILBOX = String(u.query.option || ''); saveProps(); res.writeHead(200); return res.end('ok'); }   // Chris's choice (a Script property)
+  if (u.pathname === '/__practice/sheet-fail') { sheetFail = String(u.query.tab || ''); res.writeHead(200); return res.end('ok'); }
+  if (u.pathname === '/__practice/land-after') { landAfter = Number(u.query.n) || 0; landSave = JSON.parse(String(u.query.save || 'null')); res.writeHead(200); return res.end('ok'); }
   if (u.pathname === '/__practice/log') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ mail: E.log.mail, drafts: E.log.drafts, fetches: E.log.fetches, writes })); }
   let p = path.join(ROOT, decodeURIComponent(u.pathname)); if (!p.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
   if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html');

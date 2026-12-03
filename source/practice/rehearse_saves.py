@@ -4,8 +4,11 @@ saving through the one save path (source/design/save-path.md). Nothing here touc
   2. a page loaded before a row was added above it: its tap is refused, no other home's offer is touched, and Chris is told
   3. the engine unreachable: the change is kept (sealed on the device), then sent once when it's back
   4. the switch off (Script property SAVE_PATH not "on"): the Office signs in for its old route and the save path writes nothing
+  5. the claude.ai copy reading straight through its Sheets connector, against a held save: never a partial save shown
+  6. office.ranchpnw.com reading through the engine, against a held save: the same
+  7. option (c) of what the mailbox may change: a listing change asked for through the Sheet waits for Chris's OK in the Office
 Run: python3 source/practice/rehearse_saves.py"""
-import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+import json, os, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(os.path.dirname(HERE))
 PORT = 8768; KEY = 'practice-office-key-0123456789abcdef'
 results = []
@@ -80,6 +83,73 @@ def main():
             s = sheet()
             check(pe.evaluate('Durable.principal()') == 'owner:office' and len([r for r in s.get('Hub done', [])[1:] if r[1] == 'practice:off-1']) == 1 and len(s.get('Saves', [])) == n0,
                   'the ping names no principal, so the Office signs in for its old route: the row lands once and the save path writes nothing')
+            # ---- 5 and 6: reads against a held save (synthetic data; source/design/save-path.md, "Reading through the connector") ----
+            srv.terminate(); srv.wait(5); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'OWNER_AGENT': 'chris', 'SAVE_PATH': 'on', 'SAVE_SECRET': 'practice-only-secret-not-for-live-use-0001'}, open(state + '.props', 'w')); srv = serve(); up()
+            hit = lambda path: json.loads(urllib.request.urlopen('http://localhost:%d%s' % (PORT, path), timeout=10).read().decode() or 'null') if 'sheet-fail' not in path and 'land-after' not in path else urllib.request.urlopen('http://localhost:%d%s' % (PORT, path), timeout=10).read()
+            q = urllib.parse.quote
+            shown = lambda pg: pg.evaluate("h => { const r = ((S.sheet || {}).listings || []).find(r => r[0] === h); return S.sheet && S.sheet.listings === null ? null : (r ? r[3] : '') }", HOME)
+            held = lambda pg: pg.evaluate("() => Object.keys(S.held || {})")
+            status = lambda pg: pg.inner_text('.status')
+            refresh = lambda pg: (pg.evaluate("() => loadSheet().then(render)"), pg.wait_for_timeout(300))
+            CLAUDE = ("window.claude = { use: async n => n !== 'mcp' ? null : { callTool: async (server, name, input) => {"
+                      " if (server !== 'Google Sheets' || name !== 'get_values') throw new Error('not in this rehearsal');"
+                      " const r = await (await fetch('/__practice/sheet?range=' + encodeURIComponent(input.range))).json(); if (r.error) throw new Error(r.error); return r; } } };")
+            def connector():
+                c = b.new_context(viewport={'width': 390, 'height': 844}); c.add_init_script(CLAUDE); pg = c.new_page(); pg.on('pageerror', lambda e: errs.append(str(e)))
+                pg.goto('http://localhost:%d/office/' % PORT); pg.wait_for_function('() => S.sheet && S.at', timeout=15000); pg.wait_for_timeout(300); return pg, c
+            print('\n5. The claude.ai copy, reading straight through its Sheets connector, against a held save')
+            pk, ck = connector()
+            was = [r for r in sheet()['Listings'][1:] if r[0] == HOME][0][3]
+            check(not pk.evaluate('S.officeMode') and was and shown(pk) == was and not held(pk), 'before: it reads the Sheet itself (no engine) and shows the listing as it is (%s)' % was)
+            h1 = hit('/__practice/hold?home=%s&status=Practice-Held-A&op=practice-held-1' % q(HOME))
+            refresh(pk)
+            check(shown(pk) == was and held(pk) == ['listings'] and 'Practice-Held-A' not in pk.inner_text('body'), 'a stopped save with Listings open: that tab keeps what it showed last; the half-saved status never shows')
+            check('didn’t finish' in status(pk) and 'Everything is running' not in status(pk), 'the status line says a save didn’t finish (never "Everything is running")')
+            check(pk.evaluate("() => S.sheet.leads !== null && S.sheet.offers !== null && S.sheet.deals !== null"), 'every other tab still reads')
+            pk2, ck2 = connector()
+            check(shown(pk2) is None and 'Practice-Held-A' not in pk2.inner_text('body'), 'a page opened fresh during the hold shows no listings rather than the half-saved one')
+            ck2.close()
+            hit('/__practice/sheet-fail?tab=Saves'); refresh(pk)
+            check(len(held(pk)) == len(pk.evaluate("() => Object.keys(S.sheet)")) and 'couldn’t be checked' in status(pk), 'when the journal can’t be read, nothing new is shown on any tab (fail closed)')
+            hit('/__practice/sheet-fail?tab=')
+            check(hit('/__practice/release?home=%s&op=practice-held-1' % q(HOME)).get('ok'), 'Chris reconciles the stopped save')
+            refresh(pk)
+            check(shown(pk) == 'Practice-Held-A' and not held(pk), 'once it is closed, the next read shows the listing as Chris settled it')
+            cur = json.loads(urllib.request.urlopen(urllib.request.Request('http://localhost:%d/engine' % PORT, data=json.dumps({'type': 'save', 'key': KEY, 'action': 'read', 'entity': 'listing', 'id': h1['id']}).encode()), timeout=10).read())['records'][0]
+            land = {'type': 'save', 'key': KEY, 'action': 'save', 'op': 'practice-land-1', 'steps': [{'entity': 'listing', 'id': h1['id'], 'base': cur['revision'], 'changes': {'status': 'Practice-Landed'}}]}
+            hit('/__practice/land-after?n=6&save=%s' % q(json.dumps(land))); n0 = len(sheet().get('Saves', []))
+            refresh(pk)
+            check(len(sheet().get('Saves', [])) == n0 + 1 and shown(pk) == 'Practice-Landed' and not held(pk), 'a save that lands while the tabs are being read: the tab it touched is read again, so it shows the save whole')
+            ck.close()
+            print('\n6. office.ranchpnw.com, reading through the engine, against a held save')
+            po = office()
+            check(po.evaluate('S.officeMode') and shown(po) == 'Practice-Landed' and not held(po), 'before: it reads through the engine and shows the listing as it is')
+            hit('/__practice/hold?home=%s&status=Practice-Held-B&op=practice-held-2' % q(HOME)); refresh(po)
+            check(shown(po) == 'Practice-Landed' and held(po) == ['listings'] and 'Practice-Held-B' not in po.inner_text('body'), 'the engine holds the Listings tab: the Office keeps what it showed last, never the half-saved status')
+            check('didn’t finish' in status(po), 'and says a save didn’t finish')
+            c3 = b.new_context(viewport={'width': 390, 'height': 844}); p3 = c3.new_page(); p3.on('pageerror', lambda e: errs.append(str(e))); p3.goto('http://localhost:%d/office/' % PORT); p3.wait_for_timeout(1000)
+            if p3.locator('#keyf').count(): p3.fill('#keyf [name=k]', KEY); p3.locator('#keyf').evaluate('f => f.requestSubmit()')
+            p3.wait_for_function('() => S.sheet && S.at', timeout=15000); p3.wait_for_timeout(300)
+            check(shown(p3) is None and 'Practice-Held-B' not in p3.inner_text('body'), 'a fresh sign-in during the hold shows no listings rather than the half-saved one')
+            c3.close()
+            hit('/__practice/release?home=%s&op=practice-held-2' % q(HOME)); refresh(po)
+            check(shown(po) == 'Practice-Held-B' and not held(po), 'once Chris closes it, the next read shows it as he settled it')
+            print('\n7. Option (c): a listing change asked for through the Sheet waits for Chris\'s OK in the Office')
+            urllib.request.urlopen('http://localhost:%d/__practice/mailbox?option=proposals' % PORT, timeout=10).read()
+            cur = json.loads(urllib.request.urlopen(urllib.request.Request('http://localhost:%d/engine' % PORT, data=json.dumps({'type': 'save', 'key': KEY, 'action': 'read', 'entity': 'listing', 'id': h1['id']}).encode()), timeout=10).read())['records'][0]
+            srv.terminate(); srv.wait(5); s = sheet(); s['Save requests'] = [['When', 'Op', 'From', 'Request', 'Result'], ['2026-12-03', 'practice-ask-1', 'helper', json.dumps({'steps': [{'entity': 'listing', 'id': h1['id'], 'base': cur['revision'], 'changes': {'price': 655000}}], 'label': 'price'}), '']]; json.dump(s, open(state, 'w')); srv = serve(); up()
+            urllib.request.urlopen('http://localhost:%d/__practice/drain' % PORT, timeout=10).read()
+            price = lambda: [r for r in sheet()['Listings'][1:] if r[0] == HOME][0][2]
+            p0 = price(); refresh(po)
+            check(str(p0) != '655000' and po.evaluate("() => (S.proposals || []).length") == 1, 'drained: nothing applied (price still %s); the Office lists one change waiting for an OK' % p0)
+            po.locator('[data-act="upkind"][data-k="listing"]').first.click(); po.wait_for_timeout(300)
+            txt = po.inner_text('#needs')
+            check('Change to approve' in txt and 'New: 655000' in txt and ('Now: ' + str(p0)) in txt and 'not verified' in txt, 'it shows every value in full, what it is now, and that the sender is not verified')
+            po.locator('[data-act="propok"]').first.click(); po.wait_for_timeout(1500)
+            check(str(price()) == '655000' and po.evaluate("() => (S.proposals || []).length") == 0, 'Approve applies it (as Chris, through the engine) and it leaves the list')
+            urllib.request.urlopen('http://localhost:%d/__practice/drain' % PORT, timeout=10).read()
+            res = json.loads(sheet()['Save requests'][1][4] or '{}')
+            check(res.get('ok') and res['receipt']['verifiedBy'] == 'office key', 'the mailbox row gets the receipt of what Chris approved')
             check(not errs, 'no script errors on any page' + ('' if not errs else ': ' + errs[0][:200]))
             b.close()
     finally:

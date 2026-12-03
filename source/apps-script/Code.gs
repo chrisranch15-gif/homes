@@ -1790,7 +1790,7 @@ function neighbors_() {
    exact calls #7, #9 and #10 make: source/design/save-path.md. Tests: source/apps-script/test_save_path.js (practice Sheet, failure injection).
    - Who: the caller's key is checked here, on the server. The office key = the owner; WRITER_KEYS (Script property, SHA-256 of each key ->
      { actor, agent, entities }) = a named worker; a row in "Save requests" = someone with edit access to the Sheet (weakest; only for
-     record types marked mailbox). The agent (tenant) always comes from the key, never from the request.
+     fields and actions on its own list, SAVE_MAILBOX_OPTIONS). The agent (tenant) always comes from the key, never from the request.
    - One at a time: everything runs under LockService. The server assigns IDs and revisions; the client never decides what is "newer".
    - Each operation has an ID. The journal ("Saves") holds one row per operation: intent (with before and after images) -> each record ->
      committed. A replay of the same operation returns the same receipt and never writes twice. A half-finished operation is finished, or
@@ -1815,7 +1815,7 @@ const SAVE_REQUEST_HEADERS = ['When', 'Op', 'From', 'Request', 'Result'];
 const SAVE_PART = 45000, SAVE_PLAN_CELLS = 12, SAVE_DESK_PARTS = 4;
 const SAVE_TYPES = {
   listing: { tab: 'Listings', prefix: 'L', head: ['Address', 'City', 'Price', 'Status', 'Sellers', 'Page', 'Desk', 'Portal code', 'Listed', 'Photo', 'Launch plan'],
-    fields: ['address', 'city', 'price', 'status', 'sellers', 'page', 'desk', 'portalCode', 'listed', 'photo', 'launchPlan'], mailbox: true },
+    fields: ['address', 'city', 'price', 'status', 'sellers', 'page', 'desk', 'portalCode', 'listed', 'photo', 'launchPlan'] },
   seller: { tab: 'Sellers', prefix: 'S', head: SELLER_HEADERS, fields: ['code', 'sellers', 'home', 'page', 'listed', 'status', 'photoDay', 'closedOn', 'emails', 'settlement'], links: { listing: 'listing' } },
   offer: { tab: 'Offers', prefix: 'O', head: ['Received', 'Address', 'Buyers', "Buyer's agent", 'Brokerage', 'Price', 'Financing', 'Earnest money', 'Seller credit asked', 'Status', 'Response due', 'Notes', 'Email', 'Closing', 'Inspection', 'SOC offered 17a', 'SOC asked 17b'],
     fields: ['received', 'address', 'buyers', 'agent', 'brokerage', 'price', 'financing', 'earnest', 'credit', 'status', 'responseDue', 'notes', 'email', 'closing', 'inspection', 'soc17a', 'soc17b'], links: { listing: 'listing' } },
@@ -1825,8 +1825,39 @@ const SAVE_TYPES = {
   job: { tab: 'Jobs', prefix: 'J', head: ['Kind', 'Listing', 'Generation', 'Holder', 'Lease until', 'State', 'Output'], fields: ['kind', 'listing', 'generation', 'holder', 'leaseUntil', 'state', 'output'],
     serverOnly: ['generation', 'holder', 'leaseUntil'], links: { listing: 'listing' } },
   deskState: { tab: 'Desk state', prefix: 'K', head: ['Listing', 'Parts', 'Checksum', 'Part 1', 'Part 2', 'Part 3', 'Part 4'], fields: ['listing', 'parts', 'checksum', 'p1', 'p2', 'p3', 'p4'],
-    big: true, links: { listing: 'listing' }, mailbox: true }
+    big: true, links: { listing: 'listing' } }
 };
+/* ---- what the mailbox may change (Chris's choice; source/design/save-path.md, "What the mailbox may change") ----
+   The mailbox's sender is unverified, so it gets an explicit list per record type: the actions (add a record, change one), the fields
+   and the links it may use, and whether a change is applied or only proposed for the owner's OK. Anything not listed is refused.
+   One setting picks the option: the Script property SAVE_MAILBOX.
+     'desk-only'     (b) no listing changes at all; only the Desk's own state. The default, and what any other value means.
+     'hidden-fields' (a) also a listing's Desk link, the one listing field no client sees (checked to be a claude.ai artifact link).
+     'proposals'     (c) listing changes are kept as proposals; nothing applies until the owner approves it in the Office.
+   A field clients see or that opens anything (SAVE_VERIFIED_ONLY) is never applied from the mailbox in any option. */
+const SAVE_VERIFIED_ONLY = { listing: ['address', 'city', 'price', 'status', 'sellers', 'page', 'portalCode', 'listed', 'photo', 'launchPlan'] };
+const SAVE_MAILBOX_DESK = { deskState: { create: true, update: true, fields: ['listing', 'body'], links: ['listing'] } };
+const SAVE_MAILBOX_OPTIONS = {
+  'desk-only': SAVE_MAILBOX_DESK,
+  'hidden-fields': Object.assign({ listing: { update: true, fields: ['desk'], links: [],
+    check: { desk: v => v === '' || /^https:\/\/claude\.ai\/(code\/)?artifact\/[A-Za-z0-9_-]{6,80}(#[a-z-]{1,20})?$/.test(String(v)) } } }, SAVE_MAILBOX_DESK),
+  'proposals': Object.assign({ listing: { update: true, propose: true, fields: SAVE_TYPES.listing.fields.slice(), links: [] } }, SAVE_MAILBOX_DESK)
+};
+const SAVE_PROPOSALS_MAX = 20;   // waiting for the owner at once, per agent: more are refused, so the Sheet can't flood the Office
+function saveMailboxOption_() { const v = String(PropertiesService.getScriptProperties().getProperty('SAVE_MAILBOX') || ''); return Object.prototype.hasOwnProperty.call(SAVE_MAILBOX_OPTIONS, v) ? v : 'desk-only'; }
+function saveMailboxRule_(entity) { const r = SAVE_MAILBOX_OPTIONS[saveMailboxOption_()]; return Object.prototype.hasOwnProperty.call(r, entity) ? r[entity] : null; }
+// '' when the mailbox may make this part as it stands (and rule.propose says whether it waits for the owner); otherwise why not.
+function saveMailboxWhy_(s) {
+  const rule = saveMailboxRule_(s.entity), name = SAVE_TYPES[s.entity] ? SAVE_TYPES[s.entity].tab : String(s.entity);
+  if (!rule) return 'the Sheet mailbox can\u2019t change ' + name + ' (that needs a verified key)';
+  if (!s.id && !rule.create) return 'the Sheet mailbox can\u2019t add to ' + name;
+  if (s.id && !rule.update) return 'the Sheet mailbox can\u2019t change ' + name;
+  const ch = Object.keys(s.changes || {}), no = ch.filter(k => rule.fields.indexOf(k) < 0 || (!rule.propose && (SAVE_VERIFIED_ONLY[s.entity] || []).indexOf(k) >= 0));
+  if (no.length) return 'the Sheet mailbox can\u2019t change ' + no.join(', ') + ' (that needs a verified key)';
+  const nl = Object.keys(s.links || {}).filter(k => (rule.links || []).indexOf(k) < 0); if (nl.length) return 'the Sheet mailbox can\u2019t change the link ' + nl.join(', ');
+  const bad = ch.filter(k => rule.check && rule.check[k] && !rule.check[k](s.changes[k])); if (bad.length) return 'the Sheet mailbox can\u2019t set ' + bad.join(', ') + ' to that';
+  return '';
+}
 
 function saveDigest_(s) { return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8)).replace(/=+$/, ''); }
 function saveImg_(v) { return v instanceof Date ? { $d: v.getTime() } : v; }                       // a Date survives the journal as a Date
@@ -1865,7 +1896,7 @@ function savePrincipal_(key) {
   if (officeOk_(key)) return { id: owner + ':office', actor: 'office', agent: owner, by: 'office key', owner: true };
   return null;
 }
-function saveMayWrite_(P, entity) { return P.owner || (P.mailbox ? !!SAVE_TYPES[entity].mailbox : P.entities.indexOf(entity) >= 0); }
+function saveMayWrite_(P, entity) { return P.owner || (P.mailbox ? !!saveMailboxRule_(entity) : P.entities.indexOf(entity) >= 0); }
 
 /* ---- a tab's record columns ---- */
 function saveCols_(sh, spec, create) {
@@ -1980,6 +2011,8 @@ function saveEndpoint_(d) {
     if (action === 'lease') return saveLease_(P, d);
     if (action === 'save') return saveRun_(P, d);
     if (action === 'resolve') return saveResolve_(P, d);
+    if (action === 'proposals') return saveProposals_(P);
+    if (action === 'decide') return saveDecide_(P, d);
     return { ok: false, reason: 'unknown action' };
   } catch (err) {
     const msg = String(err && err.message || err).slice(0, 200);
@@ -1998,6 +2031,7 @@ function saveStatus_(P, op) {
     const j = saveLogRead_(log, row);
     if (!j.signed) return { ok: false, known: true, held: true, reason: 'That operation’s journal row doesn’t check out, so it waits for the owner. Keep the change.' };
     if (!saveMine_(P, j)) return { ok: true, known: false };
+    if (j.kind === 'proposal') return Object.assign(saveProposalAnswer_(P, j), { known: true });
     const out = { ok: /^committed/.test(j.state), known: true, state: j.state, receipt: j.receipt, note: j.note, latest: saveLatest_(P, j.receipt) };
     if (SAVE_OPEN[j.state]) out.held = true;
     if (j.receipt && j.receipt.reconciledBy) out.reconciled = j.receipt.set;
@@ -2041,13 +2075,14 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
   if (!internal) steps = steps.map(s => { const o = {}; Object.keys(s || {}).forEach(k => { if (k.charAt(0) !== '_') o[k] = s[k]; }); return o; });   // the server-only switches can't come from outside
   // One part per target: a record is named by at most one part of an operation, and a tab is changed either as records or by cells,
   // never both, so every part is planned against the committed state and each record gets exactly one new revision.
-  const ids = {}, recTabs = {}, cellTabs = {};
+  const ids = {}, recTabs = {}, cellTabs = {}; let propose = false, mbWhy = '';   // propose: the mailbox's change waits for the owner's OK (option c); mbWhy: why the mailbox may not (answered after a replay is looked up)
   for (const s of steps) {
     if (s.range || s.append) { if (!P.owner) return { ok: false, reason: 'only the owner may save by cell range' };
       const tab = s.append ? String(s.append) : saveRangeTab_(s.range); if (!tab) return { ok: false, reason: 'range not understood' };
       (cellTabs[tab] = cellTabs[tab] || { range: 0, append: 0 })[s.append ? 'append' : 'range']++; continue; }
     const spec = SAVE_TYPES[s.entity]; if (!spec) return { ok: false, reason: 'unknown record type' };
-    if (!saveMayWrite_(P, s.entity)) return { ok: false, reason: 'not allowed to save ' + s.entity + ' records' };
+    if (P.mailbox) { const why = saveMailboxWhy_(s); if (why) mbWhy = mbWhy || why; else if (saveMailboxRule_(s.entity).propose) propose = true; }
+    else if (!saveMayWrite_(P, s.entity)) return { ok: false, reason: 'not allowed to save ' + s.entity + ' records' };
     if (s.id && spec.immutable) return { ok: false, reason: spec.tab + ' records never change once saved; save a new one that links to it' };
     const bad = Object.keys(s.changes || {}).filter(k => (spec.big ? ['listing', 'body'] : spec.fields).indexOf(k) < 0 || (spec.serverOnly || []).indexOf(k) >= 0);
     if (bad.length && !s._server) return { ok: false, reason: 'unknown or server-only field: ' + bad.join(', ') };
@@ -2069,12 +2104,17 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
       if (!j.signed) return { ok: false, held: true, reason: 'That operation\u2019s journal row doesn\u2019t check out, so it waits for the owner. Keep the change; nothing was saved again.' };
       if (!saveMine_(P, j)) return { ok: false, reason: 'no such operation' };
       if (j.reqHash !== reqHash) return { ok: false, reason: 'that operation id was already used for a different change; nothing was saved' };
+      if (j.kind === 'proposal') return saveProposalAnswer_(P, j);
       const ok = /^committed/.test(j.state);   // the answer is what was committed then (from the journal), never today's view
       const out = { ok, repeat: true, state: j.state, receipt: j.receipt, records: ok ? saveJournalViews_(j) : [], latest: saveLatest_(P, j.receipt) };   // latest: never show records over a newer revision
       if (SAVE_OPEN[j.state]) out.held = true;   // still waiting for recovery or the owner: keep the change
       if (j.receipt && j.receipt.reconciledBy) out.reconciled = j.receipt.set;
       return out;
     }
+    // A new mailbox operation is checked against the list as it is now; one already journaled (a proposal waiting, or committed) keeps
+    // answering from its journal row above, whatever the setting has become since.
+    if (mbWhy) return { ok: false, reason: mbWhy + '. Nothing was saved.' };
+    if (propose && d.fence) return { ok: false, reason: 'a change that waits for the owner\u2019s OK can\u2019t be part of a job\u2019s run. Nothing was saved.' };
     const held = saveHeld_(log, P.agent);
     if (held.all) return { ok: false, held: true, reason: held.all + '. Nothing was saved.' };
     for (const s of steps) { const h = s.range || s.append ? saveHeldWhy_(held, null, null, s.append ? String(s.append) : saveRangeTab_(s.range)) : s.id ? saveHeldWhy_(held, s.entity, String(s.id)) : saveHeldWhy_(held, s.entity, null);
@@ -2142,6 +2182,7 @@ function saveRun_(P, d, internal) {   // internal: called by the engine itself, 
         return { ok: false, reason: 'two parts of one save change the same cells (' + x.name + ', ' + y.name + '). Nothing was saved.' }; }
     const receipt = { op, kind: steps.length > 1 ? 'transition' : 'save', state: 'committed', records: plan.filter(p => p.t === 'rec').map(p => ({ entity: p.e, id: p.id, revision: p.rev, revId: p.id + '@' + p.rev })),
       ranges: plan.filter(p => p.t !== 'rec').map(p => p.t === 'append' ? p.tab + '!' + p.at + ':' + (p.at + p.after.length - 1) : p.a1), actor: P.actor, agent: P.agent, verifiedBy: P.by, at: new Date().toISOString(), label: saveText_(d.label || '', 80) };
+    if (propose) return saveProposalKeep_(P, log, op, reqHash, steps, d, receipt);   // option (c): kept for the owner, nothing applied
     const lp = plan.find(p => p.lease);   // a lease's grant is part of its receipt, so a replay answers with the generation granted then
     if (lp) { const a = lp.after.map(saveUnimg_); receipt.lease = { job: lp.id, generation: Number(a[2]), holder: String(a[3]), until: a[4] instanceof Date ? a[4].toISOString() : String(a[4]), revision: lp.rev }; }
     started = true;
@@ -2536,22 +2577,103 @@ function saveRecoverOne_(log, j) {
 /* ---- the mailbox: writers that can only reach the Sheet (the claude.ai copies, AI jobs through the Sheets connector) ---- */
 // They append one row to "Save requests": [when, op, from, JSON {steps,...}, '']. The engine applies it here, under the same lock and
 // journal, and writes the result back on that row. Appending the same op twice is harmless: the second is answered with the same receipt.
+// A long request may start with "~" and go on in the cells after Result, each starting with "~" (the Desk's mailbox, #7). What it may
+// change is the list above (saveMailboxWhy_). Every pass stamps F1 "Drained <time> agent=<agent>", so a copy that only sees the Sheet
+// can tell the mailbox is really being drained (nothing looks connected when it isn't).
+function saveDrainReq_(r) {
+  const head = String(r[3] == null ? '' : r[3]); if (head.charAt(0) !== '~') return head;
+  let s = head.slice(1); for (let k = SAVE_REQUEST_HEADERS.length; k < r.length; k++) { const c = String(r[k] == null ? '' : r[k]); if (!c) break; if (c.charAt(0) !== '~') return ''; s += c.slice(1); }
+  return s;
+}
 function saveDrain_() {
   if (!saveOn_()) return 0;
-  const ss = book_(), sh = ss.getSheetByName('Save requests'); if (!sh || sh.getLastRow() < 2) return 0;
   const props = PropertiesService.getScriptProperties(), owner = props.getProperty('OWNER_AGENT') || 'owner';
-  const v = sh.getRange(2, 1, sh.getLastRow() - 1, SAVE_REQUEST_HEADERS.length).getValues(); let n = 0;
+  const sh = tab_('Save requests', SAVE_REQUEST_HEADERS);   // the Desk appends here, so the tab is made (once) when saving is on
+  const v = sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(sh.getLastColumn(), SAVE_REQUEST_HEADERS.length)).getValues(); let n = 0, trouble = false;
   v.forEach((r, i) => {
     if (String(r[4] || '') || !String(r[1] || '')) return;
     const from = String(r[2] || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 30) || 'sheet';
     const P = { id: owner + ':sheet-' + from, actor: 'sheet-' + from, agent: owner, by: 'Sheet edit access (unverified sender)', mailbox: true, entities: [] };
-    let req = null; try { req = JSON.parse(String(r[3] || '')); } catch (e) { req = null; }
+    let req = null; try { req = JSON.parse(saveDrainReq_(r)); } catch (e) { req = null; }
     let res; try { res = req ? saveRun_(P, Object.assign({}, req, { op: String(r[1]) })) : { ok: false, reason: 'request not understood' }; } catch (e) { res = { ok: false, unknown: true, reason: String(e.message || e).slice(0, 200) }; }
-    if (res.busy || res.unknown || res.held) return;   // left for the next pass (held: until the stopped save it waits on is finished or closed)
+    if (res.busy || res.unknown) trouble = true;
+    if (res.busy || res.unknown || res.held || res.proposed) return;   // left for the next pass (held: until the stopped save it waits on is finished or closed; proposed: until the owner decides)
     // agent: the agent this mailbox saves as (the Desk reads it here; see save-path.md)
     sh.getRange(i + 2, 5).setValue(JSON.stringify(res.ok ? { ok: true, agent: owner, receipt: res.receipt } : { ok: false, agent: owner, conflict: !!res.conflict, reason: res.reason }).slice(0, SAVE_PART)); n++;
   });
+  // The stamp says a pass finished (rows waiting on a held save or the owner are normal); a pass that hit trouble leaves it to age, and
+  // a fresh stamp (under 30 minutes) isn't rewritten, so an idle pass writes nothing.
+  const st = /^Drained (\S+) agent=(\S+)$/.exec(String(sh.getRange(1, SAVE_REQUEST_HEADERS.length + 1).getValue() || ''));
+  if (!trouble && !(st && st[2] === owner && Date.now() - Date.parse(st[1]) < 30 * 60000)) sh.getRange(1, SAVE_REQUEST_HEADERS.length + 1).setValue('Drained ' + new Date().toISOString() + ' agent=' + owner);
   return n;
+}
+
+/* ---- option (c): the mailbox's listing changes wait for the owner's OK in the Office ----
+   A proposal is a journal row (kind "proposal", state "proposed") with the change as it was asked, checked against the committed revision
+   it names, signed like every row, and nothing applied. The owner sees it (action "proposals") and approves or declines it (action
+   "decide"). Approving applies it as the owner, as its own operation, against the revision it named: if the record changed since, it is
+   a conflict and nothing is applied. The mailbox row then gets the receipt of what was applied (or "not approved"). */
+function saveProposalAnswer_(P, j) {
+  if (j.state === 'proposed') return { ok: false, proposed: true, state: j.state, receipt: j.receipt, reason: 'Waiting for the owner\u2019s OK in the Office. Nothing changes until then.' };
+  if (j.state === 'approved') return { ok: true, repeat: true, state: j.state, receipt: j.receipt, records: [], latest: saveLatest_(P, j.receipt) };
+  return { ok: false, repeat: true, state: j.state, receipt: j.receipt, reason: 'The owner didn\u2019t approve this change. Nothing was saved.' };
+}
+function saveProposalsWaiting_(log, agent) { const n = log.getLastRow(); return n < 2 ? 0 : log.getRange(2, 1, n - 1, 7).getValues().filter(r => String(r[2]) === agent && String(r[5]) === 'proposal' && String(r[6]) === 'proposed').length; }
+function saveProposalKeep_(P, log, op, reqHash, steps, d, r0) {   // the caller holds the lock and has checked every part (nothing is created)
+  if (saveProposalsWaiting_(log, P.agent) >= SAVE_PROPOSALS_MAX) return { ok: false, reason: 'Too many changes are already waiting for the owner\u2019s OK. Nothing was saved.' };
+  const keep = steps.map(s => { const k = { entity: String(s.entity), changes: s.changes || {} }; if (s.id) { k.id = String(s.id); k.base = Number(s.base); } if (s.links) k.links = s.links; return k; });
+  const receipt = { op, kind: 'proposal', state: 'proposed', records: r0.records.filter(x => steps.some(s => String(s.id || '') === x.id)).map(x => ({ entity: x.entity, id: x.id, base: x.revision - 1 })), actor: P.actor, agent: P.agent, verifiedBy: P.by, at: r0.at, label: r0.label };
+  saveJournal_(log, op, P, 'proposal', 'proposed', receipt, reqHash, [{ t: 'proposal', steps: keep, requires: (d.requires || []).map(x => ({ entity: String(x.entity), id: String(x.id), revision: Number(x.revision) })) }]);
+  return saveProposalAnswer_(P, saveLogRead_(log, saveLogFind_(log, op)));
+}
+function saveProposals_(P) {
+  if (!P.owner) return { ok: false, reason: 'only the owner sees the changes waiting for an OK' };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, busy: true, reason: 'Busy for a moment. Try again.' };
+  try {
+    saveRecover_();
+    const log = book_().getSheetByName('Saves'), n = log ? log.getLastRow() : 0; if (n < 2) return { ok: true, proposals: [] };
+    const held = saveHeld_(log, P.agent), open = saveOpenGet_() || [], out = [];
+    log.getRange(2, 1, n - 1, 7).getValues().forEach((r, i) => {
+      if (String(r[5]) !== 'proposal' || String(r[6]) !== 'proposed' || String(r[2]) !== P.agent || open.indexOf(String(r[0])) >= 0) return;   // an open save is never a proposal (resolve closes it)
+      const j = saveLogRead_(log, i + 2), p = Array.isArray(j.plan) && j.plan[0];
+      if (!j.signed || !p || p.t !== 'proposal') { out.push({ op: j.op, bad: true, reason: 'This one doesn\u2019t check out, so it can only be declined.' }); return; }
+      out.push({ op: j.op, at: (j.receipt && j.receipt.at) || '', from: j.actor.replace(/^sheet-/, ''), verifiedBy: j.by, label: (j.receipt && j.receipt.label) || '',
+        steps: p.steps.map(s => { const now = s.id && SAVE_TYPES[s.entity] ? (saveReadIn_(P, { entity: s.entity, id: s.id }, held).records || [])[0] : null, cur = {};
+          if (now && !now.held) Object.keys(s.changes).forEach(k => { cur[k] = now.fields[k]; });
+          return { entity: s.entity, id: s.id, base: s.base, changes: s.changes, now: now ? (now.held ? { held: true } : { revision: now.revision, fields: cur, address: now.fields.address || '' }) : null }; }) });
+    });
+    return { ok: true, proposals: out };
+  } finally { lock.releaseLock(); }
+}
+function saveDecide_(P, d) {
+  if (!P.owner) return { ok: false, reason: 'only the owner approves or declines a waiting change' };
+  const how = String(d.decision || ''); if (how !== 'approve' && how !== 'decline') return { ok: false, reason: 'Say approve or decline. Nothing was changed.' };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return { ok: false, busy: true, reason: 'Busy for a moment. Nothing was changed; try again.' };
+  try {
+    saveRecover_();
+    const log = saveLog_(), row = saveLogFind_(log, String(d.op || '')); if (!row) return { ok: false, reason: 'no such change' };
+    const j = saveLogRead_(log, row), at = new Date().toISOString();
+    if (j.kind !== 'proposal' || j.agent !== P.agent) return { ok: false, reason: 'no such change' };
+    if (j.state === 'approved' || j.state === 'declined') return { ok: j.state === (how === 'approve' ? 'approved' : 'declined'), repeat: true, state: j.state, receipt: j.receipt, reason: 'That change was already ' + j.state + '.' };
+    if (j.state !== 'proposed') return { ok: false, reason: 'that change isn\u2019t waiting for an OK' };
+    if (!j.signed) {   // never applied: what it says can't be trusted
+      const open = saveOpenGet_(); if (!open || open.indexOf(j.op) >= 0) return { ok: false, reason: 'That row belongs to a save that is still open, so it isn\u2019t a change to decline. Close it as a save that needs a look (resolve). Nothing was changed.' };
+      if (how !== 'decline') return { ok: false, reason: 'That one doesn\u2019t check out, so it can only be declined. Nothing was changed.' };
+      saveLogForce_(log, j, 'declined', { op: j.op, kind: 'proposal', state: 'declined', decidedBy: P.by, decidedAt: at }, 'declined by the owner (the row did not check out)'); return { ok: true, state: 'declined' };
+    }
+    if (how === 'decline') { saveLogState_(log, row, 'declined', Object.assign({}, j.receipt, { state: 'declined', decidedBy: P.by, decidedAt: at }), 'declined by the owner'); return { ok: true, state: 'declined' }; }
+    const p = Array.isArray(j.plan) && j.plan[0]; if (!p || p.t !== 'proposal') return { ok: false, reason: 'That change can\u2019t be read; decline it. Nothing was changed.' };
+    let applyOp = '';   // the same approval twice applies once; one that stopped and was undone gets a fresh attempt
+    for (let k = 0; k < 10 && !applyOp; k++) { const c = 'ok-' + saveDigest_('proposal|' + j.op + (k ? '|' + k : '')).slice(0, 40), at2 = saveLogFind_(log, c);
+      if (!at2) { applyOp = c; break; } const a = saveLogRead_(log, at2);
+      if (/^committed/.test(a.state) || SAVE_OPEN[a.state] || !a.signed) applyOp = c; }   // committed: answered from the journal; open or unchecked: its answer says it waits
+    if (!applyOp) return { ok: false, reason: 'This change couldn\u2019t be applied after several tries; decline it and ask for it again. Nothing was changed.' };
+    const r = saveRun_(P, { op: applyOp, steps: p.steps.map(s => ({ entity: s.entity, id: s.id, base: s.base, changes: s.changes, links: s.links })),
+      requires: (p.requires || []).map(x => ({ entity: x.entity, id: x.id, revision: x.revision })), label: 'approved: ' + String((j.receipt && j.receipt.label) || 'a change from the Sheet') }, true);
+    if (!r.ok) return Object.assign({}, r, { reason: (r.reason || 'Not applied.') + (r.conflict ? ' It still waits; decline it or ask for it again.' : '') });
+    saveLogState_(log, row, 'approved', Object.assign({}, r.receipt, { proposal: j.op, approvedAs: applyOp, decidedBy: P.by, decidedAt: at }), 'approved by the owner');
+    return { ok: true, state: 'approved', receipt: r.receipt, records: r.records };
+  } finally { lock.releaseLock(); }
 }
 
 /* ---- one-time IDs for existing rows (practice first; on the live Sheet only with Chris's OK) ---- */

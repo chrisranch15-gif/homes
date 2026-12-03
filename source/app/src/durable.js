@@ -420,11 +420,49 @@ const Durable = (function () {
     if (cannotKeep) parts.push('<span>This device can’t keep unsaved changes</span>');
     el.innerHTML = parts.join('<span aria-hidden="true">·</span>');
   }
+  /** sheetHeld(rawCall, sheet, since): what a stopped save still has open, read straight from the Sheet (the claude.ai copies read through
+      the Sheets connector, outside the engine's lock, so they check this themselves; see save-path.md, "Reading through the connector").
+      Shared by the Office (loadSheet) and the Desk (#7). From the journal ("Saves"), every row in an open state holds:
+        ids[recordId], recordTabs[tab] (the tab of each record in its receipt), tabs[tab] (each tab of a cell range: the whole tab).
+      An open migration, an open row whose receipt can't be read or names nothing, or a record type this doesn't know: all (everything).
+      No Saves tab: nothing is held (the save path never ran). Anything else that can't be read, or a journal whose columns moved, throws:
+      the caller shows nothing new (fail closed). since: a row count from an earlier call; the tabs any row after it touched (whatever its
+      state: a save that landed in between) come back in since[tab] ('*': unknown, or the journal got shorter). 0 is a count too (no journal
+      yet). rows: the row count now. */
+  const SAVE_TABS = { listing: 'Listings', seller: 'Sellers', offer: 'Offers', buyerDeal: 'Buyer deals', document: 'Documents', job: 'Jobs', deskState: 'Desk state' };
+  const OPEN_SAVE = { intent: 1, undoing: 1, 'needs a look': 1 };
+  async function sheetHeld(rawCall, sheet, since) {
+    const call = rawCall || raw, missing = x => /unable to parse range/i.test(String(x));   // only "no such tab"; any other error fails closed
+    const get = async range => { let r; try { r = await call('Google Sheets', 'get_values', { spreadsheetId: sheet, range }); } catch (e) { if (missing(e && e.message || e)) return null; throw new Error('the list of saves can’t be read'); }
+      if (!r || typeof r !== 'object' || Array.isArray(r) || r.error || r.isError) { if (missing(JSON.stringify(r || '').slice(0, 400))) return null; throw new Error('the list of saves can’t be read'); }
+      if (r.values === undefined) return []; if (!Array.isArray(r.values) || !r.values.every(Array.isArray)) throw new Error('the list of saves can’t be read'); return r.values; };
+    const out = { all: '', ids: {}, tabs: {}, recordTabs: {}, since: {}, rows: 0 }, v = await get("'Saves'!A1:G");
+    const has = typeof since === 'number';
+    if (v === null) { if (has && since > 0) out.since['*'] = 1; return out; }   // no journal: nothing is open (one that went away since: unknown)
+    if (v.length && ['Op', 'When', 'Agent', 'Actor', 'Verified by', 'Kind', 'State'].some((h, i) => String(v[0][i] || '') !== h)) throw new Error('the list of saves has moved columns');
+    out.rows = v.length; if (has && v.length < since) out.since['*'] = 1;
+    const want = []; v.forEach((r, i) => { if (i && (OPEN_SAVE[String(r[6] || '')] || (has && i >= since))) want.push(i); });
+    if (!want.length) return out;
+    const h = await get("'Saves'!H" + (want[0] + 1) + ':H' + (want[want.length - 1] + 1)); if (h === null) throw new Error('the list of saves can’t be read');
+    const tabOfRange = x => String(x).split('!')[0].replace(/^'|'$/g, '').replace(/''/g, "'");
+    want.forEach(i => {
+      const r = v[i], op = String(r[0] || ''), open = OPEN_SAVE[String(r[6] || '')], why = 'a save that stopped part way (' + op + ') still has it open';
+      let rc = null; try { rc = JSON.parse(String(((h[i - want[0]] || [])[0]) || 'null')); } catch (e) { rc = null; }
+      const recs = rc && Array.isArray(rc.records) ? rc.records : null, ranges = rc && Array.isArray(rc.ranges) ? rc.ranges : [];
+      if (has && i >= since) { if (!recs) out.since['*'] = 1; else { recs.forEach(x => { out.since[SAVE_TABS[x.entity] || '*'] = 1; }); ranges.forEach(x => { out.since[tabOfRange(x)] = 1; }); } }
+      if (!open) return;
+      if (/^migrate/.test(String(r[5] || ''))) { out.all = out.all || 'saving is closed until the ID migration checks out'; return; }
+      if (!recs || (!recs.length && !ranges.length) || recs.some(x => !SAVE_TABS[x.entity])) { out.all = out.all || why; return; }   // touched something unknown: fail closed
+      recs.forEach(x => { out.ids[x.id] = why; out.recordTabs[SAVE_TABS[x.entity]] = why; });
+      ranges.forEach(x => { const t = tabOfRange(x); if (t) out.tabs[t] = why; });
+    });
+    return out;
+  }
   /** start(rawCall, changed, isEnabled, isConnected, scopeName): wiring only. Nothing is sent or shown until signIn(). */
   function start(rawCall, changed, isEnabled, isConnected, scopeName) {
     raw = rawCall; onChange = changed || null; enabled = isEnabled || enabled; connected = isConnected || connected; scope = String(scopeName || '');
   }
-  return { start, signIn, signOut, call, save, flush, bar, forget, again, useMine,
+  return { start, signIn, signOut, call, save, flush, bar, forget, again, useMine, sheetHeld,
     waiting: () => (who ? safeList().filter(mine) : []), count: () => (who ? safeList().filter(x => mine(x) && x.state === 'pending').length : 0),
     principal: () => (who ? who.principal : null), _norm: norm, _rowEq: rowEq, _open: open };
 })();

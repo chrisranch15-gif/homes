@@ -222,14 +222,18 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
 
 // ---------- 11. the mailbox: writers that only reach the Sheet ----------
 { const w = world(), req = w.b.insertSheet('Save requests'); req.appendRow(['When', 'Op', 'From', 'Request', 'Result']);
-  const o = op(), body = JSON.stringify({ steps: [{ entity: 'listing', changes: { address: '8 Mailbox Way' } }] });
+  const L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '8 Mailbox Way' } }] }).receipt.records[0].id;
+  const o = op(), body = JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: L, body: 'mailbox desk' }, links: { listing: L } }] });
   req.appendRow(['12/3/2026', o, 'desk', body, '']); req.appendRow(['12/3/2026', o, 'desk', body, '']);   // appended twice (a retry)
-  t(w.E.call('saveDrain_') === 2 && w.read('listing').records.filter(r => r.fields.address === '8 Mailbox Way').length === 1, 'a request appended twice is applied once');
+  t(w.E.call('saveDrain_') === 2 && w.read('deskState').records.filter(r => r.fields.body === 'mailbox desk').length === 1, 'a request appended twice is applied once');
   const res = req.rows.slice(1).map(r => JSON.parse(r[4])); t(res[0].ok && res[1].ok && res[0].receipt.records[0].id === res[1].receipt.records[0].id, 'both rows get the same receipt');
   t(/sheet-desk/.test(res[0].receipt.actor) && /unverified/.test(res[0].receipt.verifiedBy), 'the receipt says plainly who: Sheet edit access, sender unverified');
   req.appendRow(['12/3/2026', op(), 'desk', JSON.stringify({ steps: [{ entity: 'offer', changes: { status: 'Accepted' } }] }), '']);
   w.E.call('saveDrain_'); t(!JSON.parse(req.rows[3][4]).ok && !w.read('offer').records.length, 'an offer can’t be saved through the mailbox (needs a verified key)');
-  const w0 = w.b.writes; t(w.E.call('saveDrain_') === 0 && w.b.writes === w0, 'a second pass writes nothing'); }
+  const w0 = w.b.writes; t(w.E.call('saveDrain_') === 0 && w.b.writes === w0 && /^Drained \S+ agent=chris$/.test(req.rows[0][5]), 'a second pass writes nothing (its stamp in F1, "Drained <time> agent=chris", is still fresh)');
+  req.rows[0][5] = 'Drained 2026-12-01T00:00:00.000Z agent=chris'; w.E.call('saveDrain_'); t(req.rows[0][5] !== 'Drained 2026-12-01T00:00:00.000Z agent=chris', 'an old stamp is renewed by the next pass that finishes');
+  req.rows[0][5] = 'Drained 2026-12-01T00:00:00.000Z agent=chris'; req.appendRow(['12/3/2026', op(), 'desk', JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: 'x', body: 'y' } }] }), '']);
+  w.E.lock.busy = true; w.E.call('saveDrain_'); w.E.lock.busy = false; t(req.rows[0][5] === 'Drained 2026-12-01T00:00:00.000Z agent=chris', 'a pass that couldn’t get through (busy) doesn’t renew the stamp'); }
 
 // ---------- 12. agents are separate ----------
 { const w = world(), mine = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: F.HOME } }] }).receipt.records[0].id;
@@ -445,11 +449,12 @@ const allState = x => [one(x.w, 'offer', x.O).fields.status, one(x.w, 'listing',
   t(!m.ok && !/were written/.test(m.reason) && /link listing/.test(m.problems.join(' ')) && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'x' } }] }).held, 'a run with nothing to add that doesn’t check out says so (nothing written) and closes saving too');
   sh.rows[r][lc] = ''; const m2 = w.E.call('saveMigrate_'); t(m2.ok && w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'x' } }] }).ok, 'fixed and run again: open'); }
 { const w = world(), req = w.b.insertSheet('Save requests'); req.appendRow(['When', 'Op', 'From', 'Request', 'Result']);
-  const L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '9 Mailbox Rd' } }] }).receipt.records[0].id, log = w.b.getSheetByName('Saves');
-  jrow(w, 'op-held-row-1', 'save', 'needs a look', { records: [{ entity: 'listing', id: L, revision: 2 }] }, []);
-  const o = op(), body = JSON.stringify({ steps: [{ entity: 'listing', id: L, base: 1, changes: { status: 'Active' } }] }); req.appendRow(['12/3/2026', o, 'desk', body, '']);
+  const L0 = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '9 Mailbox Rd' } }] }).receipt.records[0].id, log = w.b.getSheetByName('Saves');
+  const L = w.save({ op: op(), steps: [{ entity: 'deskState', changes: { listing: L0, body: 'v1' }, links: { listing: L0 } }] }).receipt.records[0].id;
+  jrow(w, 'op-held-row-1', 'save', 'needs a look', { records: [{ entity: 'deskState', id: L, revision: 2 }] }, []);
+  const o = op(), body = JSON.stringify({ steps: [{ entity: 'deskState', id: L, base: 1, changes: { body: 'v2' } }] }); req.appendRow(['12/3/2026', o, 'desk', body, '']);
   w.E.call('saveDrain_'); t(req.rows[1][4] === '', 'a mailbox request that waits on a held record is left for the next pass (not answered as refused)');
-  t(w.api(OFFICE, { action: 'resolve', op: 'op-held-row-1', outcome: 'reconcile', records: [named(w, 'listing', L)] }).ok, 'Chris reconciles the held save (names the record as he checked it)'); w.E.call('saveDrain_'); t(JSON.parse(req.rows[1][4]).ok && one(w, 'listing', L).fields.status === 'Active', 'once Chris closes the held save, the next pass applies it');
+  t(w.api(OFFICE, { action: 'resolve', op: 'op-held-row-1', outcome: 'reconcile', records: [named(w, 'deskState', L)] }).ok, 'Chris reconciles the held save (names the record as he checked it)'); w.E.call('saveDrain_'); t(JSON.parse(req.rows[1][4]).ok && one(w, 'deskState', L).fields.body === 'v2', 'once Chris closes the held save, the next pass applies it');
   req.appendRow(['12/3/2026', o, 'Desk app', body, '']); w.E.call('saveDrain_');
   t(JSON.parse(req.rows[2][4]).ok && JSON.parse(req.rows[2][4]).receipt.op === o, 'the same op appended again with a different "From" gets the same receipt (From is not an identity)'); }
 { const w = world(), o = op(), body = { op: o, steps: [{ entity: 'listing', changes: { address: '10 Text Rd', launchPlan: '=SUM(x)' } }] };
@@ -628,7 +633,8 @@ const handEdit = (x, tab, id, col, v) => { x.w.b.getSheetByName(tab).rows.find(r
   t(!v3.ok && v3.problems.some(p => /tab Offers is not as it was copied/.test(p)), 'a restore that isn\u2019t exactly the copy fails the check, naming the tab'); }
 { const w = world(), req = w.b.insertSheet('Save requests'); req.appendRow(['When', 'Op', 'From', 'Request', 'Result']);
   req.appendRow(['12/3/2026', op(), 'desk', JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: 'L-nosuchnosuchnosuch12', body: 'x' } }] }), '']);
-  req.appendRow(['12/3/2026', op(), 'desk', JSON.stringify({ steps: [{ entity: 'listing', changes: { address: 'Mailbox Rd' } }] }), '']); w.E.call('saveDrain_');
+  const L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: 'Mailbox Rd' } }] }).receipt.records[0].id;
+  req.appendRow(['12/3/2026', op(), 'desk', JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: L, body: 'b' }, links: { listing: L } }] }), '']); w.E.call('saveDrain_');
   t(JSON.parse(req.rows[1][4]).agent === 'chris' && JSON.parse(req.rows[2][4]).agent === 'chris' && JSON.parse(req.rows[2][4]).ok, 'the mailbox answer names the agent it saved as (refused or saved)'); }
 
 // code review of round 3 (Dec 3)
@@ -651,6 +657,85 @@ const handEdit = (x, tab, id, col, v) => { x.w.b.getSheetByName(tab).rows.find(r
 { const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '7 Drift Rd' } }] }).receipt.records[0].id, o = op(), body = { op: o, steps: [{ entity: 'listing', id: L, base: 1, changes: { status: 'Pending' } }] };
   w.save(body); w.b.getSheetByName('Listings').rows.find(r => r.includes(L))[2] = 999;   // ripple_ or a hand edit, revision unchanged
   const re = w.save(body); t(re.repeat && re.latest[0].revision === 3 && re.latest[0].drift, 'a replay’s "latest" counts a change made outside the path as a newer revision (so the client reads it again)'); }
+
+// ---------- 18. round 4 (Codex 6164007764): what the mailbox may change, one setting for Chris's choice ----------
+const mbox = w => { const req = w.b.getSheetByName('Save requests') || w.b.insertSheet('Save requests'); if (!req.rows.length) req.appendRow(['When', 'Op', 'From', 'Request', 'Result']); return req; };
+const ask = (w, steps, from, extra) => { const o = op(), req = mbox(w); req.appendRow(['12/3/2026', o, from || 'desk', JSON.stringify(Object.assign({ steps }, extra || {})), '']); w.E.call('saveDrain_'); const c = req.rows[req.rows.length - 1][4]; return { o, res: c ? JSON.parse(c) : null, row: req.rows.length - 1 }; };
+const answer = (w, a) => { const c = mbox(w).rows[a.row][4]; return c ? JSON.parse(c) : null; };
+const mworld = () => { const w = world(), L = w.save({ op: op(), steps: [{ entity: 'listing', changes: { address: '12 Choice Ct', price: 600000, status: 'Active', page: 'https://example.test/12', desk: '' } }] }).receipt.records[0].id; return { w, L }; };
+const CLIENT = { address: 'x', city: 'x', price: 1, status: 'Sold', sellers: 'x', page: 'https://evil.test', portalCode: 'ABC123', listed: '2026-12-01', photo: 'https://evil.test/p.jpg', launchPlan: 'https://evil.test/plan' };
+{ const { w, L } = mworld();   // (b) the default: deskState only
+  t(w.E.call('saveMailboxOption_') === 'desk-only', '(b) is the default until Chris chooses');
+  w.E.props.SAVE_MAILBOX = 'yes please'; t(w.E.call('saveMailboxOption_') === 'desk-only', 'a setting that isn’t one of the three means (b)'); delete w.E.props.SAVE_MAILBOX;
+  const n0 = w.read('listing').records.length, cr = ask(w, [{ entity: 'listing', changes: { address: 'Mailbox Made Rd' } }]);
+  t(!cr.res.ok && /verified key/.test(cr.res.reason) && w.read('listing').records.length === n0, '(b) the mailbox can’t add a listing');
+  t(Object.keys(CLIENT).concat(['desk']).every(k => { const a = ask(w, [{ entity: 'listing', id: L, base: 1, changes: { [k]: CLIENT[k] || 'https://claude.ai/artifact/abcdef123' } }]); return !a.res.ok; }) && one(w, 'listing', L).revision === 1, '(b) no listing field changes by mailbox, the Desk link included');
+  const d = ask(w, [{ entity: 'deskState', changes: { listing: L, body: 'desk only' }, links: { listing: L } }]); t(d.res.ok && d.res.receipt.records[0].entity === 'deskState', '(b) the Desk’s own state still saves by mailbox');
+  t(!ask(w, [{ entity: 'deskState', id: d.res.receipt.records[0].id, base: 1, changes: { checksum: 'x' } }]).res.ok, '(b) only the Desk state’s listing and body, never its parts or checksum');
+  t(!ask(w, [{ entity: 'deskState', changes: { listing: L, body: 'x' } }, { entity: 'listing', id: L, base: 1, changes: { desk: 'https://claude.ai/artifact/abcdef123' } }]).res.ok && w.read('deskState').records.length === 1, '(b) one listing part refuses the whole request (nothing of it saved)');
+  t(!ask(w, [{ entity: 'deskState', changes: { listing: L, body: 'x' } }], 'desk', { requires: [{ entity: 'listing', id: L, revision: 1 }] }).res.ok, '(b) the mailbox can’t even depend on a listing (it can’t read listings)');
+  t(w.save({ op: op(), steps: [{ entity: 'listing', id: L, base: 1, changes: { price: 610000 } }] }).ok, '(b) the verified Office key still changes the price'); }
+{ const { w, L } = mworld(); w.E.props.SAVE_MAILBOX = 'hidden-fields';   // (a) only fields no client sees
+  t(Object.keys(CLIENT).every(k => !ask(w, [{ entity: 'listing', id: L, base: 1, changes: { [k]: CLIENT[k] } }]).res.ok) && one(w, 'listing', L).revision === 1, '(a) status, price, page, photo, portal code, launch plan and every client-seen field are refused');
+  const ok = ask(w, [{ entity: 'listing', id: L, base: 1, changes: { desk: 'https://claude.ai/artifact/Abc_def-123#desk' } }]);
+  t(ok.res.ok && one(w, 'listing', L).fields.desk === 'https://claude.ai/artifact/Abc_def-123#desk' && one(w, 'listing', L).fields.status === 'Active', '(a) the Desk link (no client sees it) changes, and nothing else does');
+  t(['javascript:alert(1)', 'https://evil.test/claude.ai/artifact/x', 'https://claude.ai.evil.test/artifact/abcdefg', '=HYPERLINK("x")'].every(v => !ask(w, [{ entity: 'listing', id: L, base: 2, changes: { desk: v } }]).res.ok) && one(w, 'listing', L).revision === 2, '(a) the Desk link must be a claude.ai artifact link');
+  t(!ask(w, [{ entity: 'listing', changes: { desk: 'https://claude.ai/artifact/abcdef123' } }]).res.ok, '(a) the mailbox still can’t add a listing');
+  t(!ask(w, [{ entity: 'listing', id: L, base: 2, changes: { desk: '' }, links: { listing: L } }]).res.ok, '(a) no links on a listing');
+  t(!ask(w, [{ entity: 'listing', id: L, base: 2, changes: { desk: 'https://claude.ai/artifact/abcdef123', status: 'Sold' } }]).res.ok && one(w, 'listing', L).fields.status === 'Active', '(a) a hidden field with a client-seen one is refused whole');
+  t(!ask(w, [{ entity: 'offer', changes: { status: 'Accepted' } }]).res.ok && !ask(w, [{ entity: 'seller', changes: { code: 'X' } }]).res.ok, '(a) offers and sellers still need a verified key'); }
+{ const { w, L } = mworld(); w.E.props.SAVE_MAILBOX = 'proposals';   // (c) proposals the owner approves in the Office
+  const before = w.b.writes, p = ask(w, [{ entity: 'listing', id: L, base: 1, changes: { price: 625000, status: 'Pending' } }], 'helper', { label: 'price change' });
+  t(p.res === null && one(w, 'listing', L).revision === 1 && one(w, 'listing', L).fields.price === 600000, '(c) a listing change is kept as a proposal: nothing applied, the mailbox row waits');
+  t(w.journal().some(r => r[0] === p.o && r[5] === 'proposal' && r[6] === 'proposed'), '(c) the proposal is a signed journal row');
+  const list = w.api(OFFICE, { action: 'proposals' });
+  t(list.ok && list.proposals.length === 1 && list.proposals[0].steps[0].changes.price === 625000 && list.proposals[0].steps[0].now.fields.price === 600000 && list.proposals[0].from === 'helper', '(c) the owner sees exactly what would change, from what, and the unverified sender');
+  t(!w.api(WORKER, { action: 'proposals' }).ok && !w.api(WORKER, { action: 'decide', op: p.o, decision: 'approve' }).ok, '(c) only the owner lists or decides proposals');
+  w.E.call('saveDrain_'); t(answer(w, p) === null, '(c) still waiting on the next pass');
+  const ap = w.api(OFFICE, { action: 'decide', op: p.o, decision: 'approve' });
+  t(ap.ok && one(w, 'listing', L).revision === 2 && one(w, 'listing', L).fields.price === 625000 && one(w, 'listing', L).fields.status === 'Pending' && ap.receipt.verifiedBy === 'office key', '(c) approved: applied once, as the owner');
+  const w1 = w.b.writes, ap2 = w.api(OFFICE, { action: 'decide', op: p.o, decision: 'approve' }); t(ap2.ok && ap2.repeat && w.b.writes === w1 && one(w, 'listing', L).revision === 2, '(c) approving again changes nothing');
+  w.E.call('saveDrain_'); const fin = answer(w, p); t(fin && fin.ok && fin.receipt.records[0].revision === 2, '(c) the mailbox row then gets the receipt of what was applied');
+  const dc = ask(w, [{ entity: 'listing', id: L, base: 2, changes: { photo: 'https://example.test/x.jpg' } }]);
+  t(w.api(OFFICE, { action: 'decide', op: dc.o, decision: 'decline' }).ok && one(w, 'listing', L).revision === 2, '(c) declined: nothing applied');
+  w.E.call('saveDrain_'); t(answer(w, dc) && !answer(w, dc).ok && /didn’t approve/.test(answer(w, dc).reason), '(c) the mailbox row says it wasn’t approved');
+  t(!w.api(OFFICE, { action: 'decide', op: dc.o, decision: 'approve' }).ok && one(w, 'listing', L).revision === 2, '(c) a declined change can’t be approved later');
+  const st = ask(w, [{ entity: 'listing', id: L, base: 2, changes: { price: 1 } }]); w.save({ op: op(), steps: [{ entity: 'listing', id: L, base: 2, changes: { price: 630000 } }] });
+  const cf = w.api(OFFICE, { action: 'decide', op: st.o, decision: 'approve' }); t(!cf.ok && cf.conflict && one(w, 'listing', L).fields.price === 630000 && w.api(OFFICE, { action: 'proposals' }).proposals.some(x => x.op === st.o), '(c) a proposal made on an older revision is a conflict when approved: nothing applied, it still waits');
+  t(w.api(OFFICE, { action: 'decide', op: st.o, decision: 'decline' }).ok, '(c) then it can be declined');
+  t(!ask(w, [{ entity: 'listing', changes: { address: 'Proposed New Rd' } }]).res.ok, '(c) adding a listing isn’t proposable (only changes to one)');
+  const mx = ask(w, [{ entity: 'deskState', changes: { listing: L, body: 'with a proposal' }, links: { listing: L } }, { entity: 'listing', id: L, base: 3, changes: { status: 'Sold' } }]);
+  t(mx.res === null && !w.read('deskState').records.some(r => r.fields.body === 'with a proposal'), '(c) a request with a listing part waits whole (its Desk part too)');
+  t(w.api(OFFICE, { action: 'decide', op: mx.o, decision: 'approve' }).ok && w.read('deskState').records.some(r => r.fields.body === 'with a proposal') && one(w, 'listing', L).fields.status === 'Sold', '(c) approved whole');
+  const dsk = ask(w, [{ entity: 'deskState', changes: { listing: L, body: 'direct' }, links: { listing: L } }]); t(dsk.res && dsk.res.ok, '(c) a Desk-state-only request still applies directly');
+  t(!ask(w, [{ entity: 'listing', id: L, base: 4, changes: { price: 2 } }], 'desk', { fence: { job: 'J-00000000000000000000', generation: 1 } }).res.ok, '(c) a proposal can’t carry a job fence'); }
+{ const { w, L } = mworld(); w.E.props.SAVE_MAILBOX = 'proposals';
+  const ps = []; for (let i = 0; i < 20; i++) ps.push(ask(w, [{ entity: 'listing', id: L, base: 1, changes: { price: 700000 + i } }]));
+  const over = ask(w, [{ entity: 'listing', id: L, base: 1, changes: { price: 1 } }]);
+  t(ps.every(x => x.res === null) && over.res && !over.res.ok && /Too many/.test(over.res.reason), '(c) at most 20 wait at once; more are refused, so the Sheet can’t flood the Office');
+  const log = w.b.getSheetByName('Saves'), r = log.rows.find(x => x[0] === ps[0].o); r[11] = String(r[11]).replace('700000', '1');   // someone edits a waiting proposal in the Sheet
+  const l2 = w.api(OFFICE, { action: 'proposals' }).proposals.find(x => x.op === ps[0].o);
+  t(l2.bad && !l2.steps && !w.api(OFFICE, { action: 'decide', op: ps[0].o, decision: 'approve' }).ok && one(w, 'listing', L).revision === 1, '(c) a proposal edited in the Sheet is shown as not checking out and can’t be approved');
+  t(w.api(OFFICE, { action: 'decide', op: ps[0].o, decision: 'decline' }).ok && w.journal().find(x => x[0] === ps[0].o)[6] === 'declined', '(c) it can be declined'); }
+{ const { w, L } = mworld(); w.E.props.SAVE_MAILBOX = 'proposals';   // code review of round 4
+  const p = ask(w, [{ entity: 'listing', id: L, base: 1, changes: { price: 640000 } }]); w.E.props.SAVE_MAILBOX = 'desk-only'; w.E.call('saveDrain_');
+  t(answer(w, p) === null && w.api(OFFICE, { action: 'proposals' }).proposals.length === 1, 'a proposal already waiting keeps waiting when the setting changes (never told "nothing was saved")');
+  w.api(OFFICE, { action: 'decide', op: p.o, decision: 'approve' }); w.E.call('saveDrain_'); t(answer(w, p).ok && one(w, 'listing', L).fields.price === 640000, 'and once approved its row gets the receipt');
+  const o2 = 'op-open-not-proposal'; jrow(w, o2, 'save', 'needs a look', { records: [{ entity: 'listing', id: L, revision: 3 }] }, []);
+  const r2 = w.b.getSheetByName('Saves').rows.find(x => x[0] === o2); r2[5] = 'proposal'; r2[6] = 'proposed';   // someone dresses an open save up as a proposal
+  const dn = w.api(OFFICE, { action: 'decide', op: o2, decision: 'decline' });
+  t(!w.api(OFFICE, { action: 'proposals' }).proposals.some(x => x.op === o2) && !dn.ok && JSON.parse(w.E.props.SAVE_OPEN_OPS).indexOf(o2) >= 0, 'it isn’t listed as a proposal, and declining a row that is really an open save is refused: it stays open (only resolve closes it)'); }
+{ const { w, L } = mworld(); w.E.props.SAVE_MAILBOX = 'proposals';
+  const p = ask(w, [{ entity: 'listing', id: L, base: 1, changes: { status: 'Pending' } }]), k0 = 'ok-' + w.E.call('saveDigest_', 'proposal|' + p.o).slice(0, 40);
+  jrow(w, k0, 'save', 'rolled back', { records: [{ entity: 'listing', id: L, revision: 2 }] }, []);   // an earlier approval that stopped and was undone by recovery
+  const again = w.api(OFFICE, { action: 'decide', op: p.o, decision: 'approve' });
+  t(again.ok && again.receipt.op !== k0 && one(w, 'listing', L).fields.status === 'Pending' && jstate(w, k0) === 'rolled back', 'an approval that stopped and was undone can be approved again (a fresh attempt; the undone one is left as it was)'); }
+{ const { w, L } = mworld();   // the Desk's long-request format (#7): "~" + JSON split over Request and the cells after Result
+  const req = mbox(w), o = op(), j = '~' + JSON.stringify({ steps: [{ entity: 'deskState', changes: { listing: L, body: 'split over cells' }, links: { listing: L } }] });
+  req.appendRow(['12/3/2026', o, 'desk', j.slice(0, 40), '', '~' + j.slice(40, 90), '~' + j.slice(90)]); w.E.call('saveDrain_');
+  t(JSON.parse(req.rows[1][4]).ok && w.read('deskState').records.some(r => r.fields.body === 'split over cells'), 'a request split over cells ("~" parts) is read whole');
+  req.appendRow(['12/3/2026', op(), 'desk', j.slice(0, 40), '', j.slice(40)]); w.E.call('saveDrain_');
+  t(!JSON.parse(req.rows[2][4]).ok && /not understood/.test(JSON.parse(req.rows[2][4]).reason), 'a part without its "~" makes the request unreadable (refused, nothing saved)'); }
 
 // ---------- 14. through the web app itself ----------
 { const w = world(), r = w.E.post({ type: 'save', key: OFFICE, action: 'save', op: op(), steps: [{ entity: 'listing', changes: { address: 'Via doPost Rd' } }] });

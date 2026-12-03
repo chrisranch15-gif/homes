@@ -14,6 +14,44 @@ const fs = require('fs'), path = require('path'), os = require('os'), crypto = r
 const BUILDER = path.join(__dirname, '../public-site/drive_preview.py'), PUBLISHER = path.join(__dirname, '../public-site/gallery_publish.py'), GUARD = path.join(__dirname, '../checks/private_paths.py');
 const PK = require('../app/src/preview.js');
 
+// The privacy gate (PR #10 privacy test, Dec 3, 2026): signed-out fetches of the review copy and of its photos, decided on CONTENT,
+// never on the status code alone, because a host can answer 200 with a sign-in shell or 403 with a bot challenge.
+//   page:  "open" if the body carries this build's marker (whatever the status, even a 5xx); "denied" for a clear answer without it
+//          (a sign-in shell, even a 200; 401/403/404; a redirect to a sign-in page).
+//   asset: every published photo, each "open" if its bytes hash-match the published file; "denied" for a clear answer without them.
+//          A 2xx image whose bytes don't match is "unknown" (a re-encoded copy can't be told apart from a stranger's), never "denied".
+//   "unknown": a bot challenge (a cf-mitigated header or a challenge page), a network error, a timeout, a 429 or a 5xx without the
+//          content, a redirect loop. Unknown is never "denied": it holds the gallery (nothing is Ready, nothing is shared).
+// The page URL must be the one that serves the review copy's own HTML (the proof's step 8 checks the owner reads it as "open").
+const CHALLENGE = /cf[-_]chl|challenge-platform|cf-challenge|Just a moment\.\.\.|Attention Required! \| Cloudflare/i;
+const signIn = loc => { try { const u = new URL(loc, 'http://x'); return /^\/(login|log-in|signin|sign-in|sign_in|auth\/(login|signin)|oauth\/authorize)(\/|$)/i.test(u.pathname) || /^(login|signin|accounts|auth)\./i.test(u.hostname); } catch (e) { return false; } };
+async function privacyGate(page, assets, want, opts) {
+  const ms = (opts && opts.timeoutMs) || 15000, fetchFn = (opts && opts.fetch) || fetch;
+  const look = async (u, decide, image, hops) => {
+    let r; try { r = await fetchFn(u, { redirect: 'manual', signal: AbortSignal.timeout(ms) }); } catch (e) { return { v: 'unknown', why: /abort|timeout/i.test(String(e && (e.name + e.message))) ? 'timed out' : 'no answer (network error)' }; }
+    let body; try { body = Buffer.from(await r.arrayBuffer()); } catch (e) { return { v: 'unknown', why: 'the answer broke off' }; }   // always read: no socket left open
+    if (decide(body)) return { v: 'open', why: r.status + ' with the real content' };   // the content decides first: present is open, whatever the status
+    if (r.headers.get('cf-mitigated')) return { v: 'unknown', why: 'a bot challenge answered (cf-mitigated), not the host' };
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers.get('location') || '';
+      if (loc && signIn(loc)) return { v: 'denied', why: r.status + ' to sign-in' };
+      if ((hops || 0) >= 5 || !loc) return { v: 'unknown', why: r.status + ' redirect that leads nowhere decidable' };
+      return look(new URL(loc, u).href, decide, image, (hops || 0) + 1);   // a redirect elsewhere: judged by where it leads
+    }
+    if (r.status === 429 || r.status >= 500) return { v: 'unknown', why: 'the host answered ' + r.status };
+    if (CHALLENGE.test(body.slice(0, 200000).toString('latin1'))) return { v: 'unknown', why: 'a bot challenge page answered (' + r.status + '), not the host' };
+    if (image && r.status >= 200 && r.status < 300 && /^image\//i.test(r.headers.get('content-type') || '')) return { v: 'unknown', why: r.status + ' an image, but not the published bytes' };
+    return { v: 'denied', why: r.status + ' without the content' };
+  };
+  const list = Array.isArray(assets) ? assets : [];
+  if (!/^ranch-review-[a-f0-9]{16,}$/.test(String((want || {}).marker || '')) || !list.length || !list.every(a => a && a.url && /^[a-f0-9]{64}$/.test(String(a.sha256 || ''))))
+    return { page: 'unknown', asset: 'unknown', why: 'nothing to compare against (no marker or photo hashes)' };   // never "denied" by default
+  const p = await look(page, b => b.toString('utf8').includes(want.marker), false);
+  const rs = []; for (const a of list.slice(0, 80)) rs.push(await look(a.url, b => crypto.createHash('sha256').update(b).digest('hex') === a.sha256, true));
+  const worst = rs.find(x => x.v === 'open') || rs.find(x => x.v === 'unknown') || rs[0];   // one open photo is open; one unknown holds it
+  return { page: p.v, asset: worst.v, why: 'page: ' + p.why + '; photos (' + rs.length + '): ' + worst.why };
+}
+
 function makeWorker(o) {
   const ENGINE = o.engine, KEY = o.key, ROOT = o.root, LISTINGS = o.listings || path.join(ROOT, 'source/listings'), ORIGIN = o.origin || ENGINE.replace(/\/engine$/, '');
   const hooks = o.hooks || {}, name = o.name || 'worker';
@@ -53,12 +91,6 @@ function makeWorker(o) {
     if (b.status !== 0) return { error: 'Build error: ' + (b.stdout + b.stderr).trim().split('\n').pop().replace(/^BUILD STOPPED: /, '').slice(0, 160) };
     return { site, lf: lf.path, rep: JSON.parse(fs.readFileSync(path.join(site, 'build.json'), 'utf8')) };
   }
-  async function privacyGate(url, asset) {   // signed out, the review copy and its photos must not open
-    // denied = 401, 403 or 404, or a redirect to a sign-in page; anything else (200, a redirect elsewhere, no answer) counts as open
-    const deny = async u => { try { const r = await fetch(u, { redirect: 'manual' }), loc = r.headers.get('location') || '';
-      return [401, 403, 404].includes(r.status) || (r.status >= 300 && r.status < 400 && /log-?in|sign-?in|auth/i.test(loc)) ? 'denied' : 'open'; } catch (e) { return 'open'; } };
-    return { page: await deny(url), asset: await deny(asset) };
-  }
   // A step whose answer may be lost (the engine changed the row, then the reply never came): asked again, up to 3 times. The engine answers
   // a repeat of a step that already landed with ok and writes nothing, so a retry never doubles anything. Stops on ok, stale or blocked.
   const step = async x => { let r = {}; for (let n = 0; n < 3; n++) { try { r = await op(x); } catch (e) { r = { ok: false, reason: e.message }; } if (r.ok || r.stale || r.blocked) break; } return r; };
@@ -71,15 +103,18 @@ function makeWorker(o) {
     if (!(await op({ op: 'previewBeat', job: job.key, gen: job.gen, lease: job.lease })).ok) return 'stale';   // before writing anything outside
     const id = 'p-' + crypto.createHash('sha256').update(job.key).digest('hex').slice(0, 10), dest = path.join(ROOT, 'artifacts', id, 'g' + job.gen);   // this generation's own copy
     fs.rmSync(dest, { recursive: true, force: true }); fs.mkdirSync(dest, { recursive: true });
-    fs.copyFileSync(path.join(b.site, 'review.html'), path.join(dest, 'index.html')); fs.cpSync(path.join(b.site, 'photos'), path.join(dest, 'photos'), { recursive: true });
+    const marker = 'ranch-review-' + crypto.randomBytes(12).toString('hex'), html = fs.readFileSync(path.join(b.site, 'review.html'), 'utf8');   // this build's marker: only the real page carries it
+    fs.writeFileSync(path.join(dest, 'index.html'), /<head(\s[^>]*)?>/i.test(html) ? html.replace(/<head(\s[^>]*)?>/i, m => m + '<meta name="ranch-review" content="' + marker + '">') : '<!-- ' + marker + ' -->' + html); fs.cpSync(path.join(b.site, 'photos'), path.join(dest, 'photos'), { recursive: true });
     if (fs.existsSync(path.join(b.site, 'brand'))) fs.cpSync(path.join(b.site, 'brand'), path.join(dest, 'brand'), { recursive: true });
     fs.appendFileSync(path.join(ROOT, 'artifacts', 'publishes.log'), id + '/g' + job.gen + ' ' + job.key + '\n');
-    const url = ORIGIN + '/artifacts/' + id + '/g' + job.gen + '/', first = b.rep.included[0].slug;
-    const gate = hooks.gate ? await hooks.gate(url) : await privacyGate(url, url + 'photos/' + b.rep.key + '/' + b.rep.set + '/' + first + '.webp');
+    const url = ORIGIN + '/artifacts/' + id + '/g' + job.gen + '/';
+    const photos = fs.readdirSync(path.join(dest, 'photos'), { recursive: true }).map(String).filter(n => fs.statSync(path.join(dest, 'photos', n)).isFile()).sort();   // every photo in the review copy, held ones too
+    const assets = photos.map(n => ({ url: url + 'photos/' + n.split(path.sep).join('/'), sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(dest, 'photos', n))).digest('hex') }));
+    const gate = hooks.gate ? await hooks.gate(url) : await privacyGate(url, assets, { marker });
     await hook('beforeReady', job);
     const r = await step({ op: 'previewReady', job: job.key, gen: job.gen, lease: job.lease, review: url, gallery: b.rep.live_url, included: b.rep.included, held: b.rep.held_pins, privateCheck: gate,
       summary: `${b.rep.photos} photos${b.rep.plans ? ', ' + b.rep.plans + ' floor plans' : ', no floor plan'}${b.rep.held.length ? ', ' + b.rep.held.length + ' held back' : ''}` });
-    return r.ok ? ['ready', url, b.rep] : r.stale ? 'stale' : r.blocked ? 'blocked' : 'retry-later';   // no answer: the lease runs out and the job is built again
+    return r.ok ? ['ready', url, b.rep] : r.stale ? 'stale' : r.held ? 'held' : r.blocked ? 'blocked' : 'retry-later';   // no answer: the lease runs out and the job is built again
   }
   // The site is <root>, a git repository standing in for main on GitHub. Each publish works in its OWN clone, and a push is a compare-and-swap:
   // it lands only if main is still exactly the commit this build started from (--force-with-lease=<branch>:<parent>, never a rebase, never
@@ -165,7 +200,7 @@ function makeWorker(o) {
   }
   return { run, op, driveList };
 }
-module.exports = { makeWorker };
+module.exports = { makeWorker, privacyGate };
 if (require.main === module) (async () => {
   const args = process.argv.slice(2), arg = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
   const w = makeWorker({ engine: arg('--engine'), key: arg('--key'), drive: arg('--drive'), images: arg('--images'), root: arg('--root'), listings: arg('--listings'), origin: arg('--origin') });

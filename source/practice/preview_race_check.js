@@ -129,6 +129,11 @@ const ids = j => { try { return JSON.parse(j.Included || '[]').map(x => x.id); }
   await tap(MP); done = await run('build', { gate: async () => ({ page: 'denied', asset: 'open' }) });
   ok(done.length === 1 && done[0][1] === 'blocked' && /^Blocked$/i.test(jobOf(MP).State) && /Privacy check failed/.test(jobOf(MP).Reason), 'a review photo that opens signed out: Blocked, never Ready', JSON.stringify([done, jobOf(MP).State, jobOf(MP).Reason]));
   r = await approve(MP); ok(!r.ok, 'and it can\'t be approved', JSON.stringify(r));
+  // a check that can't decide (a bot challenge, no answer): held, never read as "denied"; not Ready, nothing to approve, Retry checks again
+  await tap(MP); done = await run('build', { gate: async () => ({ page: 'unknown', asset: 'denied', why: 'page: a bot challenge answered (cf-mitigated), not the host; photo: 403 without the content' }) });
+  ok(done.length === 1 && done[0][1] === 'held' && /^Blocked$/i.test(jobOf(MP).State) && /couldn’t decide \(page: a bot challenge/.test(jobOf(MP).Reason) && !/Privacy check failed/.test(jobOf(MP).Reason) && /^Unknown · .* · gen \d+$/.test(jobOf(MP)['Private check']),
+    'a privacy check that can\'t decide: held (Blocked with its reason), never Ready', JSON.stringify([done, jobOf(MP).State, jobOf(MP).Reason, jobOf(MP)['Private check']]));
+  r = await approve(MP); ok(!r.ok, 'and it can\'t be approved either', JSON.stringify(r));
 
   // ---------- 2. Fencing ----------
   // Retry while a worker builds: the old worker is told "stale" before it writes anything outside, and nothing it built is linked

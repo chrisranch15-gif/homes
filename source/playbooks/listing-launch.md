@@ -153,8 +153,15 @@ the work away and write nothing anywhere.**
 5. **Beat, then publish the review copy privately.** `previewBeat` first (stale: stop). Then review.html and its photos as a **private**
    claude.ai artifact for this generation. Never share it.
 6. **The privacy gate (separate from the gallery, before anything is Ready).** Signed out (a browser with no claude.ai session) and from
-   another account, open the review copy's link **and one of its photos directly**: both must be refused. Record `{page, asset}` as
-   "denied" or "open". Anything that opens: `previewReady` turns the row Blocked "Privacy check failed…", and nothing is shared. A hidden
+   another account, open the review copy's link **and one of its photos directly**: both must be refused. Decide on **content, not
+   status**: the review copy carries this build's own marker (`<meta name="ranch-review" content="ranch-review-…">`, added when it is
+   published), and the page is "open" if the answer carries it, whatever the status; **every photo** in the review copy is fetched, and
+   one whose bytes hash-match the published file is "open". A sign-in shell (even a 200), a 401/403/404 without the content, or a
+   redirect to a sign-in page (by its path or host, not any address that mentions "auth") is "denied". A bot challenge (a `cf-mitigated`
+   header or a challenge page), a network error, a timeout, a 429 or a 5xx without the content, or a 2xx image that isn't the published
+   bytes is "unknown": never "denied". Record `{page, asset, why}`.
+   Anything open: `previewReady` turns the row Blocked "Privacy check failed…". Anything unknown: it is held as Blocked "Privacy check
+   couldn't decide (…). Tap Retry to build a new review copy and check again" with Private check "Unknown · …". Either way nothing is Ready or shared. A hidden
    or unlinked page is not private. This gate is about the review copy and its direct assets only; the live gallery is unlisted by design.
    Before the first real review copy, the real host must have passed `source/design/preview-privacy-proof.md` (Chris approves and runs it).
    (Photos already in the public repository that were held back, such as photos/239 03 and 11, are a separate cleanup that waits for

@@ -59,8 +59,10 @@ the gallery, enabling seller access and sending the links are each Chris's own, 
 - A held photo renamed in a new delivery: held anyway once it is pinned by its bytes; not yet pinned, the build stops.
 
 ## Case: the privacy gate (before anything is Ready)
-- Signed out, the review copy and one of its photos fetched directly must both be refused. If either opens: Blocked "Privacy check
-  failed", and it can't be approved.
+- Signed out, the review copy and one of its photos fetched directly, decided on content: the page is open only if it carries this
+  build's marker, the photo only if its bytes hash-match the published file. A 200 sign-in shell or a redirect to sign-in: denied. Real
+  content: open, so Blocked "Privacy check failed", and it can't be approved. A bot challenge (cf-mitigated or a challenge page), a
+  network error, a timeout, a 429 or a 5xx: unknown, never denied: held as Blocked "Privacy check couldn't decide (…)", never Ready.
 
 ## Case: the job's own key
 - Expected: the worker key (WRITER_KEYS, entity "preview-job") does the six job steps and nothing else; approve, relink, Retry, seller
@@ -101,5 +103,5 @@ the gallery, enabling seller access and sending the links are each Chris's own, 
 ## Case: the sellers' names and phone
 - Shown to Chris in the Office and the Desk from the engine; after a load, a reload or signing out, none of it is in the browser's storage.
 
-Replayed by `node source/practice/preview_check.js`, `node source/practice/preview_race_check.js`, `node source/checks/test_preview_status.js` and
+Replayed by `node source/practice/preview_check.js`, `node source/practice/preview_race_check.js`, `node source/practice/privacy_gate_check.js`, `node source/checks/test_preview_status.js` and
 `python3 source/checks/test_private_paths.py` (ship.sh and Checks run them).

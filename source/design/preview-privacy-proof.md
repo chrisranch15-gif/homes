@@ -40,8 +40,11 @@ reachable even when the page isn't.
 Every fetch below, for every viewer, records the same fields, so a "denied" is evidence rather than an impression:
 **HTTP status**, **Content-Type**, **Location** (for a 3xx, and where it leads), **body size**, **marker present** (yes/no), **photo
 URLs in the body** (yes/no), **Cache-Control**, **Vary**, **Age**, **ETag**, and whether the answer is an image (`file /tmp/x`).
-"Denied" means exactly what the job's gate reads as denied: 401, 403 or 404, or a 3xx to a sign-in page, with no marker, no photo
-URLs and no image bytes. Anything else is "open".
+The verdict is decided on **content, not status** (as the job's gate decides it): the page is "open" only if the body carries the test
+build's marker, a photo only if its bytes hash-match the published file. A sign-in shell (even a 200), a 401/403/404 without the content,
+or a 3xx to a sign-in page is "denied". A bot challenge (a `cf-mitigated` header or a challenge page), a network error, a timeout, a 429
+or a 5xx is **"unknown"**: it proves nothing either way, is never counted as denied, and that fetch is repeated from another network or
+later until it is denied or open.
 
 The resources (each fetched by each viewer):
 - **P**: the review page (the artifact link).
@@ -72,9 +75,18 @@ The resources (each fetched by each viewer):
    (`?v=<random>`), and once from a second network (phone hotspot). Expect: denied every time, and no `Age` header greater than 0 on a
    denied answer that carries image bytes (there must be none). After 24 hours, search the marker on Google and Bing: no results.
 8. **The job's own gate against the real host**: run the gate the job uses (`privacyGate` in `source/practice/preview_worker.js`, a
-   signed-out fetch of P and of A1) against the real URLs. Expect: `{page: "denied", asset: "denied"}`. If the real host answers in a
-   way the gate reads as "open", or in a way it reads as "denied" while step 4 found the image, the gate is wrong and must be fixed before
-   any real review copy is made.
+   signed-out fetch of P and of every photo, A1 and A2 included) against the real URLs, with the test build's marker and each photo's
+   sha256 (the hash of the file that was published). It decides on content first: P is "open" if its body carries the marker, whatever
+   the status, a photo if its bytes hash-match; a sign-in shell (even a 200), a 401/403/404 without the content, or a redirect to a
+   sign-in page is "denied"; a bot challenge (`cf-mitigated` or a challenge page), a network error, a timeout, a 429 or 5xx without the
+   content, or a 2xx image that isn't the published bytes (a re-encoding CDN) is "unknown".
+   **P must be the address that serves the review copy's own HTML.** If the host answers every visitor with an app shell and loads the
+   page from somewhere else, the marker is never in P's answer and the gate would read "denied" even for a public page: the owner run
+   below catches exactly that. Expect: `{page: "denied", asset: "denied"}`, and record the `why` it returns. Then confirm it against what steps 4–7
+   found: it must say "open" for the owner's session (run once with the owner's cookie: both "open"), and never "denied" for a fetch
+   that found the marker or the image. An "unknown" is not a pass: record it, repeat from another network, and if the host keeps
+   answering with a challenge, the gate keeps the gallery held (nothing is Ready) until a check can decide. If the gate's verdict and
+   the recorded fetches disagree, the gate is wrong and must be fixed before any real review copy is made.
 9. **Revocation of a share** (only if Chris chooses to test it; it shares the synthetic page for a minute): share the artifact with the
    unrelated account, confirm that account can now open P and A1, then remove the share. Fetch P, A1, A2, A3 as that account again,
    also with the browser's cache disabled and with `curl` using that account's session if available. Expect: denied for all, within the
@@ -90,7 +102,7 @@ All of these, with nothing else:
 - Signed out (browser and curl) and the unrelated account: P and every direct asset denied, every time (steps 4, 5).
 - Guessed paths denied, with no difference between names that exist and names that don't (step 6).
 - No shared-cache copy, no answer that serves image bytes to a signed-out fetch, and no marker in any search engine (step 7).
-- The job's gate reads the real host as denied, and agrees with what the fetches found (step 8).
+- The job's gate reads the real host as denied (not unknown) signed out and open for the owner, and agrees with what the fetches found (step 8).
 - After a share is removed (if tested) and after deletion: nothing opens for anyone who no longer has access (steps 9, 10).
 
 **If any signed-out, unrelated-account or guessed fetch returns the page or an image, stop.** The gallery job stays off for real
@@ -131,7 +143,8 @@ Date, who ran it, browser and network used. One line per fetch; nothing is left 
 | 7 | Signed out, after owner fetch | A1 | denied, not cached | | | | | | |
 | 7 | Signed out, no-cache / Pragma / ?v= / second network | A1 | denied | | | | | | |
 | 7 | Search engines, +24 h | marker | no results | | | | | | |
-| 8 | Job's gate | P / A1 | denied / denied, agrees with step 4 | | | | | | |
+| 8 | Job's gate, signed out | P / A1 | denied / denied (not unknown), agrees with step 4; `why`: | | | | | | |
+| 8 | Job's gate, owner's cookie | P / A1 | open / open | | | | | | |
 | 9 | Unrelated account, share removed (if run) | P / A1 / A2 / A3 | denied (time taken: ) | | | | | | |
 | 10 | Owner, after delete | P / A1 / A2 / A3 | gone | | | | | | |
 | 10 | Signed out and unrelated, after delete (+1 h) | P / A1 / A2 / A3 | gone | | | | | | |

@@ -2139,12 +2139,13 @@ function previewReady_(d) {
     if (j.row && same(j.vals)) { if (todoOpen_(String(j.vals[0]))) previewDone_(String(j.vals[0]), 'Gallery ready for your review: ' + clean_(d.summary || '', 200)); return { ok: true, state: 'Ready', already: true }; }
     return fencedIn_(d, /^building$/i, (js2, j2) => {
       const pc = d.privateCheck || {}, pin = x => x && /^[A-Za-z0-9_-]{6,}$/.test(String(x.id || '')) && /^[a-f0-9]{64}$/.test(String(x.sha256 || ''));
-      let why = '';
-      if (pc.page !== 'denied' || pc.asset !== 'denied') why = 'Privacy check failed: the review copy or its photos opened without signing in. Nothing was shared';
+      let why = '', hold = false;   // only "denied" for both passes; "open" fails; anything else ("unknown": a bot challenge, no answer) holds it
+      if (pc.page === 'open' || pc.asset === 'open') why = 'Privacy check failed: the review copy or its photos opened without signing in. Nothing was shared';
+      else if (pc.page !== 'denied' || pc.asset !== 'denied') { hold = true; why = 'Privacy check couldn’t decide (' + (clean_(pc.why, 120) || 'no clear answer') + '). Nothing was shared. Tap Retry to build a new review copy and check again'; }
       else if (!inc.length || !inc.every(pin) || !held.every(pin)) why = 'Build error: the photos aren’t pinned to their Drive files';
       else if (!/^https:\/\/|^http:\/\/localhost[:\/]/.test(String(d.review || '')) || !/\/preview\/[A-Za-z0-9]+-[a-f0-9]{8,32}\.html$/.test(String(d.gallery || ''))) why = 'Build error: the review copy or the gallery link is missing';
       const when = stamp_();
-      if (why) { jobWrite_(js2, j2, { State: 'Blocked', Reason: why, Updated: when, Lease: '', 'Lease until': '' }); previewDone_(String(j2.vals[0]), 'Blocked: ' + why); return { ok: false, blocked: true, reason: why }; }
+      if (why) { jobWrite_(js2, j2, { State: 'Blocked', Reason: why, Updated: when, 'Private check': hold ? 'Unknown · ' + when + ' · gen ' + Number(d.gen) : '', Lease: '', 'Lease until': '' }); previewDone_(String(j2.vals[0]), 'Blocked: ' + why); return { ok: false, blocked: true, held: hold, reason: why }; }
       const back = jobWrite_(js2, j2, { State: 'Ready', Reason: '', Updated: when, Review: String(d.review), Gallery: String(d.gallery), Included: JSON.stringify(inc), Held: JSON.stringify(held),
         Note: held.length ? held.length + ' held back for your OK' : '', 'Private check': 'Passed · ' + when + ' · gen ' + Number(d.gen), Lease: '', 'Lease until': '' });
       if (!same(back)) {   // never leave a Ready the engine didn't report: the row says what happened instead

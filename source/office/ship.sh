@@ -37,6 +37,7 @@ node "$HOMES/source/checks/test_office_logic.js" || { echo "NOT SHIPPING: Office
 # Retry, signed-out gallery, closed portal, the standard gallery template, both links in the Office and Desk after a reload at phone size
 node "$HOMES/source/checks/test_preview_status.js" || { echo "NOT SHIPPING: photo preview status test failed"; exit 1; }
 node "$HOMES/source/practice/preview_race_check.js" || { echo "NOT SHIPPING: the Photos-are-in-Drive race check failed (node source/practice/preview_race_check.js)"; exit 1; }
+node "$HOMES/source/practice/privacy_gate_check.js" || { echo "NOT SHIPPING: the privacy gate check failed (node source/practice/privacy_gate_check.js)"; exit 1; }
 node "$HOMES/source/practice/preview_check.js" || { echo "NOT SHIPPING: the Photos-are-in-Drive release check failed (node source/practice/preview_check.js)"; exit 1; }
 python3 "$HOMES/source/checks/test_print_pieces.py" || { echo "NOT SHIPPING: a printed sheet has no brokerage disclosure"; exit 1; }
 python3 "$HOMES/source/checks/test_ship_order.py" || { echo "NOT SHIPPING: ship.sh would change the repos before its checks"; exit 1; }

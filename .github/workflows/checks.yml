@@ -36,6 +36,7 @@ jobs:
         run: |
           node source/checks/test_preview_status.js
           node source/practice/preview_race_check.js
+          node source/practice/privacy_gate_check.js
           npm i --no-save --silent --prefix /tmp/pw playwright@1.63.0 && /tmp/pw/node_modules/.bin/playwright install chromium
           NODE_PATH=/tmp/pw/node_modules node source/practice/preview_check.js
       - name: No private pages in the public repo

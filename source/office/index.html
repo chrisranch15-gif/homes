@@ -232,12 +232,12 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E", listraw: 'Listings!A1:Z60', pjobs: "'Preview jobs'!A1:Z400", pfolders: "'Photo folders'!A1:L200", sellers: "'Sellers'!A1:Z300" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E", listraw: 'Listings!A1:AZ60', pjobs: "'Preview jobs'!A1:AZ400", pfolders: "'Photo folders'!A1:AZ200", sellers: "'Sellers'!A1:Z300" };
   const RAW = { listraw: 1, pjobs: 1, pfolders: 1, sellers: 1 };   // read with their header row: the photo and portal columns are found by name (Sellers is slimmed: its emails never stay on this device)
   const out = {};
-  await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = RAW[k] ? rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: tabs[k] })) : await sheetRows(tabs[k]); if (k === 'sellers') out[k] = PreviewKit.sellerSlim(out[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
+  await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = RAW[k] ? rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: tabs[k] })) : await sheetRows(tabs[k]); if (k === 'sellers') { S.contacts = PreviewKit.contacts(out[k]); out[k] = PreviewKit.sellerSlim(out[k]); } } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
-  try { store('sheet', JSON.stringify({ at: S.at, out })); } catch (e) { }
+  try { store('sheet', JSON.stringify({ at: S.at, out: pvKeepable(out) })); } catch (e) { }   // the copy kept on this device holds no sellers' names, phone or emails
 }
 async function loadPosts() {
   try {
@@ -1183,7 +1183,14 @@ function stageOf(a) {
    the PORTAL (private; one Sellers row with a code, Access Off). Publishing the gallery and turning on access are each Chris's own tap,
    recorded with who and when. Sending either link to the sellers is always his own step: nothing here sends or drafts. ---------- */
 const pvBy = () => AGENT_NAME_OFFICE.split(' ')[0];   // who approved, on the job row (the agent's own name)
-function previewOf(a) { const sh = S.sheet || {}; return typeof PreviewKit === 'undefined' || !sh.listraw ? null : PreviewKit.status(sh.listraw, sh.pjobs || [], sh.pfolders || [], a, Date.now(), sh.sellers || [], { agent: pvAgent() }); }
+// The sellers' names and phone, read fresh with the Sheet (through your engine and its key on office.ranchpnw.com) and held in this
+// page's memory only: never in the copy this device keeps, so a reload or sign-out leaves none behind.
+function pvKeepable(out) {   // what may stay on this device: the Sheet without the sellers' names (Listings "Sellers") or contact details
+  const strip = rows => (rows || null) && rows.map((r, i) => { if (!i && r[0] === 'Address') return r; const c = r.slice(); c[4] = ''; return c; });
+  return Object.assign({}, out, { listings: strip(out.listings), listraw: strip(out.listraw) });
+}
+function pvId(a) { const st = previewOf(a); return (st && st.id) || ''; }
+function previewOf(a) { const sh = S.sheet || {}; return typeof PreviewKit === 'undefined' || !sh.listraw ? null : PreviewKit.status(sh.listraw, sh.pjobs || [], sh.pfolders || [], a, Date.now(), sh.sellers || [], { agent: pvAgent(), contacts: S.contacts || [] }); }
 function pvAgent() { try { return SIG.name; } catch (e) { return ''; } }   // the agent's own name from the profile (rule 18); SIG loads later in the page
 function pvShort(a) { const st = previewOf(a); if (!st) return ''; const g = { queued: 'gallery queued', building: 'gallery building', ready: 'gallery ready for review', publishing: 'gallery publishing', live: 'gallery live', blocked: 'gallery blocked' }[st.state];
   return g ? 'Photos: ' + g + (st.portal.state === 'on' ? ' · portal on' : st.portal.state === 'ready' ? ' · portal ready for review' : st.portal.state === 'blocked' ? ' · portal blocked' : '') : st.suggest ? 'Photos look finished' : ''; }
@@ -1191,7 +1198,7 @@ function pvSure(a, act) { return S.pvSure && S.pvSure.a === a && S.pvSure.act ==
 function pvActs(st, a) {
   const go = (t, retry) => `<button class="pill${retry ? ' ghost' : ''}" type="button" data-act="pvin" data-a="${esc(a)}"${retry ? ' data-retry="1"' : ''}>${t}</button>`;
   if (st.state === 'ready') return `<button class="pill" type="button" data-act="pvpub" data-a="${esc(a)}">${pvSure(a, 'pvpub') ? 'Tap again to publish' : 'Publish gallery'}</button>${go('Photos are in Drive', 1)}`;
-  if (st.state === 'blocked') return go('Retry', 1);
+  if (st.state === 'blocked') return st.canRetry ? go('Retry', 1) : '';   // two listings match: nothing to tap until one is marked Removed
   if (st.state === 'queued' || st.state === 'building' || st.state === 'publishing') return '';
   if (st.state === 'live') return go('Photos are in Drive', 1);
   if (st.state === 'none') return `<button class="pill ghost" type="button" data-act="listing" data-a="${esc(a)}">Link the folder</button>`;
@@ -1231,12 +1238,11 @@ function pvBlock(a) {
   return `<h4 class="mini" style="margin-top:16px">Sellers’ photos and portal</h4><div class="group">${line}${pvShareHtml(st)}${pvPortalHtml(st, a, n)}${pvEmailHtml(st, n)}</div>${folder}<p class="note" style="margin:6px 0 0">Publishing the gallery and opening the portal each wait for your tap. Nothing goes to the sellers: you send the links yourself.</p>`;
 }
 async function pvReload(a) { try { await loadSheet(); } catch (e) { } render(); if ($('#sheet') && a) deskView(a); }
-async function pvCell(a, name, value, tab) {   // claude.ai (no engine key here): write one cell by its header, the header too if it's new
-  tab = tab || 'Listings';
-  const all = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${tab}'!A1:Z400` })), head = (all[0] || []).map(h => String(h || '').trim());
+async function pvCell(a, name, value) {   // claude.ai (no engine key here): write one Listings cell by its header, the header too if it's new
+  const tab = 'Listings';
+  const all = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${tab}'!A1:AZ400` })), head = (all[0] || []).map(h => String(h || '').trim());
   let c = head.indexOf(name), r = 0;
-  if (tab === 'Listings') { const L = PreviewKit.listing(all, a); if (!L) throw new Error('Listing not found'); r = L._row; }
-  else { const k = PreviewKit.hk(a), i = all.findIndex((x, j) => j && PreviewKit.hk(x[head.indexOf('Home') < 0 ? 2 : head.indexOf('Home')]) === k); if (i < 1) throw new Error('No Sellers row for this home yet'); r = i + 1; }
+  const L = PreviewKit.listing(all, a, pvId(a)); if (!L || L.ambiguous) throw new Error(L ? 'Two listings match this address. Mark the old one Removed.' : 'Listing not found'); r = L._row;
   if (c < 0) { c = head.length; await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `'${tab}'!` + PreviewKit.col(c) + '1', values: [[name]] }); }
   await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `'${tab}'!` + PreviewKit.col(c) + r, values: [[value]] });
 }
@@ -1248,7 +1254,7 @@ async function pvAct(b) {
       const v = b.dataset.save && S.pvCheck && S.pvCheck.a === a ? S.pvCheck.folder : ($('#pvfi-' + hk(a).replace(/\W+/g, '-')) || {}).value || '';   // "Yes, link it" saves exactly the folder that was checked
       if (!PreviewKit.folderId(v)) { S.pvCheck = { a, folder: v, ok: false, reason: 'That isn’t a Drive folder link. Open the folder in Drive and copy its link.' }; return deskView(a); }
       if (S.officeMode) {
-        const r = await engine({ op: 'photosFolder', address: a, folder: v, save: !!b.dataset.save }).catch(err => ({ ok: false, reason: err.message }));
+        const r = await engine({ op: 'photosFolder', id: pvId(a), address: a, folder: v, save: !!b.dataset.save }).catch(err => ({ ok: false, reason: err.message }));
         S.pvCheck = r.ok && !b.dataset.save ? { a, folder: v, ok: true, name: r.name, counts: [r.photos + ' photo' + (r.photos === 1 ? '' : 's'), r.plans ? r.plans + ' floor plan' + (r.plans === 1 ? '' : 's') : 'no floor plan'].join(', ') } : r.ok ? null : { a, folder: v, ok: false, reason: r.reason };
         if (r.ok && b.dataset.save) { toast('Linked: ' + r.name + '. Tap Photos are in Drive when the upload is done.'); return pvReload(a); }
         return deskView(a);
@@ -1257,19 +1263,19 @@ async function pvAct(b) {
       toast('Saved. Your engine checks the folder and shows its name within 15 minutes.'); return pvReload(a);
     }
     if (act === 'pvplan') {
-      if (S.officeMode) { const r = await engine({ op: 'planRequired', address: a, value: b.checked ? 'Yes' : 'No' }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.'); } else await pvCell(a, 'Floor plan required', b.checked ? 'Yes' : 'No');
+      if (S.officeMode) { const r = await engine({ op: 'planRequired', id: pvId(a), address: a, value: b.checked ? 'Yes' : 'No' }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.'); } else await pvCell(a, 'Floor plan required', b.checked ? 'Yes' : 'No');
       toast(b.checked ? 'A floor plan is required: the gallery waits for one.' : 'No floor plan needed: the gallery says so if there isn’t one.'); return pvReload(a);
     }
     if (act === 'pvin') {
       if (S.officeMode) {
-        const r = await engine({ op: 'photosIn', address: a, retry: !!b.dataset.retry });
+        const r = await engine({ op: 'photosIn', id: pvId(a), address: a, retry: !!b.dataset.retry });
         if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.');
         if (r.state === 'Queued') { fireNow('preview · ' + a); toast(`Queued: ${r.photos} photo${r.photos === 1 ? '' : 's'}${r.plans ? ', ' + r.plans + ' floor plan' + (r.plans === 1 ? '' : 's') : ', no floor plan'}. The gallery builds at the next check.`); }
         else toast('Blocked: ' + r.reason);
         return pvReload(a);
       }
-      const all = S.sheet || {}, fresh = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A1:Z400" }).catch(e => { if (/unable to parse range|not found/i.test(String(e && e.message))) return { values: [PreviewKit.HEADERS] }; throw new Error('Couldn’t read the photo jobs. Try again.'); }));   // read fresh: one row per key, even from two devices. A failed read never saves (it would add a second row)
-      const q = PreviewKit.request(all.listraw || [], fresh.length ? fresh : [PreviewKit.HEADERS], a, nowStamp()); if (!q) throw new Error('Listing not found');
+      const all = S.sheet || {}, fresh = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A1:AZ400" }).catch(e => { if (/unable to parse range|not found/i.test(String(e && e.message))) return { values: [PreviewKit.HEADERS] }; throw new Error('Couldn’t read the photo jobs. Try again.'); }));   // read fresh: one row per key, even from two devices. A failed read never saves (it would add a second row)
+      const q = PreviewKit.request(all.listraw || [], fresh.length ? fresh : [PreviewKit.HEADERS], a, nowStamp(), pvId(a)); if (!q) throw new Error('Listing not found'); if (q.error) throw new Error(q.error);
       if (q.row) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A" + q.row + ':' + PreviewKit.col(PreviewKit.HEADERS.length - 1) + q.row, values: [q.values] });
       else await append('Preview jobs', [q.values]);
       toast('Queued. Your engine counts the photos and prepares the portal within 15 minutes, then the gallery builds at the next check.'); return pvReload(a);
@@ -1278,21 +1284,22 @@ async function pvAct(b) {
       if (!pvSure(a, act)) { S.pvSure = { a, act, t: Date.now() }; return deskView(a); }
       S.pvSure = null;
       if (act === 'pvpub') {
-        if (S.officeMode) { const r = await engine({ op: 'galleryApprove', address: a, by: pvBy() }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.'); }
-        else { const fresh = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A1:Z400" })), q = PreviewKit.approve((S.sheet || {}).listraw || [], fresh, a, pvBy(), nowStamp());
+        if (S.officeMode) { const r = await engine({ op: 'galleryApprove', id: pvId(a), address: a, by: pvBy(), gen: (previewOf(a) || {}).gen }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.'); }
+        else { const fresh = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Preview jobs'!A1:AZ400" })), q = PreviewKit.approve((S.sheet || {}).listraw || [], fresh, a, pvBy(), nowStamp(), (previewOf(a) || {}).gen, pvId(a));
           if (q.error) throw new Error(q.error); await pvJobCells(q.row, q.cells); }
         fireNow('publish gallery · ' + a); toast('Approved. The gallery goes live at the next check. Sending the link is up to you.'); return pvReload(a);
       }
-      if (S.officeMode) { const r = await engine({ op: 'portalAccess', address: a, by: pvBy() }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.'); }
-      else { const q = PreviewKit.access(rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Sellers'!A1:Z300" })), a); if (q.error) throw new Error(q.error);
-        await pvCell(a, 'Access', 'On', 'Sellers'); }
+      if (S.officeMode) { const r = await engine({ op: 'portalAccess', id: pvId(a), address: a, by: pvBy() }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.'); }
+      else { const q = PreviewKit.access(rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Sellers'!A1:Z300" })), (S.sheet || {}).listraw || [], a, pvId(a)); if (q.error) throw new Error(q.error);
+        if (q.header) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Sellers'!" + PreviewKit.col(q.col) + '1', values: [['Access']] });
+        await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Sellers'!" + PreviewKit.col(q.col) + q.row, values: [['On']] }); }
       toast('Their portal is open. Nothing was sent: share the link when you’re ready.'); return pvReload(a);
     }
     if (act === 'pvpeople') {   // the sellers' names and emails: only from Chris, only into the Sheet (never the repository)
       const n = hk(a).replace(/\W+/g, '-'), names = (($('#pvpn-' + n) || {}).value || '').trim(), emails = (($('#pvpe-' + n) || {}).value || '').trim();
       if (!names || !/@/.test(emails)) throw new Error('Add their names and at least one email.');
       if (!S.officeMode) throw new Error('Add them from your Office at office.ranchpnw.com: your engine makes their code there.');
-      const r = await engine({ op: 'portalSellers', address: a, names, emails }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.');
+      const r = await engine({ op: 'portalSellers', id: pvId(a), address: a, names, emails }); if (!r || !r.ok) throw new Error((r && r.reason) || 'Try again.');
       toast('Saved. Their portal is ready for your review, closed until you turn access on.'); return pvReload(a);
     }
   } catch (err) { toast('Not saved. ' + (err.message || 'Try again.')); }

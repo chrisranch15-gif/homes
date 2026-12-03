@@ -20,6 +20,7 @@ let CLOCK = 0; { const real = Date.now; Date.now = () => real() + CLOCK; }   // 
 const DRIVE = arg('--drive', '');   // a pretend Drive (gas_sim.js driveApp), re-read on every call so a test can keep "uploading"
 const E = loadEngine({ books: { P: book }, props: fs.existsSync(PROPS) ? JSON.parse(fs.readFileSync(PROPS, 'utf8')) : Object.assign({ SHEET_ID: 'P' }, arg('--office-key', '') ? { OFFICE_KEY: arg('--office-key', '') } : {}),
   drive: () => (DRIVE && fs.existsSync(DRIVE) ? JSON.parse(fs.readFileSync(DRIVE, 'utf8')) : { folders: {} }) });
+const OWNER = encodeURIComponent(arg('--office-key', 'practice-owner'));
 const saveProps = () => fs.writeFileSync(PROPS, JSON.stringify(E.props));
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
@@ -36,6 +37,8 @@ http.createServer((req, res) => {
     if (u.query.clock) CLOCK += Number(u.query.clock) * 60000;
     E.cache.clear(); if (u.query.preview) E.props.previewTick = '0'; E.call('ripple_'); saveProps(); res.writeHead(200); return res.end('ok'); }   // the engine's 15-minute timer, on demand
   if (u.pathname === '/__practice/log') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ mail: E.log.mail, drafts: E.log.drafts, fetches: E.log.fetches, writes })); }
+  // Chris's private review copies (the practice twin of a private claude.ai artifact): only for the signed-in owner, page and photos alike
+  if (/^\/artifacts(\/|$)/.test(u.pathname) && !new RegExp('(^|;\\s*)practice_owner=' + OWNER + '(;|$)').test(req.headers.cookie || '')) { res.writeHead(403); return res.end('sign in'); }
   let p = path.join(ROOT, decodeURIComponent(u.pathname)); if (!p.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
   if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html');
   if (!fs.existsSync(p) && fs.existsSync(p + '.html')) p += '.html';

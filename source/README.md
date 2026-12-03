@@ -47,10 +47,13 @@ opened only when its **Access** is On). Publishing the gallery, enabling access 
 - Build: `source/public-site/drive_preview.py` (from the Drive folder, outside the repo) or `photo_preview.py <key> --out DIR` (from the
   site's photos); both render with `preview_page.py`, the one template (the 239 gallery: front exterior first and viewer photo 1,
   `preview.hero` overrides; signature under the note; no floor-plan section or stat without plans). Publish an approved build with
-  `gallery_publish.py`, which writes `preview_token` and `"gallery_approved": {"by", "on"}` to the listing file.
+  `gallery_publish.py`, which publishes only the exact photos Chris approved (each pinned to its Drive id and sha256) and writes
+  `preview_token` and `"gallery_approved": {"by", "on", "job", "gen"}` to the listing file. The job runs through the engine's fenced
+  worker ops (claim, beat, ready, pushing, live, fail: one lease and one generation per job), so an older worker never links or publishes.
 - `source/checks/private_paths.py` lets a `preview/` file ship only with that token and approval record; `plan/`, portals, CMAs, deal
   documents and client folders never ship. Tests: `python3 source/checks/test_private_paths.py`, `node source/checks/test_preview_status.js`,
-  `node source/practice/preview_check.js` (the whole flow in the practice Sheet, signed-out browsers included).
+  `node source/practice/preview_check.js` (the whole flow in the practice Sheet, signed-out browsers included),
+  `node source/practice/preview_race_check.js` (identity, stale workers, lost acknowledgements, pinned photos, the privacy gate).
 - Every screen reads the states from `source/app/src/preview.js` (the Office gets it injected; the Desk builds it in).
 
 ## Brand assets

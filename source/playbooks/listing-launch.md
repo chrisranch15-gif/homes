@@ -101,44 +101,76 @@ when the count stops changing; Chris's tap stays the trigger.
   address in a gallery page.
 
 ### Where things live (columns are found by their header, never by position)
-- Listings: **Photos folder** (Drive folder id), **Floor plan required** (Yes/No), **Gallery** (the live link, written only once Live:
-  the Office, the Desk and the sellers' "Your photos" card all read it there), **Portal code** (mirrors the Sellers code).
-- **Preview jobs**: one row per key `preview|<home key>|<folder id>`: Key, Home, Folder, State, Reason, Queued, Updated, Tries, Photos,
-  Floor plans, Other, Newest change, **Manifest**, **Review** (Chris's private review copy), Note, Floor plan required, Folder name,
-  **Gallery** (the link it will have), **Included** (the exact photos Chris reviews), **Approved** ("<who> · <when>"), **Portal**,
-  **Portal reason**, **Access approved**. State: Queued, Building, Ready (for review), Publishing (approved), Live, Blocked. Never add
-  a row; only change the one that's there. Retry and a second tap re-queue the same row and keep the same token and review copy.
-- **Sellers**: one row per home, found by Home. Code, Sellers, Home, Page, …, Emails, and **Access** (Off/On; the engine adds it after
-  whatever columns Chris has, such as Phone, and keeps portals that already had a code On). A row with no code yet is not a portal: the
-  engine gives it a code with Access Off. The sellers' names and emails come only from Chris, in the Office; without them the portal is
-  "Blocked: Needs the sellers' names and emails". Phone is for Chris's eyes in the Office and the Desk; never in a seller or public view.
+- Listings: **Listing ID** (`L-` and 10 characters, given by the engine once and never changed: it is the listing's identity everywhere
+  below), **Photos folder** (Drive folder id), **Floor plan required** (Yes/No), **Gallery** (the live link, written only once Live:
+  the Office, the Desk and the sellers' "Your photos" card all read it there), **Portal code** (mirrors the Sellers code). A listing is
+  found by its Listing ID, or by its full street address with any unit ("1200 Main St Unit 4" is not "Unit 5") only when exactly one live
+  row has it. Two rows that match are refused, never guessed: mark the old one Removed. One folder belongs to one listing.
+- **Preview jobs**: one row per key `preview|<Listing ID>|<folder id>`: Key, Home, Folder, State, Reason, Queued, Updated, Tries, Photos,
+  Floor plans, Other, Newest change, **Manifest** (every file as counted at the tap: id, name, folder, size, modified time), **Review**
+  (Chris's private review copy), Note, Floor plan required, Folder name, **Gallery** (the link it will have), **Included** (the exact
+  photos Chris reviews, each pinned `{slug, id, sha256}`), **Approved** ("<who> · <when>"), Portal, Portal reason, Access approved,
+  **Listing ID**, **Generation**, **Lease**, **Lease until**, **Held** (the held-back photos, pinned the same way), **Private check**,
+  **Approved gen**, **Commit**, **Published gen**. State: Queued, Building, Ready (for review), Publishing (approved), Pushing, Live,
+  Blocked, Replaced. Only the engine writes this row: never add or edit one by hand. Every tap or Retry moves **Generation** on and clears
+  the review, the pins, the approval, the privacy check and the lease, so nothing from an older generation can land; the gallery link
+  (its token) and Published gen stay. A row from before listing ids is re-keyed by the engine once (its To do row follows); one that was
+  Building, Ready or Publishing then waits for Retry, because what it had reviewed wasn't pinned. A Live one stays Live.
+- **Sellers**: one row per listing, found by its **Listing ID**; a row with no Listing ID yet is used only when it is the one row with
+  exactly this street address (the engine then stamps the id on it). Code, Sellers, Home, Page, …, Emails, **Access** (Off/On; the engine
+  adds it after whatever columns Chris has, such as Phone, and keeps portals that already had a code On) and **Listing ID**. A row with no
+  code yet is not a portal: the engine gives it a code with Access Off. The sellers' names and emails come only from Chris, in the Office;
+  without them the portal is "Blocked: Needs the sellers' names and emails". Names and Phone are for Chris's eyes in the Office and the
+  Desk: read from the engine each time they open, held in the page's memory, never in the browser's storage; never in a seller or public view.
 - To do: the job's one row, B "preview", E = the job key.
 
-### Each run, for every To do row with B "preview" that's waiting
-1. **Take it.** Find its Preview jobs row by Key (= To do column E). Work it only if State is **Queued** and Manifest isn't empty (an empty
-   Manifest means the engine hasn't counted the folder yet: leave it). Note Tries. Set State "Building" and Updated to now.
-2. **Check the folder didn't change since the tap.** List the folder and its subfolders with the Drive connector. If the number of files
-   or the newest modified time differs from the Manifest: State "Blocked", Reason "The folder changed since your tap (N files then, M
-   now). The upload may still be going". Can't open it: "Folder not found, or I don't have access to it". Mark the To do row Done with
-   that line and stop for this job.
-3. **Pull exactly the Manifest's photo and plan files** (never "other") into a new folder outside the repository. Nothing else from Drive.
+### Each run: the job's steps, every one through the engine's fence
+The job never writes the Preview jobs row itself. It calls the engine's worker ops with Chris's office key (saved as a secret on the job's
+environment, never in a file or chat): **previewClaim**, **previewBeat**, **previewReady**, **previewPushing**, **previewLive**,
+**previewFail**. Each names its row by `job` (the key) and carries the `gen` and `lease` the claim handed out; the engine finds the row by
+its key wherever it has moved, and refuses ("stale") anything whose generation or lease isn't the current one. **Stale means stop: throw
+the work away and write nothing anywhere.**
+1. **Claim.** `previewClaim` (phase build, publish or all) hands this worker ONE job with a 20-minute lease, or nothing. A second worker
+   gets nothing while the lease runs. Never work a row you didn't claim.
+2. **Check the folder is exactly as counted.** List the folder and its subfolders with the Drive connector and compare **file by file**
+   with the Manifest: the same ids, names, folders, sizes and modified times (not the count and the newest time). Any difference:
+   `previewFail` "The folder changed since your tap (N files then, M now). The upload may still be going". Can't open it: "Folder not
+   found, or I don't have access to it". Stop.
+3. **Pull exactly the Manifest's photo and plan files by file id** (never "other") into a new folder outside the repository. The listing's
+   facts file is `source/listings/<page key>.json` from the claim (no Page yet: the house number's file), and its address must be this
+   listing's full street address (unit included); if not,
+   `previewFail` "Build error: …" and stop.
 4. **Build** outside the repository: `python3 source/public-site/drive_preview.py --listing source/listings/<key>.json --manifest
-   manifest.json --files <that folder> --out <new folder> [--token <the token in the row's Gallery link>]`. It writes the gallery page,
-   the review copy (review.html), the photos and build.json (count, included, held back, the live link). It refuses a folder inside the
-   repository; a held-back photo that matches no file stops the build (privacy fails closed): never rename or drop a held entry to get
-   past it. A build error: State "Blocked", Reason "Build error: <one plain line>".
-5. **Publish the review copy privately**: review.html and its photos as a **private** claude.ai artifact; if the row's Review already
-   has a link, publish to that same artifact. Never share it.
-6. **Ready for review.** Read the row again. If Tries changed while you worked, write only Review and Gallery and leave it Queued.
-   Otherwise: State "Ready", Review, Gallery (the link it will have), Included (build.json's list), Note "<n> held back for your OK"
-   when any were held, Updated = now; mark the To do row Done ("Gallery ready for Chris's review: …"). Do **not** write the listing's
-   Gallery cell, push anything, or open the portal.
-7. **Publish, only when Chris approved.** For a row with State "Publishing" and Approved filled (Chris tapped Publish gallery twice in
-   the Office or the Desk): rebuild from the same folder, then `python3 source/public-site/gallery_publish.py --build <out> --listing
-   source/listings/<key>.json --by <who> --on <date> --reviewed '<the row's Included>'`. It refuses a token change, any held photo, and
-   anything that differs from what Chris reviewed. Commit the page, photos and listing file to main, run `private_paths.py`, and push only
-   if it passes. Then State "Live", the listing's **Gallery** cell = the live link, and the To do row Done ("Gallery live: <link>").
-   No approval on the row: Blocked "No approval on the row. Tap Publish gallery again".
+   manifest.json --files <that folder> --out <new folder> --hold '<the claim's held pins>' [--token <the token in the row's Gallery
+   link>]`. Each file's bytes must be the Manifest's size; each photo is pinned to its Drive id and the sha256 of its bytes. A held photo
+   stays held by its name or by its bytes; a held entry that matches no file stops the build (privacy fails closed): never rename or drop
+   a held entry to get past it. The gallery's photos go in a folder named by that exact set (`photos/<key>/<set>/`), so a new set never
+   overwrites what a live gallery shows. A build error: `previewFail` "Build error: <one plain line>".
+5. **Beat, then publish the review copy privately.** `previewBeat` first (stale: stop). Then review.html and its photos as a **private**
+   claude.ai artifact for this generation. Never share it.
+6. **The privacy gate (separate from the gallery, before anything is Ready).** Signed out (a browser with no claude.ai session) and from
+   another account, open the review copy's link **and one of its photos directly**: both must be refused. Record `{page, asset}` as
+   "denied" or "open". Anything that opens: `previewReady` turns the row Blocked "Privacy check failed…", and nothing is shared. A hidden
+   or unlinked page is not private. This gate is about the review copy and its direct assets only; the live gallery is unlisted by design.
+   (Photos already in the public repository that were held back, such as photos/239 03 and 11, are a separate cleanup that waits for
+   Chris's approval: do not touch them here.)
+7. **Ready for review.** `previewReady` with Review, Gallery (the link it will have), Included and Held (build.json's pins), the privacy
+   result and a summary. The engine checks the lease, the generation, the pins and the privacy result, then sets Ready and Private check
+   "Passed · <when> · gen N". Do **not** write the listing's Gallery cell, push anything, or open the portal.
+8. **Publish, only when Chris approved this generation.** Chris's Publish gallery records Approved and **Approved gen** (it is refused
+   for a screen that showed an older generation, or before the privacy check passed). A publish claim comes only for a Publishing row
+   whose Approved gen is its Generation. Rebuild from the same folder (steps 2-4, with the claim's Held), then `python3
+   source/public-site/gallery_publish.py --build <out> --listing source/listings/<key>.json --by <who> --on <date> --approved '<the
+   claim's Included>' --held '<the claim's Held>' --job <key> --gen <gen>`. It publishes only exactly the approved pins (same ids, same
+   bytes, same order), refuses a token change, any held photo, a different file already at a name, and an older generation than the one
+   already published; it writes the page last. Commit to main, run `private_paths.py` (refused: reset to the commit before and
+   `previewFail`). Then `previewPushing` with the commit (stale: reset to the commit before; this commit never leaves the computer),
+   push, and `previewLive` with the same commit: the engine sets Live and only then writes the listing's **Gallery** cell. A push that
+   fails: reset, `previewFail` "Push error: …"; **the gallery that was live stays live**, exactly as it was.
+9. **A lost acknowledgement.** A row left **Pushing** keeps its Commit. Once its lease runs out, the next claim is phase "reconcile":
+   if that commit is on the site (in main and pushed), `previewLive` with it (it is idempotent: a second call changes nothing); if not,
+   `previewFail` with phase reconcile, which puts it back to Publishing to publish again. Never publish a different build over it. A tap
+   while it is being confirmed is refused ("Publishing right now").
 
 What Chris sees (the Office and the Desk read every state through `source/app/src/preview.js`): Gallery · Queued, Building, Ready for
 review (the review copy and "What will be shared"), Approved, publishing, Live (the live link), or Blocked: <reason> with Retry; and
@@ -175,4 +207,4 @@ why it holds only photos Chris approved, and nothing private.
 Never: send or draft anything to the sellers, turn on seller access or publish a gallery without Chris's tap, change Drive sharing, put a
 photo in this repository before Chris approved it, publish a second artifact for the same job, or build from a folder that isn't the one
 on the job row. The practice run of these steps is `source/practice/preview_worker.js`, checked by `source/practice/preview_check.js`
-(ship.sh runs it).
+and `source/practice/preview_race_check.js` (ship.sh runs both).

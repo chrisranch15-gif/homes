@@ -313,14 +313,15 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!A2:Q300' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC shadow'!A2:L2000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A2:E2000" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:Z60' }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:AZ60' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1:Z400" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Photo folders'!A1:L200" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1:AZ400" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Photo folders'!A1:AZ200" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Sellers'!A1:Z300" }).catch(() => null)
-    ]).then(r => { ui.pjobRows = r[13] ? liveRows(r[13]) : ui.pjobRows; ui.pfRows = r[14] ? liveRows(r[14]) : ui.pfRows; ui.sellerRows = r[15] ? PreviewKit.sellerSlim(liveRows(r[15])) : ui.sellerRows; /* slimmed: no emails kept */ ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+    ]).then(r => { ui.pjobRows = r[13] ? liveRows(r[13]) : ui.pjobRows; ui.pfRows = r[14] ? liveRows(r[14]) : ui.pfRows; if (r[15]) { const raw = liveRows(r[15]); ui.contacts = PreviewKit.contacts(raw);   /* names and phone: this page's memory only */
+      ui.sellerRows = PreviewKit.sellerSlim(raw); } /* slimmed: no names, phone or emails */ ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -366,13 +367,14 @@ function photoBlock() {
 function whenMs(v) { const t = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t) || /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t); if (!m) return 0;   // sheet dates in either shape, read the same on every browser
   const [y, mo, d] = /\//.test(t) ? [m[3], m[1], m[2]] : [m[1], m[2], m[3]]; return new Date(+y, +mo - 1, +d, +(m[4] || 12), +(m[5] || 0)).getTime(); }
 /* ---------- Photos are in Drive: the sellers' gallery and portal, the same status and buttons as the Office (PreviewKit, preview.js) ---------- */
-function previewNow() { return typeof PreviewKit === 'undefined' || !ui.listRows ? null : PreviewKit.status(ui.listRows, ui.pjobRows || [], ui.pfRows || [], street(), Date.now(), ui.sellerRows || [], { agent: (T().agent || {}).name || '' }); }
+function previewNow() { return typeof PreviewKit === 'undefined' || !ui.listRows ? null : PreviewKit.status(ui.listRows, ui.pjobRows || [], ui.pfRows || [], street(), Date.now(), ui.sellerRows || [], { agent: (T().agent || {}).name || '', contacts: ui.contacts || [] }); }
+function previewRef() { const st = previewNow() || {}; return { id: st.id || '', address: street(), gen: st.gen }; }
 function previewBlock() {
   const st = previewNow(); if (!st || !isStaff()) return '';
   const btn = (t, act, extra, ghost) => `<button class="${ghost ? 'chip' : 'btn'}" data-act="${act}"${extra || ''} ${ui.busy === 'preview' ? 'disabled' : ''}>${t}</button>`;
   const sure = act => ui.pvSure && ui.pvSure.act === act && Date.now() - ui.pvSure.t < 15000;
   const acts = st.state === 'ready' ? btn(sure('preview-publish') ? 'Tap again to publish' : 'Publish gallery', 'preview-publish') + btn('Photos are in Drive', 'preview-in', ' data-retry="1"', 1)
-    : st.state === 'blocked' ? btn('Retry', 'preview-in', ' data-retry="1"') : st.state === 'live' ? btn('Photos are in Drive', 'preview-in', ' data-retry="1"', 1)
+    : st.state === 'blocked' ? (st.canRetry ? btn('Retry', 'preview-in', ' data-retry="1"') : '') : st.state === 'live' ? btn('Photos are in Drive', 'preview-in', ' data-retry="1"', 1)
     : st.state === 'queued' || st.state === 'building' || st.state === 'publishing' || st.state === 'none' ? '' : btn('Photos are in Drive', 'preview-in');
   const links = [st.review && /^(ready|publishing|live)$/.test(st.state) ? `<a class="pv-review" href="${esc(st.review)}" target="_blank" rel="noopener">review copy</a>` : '', st.live ? `<a class="pv-live" href="${esc(st.live)}" target="_blank" rel="noopener">live link</a>` : ''].filter(Boolean).join(' · ');
   const sh = st.share, p = st.portal;
@@ -403,20 +405,20 @@ async function previewIn(el, act) {   // the same taps as the Office: the engine
   const by = ((T().agent || {}).name || 'Office').split(' ')[0];   // who approved, from the agent's profile (rule 18)
   try {
     if (act === 'preview-publish') {
-      if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE({ op: 'galleryApprove', address: street(), by }); if (!r || !r.ok) throw new Error((r && r.reason) || 'try again'); }
-      else { const q = PreviewKit.approve(ui.listRows || [], await previewSheet("'Preview jobs'!A1:Z400"), street(), by, liveNow()); if (q.error) throw new Error(q.error);
+      if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE(Object.assign({ op: 'galleryApprove', by }, previewRef())); if (!r || !r.ok) throw new Error((r && r.reason) || 'try again'); }
+      else { const q = PreviewKit.approve(ui.listRows || [], await previewSheet("'Preview jobs'!A1:AZ400"), street(), by, liveNow(), previewRef().gen, previewRef().id); if (q.error) throw new Error(q.error);
         for (const h of Object.keys(q.cells)) await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!" + PreviewKit.col(PreviewKit.HEADERS.indexOf(h)) + q.row, values: [[q.cells[h]]] }); }
       toast('Approved. The gallery goes live at the next check. Sending the link is up to you.');
     } else if (act === 'preview-access') {
-      if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE({ op: 'portalAccess', address: street(), by }); if (!r || !r.ok) throw new Error((r && r.reason) || 'try again'); }
-      else { const raw = await previewSheet("'Sellers'!A1:Z300"), q = PreviewKit.access(raw, street()); if (q.error) throw new Error(q.error);
+      if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE(Object.assign({ op: 'portalAccess', by }, previewRef())); if (!r || !r.ok) throw new Error((r && r.reason) || 'try again'); }
+      else { const raw = await previewSheet("'Sellers'!A1:Z300"), q = PreviewKit.access(raw, ui.listRows || [], street(), previewRef().id); if (q.error) throw new Error(q.error);
         if (q.header) await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Sellers'!" + PreviewKit.col(q.col) + '1', values: [['Access']] });
         await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Sellers'!" + PreviewKit.col(q.col) + q.row, values: [['On']] }); }
       toast('Their portal is open. Nothing was sent: share the link when you’re ready.');
-    } else if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE({ op: 'photosIn', address: street(), retry: !!(el && el.dataset.retry) }); if (!r || !r.ok) throw new Error((r && r.reason) || 'try again'); toast(r.state === 'Queued' ? 'Queued: ' + r.photos + ' photos. The gallery builds at the next check.' : 'Blocked: ' + r.reason); }
+    } else if (window.RANCH_ENGINE) { const r = await window.RANCH_ENGINE(Object.assign({ op: 'photosIn', retry: !!(el && el.dataset.retry) }, previewRef())); if (!r || !r.ok) throw new Error((r && r.reason) || 'try again'); toast(r.state === 'Queued' ? 'Queued: ' + r.photos + ' photos. The gallery builds at the next check.' : 'Blocked: ' + r.reason); }
     else {
-      const fresh = liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1:Z400" }).catch(e => { if (/unable to parse range|not found/i.test(String(e && e.message))) return { values: [PreviewKit.HEADERS] }; throw new Error('couldn’t read the photo jobs'); }));   // a failed read never saves: it would add a second row
-      const q = PreviewKit.request(ui.listRows || [], fresh.length ? fresh : [PreviewKit.HEADERS], street(), liveNow()); if (!q) throw new Error('Listing not found');
+      const fresh = liveRows(await callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1:AZ400" }).catch(e => { if (/unable to parse range|not found/i.test(String(e && e.message))) return { values: [PreviewKit.HEADERS] }; throw new Error('couldn’t read the photo jobs'); }));   // a failed read never saves: it would add a second row
+      const q = PreviewKit.request(ui.listRows || [], fresh.length ? fresh : [PreviewKit.HEADERS], street(), liveNow(), previewRef().id); if (!q) throw new Error('Listing not found'); if (q.error) throw new Error(q.error);
       if (q.row) await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A" + q.row + ':' + PreviewKit.col(PreviewKit.HEADERS.length - 1) + q.row, values: [q.values] });
       else await callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Preview jobs'!A1", values: [q.values] });
       toast('Queued. Your engine counts the photos and prepares the portal within 15 minutes, then the gallery builds at the next check.');

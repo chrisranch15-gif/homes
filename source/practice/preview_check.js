@@ -44,6 +44,8 @@ for fid, label, color in json.load(open(sys.argv[1])):
     im.save(sys.argv[2] + '/' + fid + '.jpg', quality=70)
 `, writeJson(path.join(TMP, 'imgs.json'), imgs), IMAGES], { encoding: 'utf8' });
 if (py.status !== 0) { console.log('FAIL  could not make the practice photos: ' + py.stderr); process.exit(1); }
+for (const f of f239.concat(f4242, plans4242)) f.size = fs.statSync(path.join(IMAGES, f.id + '.jpg')).size;   // Drive reports each file's real size
+drive({ photos4242: 10 });
 
 // the practice Sheet: the rehearsal's fictional data plus 239 (as on Dec 3) and a 19917 row for the Desk. The Sellers tab is shaped like
 // Chris's: a "Phone" column he added after the known ones and no "Access" column yet (the engine adds it after Phone); 239's row
@@ -61,7 +63,8 @@ data['Hub done'] = [['When', 'Id', 'How', 'Subject']];
 const STATE = writeJson(path.join(TMP, 'sheet.json'), data);
 const sheet = () => JSON.parse(fs.readFileSync(STATE, 'utf8'));
 const tabRows = n => (sheet()[n] || []).map(r => r.map(v => v == null ? '' : String(v)));
-const sellersFor = home => PK.table(tabRows('Sellers')).filter(s => PK.hk(s.Home) === PK.hk(home));
+const sellersFor = home => PK.table(tabRows('Sellers')).filter(s => PK.sk(s.Home) === PK.sk(home));
+const idOf = home => PK.listing(tabRows('Listings'), home)['Listing ID'];
 
 // ---------- the practice site: a git repo like this one, with the listing files (239 without its approval record) ----------
 fs.mkdirSync(path.join(ROOT, 'office'), { recursive: true }); fs.mkdirSync(path.join(ROOT, 'source/listings'), { recursive: true }); fs.mkdirSync(path.join(ROOT, 'artifacts'));
@@ -90,12 +93,15 @@ const server = spawn('node', [path.join(__dirname, 'server.js'), '--root', ROOT,
 let serverLog = ''; server.stdout.on('data', d => serverLog += d); server.stderr.on('data', d => serverLog += d);
 const eng = async body => (await (await fetch(ENGINE, { method: 'POST', body: JSON.stringify(Object.assign({ type: 'office', key: KEY }, body)) })).json());
 const tick = async (min) => { await fetch(BASE + '/__practice/ripple?preview=1' + (min ? '&clock=' + min : '')); };
-const worker = phase => { const w = spawnSync('node', [path.join(__dirname, 'preview_worker.js'), '--engine', ENGINE, '--key', KEY, '--drive', DRIVE, '--images', IMAGES, '--root', ROOT,
-  '--listings', path.join(ROOT, 'source/listings'), '--origin', BASE, '--phase', phase], { encoding: 'utf8' }); if (w.status !== 0) console.log(w.stderr); try { return JSON.parse(w.stdout || '{}'); } catch (e) { console.log(w.stdout); return {}; } };
-const jobsFor = home => PK.table(tabRows('Preview jobs')).filter(j => PK.hk(j.Home) === PK.hk(home));
+// the job (listing-launch.md, "Photos are in Drive"), as preview_worker.js runs it: claims through the engine's fence, phase build or publish
+const worker = (phase, hooks) => require('./preview_worker.js').makeWorker({ engine: ENGINE, key: KEY, drive: DRIVE, images: IMAGES, root: ROOT,
+  listings: path.join(ROOT, 'source/listings'), origin: BASE, hooks: hooks || {} }).run(phase);
+const jobsFor = home => PK.table(tabRows('Preview jobs')).filter(j => PK.sk(j.Home) === PK.sk(home));
 const todosFor = key => tabRows('To do').filter(x => x[4] === key);
 const galleries = () => fs.existsSync(path.join(ROOT, 'preview')) ? fs.readdirSync(path.join(ROOT, 'preview')) : [];
 const slugsIn = html => [...new Set([...html.matchAll(/data-s="([^"]+)"/g)].map(m => m[1]))];
+const CONTACT = /Pat and Lee|Sam and Alex|555-0142|2535550142|sellers239@example|sam@example|alex@example/, leak = t => { const m = CONTACT.exec(t); return m ? '…' + t.slice(Math.max(0, m.index - 160), m.index + 40) : ''; };
+const STORED = () => { const o = {}; for (const st of [localStorage, sessionStorage]) for (let i = 0; i < st.length; i++) o[st.key(i)] = st.getItem(st.key(i)); return JSON.stringify(o); };
 const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code=' + encodeURIComponent(code))).json());
 
 (async () => {
@@ -127,7 +133,7 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
 
   // 2. Drive has no "upload finished" event: two quiet looks 15+ minutes apart make a suggestion, never a start
   await tick(); await tick(16);
-  const fr = PK.table(tabRows('Photo folders')).find(x => PK.hk(x.Home) === PK.hk(H239));
+  const fr = PK.table(tabRows('Photo folders')).find(x => x['Listing ID'] === idOf(H239));
   ok(fr && fr['Looks finished'] === 'Yes' && Number(fr.Delivered) === 29, '239: steady for 15+ minutes and at the delivered count: looks finished', JSON.stringify(fr));
   ok(jobsFor(H239).length === 0, '239: looking finished starts nothing by itself');
   await office(); await openListing(H239);
@@ -143,8 +149,8 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
   await page.dblclick('#pvstate [data-act="pvin"]');   // Retry, tapped twice in a hurry
   await waitState('#pvstate', 'queued');
   s = await pv(); ok(/Queued · next check \d{1,2}:19/.test(s.text) && /29 photos · No floor plan for this listing/.test(s.text), '239: Retry -> Queued · next check H:19, with the counts', s.text);
-  const j239 = jobsFor(H239), K239 = PK.keyOf(H239, F239);
-  ok(j239.length === 1 && j239[0].Key === K239, '239: one job row, keyed preview|<home>|<folder>', JSON.stringify(j239.map(j => j.Key)));
+  const j239 = jobsFor(H239), K239 = PK.keyOf(idOf(H239), F239);
+  ok(/^L-[A-Z0-9]{10}$/.test(idOf(H239)) && idOf(H239) !== idOf(H42) && j239.length === 1 && j239[0].Key === K239 && j239[0]['Listing ID'] === idOf(H239), '239: one job row, keyed preview|<listing id>|<folder>', JSON.stringify(j239.map(j => j.Key)));
   ok(todosFor(K239).length === 1 && todosFor(K239)[0][5] === '' && todosFor(K239)[0][1] === 'preview', '239: one To do row, waiting for the job');
   ok(JSON.parse(j239[0].Manifest).length === 29, '239: manifest saved for all 29');
   // the portal was prepared on the same tap: one Sellers row, a strong code, Access Off
@@ -168,7 +174,7 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
   await page.click('[data-act="pvfolder"][data-save]'); await waitState('#pvstate', 'linked');
   ok(jobsFor(H42).find(j => /\|none$/.test(j.Key)).State === 'Replaced', '4242: the no-folder job is replaced once a folder is linked');
   await page.click('#pvstate [data-act="pvin"]'); await waitState('#pvstate', 'queued');
-  const K42 = PK.keyOf(H42, F4242);
+  const K42 = PK.keyOf(idOf(H42), F4242);
   drive({ photos4242: 12 });   // two more photos land after the tap
   await tick(16);
   let j42 = jobsFor(H42).find(j => j.Key === K42);
@@ -189,12 +195,13 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
   ok(jobsFor(H239).length === 1 && todosFor(K239).length === 1 && jobsFor(H42).filter(j => j.Key === K42).length === 1, 'more taps: still one job row and one To do row per listing');
 
   // 5. The job builds both: Ready for review. Nothing is live, and both portals stay closed, until Chris approves
-  worker('start');
-  await office(); await openListing(H239); s = await pv(); ok(s.state === 'building' && /Building/.test(s.text), '239: Building shows while the job works', s.text);
-  const fin = worker('finish').finished || [];
-  ok(fin.length === 2 && fin.every(x => x[1] === 'ready'), 'both galleries built and ready for review', JSON.stringify(fin.map(x => x.slice(0, 2))));
+  let during = null;
+  const fin = await worker('build', { built: async job => { if (!during && job.key === K239) { await office(); await openListing(H239); during = await pv(); } } });
+  ok(during && during.state === 'building' && /Building/.test(during.text), '239: Building shows while the job works', JSON.stringify(during));
+  ok(fin.length === 2 && fin.every(x => x[1] === 'ready'), 'both galleries built and ready for review', JSON.stringify(fin.map(x => x.slice(0, 2))) + ' ' + JSON.stringify(PK.table(tabRows('Preview jobs')).map(j => [j.State, j.Reason])));
   const built = {}; fin.forEach(x => { built[x[0]] = x; });
-  const rev = key => { const url = built[key][2], id = /\/artifacts\/([a-z0-9-]+)\//.exec(url)[1]; return { url, id, dir: path.join(ROOT, 'artifacts', id), rep: built[key][3] }; };
+  const rev = key => { const url = built[key][2], m = /\/artifacts\/([a-z0-9-]+)\/(g\d+)\//.exec(url); return { url, id: m[1], dir: path.join(ROOT, 'artifacts', m[1], m[2]), rep: built[key][3] }; };
+  const setDir = (base, rep) => path.join(base, 'photos', rep.key, rep.set);
   for (const [home, key, mine, other] of [[H239, K239, f239, f4242.concat(plans4242)], [H42, K42, f4242.concat(plans4242), f239]]) {
     const rv = rev(key), html = fs.readFileSync(path.join(rv.dir, 'index.html'), 'utf8'), ids = new Set(mine.map(f => f.id));
     ok(rv.rep.files.length && rv.rep.files.every(id => ids.has(id)), home + ': the gallery uses only its own folder\'s files');
@@ -203,8 +210,8 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
     ok(/noindex/.test(html), home + ': noindex');
   }
   const r239 = rev(K239).rep, h239 = fs.readFileSync(path.join(rev(K239).dir, 'index.html'), 'utf8');
-  ok(r239.photos === 27 && r239.included.length === 27 && !r239.included.some(x => /^(03|11)-/.test(x)) && !/03-239-s-301st-st-003|11-239-s-301st-st-011/.test(h239), '239: 27 photos in the gallery, no 03 and no 11', JSON.stringify(r239.held));
-  ok(fs.readdirSync(path.join(rev(K239).dir, 'photos/239')).filter(n => /^(03|11)-/.test(n)).length === 0, '239: 03 and 11 were never sized');
+  ok(r239.photos === 27 && r239.included.length === 27 && !r239.included.some(x => /^(03|11)-/.test(x.slug)) && r239.included.every(x => x.id && /^[a-f0-9]{64}$/.test(x.sha256)) && !/03-239-s-301st-st-003|11-239-s-301st-st-011/.test(h239), '239: 27 photos in the gallery, no 03 and no 11', JSON.stringify(r239.held));
+  ok(fs.readdirSync(setDir(rev(K239).dir, r239)).filter(n => /^(03|11)-/.test(n)).length === 0, '239: 03 and 11 were never sized');
   ok(!/Floor plans<\/h2>|Floor plans<\/span>/.test(h239) && r239.no_floor_plan, '239: no floor plans -> no floor-plan section or stat');
   ok(r239.token === '24df63c16d' && r239.live_url === BASE + '/preview/239-24df63c16d.html', '239: the gallery keeps its token (the link on main)');
   const r42 = rev(K42).rep, h42 = fs.readFileSync(path.join(rev(K42).dir, 'index.html'), 'utf8');
@@ -229,10 +236,13 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
   await shot('01-239-review');
 
   // 7. A second tap after Ready: the same row, the same review copy, the same gallery link (token); Ready again
+  const gen1 = Number(jobsFor(H239)[0].Generation);
   await page.click('#pvstate [data-act="pvin"]'); await waitState('#pvstate', 'queued');
-  worker('all');
+  const rebuilt1 = await worker('all');
   const again = jobsFor(H239).find(j => j.Key === K239);
-  ok(jobsFor(H239).length === 1 && again.State === 'Ready' && again.Review === rev(K239).url && again.Gallery === r239.live_url && !again.Approved, '239: second tap -> one row, same review copy, same link, Ready again (still not approved)');
+  ok(rebuilt1.length === 1 && jobsFor(H239).length === 1 && again.State === 'Ready' && Number(again.Generation) === gen1 + 1 && again.Review !== rev(K239).url && /\/g\d+\/$/.test(again.Review) && again.Gallery === r239.live_url && !again.Approved,
+    '239: second tap -> one row, a new generation with its own review copy, the same gallery link, Ready again (still not approved)', JSON.stringify([gen1, again.Generation, again.Review]));
+  built[K239] = rebuilt1[0];
 
   // 8. The approvals, as Chris taps them in the Office (each takes a second tap), then the next job run publishes
   for (const [home, key] of [[H239, K239], [H42, K42]]) {
@@ -246,13 +256,14 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
     await page.click('#pvportal [data-act="pvaccess"]'); await page.waitForSelector('#pvportal [data-act="pvaccess"]'); await page.click('#pvportal [data-act="pvaccess"]'); await waitState('#pvportal', 'on');
     ok(sellersFor(home)[0].Access === 'On' && /^Chris · /.test(jobsFor(home).find(j => j.Key === key)['Access approved']), home + ': Enable seller access turns it On and records who and when');
   }
-  const pub = worker('publish').published || [];
+  const pub = await worker('publish');
   ok(pub.length === 2 && pub.every(x => x[1] === 'live'), 'both galleries published after approval', JSON.stringify(pub.map(x => x.slice(0, 2))));
   ok(galleries().sort().join(',') === ['239-24df63c16d.html', '4242-' + r42.token + '.html'].sort().join(','), 'one gallery page per listing, each with its one token', galleries().join(','));
   const live239 = fs.readFileSync(path.join(ROOT, 'preview/239-24df63c16d.html'), 'utf8'), main239 = fs.readFileSync(path.join(REPO, 'preview/239-24df63c16d.html'), 'utf8');
   ok(JSON.stringify(slugsIn(live239).sort()) === JSON.stringify(slugsIn(main239).sort()) && slugsIn(live239).length === 27, '239: the published gallery has the same 27 photos as the one on main');
+  const setOf = rep => '/photos/' + rep.key + '/' + rep.set + '/';
   const rebuilt = spawnSync('python3', [path.join(REPO, 'source/public-site/photo_preview.py'), '239', '--out', path.join(TMP, 'rebuilt')], { encoding: 'utf8' });
-  ok(rebuilt.status === 0 && live239.split(BASE).join('https://homes.ranchpnw.com') === fs.readFileSync(path.join(TMP, 'rebuilt/preview/239-24df63c16d.html'), 'utf8'), '239: from Drive, the same page photo_preview.py builds from the site\'s photos');
+  ok(rebuilt.status === 0 && live239.split(BASE).join('https://homes.ranchpnw.com').split(setOf(r239)).join('/photos/239/') === fs.readFileSync(path.join(TMP, 'rebuilt/preview/239-24df63c16d.html'), 'utf8'), '239: from Drive, the same page photo_preview.py builds from the site\'s photos');
   ok(/<header class="hero" data-open="29-239-s-301st-st-029"/.test(live239) && /order=\['29-239-s-301st-st-029'\]/.test(live239), '239: opens on the front exterior (29): the hero and viewer photo 1');
   // The standard seller-gallery template (Chris, Dec 3, 2026; the 239 gallery): the front exterior opens it and is viewer photo 1, his
   // signature image sits under the note, and a listing with no floor plans has no floor-plan section or stat (one with plans has both)
@@ -266,7 +277,7 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
   ok(L239now.preview_token === '24df63c16d' && L239now.gallery_approved && L239now.gallery_approved.by === 'Chris' && L42now.preview_token === r42.token && L42now.gallery_approved, 'each listing file holds its token and Chris\'s approval record');
   const guard = spawnSync('python3', [path.join(REPO, 'source/checks/private_paths.py'), ROOT], { encoding: 'utf8' });
   ok(guard.status === 0, 'the private-pages check passes both approved galleries', guard.stdout);
-  ok(!fs.readdirSync(path.join(ROOT, 'photos/239')).some(n => /^(03|11)-/.test(n)), '239: 03 and 11 never reached the site');
+  ok(fs.readdirSync(path.join(ROOT, 'photos/239')).every(n => /^s[a-f0-9]{12}$/.test(n)) && !fs.readdirSync(setDir(ROOT, r239)).some(n => /^(03|11)-/.test(n)), '239: 03 and 11 never reached the site (its photos are in the folder of the exact set Chris reviewed)');
   ok(PK.listing(tabRows('Listings'), H239).Gallery === r239.live_url && PK.listing(tabRows('Listings'), H42).Gallery === r42.live_url, 'each listing\'s Gallery link is its own, written once Live');
   // the private-pages check refuses an unapproved gallery and anything under plan/
   fs.mkdirSync(path.join(ROOT, 'plan'), { recursive: true }); fs.writeFileSync(path.join(ROOT, 'plan/239-cma.html'), 'x'); fs.writeFileSync(path.join(ROOT, 'preview/19917-0123456789.html'), 'x');
@@ -306,6 +317,7 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
     await desk.reload(); [live, portal] = await links();
     ok(live === want[0] && portal === want[1], home + ': Desk, after a refresh at phone size: still there', live + ' / ' + portal);
     if (SHOTS) await desk.screenshot({ path: path.join(SHOTS, '04-desk-' + home.slice(0, 4).trim() + '.png') });
+    ok(!CONTACT.test(await desk.evaluate(STORED)), home + ': Desk: no seller names or phone kept in this browser\'s storage');
     await dc.close();
   }
   ok(!derrs.length, 'the Desk threw no errors', derrs.join(' | '));
@@ -324,7 +336,7 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
   await sp.fill('#code', 'ZZ-WRONGCODE9'); await sp.click('#lf button'); await sp.waitForTimeout(800);
   ok(/didn’t match/.test(await sp.innerText('body')) && !/Pat and Lee|Sam and Alex/.test(await sp.innerText('body')), 'portal with a wrong code: refused, no seller data');
   // before access: close one back (practice only, by the engine's own Sellers cell) and show it refuses even with the right code
-  const sh = sheet(), hi = sh.Sellers[0].indexOf('Access'), ri = sh.Sellers.findIndex(x => PK.hk(x[2]) === PK.hk(H42));
+  const sh = sheet(), hi = sh.Sellers[0].indexOf('Access'), ri = sh.Sellers.findIndex(x => PK.sk(x[2]) === PK.sk(H42));
   await eng({ op: 'tool', server: 'Google Sheets', name: 'update_values', input: { range: "'Sellers'!" + PK.col(hi) + (ri + 1), values: [['Off']] } });
   let api = await portalApi(s42[0].Code); ok(!api.ok && /isn’t open yet/.test(api.reason) && !JSON.stringify(api).includes('Sam and Alex'), 'portal with the right code before Access is On: refused, no seller data', JSON.stringify(api));
   await sp.goto(BASE + '/sellers.html#code=' + s42[0].Code); await sp.waitForSelector('#lf'); await sp.fill('#code', s42[0].Code); await sp.click('#lf button'); await sp.waitForTimeout(800);   // the same page: only the hash changed
@@ -342,6 +354,18 @@ const portalApi = async code => (await (await fetch(ENGINE + '?api=seller&code='
   }
   ok(seen.every(t => !/Pat and Lee|Sam and Alex|example\.invalid/.test(t)), 'nothing the engine sent to a refused portal held seller data');
   await anon.close();
+
+  // 10b. The sellers' names and phone are shown to Chris from the engine, held in the page's memory, and never kept in browser storage:
+  // not after a load, not after a reload, not after signing out (Codex review, Dec 3: a shared or lost device keeps nothing)
+  { const c3 = await browser.newContext({ viewport: { width: 390, height: 844 } }), op3 = await c3.newPage();
+    await op3.goto(BASE + '/office/'); await op3.evaluate(k => localStorage.setItem('ranch.officeKey', k), KEY);
+    const open239 = async () => { await op3.goto(BASE + '/office/'); await op3.waitForSelector(`#listings .lrow[data-a="${H239}"]`, { timeout: 20000 }); await op3.click(`#listings .lrow[data-a="${H239}"]`); await op3.waitForSelector('#pvportal #pvcontact', { timeout: 10000 }).catch(() => { }); return op3.innerText('#pvportal #pvcontact').catch(() => ''); };
+    ok(await open239() === 'Pat and Lee Practice · ' + PHONE239, 'Office: the sellers\' names and phone show for Chris (fetched from the engine)');
+    { const t = await op3.evaluate(STORED); ok(!CONTACT.test(t), 'Office: after a load, no seller names or phone in this browser\'s storage', leak(t)); }
+    ok(await open239() === 'Pat and Lee Practice · ' + PHONE239 && !CONTACT.test(await op3.evaluate(STORED)), 'Office: after a reload, shown again from the engine and still nothing stored');
+    await op3.evaluate(() => localStorage.removeItem('ranch.officeKey')); await op3.reload(); await op3.waitForTimeout(800);
+    ok(!CONTACT.test(await op3.evaluate(STORED)) && !CONTACT.test(await op3.innerText('body')), 'Office: signed out, no seller names or phone on the screen or in storage');
+    await c3.close(); }
 
   // 11. Nothing went out, and nothing was written into this repository
   const log = await (await fetch(BASE + '/__practice/log')).json();

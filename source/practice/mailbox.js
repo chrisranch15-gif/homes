@@ -1,6 +1,6 @@
 // Practice mailbox: a pretend Gmail for the practice engine (gas_sim.js). Threads and messages live in memory; replies,
 // drafts and sends are recorded here and never leave this computer. It answers the GmailApp calls the engine's Office
-// bridge makes (search, getThreadById, getMessageById, reply, replyAll, createDraftReply, getDraft, send, deleteDraft).
+// bridge makes (search, getThreadById, getMessageById, reply, replyAll, createDraftReply, createDraftReplyAll, createDraft, getDraft, getDrafts, send, deleteDraft).
 // Search understands the parts of Gmail's query language the Office and the engine use: in:inbox, in:sent, newer_than:Nd,
 // from:, -from:me, to:, subject:, -category:x (ignored: practice mail has no categories), words, "phrases" and (a OR b).
 'use strict';
@@ -23,7 +23,9 @@ function makeMailbox(opts) {
       getAttachments: () => (m.files || []).map(n => ({ getName: () => n })), getThread: () => Thread(t), getRawContent: () => 'Subject: ' + m.subject + '\r\n\r\n' + (m.body || ''),
       reply: (body, o2) => { log.calls.push('reply'); return trip(() => add(t, { from: me, to: m.replyTo || m.from, cc: (o2 && o2.cc) || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'reply', inReplyTo: m.id })); },
       replyAll: (body, o2) => { log.calls.push('replyAll'); return trip(() => add(t, { from: me, to: [m.replyTo || m.from, m.to].filter(Boolean).join(','), cc: m.cc || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, kind: 'replyAll', inReplyTo: m.id })); },
-      createDraftReply: (body, o2) => { log.calls.push('createDraftReply'); return draft({ thread: t.id, to: m.replyTo || m.from, cc: (o2 && o2.cc) || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {} }); }
+      createDraftReply: (body, o2) => { log.calls.push('createDraftReply'); return draft({ thread: t.id, to: m.replyTo || m.from, cc: (o2 && o2.cc) || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, inReplyTo: m.id, kind: 'reply' }); },
+      createDraftReplyAll: (body, o2) => { log.calls.push('createDraftReplyAll'); return draft({ thread: t.id, to: [m.replyTo || m.from, m.to].filter(Boolean).join(','), cc: m.cc || '', subject: 'Re: ' + m.subject.replace(/^re:\s*/i, ''), body, opts: o2 || {}, inReplyTo: m.id, kind: 'replyAll' }); },
+      isDraft: () => !!m.isDraft
     };
     return o;
   }
@@ -36,11 +38,12 @@ function makeMailbox(opts) {
   }
   function draft(d) {
     const id = 'r' + (++seq); d.id = id; drafts[id] = d; log.drafts.push(Object.assign({}, d));
-    const msg = { id: 'dm' + id, from: me, to: d.to, cc: d.cc || '', bcc: d.bcc || '', subject: d.subject, body: d.body, date: new Date(now()).toISOString() };
-    const t = d.thread ? threads.find(x => x.id === d.thread) : null;
-    return handles[id] = { getId: () => id, getMessage: () => Object.assign(Msg(t || { id: 'draft-thread-' + id, messages: [msg] }, msg), { getThread: () => Thread(t || { id: 'draft-thread-' + id, messages: [msg] }) }),
-      send: () => { if (!drafts[id]) throw new Error('Draft not found'); delete drafts[id]; log.calls.push('draft.send');
-        const tt = t || (threads.push({ id: 't' + (++seq), labels: [], messages: [] }), threads[threads.length - 1]); return add(tt, { from: me, to: d.to, cc: d.cc, subject: d.subject, body: d.body, opts: d.opts, kind: 'draft' }); },
+    const msg = { id: 'dm' + id, from: me, to: d.to, cc: d.cc || '', bcc: d.bcc || '', subject: d.subject, body: d.body, date: new Date(now()).toISOString(), isDraft: true };
+    const t = d.thread ? threads.find(x => x.id === d.thread) : null, tid = t ? t.id : 'td' + id;   // a new email's draft already has the thread it will go in, as in Gmail
+    return handles[id] = { getId: () => id, getMessage: () => Object.assign(Msg(t || { id: tid, messages: [msg] }, msg), { getThread: () => Thread(t || { id: tid, messages: [msg] }) }),
+      send: () => { if (!drafts[id]) throw new Error('Draft not found'); log.calls.push('draft.send');   // a draft goes once: sending it removes it (an armed fault applies, as for reply)
+        return trip(() => { delete drafts[id]; const tt = t || threads.find(x => x.id === tid) || (threads.push({ id: tid, labels: [], messages: [] }), threads[threads.length - 1]);
+          return add(tt, { from: me, to: d.to, cc: d.cc, subject: d.subject, body: d.body, opts: d.opts, kind: d.kind || 'new', inReplyTo: d.inReplyTo }); }); },
       update: (to, subject, body, o2) => { Object.assign(d, { to, subject, body, opts: o2 || {} }); msg.to = to; msg.subject = subject; msg.body = body; },
       deleteDraft: () => { delete drafts[id]; log.deletedDrafts.push(id); } };
   }

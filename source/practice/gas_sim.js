@@ -41,9 +41,11 @@ class Range {
   getDisplayValues() { return this.getValues().map(r => r.map(display)); }
   getValue() { return this.sheet._get(this.row, this.col); }
   getDisplayValue() { return display(this.getValue()); }
-  setValue(v) { this.sheet._set(this.row, this.col, coerce(v)); this.sheet.book._touch(this.sheet.name, this.row); return this; }
+  _fail() { const b = this.sheet.book; if (b.failSet !== this.sheet.name) return; if (b.failSetSkip > 0) { b.failSetSkip--; return; }   // a one-time failed cell write on that tab, after failSetSkip good ones
+    b.failSet = null; throw new Error('Practice: the Sheet refused the write'); }
+  setValue(v) { this._fail(); this.sheet._set(this.row, this.col, coerce(v)); this.sheet.book._touch(this.sheet.name, this.row); return this; }
   setValues(vals) {
-    if (vals.length !== this.nr || vals.some(r => r.length !== this.nc)) throw new Error('The number of rows or columns in the data does not match the range');
+    this._fail(); if (vals.length !== this.nr || vals.some(r => r.length !== this.nc)) throw new Error('The number of rows or columns in the data does not match the range');
     vals.forEach((r, i) => r.forEach((v, j) => this.sheet._set(this.row + i, this.col + j, coerce(v)))); this.sheet.book._touch(this.sheet.name, this.row); return this; }   // one call = one write, as in Sheets
   clearContent() { for (let r = 0; r < this.nr; r++) for (let c = 0; c < this.nc; c++) this.sheet._set(this.row + r, this.col + c, ''); this.sheet.book._touch(this.sheet.name, this.row); return this; }
   setFontWeight() { return this; } setNumberFormat() { return this; } setBackground() { return this; } setWrap() { return this; }
@@ -66,7 +68,10 @@ class Sheet {
     return new Range(this, a, b, c, d); }
   getDataRange() { const lr = this.getLastRow(), lc = this.getLastColumn(); return new Range(this, 1, 1, Math.max(lr, 1), Math.max(lc, 1)); }
   appendRow(vals) { if (this.book.failAppend === this.name) { this.book.failAppend = null; throw new Error('Practice: the Sheet refused the write'); }   // a one-time failed write (server.js /__practice/fault?sheet=)
-    const r = this.getLastRow() + 1; vals.forEach((v, i) => this._set(r, i + 1, coerce(v))); this.book._touch(this.name, r); return this; }
+    if (this.book.dropAppend === this.name) { this.book.dropAppend = null; return this; }   // a write that answered but never landed (read-back finds nothing)
+    const r = this.getLastRow() + 1; vals.forEach((v, i) => this._set(r, i + 1, coerce(v))); this.book._touch(this.name, r);
+    if (this.book.lostAck === this.name) { this.book.lostAck = null; throw new Error('Practice: the write went through but its answer was lost'); }
+    return this; }
   deleteRow(r) { this.rows.splice(r - 1, 1); this.book._touch(this.name, r); return this; }
   insertRowAfter(r) { this.rows.splice(r, 0, []); return this; }
   setFrozenRows() { return this; } hideSheet() { return this; } activate() { return this; }
@@ -101,7 +106,8 @@ function makeServices(opts) {
     newBlob: (data, type, name) => ({ getDataAsString: () => String(data), getBytes: () => [...Buffer.from(String(data))], setName() { return this; }, getName: () => name, getContentType: () => type }),
     parseDate: (s) => new Date(s)
   };
-  const Lock = () => ({ tryLock: () => true, waitLock: () => { }, releaseLock: () => { }, hasLock: () => true });
+  // log.onLock: something that happens while the lock is being taken (once)
+  const Lock = () => ({ tryLock: () => { const f = log.onLock; log.onLock = null; if (f) f(); return true; }, waitLock: () => { }, releaseLock: () => { }, hasLock: () => true });
   const services = {
     console: { log: (...a) => log.console.push(a.join(' ')), error: (...a) => log.console.push('ERROR ' + a.join(' ')), warn: (...a) => log.console.push(a.join(' ')) },
     Logger: { log: (...a) => log.console.push(a.join(' ')) },

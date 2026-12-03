@@ -1395,72 +1395,135 @@ function officeCall_(server, name, a) {
   throw new Error(server + ' isn\u2019t connected in the office yet.');
 }
 // Send a TC check-in once (Codex PR #12; Chris, Nov 29, 2026: nothing goes out without his tap, and never twice). The Office and the
-// office Desk call this on the agent's second tap. The engine finds the row on TC shadow itself, so the correction's identity (the row's
-// key, plus its "(replaces: Change it fb:N, W)" line) and the email it answers (its "Reply-to") come from the Sheet, not the page. Under
-// the lock it writes a "Sending" claim on the Sends tab (who, to whom, the exact words, a snapshot to resend from, the TC feedback note)
-// BEFORE Gmail is called, then marks it Sent and writes the TC feedback "Sent" row itself (once per claim; a write that fails is owed
-// and written on the next call). A claim left Sending or Unknown (the answer from Gmail was lost) is never sent again on its own: the
-// engine looks for that exact message in the Sent mail, and if it isn't there the agent decides, for that claim: "It went", or "Send it
-// now" (the claim's own snapshot goes, not whatever the page holds now). A reply goes only to the thread's own people; anyone else (a
-// changed To, an added CC) is refused unless the agent confirmed "Send as a new email" for exactly those people (outsideThread = the
-// confirm the refusal gave). Every answer is ok:true with a result, so a lost answer is the only thing a page can't read; the page then
-// reads the Sends tab. Needs a deploy decision: merging to main deploys it, and it must be live before (or with) the screens that call it.
-const SEND_HEADERS = ['When', 'Key', 'Identity', 'Actor', 'Status', 'To', 'CC', 'Subject', 'Body', 'Thread', 'How', 'Snapshot', 'Log'];
+// office Desk call this on the agent's second tap. The engine finds the row on TC shadow itself: the exact revision the page names (its
+// key plus its "(replaces: Change it fb:N, W)" line, blank included, even when it is the only row with that key), as the page saw it (the
+// row's version: its check-in text, draft and Reply-to line; ChangeIt.rowVer). A row that changed or was replaced is refused, before the
+// lock and again under it. The email it answers comes from the Sheet, not the page.
+// Under the lock, in this order: a "Preparing" claim on the Sends tab (a new claim id, who, to whom, the exact words, the row's version,
+// a snapshot to resend from, the TC feedback note), read back by its claim id before anything else; then a Gmail draft of exactly that
+// message (its people checked against the plan), recorded on the claim with the draft's thread and envelope, status "Sending", read back
+// again; then the draft is sent. A draft goes only once. Gmail names the message it sent, and that id is the proof kept on the claim.
+// Then the status (Sent, receipt owed), then the TC feedback "Sent" receipt (it carries the claim id and is read back, so a lost answer
+// never writes it twice), then Sent. A claim left Sending or Unknown is never sent again on its own: still in Drafts means it didn't go;
+// otherwise exactly one message in the claim's thread with the same envelope and words, from the agent, after the claim, not taken by
+// another claim, counts as sent. Anything less clear stays Unknown and the agent decides, for that claim: "It went", or "Send it now"
+// (its own draft if it is still there, else its own snapshot; never if the row changed since). A reply goes only to the thread's own
+// people; anyone else is refused unless the agent confirmed "Send as a new email" for exactly those people. Every answer is ok:true
+// with a result, so a lost answer is the only thing a page can't read; the page then reads the Sends tab.
+// Scope: one agent's own Office key. The key and the screen name on a claim are not a person's identity. The Sends tab holds whole
+// messages: it stays in the agent's own Sheet, never shared or published. After 90 days the agent can clear a claim's words (To, CC,
+// Subject, Body, Snapshot, Log); rows are never deleted, since a claim is named by its row.
+// Needs a deploy decision: merging to main deploys it. It ships with the screens that send the row version (a page without one is told
+// to reload); neither is live yet.
+const SEND_HEADERS = ['When', 'Key', 'Identity', 'Actor', 'Status', 'To', 'CC', 'Subject', 'Body', 'Thread', 'How', 'Snapshot', 'Log', 'Claim id', 'Version', 'Draft', 'Message', 'Envelope'];
 const SEND_MARK_RX = /\(replaces: Change it fb:\d+, .*\)\s*$/;
+const SEND_EMAIL_RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi;
 function sendNorm_(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
 function sendText_(v) { return String(v == null ? '' : v).replace(/^'/, ''); }   // a cell written with a leading ' (kept as text) reads back without it in Sheets
 function sendCell_(v) { const t = String(v == null ? '' : v); return /^[=+@-]|^\d+$/.test(t) ? "'" + t : t; }   // never a formula, never a number
+function sendKeep_(v) { return v ? "'" + v : ''; }   // a Gmail id, always kept as text (an id like 123e4567 would read as a number)
 function sendSnap_(c) { try { return JSON.parse(sendText_(c[11])) || {}; } catch (e) { return {}; } }
-function sendEvidence_(c) {   // c: a claim row (values). The exact message in the Sent mail, sent within minutes of the claim: it went.
-  const at = c[0] instanceof Date ? c[0].getTime() : Date.parse(String(c[0])), words = sendNorm_(sendSnap_(c).body);
-  if (!words || isNaN(at)) return '';
-  const me = {}; [Session.getEffectiveUser().getEmail()].concat(GmailApp.getAliases()).forEach(x => { me[String(x).toLowerCase()] = 1; });
-  const mine = m => ((String(m.getFrom()).match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/i) || [''])[0].toLowerCase() in me);
-  const near = m => { const t = m.getDate().getTime(); return t >= at - 120000 && t <= at + 20 * 60000; };
-  const hit = t => t && t.getMessages().some(m => mine(m) && near(m) && sendNorm_(m.getPlainBody()).indexOf(words) >= 0) ? t.getId() : '';   // the whole message, not its opening
-  const th = sendText_(c[9]); if (th) { const h = hit(GmailApp.getThreadById(th)); if (h) return h; }
-  const first = String(c[5] || '').split(',')[0].trim();
-  for (const t of GmailApp.search('in:sent' + (first ? ' to:' + first : '') + ' newer_than:3d', 0, 20)) { const h = hit(t); if (h) return h; }
-  return '';
+function sendVer_(r) {   // the row as the agent saw it: its check-in text (with the Change it line), its draft and who it goes to. Same as ChangeIt.rowVer.
+  const s = [r[4], r[5], r[6]].map(v => String(v == null ? '' : v).replace(/\r\n?/g, '\n').trim()).join('\u0001');
+  let a = 0x811c9dc5, b = 0x9e3779b9;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193) >>> 0; b = Math.imul(b ^ c, 0x5bd1e995) >>> 0; b = (b ^ (b >>> 15)) >>> 0; }
+  return 'v' + ('0000000' + a.toString(16)).slice(-8) + ('0000000' + b.toString(16)).slice(-8) + '.' + s.length;
 }
-function sendLogged_(home, key, note) {   // the TC feedback "Sent" row the TC and the auditor read: written by the engine, once per claim
-  if (!note) return true;
-  try { const fb = book_().getSheetByName('TC feedback'); if (!fb) return false; fb.appendRow([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), home, key, 'Sent', sendCell_(String(note).slice(0, 45000))]); return true; }
-  catch (e) { console.log('sendCheckin: TC feedback: ' + e); return false; }
+function sendMe_() { const me = {}; [Session.getEffectiveUser().getEmail()].concat(GmailApp.getAliases()).forEach(x => { me[String(x).toLowerCase()] = 1; }); return me; }
+function sendAddrs_(v, me) { return (String(v || '').match(SEND_EMAIL_RX) || []).map(x => x.toLowerCase()).filter((x, i, l) => l.indexOf(x) === i && !me[x]).sort().join(','); }
+function sendEnv_(m, me) {   // who a message went to, its subject and its words (a digest), as Gmail holds them
+  const d = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sendNorm_(m.getPlainBody()), Utilities.Charset.UTF_8).map(b => ('0' + ((b + 256) % 256).toString(16)).slice(-2)).join('');
+  return { to: sendAddrs_(m.getTo(), me), cc: sendAddrs_(m.getCc(), me), subject: String(m.getSubject() || '').trim(), body: d };
 }
-function sendOwed_() {   // a Sent row a send still owes (its write failed): written on the next pass (ripple_, every 15 minutes and when a screen opens)
+function sendDraftThere_(id) { if (!id) return null; try { return GmailApp.getDrafts().some(x => x.getId() === id); } catch (e) { return null; } }   // true: still in Drafts, so not sent; false: gone; null: can't tell
+// c: a claim row; vals: the whole Sends tab. The one message that is this claim's send, or '' (none, or more than one: it stays Unknown).
+// Only the claim's own thread; only the agent's own sent messages (not drafts), dated at or after the claim; the same people on To and CC,
+// the same subject, the same words (the whole message, not a part of it or a quote of it); not a message another claim holds; and no other
+// open claim with the same envelope that could own it.
+function sendEvidence_(c, vals) {
+  let env = null; try { env = JSON.parse(sendText_(c[17])); } catch (e) { return ''; }
+  const at = c[0] instanceof Date ? c[0].getTime() : Date.parse(String(c[0])), th = sendText_(c[9]);
+  if (!env || !env.body || isNaN(at) || !th) return '';
+  const used = {}, me = sendMe_(), cid = sendText_(c[13]);
+  for (let i = 1; i < vals.length; i++) { const x = vals[i]; if (sendText_(x[13]) === cid) continue; const mid = sendText_(x[16]);
+    if (mid) used[mid] = 1; else if (!/^(not sent|preparing)/i.test(String(x[4])) && sendText_(x[17]) === sendText_(c[17])) return ''; }   // another claim of the same message could own it
+  const t = GmailApp.getThreadById(th); if (!t) return '';
+  const from = Math.floor(at / 1000) * 1000, hits = t.getMessages().filter(m => {
+    if ((m.isDraft && m.isDraft()) || used[m.getId()] || m.getDate().getTime() < from) return false;
+    if (!me[((String(m.getFrom()).match(SEND_EMAIL_RX) || [''])[0]).toLowerCase()]) return false;
+    const e = sendEnv_(m, me); return e.to === env.to && e.cc === env.cc && e.subject === env.subject && e.body === env.body; });
+  return hits.length === 1 ? hits[0].getId() : '';
+}
+function sendPrefix_(status) { return /found in your sent/i.test(status) ? 'Found in the Sent mail. ' : /you checked/i.test(status) ? 'Checked in the Sent mail: it went. ' : ''; }
+// The TC feedback "Sent" receipt the TC and the auditor read: once per claim. Its claim id is in column G, and the row is read back,
+// so an answer lost after the row landed never writes a second one. true when the receipt is on the Sheet.
+function sendReceipt_(cid, key, note, home) {
+  if (!note) return true; if (!cid) return false;
+  const fb = book_().getSheetByName('TC feedback'); if (!fb) return false;
+  const there = () => fb.getDataRange().getValues().some((x, i) => i > 0 && sendText_(x[6]) === cid);
+  try { if (there()) return true; } catch (e) { return false; }
+  try { if (!String(fb.getRange(1, 7).getValue())) fb.getRange(1, 7).setValue('Claim'); } catch (e) { }
+  try { fb.appendRow([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), home || key.split(' \u00b7 ')[1] || '', key, 'Sent', sendCell_(String(note).slice(0, 45000)), '', cid]); }
+  catch (e) { console.log('sendCheckin: TC feedback: ' + e); }   // the answer can be lost after the row landed: the read-back decides
+  try { SpreadsheetApp.flush(); return there(); } catch (e) { return false; }
+}
+// A send whose status or receipt didn't save. Runs on the next pass (ripple_, under the script lock: every 15 minutes and when a screen
+// opens) and on the next tap. A claim Gmail already named a message for is sent, whatever its status says.
+function sendSettle_(log, row, c) {
+  let st = String(c[4]);
+  if (/^(sending|unknown)/i.test(st) && sendText_(c[16])) { st = 'Sent (not logged yet)'; try { log.getRange(row, 5).setValue(st); } catch (e) { return false; } }
+  if (!/not logged yet/i.test(st)) return /^sent/i.test(st);
+  const key = sendText_(c[1]), note = sendText_(c[12]), done = st.replace(/\s*\(not logged yet\)\s*$/i, '');
+  if (!sendReceipt_(sendText_(c[13]), key, note && sendPrefix_(done) + note, sendSnap_(c).home)) return false;   // the home as the TC shadow row has it (an address can hold a \u00b7)
+  try { log.getRange(row, 5).setValue(done); } catch (e) { }   // still "not logged yet": the receipt is there, so the next pass only fixes the status
+  return true;
+}
+function sendOwed_() {
   const log = book_().getSheetByName('Sends'); if (!log) return 0; let n = 0;
-  log.getDataRange().getValues().forEach((c, i) => { if (!i || !/not logged yet/i.test(String(c[4]))) return;
-    const key = sendText_(c[1]); if (sendLogged_(key.split(' \u00b7 ')[1] || '', key, sendText_(c[12]))) { log.getRange(i + 1, 5).setValue(String(c[4]).replace(/\s*\(not logged yet\)\s*$/i, '')); n++; } });
+  log.getDataRange().getValues().forEach((c, i) => { if (i && (/not logged yet/i.test(String(c[4])) || (/^(sending|unknown)/i.test(String(c[4])) && sendText_(c[16]))) && sendSettle_(log, i + 1, c)) n++; });
   return n;
 }
 function sendCheckin_(d) {
-  const a = d.msg || {}, at = v => (String(v || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi) || []), key = String(d.row || '');
-  const sh = book_().getSheetByName('TC shadow'), want = String(d.mark || '').trim();
-  const rows = sh ? sh.getDataRange().getDisplayValues().slice(1).filter(x => [x[0], x[1], String(x[2] || '').slice(0, 60)].join(' \u00b7 ') === key) : [];
-  const markOf = x => (SEND_MARK_RX.exec(String(x[4] || '')) || [''])[0].trim(), mine = rows.length > 1 ? rows.filter(x => markOf(x) === want) : rows;
-  if (!mine.length) return { ok: true, result: 'refused', reason: 'That check-in isn\u2019t on the Sheet any more. Refresh and look again.' };
+  const a = d.msg || {}, at = v => (String(v || '').match(SEND_EMAIL_RX) || []), key = String(d.row || ''), want = String(d.mark || '').trim();
+  const markOf = x => (SEND_MARK_RX.exec(String(x[4] || '')) || [''])[0].trim();
+  const find = () => { const sh = book_().getSheetByName('TC shadow');   // the exact revision the page names, even when it is the only row with that key
+    return sh ? sh.getDataRange().getDisplayValues().slice(1).filter(x => [x[0], x[1], String(x[2] || '').slice(0, 60)].join(' \u00b7 ') === key && markOf(x) === want) : []; };
+  const mine = find();
+  if (!d.ver && d.decision !== 'went') return { ok: true, result: 'refused', reason: 'This page is out of date. Reload it, then try again.' };   // a screen from before the row version: nothing can be checked against what he saw
+  if (!mine.length) return { ok: true, result: 'refused', reason: 'That check-in isn\u2019t on the Sheet as you saw it any more. Refresh and look again.' };
   if (mine.length > 1) return { ok: true, result: 'refused', reason: 'Two check-ins on the Sheet look the same, so this can\u2019t tell which one you mean. Ask your TC to fix one.' };
-  const r = mine[0], mark = markOf(r), id = clean_(key + (mark ? ' | ' + mark : ''), 500);
+  const r = mine[0], id = clean_(key + (want ? ' | ' + want : ''), 500), me = sendMe_();
   const replyId = ((/reply[- ]to:\s*([0-9a-f]{8,})/i.exec(String(r[6] || ''))) || [])[1] || '';
-  const claimOf = make => { const log = make ? tab_('Sends', SEND_HEADERS) : book_().getSheetByName('Sends'); if (!log) return { log: null, last: 0, c: null };   // the tab is made only under the lock
-    const vals = log.getDataRange().getValues(); let last = 0; vals.forEach((x, i) => { if (i && String(x[2]).trim() === id) last = i + 1; }); return { log, last, c: last ? vals[last - 1] : null }; };
+  const verNow = () => { const x = find(); return x.length === 1 ? sendVer_(x[0]) : ''; };   // the row's version as the Sheet holds it this moment
+  const claimOf = make => { const log = make ? tab_('Sends', SEND_HEADERS) : book_().getSheetByName('Sends'); if (!log) return { log: null, vals: [], last: 0, c: null };   // the tab is made only under the lock
+    if (make && String(log.getRange(1, SEND_HEADERS.length).getValue()) !== SEND_HEADERS[SEND_HEADERS.length - 1]) log.getRange(1, 1, 1, SEND_HEADERS.length).setValues([SEND_HEADERS]);   // a tab from before these columns
+    const vals = log.getDataRange().getValues(); let last = 0; vals.forEach((x, i) => { if (i && String(x[2]).trim() === id) last = i + 1; }); return { log, vals, last, c: last ? vals[last - 1] : null }; };
   const stale = { ok: true, result: 'refused', reason: 'That was already settled. Refresh and look again.' };
-  const sent = (cl, row, status, prefix) => { const ok = sendLogged_(r[1], key, sendText_(cl.log.getRange(row, 13).getValue()) && (prefix || '') + sendText_(cl.log.getRange(row, 13).getValue()));
-    cl.log.getRange(row, 5).setValue(status + (ok ? '' : ' (not logged yet)')); return ok; };
-  // An earlier claim, or the agent's decision on one, comes first. Returns an answer, or null to send (cl.resend: "Send it now").
+  const changed = { ok: true, result: 'refused', reason: 'This check-in changed on the Sheet since you looked, so nothing went out. Refresh and look again.' };
+  const open = st => /^(not sent|preparing)/i.test(st);   // a claim that never reached Gmail's send (Preparing: the run stopped before it)
+  const setStatus = (log, row, s) => { try { log.getRange(row, 5).setValue(s); return true; } catch (e) { return false; } };
+  // Gmail sent it: its status first (receipt owed), then the receipt (once, by claim id), then the status settled.
+  const finish = (log, row, status) => { setStatus(log, row, status + ' (not logged yet)'); return sendSettle_(log, row, log.getRange(row, 1, 1, SEND_HEADERS.length).getValues()[0]); };
+  // An earlier claim, or the agent's decision on one, comes first. Returns an answer, or null to send (cl.again: its own draft; cl.resend: its snapshot).
   const settle = cl => { const c = cl.c, st = c ? String(c[4]) : '';
-    if (!c || /^not sent/i.test(st)) return d.decision ? stale : null;
-    if (/^sent/i.test(st)) { if (/not logged yet/i.test(st)) sent(cl, cl.last, st.replace(/\s*\(not logged yet\)\s*$/i, '')); return { ok: true, result: 'already', status: st }; }   // a Sent row still owed is written now
-    let found = ''; try { found = sendEvidence_(c); } catch (e) { found = ''; }   // Gmail hiccup: no evidence, and the decision still counts
-    if (found) { if (!sendText_(c[9])) cl.log.getRange(cl.last, 10).setValue(sendCell_(found)); const ok = sent(cl, cl.last, 'Sent (found in your Sent mail)', 'Found in the Sent mail. '); return { ok: true, result: 'already', status: 'Sent (found in your Sent mail)', logged: ok }; }
+    if (!c || open(st)) { if (c && sendText_(c[15]) && !d.decision) { try { GmailApp.getDrafts().filter(x => x.getId() === sendText_(c[15])).forEach(x => x.deleteDraft()); } catch (e) { } }   // a run that stopped after its draft: that draft goes, so only the new one can
+      return d.decision ? stale : null; }
+    if (/^sent/i.test(st) || sendText_(c[16])) { const ok = sendSettle_(cl.log, cl.last, c); return { ok: true, result: 'already', status: /^sent/i.test(st) ? st : 'Sent', logged: ok }; }   // Gmail named its message: it went
+    const there = sendDraftThere_(sendText_(c[15]));   // Sending or Unknown
+    let found = ''; if (there === false) { try { found = sendEvidence_(c, cl.vals); } catch (e) { found = ''; } }   // still in Drafts: it didn't go
+    if (found) { try { cl.log.getRange(cl.last, 17).setValue(sendKeep_(found)); } catch (e) { } return { ok: true, result: 'already', status: 'Sent (found in your Sent mail)', logged: finish(cl.log, cl.last, 'Sent (found in your Sent mail)') }; }
     if (!d.decision || Number(d.claim) !== cl.last) return { ok: true, result: 'unsure', claim: cl.last, status: st };
-    if (d.decision === 'went') { const ok = sent(cl, cl.last, 'Sent (you checked your Sent mail)', 'Checked in the Sent mail: it went. '); return { ok: true, result: 'already', status: 'Sent (you checked your Sent mail)', logged: ok }; }
-    const snap = sendSnap_(c); if (d.decision !== 'send' || !snap.to) return { ok: true, result: 'unsure', claim: cl.last, status: st };
+    if (d.decision === 'went') { if (there === true) { try { GmailApp.getDrafts().filter(x => x.getId() === sendText_(c[15])).forEach(x => x.deleteDraft()); } catch (e) { } }   // he says it went: its unsent draft can't go a second time later
+      return { ok: true, result: 'already', status: 'Sent (you checked your Sent mail)', logged: finish(cl.log, cl.last, 'Sent (you checked your Sent mail)') }; }
+    if (d.decision !== 'send' || there === null) return { ok: true, result: 'unsure', claim: cl.last, status: st };
+    if (String(d.ver || '') !== sendText_(c[14]) || verNow() !== sendText_(c[14])) return changed;   // the row changed since this claim: its old words don't go for a new row
+    if (there === true) { cl.again = true; return null; }   // its own draft, which can go only once
+    const snap = sendSnap_(c); if (!snap.to) return { ok: true, result: 'unsure', claim: cl.last, status: st };
     cl.resend = snap; cl.resendLog = sendText_(c[12]); cl.old = cl.last; return null; };
-  // The first tap: check the words and the people before the lock (the address check reads the mail); a claim found here goes straight to the lock
+  // The first tap: the row as he saw it, the words and the people, before the lock (the address check reads the mail); a claim found here goes straight to the lock
   let plan = null, note = String(d.log || ''); const pre = claimOf(false);
-  if (!d.decision && (!pre.c || /^not sent/i.test(String(pre.c[4])))) {
+  if (!d.decision && (!pre.c || open(String(pre.c[4])))) {
+    if (String(d.ver || '') !== sendVer_(r)) return changed;
     const to = [].concat(a.to || []).map(String).filter(x => /@/.test(x)), cc = [].concat(a.cc || []).map(String).filter(x => /@/.test(x)), body = String(a.body || '');
     if (!to.length) return { ok: true, result: 'refused', reason: 'Add who it goes to first.' };
     if (!body.trim()) return { ok: true, result: 'refused', reason: 'The message is empty.' };
@@ -1474,34 +1537,70 @@ function sendCheckin_(d) {
         reason: m ? 'A reply here goes to ' + at(m.getReplyTo() || m.getFrom()).join(', ') + '. Sent to ' + to.concat(cc).join(', ') + ' it goes as a new email outside the thread.'
           : 'The email this answers isn\u2019t in your Gmail, so it would go as a new email outside the thread.' };
     }
-    plan = { to, cc, subject: String(a.subject || (m ? 'Re: ' + m.getSubject() : '')), body, htmlBody: a.htmlBody ? String(a.htmlBody) : '', how, replyId: how === 'new' ? '' : replyId };
+    plan = { to, cc, subject: String(a.subject || (m ? 'Re: ' + m.getSubject() : '')), body, htmlBody: a.htmlBody ? String(a.htmlBody) : '', how, replyId: how === 'new' ? '' : replyId, home: String(r[1] || '') };
     if (JSON.stringify(plan).length > 45000) plan.htmlBody = '';   // the words always fit; the formatting only when there's room
     if (JSON.stringify(plan).length > 45000) return { ok: true, result: 'refused', reason: 'This message is too long to send from here. Send it from Gmail.' };
   }
   const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return { ok: true, result: 'refused', reason: 'Busy for a moment \u2014 please try again.' };
   try {
     const cl = claimOf(true), done = settle(cl); if (done) return done;
+    if (cl.again) return sendGo_(cl.log, cl.last, cl.c, null, me);
     if (cl.resend) { plan = cl.resend; note = cl.resendLog; }
     if (!plan) return stale;   // a claim settled between the first look and the lock
+    const ver = cl.resend ? sendText_(cl.c[14]) : String(d.ver || '');
+    if (verNow() !== ver) return changed;   // under the lock, before anything goes: still the row he approved (or the one this claim was made for)
     let m = null; if (plan.how !== 'new') { try { m = GmailApp.getMessageById(plan.replyId); } catch (e) { m = null; }
       if (!m) return { ok: true, result: 'refused', reason: 'The email this answers isn\u2019t in your Gmail any more, so it can\u2019t go as a reply. Look in your Gmail before sending it again.' }; }   // never a quiet new email
-    cl.log.appendRow([new Date(), clean_(key, 300), id, 'Office key \u00b7 ' + (d.screen === 'Desk' ? 'Desk' : 'Office'), 'Sending', clean_(plan.to.join(', '), 500), clean_(plan.cc.join(', '), 500),
-      clean_(plan.subject, 300), clean_(plan.body, 20000), m ? sendCell_(m.getThread().getId()) : '', plan.how + (plan.replyId ? ' \u00b7 answers ' + plan.replyId : ''), JSON.stringify(plan), sendCell_(note.slice(0, 45000))]);
-    SpreadsheetApp.flush(); const row = cl.log.getLastRow();
-    if (cl.old) cl.log.getRange(cl.old, 5).setValue('Not sent (not in your Sent mail; sent again as row ' + row + ')');   // only once the new claim is on the Sheet
-    try {
-      const opts = { cc: plan.cc, htmlBody: plan.htmlBody || undefined };   // only what the plan holds
-      if (plan.how === 'reply') m.reply(plan.body, mailOpts_(opts));
-      else if (plan.how === 'replyAll') { const o = mailOpts_(opts); delete o.cc; m.replyAll(plan.body, o); }
-      else GmailApp.sendEmail(plan.to.join(','), plan.subject, plan.body, mailOpts_(opts));
-    } catch (e) {
-      let found = ''; try { found = sendEvidence_(cl.log.getRange(row, 1, 1, SEND_HEADERS.length).getValues()[0]); } catch (x) { found = ''; }
-      if (found) { if (plan.how === 'new') cl.log.getRange(row, 10).setValue(sendCell_(found)); return { ok: true, result: 'sent', logged: sent(cl, row, 'Sent (found in your Sent mail)') }; }
-      cl.log.getRange(row, 5).setValue('Unknown: ' + clean_(e && e.message || e, 160));   // Gmail may have taken it: the agent decides
-      return { ok: true, result: 'unsure', claim: row, status: 'Unknown' };
-    }
-    return { ok: true, result: 'sent', logged: sent(cl, row, 'Sent') };
+    const cid = Utilities.getUuid(), vals = [new Date(), clean_(key, 300), id, 'Office key \u00b7 ' + (d.screen === 'Desk' ? 'Desk' : 'Office'), 'Preparing', clean_(plan.to.join(', '), 500), clean_(plan.cc.join(', '), 500),
+      clean_(plan.subject, 300), clean_(plan.body, 20000), '', plan.how + (plan.replyId ? ' \u00b7 answers ' + plan.replyId : ''), JSON.stringify(plan), sendCell_(note.slice(0, 45000)), cid, ver, '', '', ''];
+    try { cl.log.appendRow(vals); } catch (e) { console.log('sendCheckin: claim: ' + e); }   // the answer can be lost after the row landed: the read-back decides
+    const row = sendFind_(cl.log, cid, vals);
+    if (!row) return { ok: true, result: 'refused', reason: 'The Sheet didn\u2019t save this send, so nothing went out. Try again.' };
+    if (cl.old) setStatus(cl.log, cl.old, 'Not sent (not in your Sent mail; sent again as row ' + row + ')');   // only once the new claim reads back
+    return sendGo_(cl.log, row, cl.log.getRange(row, 1, 1, SEND_HEADERS.length).getValues()[0], { plan, m }, me);
   } finally { lock.releaseLock(); }
+}
+function sendFind_(log, cid, want) {   // the row of the claim with this id, if it reads back exactly as written (identity, snapshot, version, Preparing); else 0
+  try { SpreadsheetApp.flush(); const all = log.getDataRange().getValues();
+    for (let i = all.length - 1; i > 0; i--) if (sendText_(all[i][13]) === cid) return [2, 11, 14].every(j => sendText_(all[i][j]) === sendText_(want[j])) && /^preparing$/i.test(String(all[i][4])) ? i + 1 : 0;
+  } catch (e) { } return 0;
+}
+// The claim reads back; now Gmail. fresh: a new draft from the plan. null: the claim's own draft, still in Drafts ("Send it now").
+function sendGo_(log, row, c, fresh, me) {
+  const cid = sendText_(c[13]), setStatus = s => { try { log.getRange(row, 5).setValue(s); return true; } catch (e) { return false; } };
+  // refused before Gmail sent anything: the draft goes too, so it can't go later from Drafts
+  const no = (why, draft) => { try { if (draft) draft.deleteDraft(); } catch (e) { } setStatus('Not sent (' + clean_(why, 160) + ')'); return { ok: true, result: 'refused', reason: why + ' Nothing went out.' }; };
+  let draft = null, stage = 'Gmail couldn\u2019t get it ready';
+  try {
+    if (fresh) {
+      const plan = fresh.plan, opts = mailOpts_({ cc: plan.cc, htmlBody: plan.htmlBody || undefined });
+      if (plan.how === 'reply') draft = fresh.m.createDraftReply(plan.body, opts);
+      else if (plan.how === 'replyAll') { delete opts.cc; draft = fresh.m.createDraftReplyAll(plan.body, opts); }
+      else draft = GmailApp.createDraft(plan.to.join(','), plan.subject, plan.body, opts);
+      const dm = draft.getMessage(), env = sendEnv_(dm, me);
+      if (sendAddrs_(dm.getTo() + ',' + dm.getCc(), me) !== sendAddrs_(plan.to.concat(plan.cc).join(','), me)) return no('Gmail would have sent it to ' + (dm.getTo() + ' ' + dm.getCc()).trim() + ', not who you named.', draft);
+      stage = 'The Sheet didn\u2019t save this send'; log.getRange(row, 10).setValue(sendKeep_(dm.getThread().getId())); log.getRange(row, 16, 1, 3).setValues([[sendKeep_(draft.getId()), '', JSON.stringify(env)]]);   // the draft, its thread and what Gmail will send
+    } else draft = GmailApp.getDrafts().filter(x => x.getId() === sendText_(c[15]))[0];
+    if (!draft) return { ok: true, result: 'unsure', claim: row, status: String(c[4]) };
+    stage = 'The Sheet didn\u2019t save this send'; log.getRange(row, 5).setValue('Sending');
+    SpreadsheetApp.flush();
+    const back = log.getRange(row, 1, 1, SEND_HEADERS.length).getValues()[0];   // before Gmail sends: the claim, its version, snapshot and draft as written
+    if (sendText_(back[13]) !== cid || String(back[2]).trim() !== String(c[2]).trim() || sendText_(back[11]) !== sendText_(c[11]) || sendText_(back[14]) !== sendText_(c[14])
+      || sendText_(back[15]) !== draft.getId() || !/^sending$/i.test(String(back[4])) || !sendText_(back[17])) return no('The Sheet didn\u2019t keep this send as written.', draft);
+  } catch (e) { return no(stage + ' (' + clean_(e && e.message || e, 120) + ').', draft); }
+  let sent = null;
+  try { sent = draft.send(); }
+  catch (e) {
+    const there = sendDraftThere_(draft.getId()); let found = '';
+    if (there === false) { try { found = sendEvidence_(log.getRange(row, 1, 1, SEND_HEADERS.length).getValues()[0], log.getDataRange().getValues()); } catch (x) { found = ''; } }
+    if (found) { try { log.getRange(row, 17).setValue(sendKeep_(found)); } catch (x) { } setStatus('Sent (found in your Sent mail) (not logged yet)');
+      return { ok: true, result: 'sent', logged: sendSettle_(log, row, log.getRange(row, 1, 1, SEND_HEADERS.length).getValues()[0]) }; }
+    setStatus('Unknown: ' + (there === true ? 'still in your Drafts; ' : '') + clean_(e && e.message || e, 160));   // Gmail may have taken it: the agent decides
+    return { ok: true, result: 'unsure', claim: row, status: 'Unknown' };
+  }
+  try { log.getRange(row, 17).setValue(sendKeep_(sent.getId())); } catch (e) { }   // the message Gmail sent: the proof, kept on the claim
+  setStatus('Sent (not logged yet)');
+  return { ok: true, result: 'sent', logged: sendSettle_(log, row, log.getRange(row, 1, 1, SEND_HEADERS.length).getValues()[0]) };
 }
 function officeAi_(prompt, opts) {
   const key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');

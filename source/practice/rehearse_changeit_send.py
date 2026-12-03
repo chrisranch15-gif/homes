@@ -83,7 +83,7 @@ def run(screen, b, t, final):
     def forms(pg, w=where, f=form): return pg.evaluate("([w, f]) => [...document.querySelectorAll(w + ' ' + f)].map(x => ({ k: x.dataset.k, text: x.parentElement.innerText }))", [w, f])
     def fix(pg, w=where): return pg.evaluate("w => [...document.querySelectorAll(w + ' [data-fixstate]')].map(e => e.dataset.fixstate + ' · ' + e.innerText.replace(/\\s+/g, ' ').trim())", w)
     mailOut = lambda L: [x for x in L['box']['sent']]
-    touched = lambda L: [c for c in L['box']['calls'] if c in ('createDraft', 'createDraftReply', 'draft.send', 'reply', 'replyAll', 'sendEmail')]
+    touched = lambda L: [c for c in L['box']['calls'] if c.startswith('createDraft') or c in ('draft.send', 'reply', 'replyAll', 'sendEmail')]
     try:
         print('\n%s · %s' % ('The Office' if screen == 'office' else 'The Desk (office build)', 'fresh Sheet and mailbox'))
         pg, errs = open_()
@@ -106,7 +106,8 @@ def run(screen, b, t, final):
         check(one.get('thread') == 'tlender' and one.get('inReplyTo') == MSG and one.get('kind') in ('reply', 'replyAll'), 'it is a reply in the lender\'s thread: thread %s, in reply to %s (%s)' % (one.get('thread'), one.get('inReplyTo'), one.get('kind')))
         check(re.findall(r'[\w.+-]+@[\w.-]+', str(one.get('to', ''))) == ['lender@example.invalid'] and not one.get('cc'), 'to the lender only: %s' % one.get('to'))
         check(str(one.get('body', '')).strip() == EDIT.strip(), 'with his edited wording, word for word')
-        check(not L['box']['drafts'] and 'createDraft' not in L['box']['calls'], 'no draft made along the way')
+        made = [c for c in L['box']['calls'] if c.startswith('createDraft')]
+        check(not L['openDrafts'] and len(made) == 1 and L['box']['calls'].count('draft.send') == 1, 'one draft made and sent (the engine sends through a draft so Gmail names the message), none left in Drafts')
 
         # again: programmatic taps on the sent row, then a double tap on the plain one while it's going out
         if screen == 'office':

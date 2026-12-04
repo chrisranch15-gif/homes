@@ -45,8 +45,8 @@ Photo shoots, Shoot photos, Hub done, …). The Sheet ID and endpoints are not s
 7. Every fact is verified or sourced; unverified facts do not publish. Name "Chris Ranch" with
    "The Ranch Real Estate Group" (team name, SEO/AEO). Include brokerage disclosure on printed and video end cards.
 8. AI video is for social media and marketing only, never NWMLS.
-9. Never show a photo that isn't of the place it sits next to. Credit Anthony Jones / Rainier Real Estate
-   Photography where credits appear; Holly's mountain photos are uncredited.
+9. Never show a photo that isn't of the place it sits next to. No photo credit lines are needed (Chris, Dec 3, 2026: "We don't need to source
+   Anthony Jones's photos as I'm licensed to use them, and he doesn't require it of me"). Holly's mountain photos are uncredited.
 
 **The agent is the hero**
 16. Everything clients, sellers, buyers and other agents see speaks as the agent: "I" (Chris) or "we"

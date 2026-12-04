@@ -9,7 +9,7 @@
   "sqft": 1579,
   "status": "Preparing",
   "hero": "photos/13157/19-13157-175th-ave-e-019.jpg",
-  "interior": "photos/13157/21-13157-175th-ave-e-021.jpg",
+  "interior": "photos/13157/17-13157-175th-ave-e-017.jpg",
   "tagline": "",
   "pitch": "A 2021 Tehaleh townhome built around an open kitchen, with three bedrooms and the laundry upstairs and a fenced patio at the front door.",
   "rooms": [
@@ -21,7 +21,7 @@
     },
     {
       "title": "Living room and kitchen",
-      "photo": "photos/13157/21-13157-175th-ave-e-021.jpg",
+      "photo": "photos/13157/17-13157-175th-ave-e-017.jpg",
       "story": "",
       "note": ""
     },
@@ -40,7 +40,7 @@
   ],
   "talkers": [],
   "reasons": [],
-  "credit": "Anthony Jones / Rainier Real Estate Photography",
+  "credit": "",
   "look": "editorial",
   "print": [],
   "facts_line": "3 bedrooms · 2.5 baths · 1,579 sq ft",
@@ -54,5 +54,16 @@
       ""
     ]
   ],
-  "_upgrades_note": "From the sellers' Home facts (portal, 12/1/2026). Paver year left off: sellers typed 2002, but the home was built in 2021; waiting on Chris to confirm."
+  "_upgrades_note": "From the sellers' Home facts (portal, 12/1/2026). Paver year left off: sellers typed 2002, but the home was built in 2021; waiting on Chris to confirm.",
+  "partner_files": [
+    {
+      "id": "rich-hunt-loans",
+      "name": "Loan comparison flyer from Rich Hunt (Home Trust Financial)",
+      "from": "Rich Hunt",
+      "received": "2026-12-01",
+      "approved": "2026-12-04",
+      "approved_by": "Chris, Dec 4, 2026: \"Rich Hunt's approved flyer\"",
+      "find": "subject:(\"13157 175th Ave E Unit P-2\") filename:pdf"
+    }
+  ]
 }

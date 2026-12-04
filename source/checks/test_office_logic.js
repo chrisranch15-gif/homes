@@ -59,7 +59,7 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
 // 5. The listing kit on the main listing screen (Chris, Dec 3-4, 2026): property page, shareable gallery, private seller portal and
 //    every campaign file, each with an honest state. Only "ready" counts; prepared, unconfirmed and missing never do. Writes nothing.
 function grabConst(name) { const m = html.match(new RegExp('const ' + name + ' = ([\\s\\S]*?\\});')); if (!m) throw new Error('missing const ' + name); return 'const ' + name + ' = ' + m[1] + ';'; }
-const KIT_SRC = [grabConst('ROADS'), grabConst('KIT_STATE'), grabConst('PIECE_STATE')].join('\n') + '\n' + html.match(/const STAGE_AT = [^\n]*\n/)[0] + ['pieceState', 'homeKey', 'cityKey', 'filesFor', 'listingKit', 'kitUrl', 'kitFiles', 'kitBlock'].map(grab).join('\n');
+const KIT_SRC = [grabConst('ROADS'), grabConst('KIT_STATE'), grabConst('PIECE_STATE')].join('\n') + '\n' + html.match(/const STAGE_AT = [^\n]*\n/)[0] + ['pieceState', 'homeKey', 'cityKey', 'filesFor', 'listingKit', 'kitUrl', 'kitFiles', 'gmailFind', 'partnerFiles', 'kitStage', 'kitBlock'].map(grab).join('\n');
 const PIECES = [{ id: 'carousel-1', name: 'Instagram carousel · slide 1', kind: 'social', file: 'carousel-1.jpg', img: 'carousel-1.jpg', moment: 'listed', gap: '' },
   { id: 'carousel-2', name: 'Instagram carousel · slide 2', kind: 'social', file: 'carousel-2.jpg', img: 'carousel-2.jpg', moment: '', gap: '' },
   { id: 'agent-email', name: 'Agent email', kind: 'email', file: 'agent-email.html', img: 'agent-email.jpg', moment: 'listed', gap: '' },
@@ -86,7 +86,9 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('kit: no files at all', st({}, null), ['page:missing', 'gallery:missing', 'portal:missing', 'files:missing']);
   check('kit: no files, plain reasons', listingKit({}, null, looks).map(x => x.why), ['Not built yet. It goes up when you approve the launch.', 'Not made yet. It’s made once the photos are in.', 'No portal code yet. It’s made when you launch.', 'Not made yet. Built at launch from the listing’s facts.']);
   const una = Object.assign({}, FULL, { gallery: 'unapproved', preview: '', approved: '' });
-  check('kit: gallery without your OK is not shared and has no link', [listingKit({}, una, looks)[1].state, listingKit({}, una, looks)[1].href || ''], ['prepared', '']);
+  check('kit: gallery without your OK for this version says approval unverified, no link', [listingKit({}, una, looks)[1].state, listingKit({}, una, looks)[1].href || ''], ['unverified', '']);
+  check('kit: unverified gallery names the version to approve', listingKit({}, Object.assign({}, una, { version: 'ab12cd34', shown: 37, held: 2 }), looks)[1].why, 'Made at an unlisted link. No OK from you is on record for this exact version (version ab12cd34 · 37 photos, 2 held back), so it isn’t linked here.');
+  check('kit: unverified gallery doesn’t count as ready', listingKit({}, una, looks).filter(x => x.ready).map(x => x.id).indexOf('gallery'), -1);
   check('kit: token saved but page not published', listingKit({}, Object.assign({}, FULL, { gallery: 'saved', preview: '' }), looks)[1].why, 'A gallery link is saved but the page isn’t published yet');
   check('kit: no gallery', listingKit({}, Object.assign({}, FULL, { gallery: 'none', preview: '' }), looks)[1].state, 'missing');
   // a piece that announces a moment waits for that stage, read from the Sheet (stageOf), not from build time (rule 23)
@@ -97,6 +99,30 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('piece: sold waits until closed', [pieceState({ moment: 'sold' }, 'contract').state, pieceState({ moment: 'sold' }, 'closed').state], ['waits', 'ready']);
   check('piece: a missing fact makes a draft', pieceState({ gap: 'No price yet, so the price line is blank' }, 'live'), { state: 'draft', why: 'No price yet, so the price line is blank' });
   check('piece: unknown stage counts as not live', pieceState({ moment: 'listed' }, undefined).state, 'waits');
+  // the stage the files go by: this exact home's Listings/Deals rows only (Codex, Dec 4)
+  {
+    const KS = (rows, ds) => new Function('S', 'deals', grabConst('ROADS') + '\n' + ['homeKey', 'cityKey', 'kitStage'].map(grab).join('\n') + '; return kitStage;')({ sheet: { listings: [['Address']].concat(rows) } }, () => ds || []);
+    check('stage: Coming soon is not live, even with a page', KS([['13157 175th Ave E #P2', 'Bonney Lake', 465000, 'Coming soon', '', 'https://homes.ranchpnw.com/13157']])('13157 175th Ave E #P2', 'Bonney Lake').key, 'ready');
+    check('stage: Active is live', KS([['13157 175th Ave E #P2', 'Bonney Lake (Tehaleh)', 465000, 'Active']])('13157 175th Ave E #P2', 'Bonney Lake').key, 'live');
+    check('stage: an accepted offer alone doesn’t make it under contract', KS([['4242 Practice Ln E', 'Practice', 1, 'Active']])('4242 Practice Ln E', 'Practice').key, 'live');
+    check('stage: Deals says mutual → under contract', KS([['4242 Practice Ln E', 'Practice', 1, 'Active']], [{ address: '4242 Practice Ln E', status: 'Mutual acceptance' }])('4242 Practice Ln E', 'Practice').key, 'contract');
+    check('stage: two units at different stages stay apart', [KS([['100 Main St #53', 'Tacoma', 1, 'Pending'], ['100 Main St #54', 'Tacoma', 1, 'Active']])('100 Main St #54', 'Tacoma').key, KS([['100 Main St #53', 'Tacoma', 1, 'Pending'], ['100 Main St #54', 'Tacoma', 1, 'Active']])('100 Main St #53', 'Tacoma').key], ['live', 'contract']);
+    check('stage: another unit’s sale doesn’t unlock sold pieces', KS([['100 Main St #54', 'Tacoma', 1, 'Active']], [{ address: '100 Main St #53', status: 'Closed' }])('100 Main St #54', 'Tacoma').key, 'live');
+    check('stage: the same street in another city never lends its deal', KS([['9 Oak Ave', 'Tacoma', 1, 'Active'], ['9 Oak Ave', 'Puyallup', 1, 'Sold']], [{ address: '9 Oak Ave', status: 'Closed' }])('9 Oak Ave', 'Tacoma').key, 'live');
+    check('stage: no Listings row unlocks nothing', KS([])('9 Oak Ave', 'Tacoma').key, 'ready');
+    check('stage: a blank status is not live', KS([['9 Oak Ave', 'Tacoma', 1, '']])('9 Oak Ave', 'Tacoma').key, 'ready');
+    check('stage: the kit uses it, not stageOf', /listingKit\(l, filesFor\(a, l\.city\), Object\.fromEntries\(LAUNCH_LOOKS\), kitStage\(a, l\.city\)\.key\)/.test(grab('kitBlock')), true);
+  }
+  // a partner's file (Rich Hunt's loan flyer) opens from Gmail; it's never copied to the public site
+  {
+    const PF = new Function('CALENDARS', 'esc', ['gmailFind', 'partnerFiles'].map(grab).join('\n') + '; return partnerFiles;');
+    const rich = [{ id: 'rich-hunt-loans', name: 'Loan comparison flyer from Rich Hunt (Home Trust Financial)', received: '2026-12-01', approved: '2026-12-04', find: 'subject:("13157 175th Ave E Unit P-2") filename:pdf' }];
+    const h = PF([], esc)(rich), h2 = PF(['me@example.invalid'], esc)(rich), h3 = PF([], esc)([Object.assign({}, rich[0], { approved: '' })]);
+    check('partner: approved flyer shows its approval date', /Approved by you 2026-12-04 · sent 2026-12-01 · in your Gmail/.test(h), true);
+    check('partner: opens a Gmail search, no address in the public copy', [/mail\.google\.com\/mail\/u\/0\/#search\/subject%3A/.test(h), /authuser/.test(h)], [true, false]);
+    check('partner: the private copy opens the right account', /authuser=me%40example\.invalid#search/.test(h2), true);
+    check('partner: no approval on record says so', /Approval unverified/.test(h3), true);
+  }
   check('kit: going live in the Sheet turns the just-listed pieces ready', listingKit({}, FULL, looks, 'live')[3].why, 'Estate Editorial look · 4 ready · 1 draft · 1 missing');
   check('kit: only drafts and waits is not ready', listingKit({}, Object.assign({}, FULL, { pieces: PIECES.filter(p => p.moment || p.gap) }), looks)[3].state, 'prepared');
   check('kit: look picked, nothing built', listingKit({}, Object.assign({}, FULL, { pieces: [], missing: [] }), looks)[3].why, 'Estate Editorial look picked, nothing built yet');
@@ -151,7 +177,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   const HOME = '4242 Practice Ln E';
   const L = { address: HOME, city: 'Practice', price: 650000, status: 'Active', sellers: 'Practice sellers', page: 'https://homes.ranchpnw.com/4242', code: 'PRAC-0001', listed: Date.now() - 3 * 864e5 };
   const stubs = {
-    listings: () => [L], stageOf: () => ({ key: 'live', label: 'Live' }), shootFor: () => null, S: { sheet: { marketing: [], docs: [] }, codeSure: null },
+    listings: () => [L], stageOf: () => ({ key: 'live', label: 'Live' }), shootFor: () => null, S: { sheet: { marketing: [], docs: [], listings: [[HOME, 'Practice', 650000, 'Active']] }, codeSure: null }, deals: () => [], CALENDARS: [],
     hk: new Function(grab('hk') + '; return hk;')(), offersFor: () => [['', HOME, 'Buyer', '', '', 640000]], offerAccepted: () => false, offerWho: () => 'Buyer',
     SocialUI: undefined, setsFor: () => [], lastPosted: () => 0, shortDay: () => '', esc: s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
     doneIds: () => new Set(), shootAppt: () => '', shootDate: () => '', socialAsked: () => false, money: n => '$' + n, STAGES: [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Under contract'], ['closed', 'Closed']],

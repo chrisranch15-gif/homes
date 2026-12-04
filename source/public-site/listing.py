@@ -14,6 +14,8 @@ def build(key):
     ph = lambda s, w='': f'photos/{key}/{s}{"-800" if w else ""}.webp'
     title_of = lambda s: P[s]['title'] if s in P else s
     A = AGENT; addr = L['address']; place = f"{L['city']}, {L['state']}"
+    hood = L.get('neighborhood')  # optional named neighborhood (e.g. Tehaleh) shown with the city in the hero, title and description
+    if hood: place = f"{hood}, {place}"
     price = '${:,.0f}'.format(L['price']); land = L.get('kind') == 'land'
     soon = not L.get('mls')  # not on NWMLS yet: private preview, noindex, no MLS number
     sq = L.get('sqft') if not L.get('sqft_note') else None  # sqft_note = sources disagree; stays hidden until confirmed
@@ -25,7 +27,7 @@ def build(key):
     # Until then ("words": "draft") the page shows the photos and the facts grid only, no lede or story.
     final = L.get('words', 'final') == 'final'
     lede = L['lede'] if final else ''
-    story = ''.join(f'<p>{E(x)}</p>' for x in L.get('story', [])) if final else ''
+    story = ''.join(f'<h3>{E(x[3:])}</h3>' if x.startswith('## ') else f'<p>{E(x)}</p>' for x in L.get('story', [])) if final else ''  # '## ' starts a section heading
     details = ''.join(f'<div><dt>{E(k)}</dt><dd>{E(v)}</dd></div>' for k, v in L.get('details', []))
     more = (f'<div class="story">{story}</div>' if story else '') + (f'<dl class="dets">{details}</dl>' if details else '')
     url = f"{A['origin']}/{key}"
@@ -35,8 +37,21 @@ def build(key):
         f'<button type="button" class="ph" data-i="{order.index(s)}" aria-label="Open photo: {E(title_of(s))}"><img loading="lazy" src="{ph(s, 1)}" alt="{E(title_of(s))}"></button>'
         for s in g if s in P) + '</div></section>' for name, g in L['groups'])
     feats = ''.join(f'<li><button type="button" class="ft" data-i="{order.index(s) if s in order else 0}"><img loading="lazy" src="{ph(s, 1)}" alt=""><span>{E(t)}</span></button></li>' for t, s in L['features'])
+    G = L.get('guide')  # optional link to the town guide for this home's neighborhood (any listing, any agent)
+    guide = (f'<section class="s"><div class="wrap"><p class="eb">The neighborhood</p><h2 style="font-size:clamp(30px,4vw,44px);margin-top:10px">Get to know {E(G["name"])}</h2>'
+             f'<p style="max-width:640px;font-size:17px;line-height:1.65;margin:14px 0 0">{E(G.get("text", ""))}</p>'
+             f'<div class="ctas"><a class="btn dark" href="{E(G["url"])}">Explore the {E(G["name"])} guide</a></div></div></section>') if G else ''
+    F = L.get('financing_ask') if final else None  # optional financing inquiry under the lede (e.g. an assumable loan); goes to the agent as a question
+    finq = (f'<div class="finq">' + (f'<div class="fbig">{E(F["big"])}</div>' if F.get('big') else '') + f'<div class="ftx">' + (f'<p class="feb">{E(F["eyebrow"])}</p>' if F.get('eyebrow') else '') + f'<p>{E(F["text"])}</p></div><button type="button" class="btn gold" data-fin>{E(F.get("button", "Inquire here"))}</button></div>'
+            f'<dialog id="fd" aria-labelledby="fdh"><form id="ff" novalidate><h3 id="fdh">{E(F.get("title", "Financing details"))}</h3><p class="fs">{E(F.get("sub", "I will reach out personally with the details."))}</p>'
+            '<label>Name<input name="name" autocomplete="name" required></label><label>Mobile<input name="phone" type="tel" autocomplete="tel" required></label>'
+            '<label>Email<input name="email" type="email" autocomplete="email" required></label><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">'
+            f'<button class="btn gold" id="fgo">Send</button><p class="fer" id="fer" role="alert"></p><p class="fs">Your info goes only to {E(A["name"])}. No automated texts, never shared or sold.</p>'
+            '<button type="button" class="fx" aria-label="Close">×</button></form><p class="fok" id="fok" tabindex="-1"></p></dialog>') if F else ''
     credit = f'<p class="credit">Photos: {E(L["credit"])}</p>' if L.get('credit') else ''
-    cfg = json.dumps({'api': API, 'key': key, 'listing': addr, 'photos': [{'src': ph(s), 'alt': title_of(s)} for s in order]})
+    group_of = {s: n for n, g in L['groups'] for s in g}
+    cap = lambda s: group_of.get(s, '') if title_of(s).startswith(key) else title_of(s)  # a bare file-name title shows its room group instead
+    cfg = json.dumps({'api': API, 'key': key, 'listing': addr, 'photos': [{'src': ph(s), 'alt': cap(s)} for s in order]})
     ld = json.dumps({'@context': 'https://schema.org', '@type': L.get('type', 'SingleFamilyResidence'), 'name': addr, 'url': url,
                      'address': {'@type': 'PostalAddress', 'streetAddress': addr, 'addressLocality': L['city'], 'addressRegion': L['state']},
                      **({} if land else {'numberOfRooms': L['beds'], **({'floorSize': {'@type': 'QuantitativeValue', 'value': sq, 'unitCode': 'FTK'}} if sq else {})}),
@@ -45,7 +60,7 @@ def build(key):
 <title>{E(addr)}, {E(place)} · {price} · {E(A['team'])}</title>
 <meta name="description" content="{E(desc)}"><link rel="canonical" href="{url}">{'<meta name="robots" content="noindex,nofollow">' if soon else ''}
 <meta property="og:type" content="website"><meta property="og:site_name" content="{E(A['team'])}"><meta property="og:title" content="{E(addr)} · {price}">
-<meta property="og:description" content="{E(desc)}"><meta property="og:url" content="{url}">{('<meta property="og:image" content="' + A['origin'] + '/photos/og-' + key + '.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">') if os.path.exists(os.path.join(R, 'photos', 'og-' + key + '.jpg')) else ('<meta property="og:image" content="' + A['origin'] + '/photos/' + key + '/' + L['hero'] + '.jpg">')}
+<meta property="og:description" content="{E(desc)}"><meta property="og:url" content="{url}">{('<meta property="og:image" content="' + A['origin'] + '/photos/og-' + key + '.jpg?v=' + __import__('hashlib').md5(open(os.path.join(R, 'photos', 'og-' + key + '.jpg'), 'rb').read()).hexdigest()[:8] + '"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">') if os.path.exists(os.path.join(R, 'photos', 'og-' + key + '.jpg')) else ('<meta property="og:image" content="' + A['origin'] + '/photos/' + key + '/' + L['hero'] + '.jpg">')}
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2316191B'/%3E%3Ctext x='32' y='44' font-family='Georgia' font-size='36' fill='%23D9C2A0' text-anchor='middle'%3ER%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -71,7 +86,9 @@ h1,h2,h3{{font-family:var(--serif);font-weight:400;margin:0;letter-spacing:-.01e
 section.s{{padding:clamp(46px,7vw,84px) 0;border-top:1px solid var(--line)}}
 .lede{{font-family:var(--serif);font-size:clamp(24px,3.2vw,34px);line-height:1.3;max-width:820px;margin:14px 0 0}}
 .spec{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid #1E2327;border-bottom:1px solid #1E2327;margin-top:34px}}
-.story{{max-width:760px;margin-top:30px;font-size:17px;line-height:1.7;color:#2B2F33}}.story p{{margin:0 0 14px}}.dets{{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:0 28px;margin:26px 0 0;max-width:980px}}.dets div{{border-bottom:1px solid var(--line);padding:10px 0}}.dets dt{{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}}.dets dd{{margin:2px 0 0;font-size:16px}}
+.story{{max-width:760px;margin-top:30px;font-size:17px;line-height:1.7;color:#2B2F33}}.story p{{margin:0 0 14px}}.story h3{{font-size:21px;line-height:1.3;margin:28px 0 8px;color:var(--ink,#1c1f22)}}.hc .btn.line{{color:#fff}}.morel{{margin:14px 0 0;font-size:16px;font-weight:500}}.finq{{margin:26px 0 0;max-width:880px;display:flex;flex-wrap:wrap;gap:16px 26px;align-items:center;background:var(--night);color:#F7F5F1;border-radius:12px;padding:24px 26px;box-shadow:0 10px 30px rgba(22,25,27,.18)}}.finq .fbig{{font-family:var(--serif);font-size:clamp(48px,7vw,64px);line-height:1;color:var(--gold)}}.finq .ftx{{flex:1 1 300px}}.finq .feb{{margin:0 0 6px;font-size:12px;letter-spacing:.22em;text-transform:uppercase;font-weight:600;color:var(--sand)}}.finq p{{margin:0;font-size:17px;line-height:1.5}}
+dialog#fd{{border:0;border-radius:14px;padding:0;width:min(440px,92vw);background:var(--night);color:#fff}}dialog#fd::backdrop{{background:rgba(10,12,13,.7)}}#ff{{position:relative;display:grid;gap:12px;padding:28px 24px 22px;margin:0;max-width:none}}#ff h3{{font-size:26px;padding-right:34px}}#ff .fs{{margin:0;font-size:14px;color:#CFC8BD}}#ff .fer{{margin:0;font-size:14px;color:#F2B8A8;min-height:0}}#fd .fx{{position:absolute;top:14px;right:14px;width:40px;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;font-size:22px;cursor:pointer}}#fd .fok{{display:none;margin:0;padding:34px 24px;font-size:18px;line-height:1.5}}
+.dets{{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:0 28px;margin:26px 0 0;max-width:980px}}.dets div{{border-bottom:1px solid var(--line);padding:10px 0}}.dets dt{{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}}.dets dd{{margin:2px 0 0;font-size:16px}}
 .spec div{{padding:16px 12px 16px 0}}.spec b{{display:block;font-family:var(--serif);font-weight:400;font-size:28px}}.spec span{{font-size:13px;color:var(--muted)}}
 ul.feats{{list-style:none;padding:0;margin:30px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}}ul.feats.n4{{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .ft{{all:unset;cursor:pointer;display:block}}.ft img{{aspect-ratio:4/3;object-fit:cover;width:100%;border-radius:4px}}.ft span{{display:block;margin-top:10px;font-weight:500}}
@@ -89,19 +106,19 @@ input,select,textarea{{font:inherit;font-size:16px;padding:12px 14px;border-radi
 .chris .nm{{font-family:var(--serif);font-size:30px}}footer{{padding:26px 0 40px;font-size:12px;color:#6B655C;border-top:1px solid var(--line)}}.credit{{font-size:12px;color:var(--muted);margin-top:16px}}
 .lb{{position:fixed;inset:0;z-index:20;background:rgba(10,12,13,.96);display:none;align-items:center;justify-content:center}}.lb.on{{display:flex}}
 .lb img{{max-width:94vw;max-height:84vh;object-fit:contain}}.lb p{{position:absolute;bottom:18px;left:0;right:0;text-align:center;color:#ddd;font-size:14px;margin:0}}
-.lb button{{position:absolute;background:rgba(255,255,255,.12);color:#fff;border:0;width:48px;height:48px;border-radius:999px;font-size:22px;cursor:pointer}}
+.lb button{{position:absolute;background:rgba(22,25,27,.78);color:#fff;border:1px solid rgba(255,255,255,.4);width:48px;height:48px;border-radius:999px;font-size:22px;cursor:pointer}}
 .lb .x{{top:16px;right:16px}}.lb .pv{{left:14px;top:50%}}.lb .nx{{right:14px;top:50%}}
-.brand{{min-width:0}}@media(max-width:760px){{.brand{{font-size:15px}}.spec{{grid-template-columns:repeat(2,minmax(0,1fr))}}ul.feats,ul.feats.n4{{grid-template-columns:repeat(2,minmax(0,1fr))}}.grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}.two{{grid-template-columns:1fr}}}}
+.brand{{min-width:0}}@media(max-width:760px){{.lb .pv,.lb .nx{{top:auto;bottom:52px}}.lb img{{max-height:72vh}}.brand{{font-size:15px}}.spec{{grid-template-columns:repeat(2,minmax(0,1fr))}}ul.feats,ul.feats.n4{{grid-template-columns:repeat(2,minmax(0,1fr))}}.grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}.two{{grid-template-columns:1fr}}}}
 </style></head><body>
 <header class="hero"><img src="photos/{key}/{L['hero']}.webp" alt="{E(addr)}, {E(place)}" fetchpriority="high">
 <div class="top"><div class="wrap"><span class="brand">{E(A['team'])}</span><a class="call" href="tel:{A['tel']}">{E(A['phone'])}</a></div></div>
-<div class="hc"><div class="wrap"><p class="eb">{E('Coming soon' if soon else L['status'])} · {E(L['city'])}</p><h1>{E(addr)}</h1><p class="place">{E(place)}</p>
+<div class="hc"><div class="wrap"><p class="eb">{E('Coming soon' if soon else L['status'])} · {E((hood + ' · ' if hood else '') + L['city'])}</p><h1>{E(addr)}</h1><p class="place">{E(place)}</p>
 <div class="row"><span class="price">{price}</span><span class="facts">{' · '.join(facts)}</span></div>
-<div class="ctas"><a class="btn gold" href="#tour">Request a tour</a><a class="btn line" href="#photos">See all {len(order)} photos</a></div></div></div></header>
+<div class="ctas"><a class="btn gold" href="#tour">Request a tour</a>{('<button type="button" class="btn line" data-fin>' + E(F.get('hero', 'Ask about financing')) + '</button>') if F else ''}<a class="btn line" href="#photos" data-i="0">See all {len(order)} photos</a></div></div></div></header>
 <main>
-<section class="s"><div class="wrap"><p class="eb">{E(L.get('eyebrow', 'The home'))}</p>{'<p class="lede">' + E(lede) + '</p>' if lede else ''}
+<section class="s"><div class="wrap"><p class="eb">{E(L.get('eyebrow', 'The home'))}</p>{'<p class="lede">' + E(lede) + '</p>' if lede else ''}{finq}{('<p class="morel"><a href="' + E(L['more_link']['url']) + '">' + E(L['more_link']['text']) + ' &#8594;</a></p>') if L.get('more_link') else ''}
 <div class="spec">{spec}</div>{more}
-<ul class="feats{" n4" if len(L["features"]) == 4 else ""}">{feats}</ul></div></section>
+<ul class="feats{" n4" if len(L["features"]) == 4 else ""}">{feats}</ul></div></section>{guide}
 <section class="s" id="photos"><div class="wrap"><p class="eb">Every photo</p><h2 style="font-size:clamp(30px,4vw,44px);margin-top:10px">Take the tour from here</h2>{gal}{credit}</div></section>
 <section class="s dark" id="tour"><div class="wrap"><p class="eb">See it in person</p><h2 style="font-size:clamp(30px,4vw,44px);margin-top:10px">Let's get you inside.</h2>
 <div class="tabs" role="tablist"><button type="button" class="tab" role="tab" aria-selected="true" data-t="tour">Request a tour</button><button type="button" class="tab" role="tab" aria-selected="false" data-t="question">Ask a question</button><button type="button" class="tab" role="tab" aria-selected="false" data-t="follow">Follow this home</button></div>
@@ -130,9 +147,16 @@ fetch(C.api+'?api=openhouses&page='+encodeURIComponent(C.key)).then(r=>r.json())
 const post=b=>fetch(C.api,{{method:'POST',headers:{{'Content-Type':'text/plain;charset=utf-8'}},body:JSON.stringify(Object.assign({{listing:C.listing,page:C.key,source:src}},b))}}).then(r=>r.json());
 post({{type:'visit',view:'home',visitor:vid}}).catch(()=>{{}});
 let i=0;const lb=$('#lb'),show=n=>{{i=(n+C.photos.length)%C.photos.length;$('#lbi').src=C.photos[i].src;$('#lbi').alt=C.photos[i].alt;$('#lbc').textContent=C.photos[i].alt+'  ·  '+(i+1)+' / '+C.photos.length}};
-document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{{show(+b.dataset.i);lb.classList.add('on');lb.querySelector('.x').focus()}});
-lb.querySelector('.x').onclick=()=>lb.classList.remove('on');lb.querySelector('.pv').onclick=()=>show(i-1);lb.querySelector('.nx').onclick=()=>show(i+1);
-document.addEventListener('keydown',e=>{{if(!lb.classList.contains('on'))return;if(e.key==='Escape')lb.classList.remove('on');if(e.key==='ArrowLeft')show(i-1);if(e.key==='ArrowRight')show(i+1)}});
+const open=n=>{{show(n);lb.classList.add('on');document.body.style.overflow='hidden';lb.querySelector('.x').focus()}},shut=()=>{{lb.classList.remove('on');document.body.style.overflow=''}};
+document.querySelectorAll('[data-i]').forEach(b=>b.onclick=e=>{{e.preventDefault();open(+b.dataset.i)}});
+lb.querySelector('.x').onclick=shut;let sx=null;lb.addEventListener('touchstart',e=>{{sx=e.touches[0].clientX}},{{passive:true}});lb.addEventListener('touchend',e=>{{if(sx===null)return;const dx=e.changedTouches[0].clientX-sx;sx=null;if(Math.abs(dx)>40)show(i+(dx<0?1:-1))}});lb.querySelector('.pv').onclick=()=>show(i-1);lb.querySelector('.nx').onclick=()=>show(i+1);
+document.addEventListener('keydown',e=>{{if(!lb.classList.contains('on'))return;if(e.key==='Escape')shut();if(e.key==='ArrowLeft')show(i-1);if(e.key==='ArrowRight')show(i+1)}});
+const fd=$('#fd');if(fd){{const ff=$('#ff');document.querySelectorAll('[data-fin]').forEach(x=>x.onclick=()=>{{fd.showModal();ff.elements.name.focus()}});fd.querySelector('.fx').onclick=()=>fd.close();fd.addEventListener('click',e=>{{if(e.target===fd)fd.close()}});
+ ff.onsubmit=async e=>{{e.preventDefault();const v=n=>(ff.elements[n]?ff.elements[n].value.trim():''),b=$('#fgo');
+  if(!v('name')||v('phone').replace(/\\D/g,'').length<10||!/^\\S+@\\S+\\.\\S+$/.test(v('email'))){{$('#fer').textContent='Please add your name, a mobile number and an email.';return}}
+  b.disabled=true;b.textContent='Sending…';$('#fer').textContent='';
+  try{{const r=await post({{type:'question',name:v('name'),phone:v('phone'),email:v('email'),question:'Financing inquiry: the assumption process and other available financing.',website:v('website'),source:'financing'}});if(!r.ok)throw new Error(r.reason||'');ff.style.display='none';$('#fok').textContent="Thank you. I'll reach out personally with the details.";$('#fok').style.display='block';$('#fok').focus()}}
+  catch(x){{b.disabled=false;b.textContent='Send';$('#fer').textContent=(x.message||"That didn't go through.")+' You can also text {E(A['phone'])}.'}}}};}}
 let T='tour';const LABEL={{tour:'Request a tour',question:'Send my question',follow:'Follow this home'}},OK={{tour:"Thank you. I'll reach out personally to set a time.",question:"Thank you. I'll get you an answer personally.",follow:"You're following this home. I'll let you know if anything changes."}};
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{{T=t.dataset.t;document.querySelectorAll('.tab').forEach(x=>x.setAttribute('aria-selected',x===t));document.querySelectorAll('[data-for]').forEach(x=>x.hidden=x.dataset.for!==T);$('#go').textContent=LABEL[T]}});
 $('#lf').onsubmit=async e=>{{e.preventDefault();const f=e.target,v=n=>(f.elements[n]?f.elements[n].value.trim():''),b=$('#go');

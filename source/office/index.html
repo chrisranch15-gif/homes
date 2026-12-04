@@ -1338,7 +1338,7 @@ function filesFor(a, city) {
   const hits = Object.values(LISTING_FILES || {}).filter(k => k.address && homeKey(k.address) === want && !(c && k.city && cityKey(k.city) !== c));
   return hits.length === 1 ? hits[0] : hits.length > 1 ? { ambiguous: true, key: '', pieces: [] } : null;
 }
-const KIT_STATE = { ready: 'Ready', prepared: 'Not shared yet', check: 'Check', missing: 'Missing' };
+const KIT_STATE = { ready: 'Ready', prepared: 'Not shared yet', unverified: 'Approval unverified', check: 'Check', missing: 'Missing' };
 function listingKit(l, k, looks, stage) {
   const H = 'https://homes.ranchpnw.com/', amb = !!(k && k.ambiguous); if (amb) k = null;
   const look = (k && k.look) || '', ps = ((k && k.pieces) || []).map(p => Object.assign({}, p, pieceState(p, stage))), lookName = (looks && looks[look]) || look, n = st => ps.filter(p => p.state === st).length;
@@ -1348,7 +1348,7 @@ function listingKit(l, k, looks, stage) {
     : { state: 'missing', why: 'Not built yet. It goes up when you approve the launch.' };
   const g = (k && k.gallery) || 'none';
   const galRow = g === 'approved' ? { state: 'ready', href: H + 'preview/' + k.preview, why: 'You approved it' + (k.approved ? ' ' + k.approved : '') + ' · opens without a sign-in, fine for sellers to forward' }
-    : g === 'unapproved' ? { state: 'prepared', why: 'Made at an unlisted link, but your OK to share it isn’t on record yet, so it isn’t linked here' }
+    : g === 'unapproved' ? { state: 'unverified', why: 'Made at an unlisted link. No OK from you is on record for this exact version' + (k.version ? ' (version ' + k.version + (k.shown ? ' · ' + k.shown + ' photos' : '') + (k.held ? ', ' + k.held + ' held back' : '') + ')' : '') + ', so it isn’t linked here.' }
     : g === 'saved' ? { state: 'prepared', why: 'A gallery link is saved but the page isn’t published yet' }
     : { state: 'missing', why: 'Not made yet. It’s made once the photos are in.' };
   const portRow = l.code ? { state: 'check', href: H + 'sellers#code=' + l.code, why: 'Code saved on the listing' + (l.sellers ? ' · ' + l.sellers : '') + '. Whether the sellers’ access is on isn’t checked from this screen.' }
@@ -1357,21 +1357,42 @@ function listingKit(l, k, looks, stage) {
     : look ? lookName + ' look picked, nothing built yet' : 'Not made yet. Built at launch from the listing’s facts.';
   const rows = [Object.assign({ id: 'page', t: 'Property page' }, pageRow), Object.assign({ id: 'gallery', t: 'Shareable photo gallery' }, galRow),
     Object.assign({ id: 'portal', t: 'Private seller portal' }, portRow),
-    { id: 'files', t: 'Campaign files', state: n('ready') ? 'ready' : ps.length ? 'prepared' : 'missing', why: fileWhy, key: k && k.key, look, pieces: ps, missing: (k && k.missing) || [] }];
+    { id: 'files', t: 'Campaign files', state: n('ready') ? 'ready' : ps.length ? 'prepared' : 'missing', why: fileWhy, key: k && k.key, look, pieces: ps, missing: (k && k.missing) || [], partners: (k && k.partners) || [] }];
   if (amb) rows.forEach(x => { if (x.id !== 'portal' && x.id !== 'page') Object.assign(x, { state: 'check', href: '', pieces: [], why: 'More than one home in the files matches this address, so nothing is shown until that’s sorted out.' }); });
   return rows.map(x => Object.assign(x, { ready: x.state === 'ready' }));
 }
+// The stage the campaign files go by (Codex, Dec 4): only what the Sheet says about this exact home (street, unit and city), never an accepted offer
+// alone, and Coming soon is not live. Two homes that can't be told apart, or no row at all, unlock nothing.
+function kitStage(a, city) {
+  const same = r => homeKey(r[0]) === homeKey(a) && (!city || !r[1] || cityKey(r[1]) === cityKey(city));
+  const raw = ((S.sheet && S.sheet.listings) || []).filter(r => r[0] && r[0] !== 'Address' && !/^removed$/i.test(r[3] || ''));
+  const mine = raw.filter(same), row = mine[mine.length - 1], st = String((row && row[3]) || '');
+  const others = raw.filter(r => homeKey(r[0]) === homeKey(a) && !same(r)).length;   // the same street address in another city: the Deals tab has no city, so it can't be trusted
+  const ds = others ? [] : deals().filter(x => homeKey(x.address) === homeKey(a)), d = ds[ds.length - 1], dst = String((d && d.status) || '');
+  if (!row) return { key: 'ready', why: 'No Listings row for this exact address' };
+  if (/sold|closed/i.test(st) || /closed|sold/i.test(dst)) return { key: 'closed' };
+  if (/pending|contract/i.test(st) || /pending|contract|mutual/i.test(dst)) return { key: 'contract' };
+  if (/\b(active|live|for sale)\b/i.test(st) && !/coming soon/i.test(st)) return { key: 'live' };
+  return { key: 'ready', why: /coming soon/i.test(st) ? 'Coming soon' : '' };
+}
 const STAGE_AT = { ready: 0, live: 1, contract: 2, closed: 3 }, MOMENT_AT = { listed: [1, 'Says “Just listed”, so it waits for go-live'], contract: [2, 'Announces the contract, so it waits until you’re under contract'], sold: [3, 'Announces the sale, so it waits until it closes'] };
-function pieceState(p, stage) {   // stage from stageOf (the Sheet), so marking a home live in the Sheet changes this at once
+function pieceState(p, stage) {   // stage from kitStage (the Sheet), so marking a home live in the Sheet changes this at once
   const m = MOMENT_AT[p.moment], at = STAGE_AT[stage] != null ? STAGE_AT[stage] : 0;
   return m && at < m[0] ? { state: 'waits', why: m[1] } : p.gap ? { state: 'draft', why: p.gap } : { state: 'ready', why: '' };
 }
 const PIECE_STATE = { ready: ['Ready', 'var(--ok,#2f6b3a)'], waits: ['Waits for go-live', 'var(--muted,#8a8378)'], draft: ['Draft', 'var(--warn,#a4441f)'] };
 function kitUrl(k, look, f) { return (ASSET_BASE || 'https://homes.ranchpnw.com/') + (/^marketing\//.test(f) ? f : 'marketing/' + k + '/' + look + '/' + f); }
 function kitFiles(x) {
-  if (!x.pieces || !x.pieces.length) return x.missing && x.missing.length ? `<p class="s" style="margin:6px 0 0">Missing: ${esc(x.missing.join(', '))}</p>` : '';
+  const pt = partnerFiles(x.partners);
+  if (!x.pieces || !x.pieces.length) return (x.missing && x.missing.length ? `<p class="s" style="margin:6px 0 0">Missing: ${esc(x.missing.join(', '))}</p>` : '') + pt;
   const groups = [['social', 'Social'], ['email', 'Agent email'], ['print', 'Print']];
-  return `<details style="margin-top:8px" data-kitfiles><summary class="linkbtn">See all ${x.pieces.length} files</summary>${groups.map(([kd, t]) => { const ps = x.pieces.filter(p => p.kind === kd); return ps.length ? `<p class="s" style="margin:10px 0 6px;font-weight:600">${t}</p><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px">${ps.map(p => `<button type="button" class="kitp" data-act="kitview" data-k="${esc(x.key)}" data-v="${esc(p.id)}" data-s="${esc(p.state)}" data-w="${esc(p.why)}" style="all:unset;cursor:pointer;display:block;min-width:0"><span style="display:block;aspect-ratio:4/5;border-radius:8px;overflow:hidden;background:var(--line,#eee)">${p.img ? `<img loading="lazy" src="${esc(kitUrl(x.key, x.look, p.img))}" alt="" style="width:100%;height:100%;object-fit:cover;display:block">` : ''}</span><span style="display:block;font-size:13px;line-height:1.25;margin-top:4px">${esc(p.name)}</span><span style="display:block;font-size:12px;color:${(PIECE_STATE[p.state] || PIECE_STATE.draft)[1]}">${(PIECE_STATE[p.state] || PIECE_STATE.draft)[0]}</span></button>`).join('')}</div>` : ''; }).join('')}${x.missing.length ? `<p class="s" style="margin:10px 0 0">Missing in this look: ${esc(x.missing.join(', '))}</p>` : ''}</details>`;
+  return `<details style="margin-top:8px" data-kitfiles><summary class="linkbtn">See all ${x.pieces.length} files</summary>${groups.map(([kd, t]) => { const ps = x.pieces.filter(p => p.kind === kd); return ps.length ? `<p class="s" style="margin:10px 0 6px;font-weight:600">${t}</p><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px">${ps.map(p => `<button type="button" class="kitp" data-act="kitview" data-k="${esc(x.key)}" data-v="${esc(p.id)}" data-s="${esc(p.state)}" data-w="${esc(p.why)}" style="all:unset;cursor:pointer;display:block;min-width:0"><span style="display:block;aspect-ratio:4/5;border-radius:8px;overflow:hidden;background:var(--line,#eee)">${p.img ? `<img loading="lazy" src="${esc(kitUrl(x.key, x.look, p.img))}" alt="" style="width:100%;height:100%;object-fit:cover;display:block">` : ''}</span><span style="display:block;font-size:13px;line-height:1.25;margin-top:4px">${esc(p.name)}</span><span style="display:block;font-size:12px;color:${(PIECE_STATE[p.state] || PIECE_STATE.draft)[1]}">${(PIECE_STATE[p.state] || PIECE_STATE.draft)[0]}</span></button>`).join('')}</div>` : ''; }).join('')}${x.missing.length ? `<p class="s" style="margin:10px 0 0">Missing in this look: ${esc(x.missing.join(', '))}</p>` : ''}${pt}</details>`;
+}
+// Files a partner sent (a lender's flyer): they stay in Chris's Gmail, never copied to the public site (they carry contact details), so the button finds the email.
+function gmailFind(q) { const me = (typeof CALENDARS !== 'undefined' && CALENDARS && CALENDARS[0]) || ''; return 'https://mail.google.com/mail/' + (me ? '?authuser=' + encodeURIComponent(me) : 'u/0/') + '#search/' + encodeURIComponent(q); }
+function partnerFiles(list) {
+  if (!list || !list.length) return '';
+  return `<p class="s" style="margin:10px 0 6px;font-weight:600">From partners</p>${list.map(p => `<div class="row plain" data-partner="${esc(p.id)}" style="padding:6px 0;flex-wrap:wrap"><div class="body" style="min-width:0;flex:1 1 200px"><div class="t" style="font-size:14px">${esc(p.name)}</div><div class="s" style="color:${p.approved ? 'var(--ok,#2f6b3a)' : 'var(--warn,#a4441f)'}">${p.approved ? 'Approved by you ' + esc(p.approved) : 'Approval unverified'}${p.received ? ' · sent ' + esc(p.received) : ''} · in your Gmail</div></div><div class="acts"><a class="pill ghost" href="${esc(gmailFind(p.find))}" target="_blank" rel="noopener">Open in Gmail</a></div></div>`).join('')}`;
 }
 // One file, big enough to check on a phone, with Open and Download. Nothing is sent or posted from here.
 function kitView(key, id, state, why) {
@@ -1387,13 +1408,13 @@ function kitView(key, id, state, why) {
   const old = document.getElementById('kitview'); if (old) old.remove(); document.body.appendChild(box); const c = box.querySelector('[data-kitclose]'); if (c) c.focus();
 }
 function kitBlock(a, l, desk) {
-  const parts = listingKit(l, filesFor(a, l.city), Object.fromEntries(LAUNCH_LOOKS), stageOf(a).key), n = parts.filter(x => x.ready).length;
+  const parts = listingKit(l, filesFor(a, l.city), Object.fromEntries(LAUNCH_LOOKS), kitStage(a, l.city).key), n = parts.filter(x => x.ready).length;
   const go = (u, t) => `<a class="pill ghost" href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`;
   const acts = x => x.id === 'page' ? (x.href ? go(x.href, x.state === 'ready' ? 'Public page' : 'Open page') : '')
     : x.id === 'gallery' ? (x.state === 'ready' ? go(x.href, 'Open gallery') : '')
     : x.id === 'portal' ? (x.href ? go(x.href, 'Seller portal') + `<button class="pill ghost" type="button" data-act="newcode" data-a="${esc(a)}">${S.codeSure && S.codeSure.a === a && Date.now() - S.codeSure.t < 15000 ? 'Tap again: old link stops working' : 'New portal code'}</button>` : '')
     : desk ? go(desk, 'Marketing studio') : '';
-  const mark = { ready: ['✓', 'var(--ok,#2f6b3a)'], prepared: ['◐', 'var(--muted,#8a8378)'], check: ['?', 'var(--muted,#8a8378)'], missing: ['○', 'var(--muted,#8a8378)'] };
+  const mark = { ready: ['✓', 'var(--ok,#2f6b3a)'], unverified: ['?', 'var(--warn,#a4441f)'], prepared: ['◐', 'var(--muted,#8a8378)'], check: ['?', 'var(--muted,#8a8378)'], missing: ['○', 'var(--muted,#8a8378)'] };
   return `<h4 class="mini" style="margin-top:16px">Listing kit · ${n} of ${parts.length} ready</h4><p class="s" style="margin:-2px 0 8px">Gallery and files as of the last Office update.</p><div class="group">${parts.map(x => `<div class="row plain" data-kit="${x.id}" data-state="${x.state}" style="align-items:flex-start;flex-wrap:wrap"><span style="width:22px;flex:none;font-size:16px;color:${mark[x.state][1]}" aria-hidden="true">${mark[x.state][0]}</span><div class="body" style="min-width:0;flex:1 1 220px"><div class="t" style="font-size:15px">${x.t} · ${KIT_STATE[x.state]}</div><div class="s">${esc(x.why)}</div>${x.id === 'files' ? kitFiles(x) : ''}</div>${acts(x) ? `<div class="acts" style="flex-wrap:wrap">${acts(x)}</div>` : ''}</div>`).join('')}</div>`;
 }
 // Write with me (Chris, Dec 4, 2026): a seller update, a reply to the TC, an email to another agent, or marketing copy, from the

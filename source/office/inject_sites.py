@@ -1,4 +1,4 @@
-import json, re, sys
+import hashlib, json, re, sys
 # fills const SITES = __SITES__ in the Office from sites.json (built by source/marketing/build_assets.py)
 s = open(sys.argv[1]).read().replace('__SITES__', json.dumps(json.load(open(sys.argv[2]))), 1)
 import os
@@ -92,8 +92,13 @@ def listing_files(root):
         pv = d.get('preview') if isinstance(d.get('preview'), dict) else {}
         tok = str(d.get('preview_token') or '')
         published = bool(tok) and os.path.exists(os.path.join(root, 'preview', k + '-' + tok + '.html'))
-        approved = str(pv.get('approved') or '').strip(); approved = approved if APPROVED.match(approved) else ''
+        # The gallery's version: which photos it shows, in what order, and what it says. An OK counts only for the version it was given for
+        # (Chris, Dec 4: "use approvals I already gave for the exact gallery version"), recorded as preview.approved + preview.approved_version.
+        ver = hashlib.sha256(json.dumps([{x: y for x, y in pv.items() if not x.startswith('approved')}, tok, d.get('address'), d.get('price'), d.get('pitch'), d.get('tagline')], sort_keys=True, default=str).encode()).hexdigest()[:8]
+        approved = str(pv.get('approved') or '').strip(); approved = approved if APPROVED.match(approved) and str(pv.get('approved_version') or '') == ver else ''
         gal = 'approved' if published and approved else 'unapproved' if published else 'saved' if tok else 'none'
+        n_shown = len({x for g in (pv.get('groups') or []) for x in (g[1] if isinstance(g, list) and len(g) > 1 else [])} - set(pv.get('skip') or []))
+        partners = [x for x in (facts.get('partner_files') or []) if isinstance(x, dict) and x.get('name') and x.get('find')]
         pg = os.path.join(root, k + '.html'); soon = False
         if os.path.exists(pg):
             try: soon = 'noindex' in open(pg).read(4000)
@@ -101,6 +106,9 @@ def listing_files(root):
         out[k] = {'key': k, 'address': d.get('address') or pieces.get('address') or '', 'city': d.get('city') or '',
                   'page': os.path.exists(pg), 'soon': soon, 'gallery': gal, 'approved': approved,
                   'preview': k + '-' + tok + '.html' if gal == 'approved' else '',   # never the unlisted name unless Chris approved sharing it
+                  'version': ver if tok else '', 'shown': n_shown, 'held': len(pv.get('skip') or []),
+                  'partners': [{'id': str(x.get('id') or x['name']), 'name': x['name'], 'from': x.get('from', ''), 'received': x.get('received', ''),
+                                'approved': x['approved'] if APPROVED.match(str(x.get('approved') or '')) else '', 'approved_by': x.get('approved_by', ''), 'find': x['find']} for x in partners],
                   'look': look, 'looks': looks, 'pieces': sorted(lst, key=lambda x: ({'social': 0, 'email': 1, 'print': 2}[x['kind']], x['id'])),
                   'missing': missing}
     return out

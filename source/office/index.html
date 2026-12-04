@@ -1376,7 +1376,12 @@ function kitStage(a, city) {
   const row = mine[0], st = norm(row[3]), listed = toDate(row[8]);
   const ds = (S.sheet && S.sheet.deals || []).filter(r => r[1] && homeKey(r[1]) === want && /list|sell/i.test(String(r[2] || '')) && !(listed && toDate(r[7]) && toDate(r[7]) < listed));
   if (ds.length && home.length > 1) return chk('This street address is on more than one Listings row, so its deal can’t be matched');   // Deals has no city
-  const d = ds[ds.length - 1], dst = d ? norm(d[3]) : '', off = !!d && ST_OFF.test(dst);
+  // newest by the Updated time (column A), never by where the row sits: sorting the tab must not change the answer (Codex, Dec 4).
+  // Rows that say different things with any Updated time missing or tied can't be ordered, so that's Check.
+  const cls = r => { const v = norm(r[3]); return ST_OFF.test(v) ? 'off' : ST_CLOSED.test(v) ? 'closed' : ST_CONTRACT.test(v) ? 'contract' : ST_LIVE.test(v) ? 'live' : '?' + v.toLowerCase(); };
+  const when = r => toDate(r[0]), ord = ds.slice().sort((x, y) => (when(x) || 0) - (when(y) || 0));
+  if (new Set(ds.map(cls)).size > 1 && (ds.some(r => !when(r)) || new Set(ds.map(when)).size < ds.length)) return chk('The Deals rows for this home disagree and their Updated times can’t put them in order');
+  const d = ord[ord.length - 1], dst = d ? norm(d[3]) : '', off = !!d && ST_OFF.test(dst);
   let dk = '';
   if (d && !off) {
     if (ST_CLOSED.test(dst) || ST_CONTRACT.test(dst)) { if (!toDate(d[7])) return chk('Deals says “' + dst + '” but has no contract date'); dk = ST_CLOSED.test(dst) ? 'closed' : 'contract'; }

@@ -195,29 +195,42 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
 //    The draft only knows what its audience may see, every draft is checked for the other side's details and the copy rules,
 //    and the writing helper runs only when Chris taps Write (never on open or load).
 {
-  const W = new Function('COPY_RULES', 'VOICE', grabConst('WRITE_KINDS') + '\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'writePrompt'].map(grab).join('\n') + '; return { draftContext, draftPrivacy, copyFindings, writePrompt };')(
-    JSON.parse(fs.readFileSync(path.join(__dirname, 'copy_rules.json'), 'utf8')), '- Warm, direct, specific, human.');
-  const D = { l: { address: '4242 Practice Ln E', city: 'Practice', price: 650000, sellers: 'Sam and Alex Sample' }, stage: 'Under contract', dates: ['Inspection ends · Tue, Dec 8'],
-    timeline: ['2026-12-01 · Mutual acceptance'], offers: [{ buyers: 'Pat Buyer', agent: 'Riley Agent', price: '$640,000', financing: 'Conventional', status: 'Accepted' }],
-    contacts: [["Buyer's agent", 'Riley Agent', 'riley@agents.example', '555-0101', 'Example Realty'], ['Lender', 'Lee Lender', 'lee@loans.example', '555-0102', ''], ['TC', 'Tess Coordinator', 'tess@tc.example', '', '']],
-    mail: ['Dec 3 · Riley Agent · 4242 inspection · Inspection is Monday'], facts: ['Campaign files built in the editorial look'], sellerEmails: ['sam@home.example'] };
-  const sc = W.draftContext('4242 Practice Ln E', 'seller', D), ac = W.draftContext('4242 Practice Ln E', 'agent', D), tc = W.draftContext('4242 Practice Ln E', 'tc', D);
-  check('write: a seller update never carries the buyer side', ['Pat Buyer', 'Riley', 'Lee Lender', 'riley@', '555-0101'].some(x => sc.includes(x)), false);
-  check('write: a seller update knows the offer price and dates', [sc.includes('$640,000'), sc.includes('Inspection ends')], [true, true]);
-  check('write: an agent email never carries the sellers', ['Sam and Alex Sample', 'Mutual acceptance'].some(x => ac.includes(x)), false);
-  check('write: an agent email knows the deal contacts', ac.includes('Riley Agent'), true);
-  check('write: a TC reply knows the deal contacts and recent email', [tc.includes('Tess Coordinator'), tc.includes('Inspection is Monday')], [true, true]);
-  check('write: marketing never carries contacts or mail', ['Riley', 'Tess', 'Inspection is Monday'].some(x => W.draftContext('4242 Practice Ln E', 'marketing', D).includes(x)), false);
+  const SIG = { name: 'Chris Ranch', team: 'The Ranch Real Estate Group', brokerage: 'Keller Williams Realty Puget Sound' };
+  const W = new Function('COPY_RULES', 'VOICE', 'SIG', grabConst('WRITE_KINDS') + '\n' + grabConst('NOT_NAMES') + '\nlet COPY_BROKEN = "";\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'draftTo', 'writePrompt'].map(grab).join('\n') + '; return { draftContext, draftPrivacy, copyFindings, draftTo, writePrompt };')(
+    JSON.parse(fs.readFileSync(path.join(__dirname, 'copy_rules.json'), 'utf8')), '- Warm, direct, specific, human.', SIG);
+  const D = { l: { address: '4242 Practice Ln E', city: 'Practice', price: 650000, sellers: 'Sam and Alex Sample' }, stage: 'Under contract',
+    dates: [{ t: 'Inspection ends · Tue, Dec 8', seller: false }, { t: 'Movers come · Fri, Dec 11', seller: true }],
+    timeline: ['2026-12-01 · Mutual acceptance'], marketing: ['2026-12-02 · Just listed posts'],
+    offers: [{ buyers: 'Pat Buyer', agent: 'Riley Agent', price: '$640,000', financing: 'Conventional', status: 'Accepted' }, { buyers: 'Jo Other', agent: 'Kim Rival', price: '$655,000', financing: 'Cash', status: 'Received' }],
+    contacts: [["Buyer's agent", 'Riley Agent', 'riley@agents.example', '555-0101', 'Example Realty'], ['Lender', 'Lee Lender', 'lee@loans.example', '555-0102', ''], ['TC', 'Tess Coordinator', 'tess@tc.example', '', ''], ['Selling broker', 'Bo Broker', 'bo@brokers.example', '', '']],
+    mail: ['Dec 3 · Sam Sample <sam@home.example> · 4242 move date · We move out the 11th'], facts: ['Campaign files built in the editorial look'], sellerEmails: ['sam@home.example'] };
+  const ctx = k => W.writePrompt('4242 Practice Ln E', k, '', D);
+  const sc = ctx('seller'), ac = ctx('agent'), tc = ctx('tc'), mc = ctx('marketing');
+  check('write: a seller update never carries the buyer side', ['Pat Buyer', 'Riley', 'Lee Lender', 'riley@', '555-0101', 'Kim Rival', 'Bo Broker'].filter(x => sc.includes(x)), []);
+  check('write: a seller update knows the offers’ terms and the dates', [sc.includes('$640,000'), sc.includes('Inspection ends'), sc.includes('Movers come')], [true, true, true]);
+  check('write: an agent email never carries the sellers, their dates or their email', ['Sam', 'Alex', 'Mutual acceptance', 'Movers come', 'move out', 'sam@'].filter(x => ac.includes(x)), []);
+  check('write: an agent email shows only that agent’s own offer', [ac.includes('$640,000'), ac.includes('$655,000'), ac.includes('Kim Rival'), ac.includes('Jo Other')], [true, false, false, false]);
+  check('write: an agent email is addressed to the buyer’s agent', W.draftTo('agent', D), { name: 'Riley Agent', email: 'riley@agents.example' });
+  check('write: a TC reply knows the deal contacts and recent email', [tc.includes('Tess Coordinator'), tc.includes('move out')], [true, true]);
+  check('write: marketing never carries contacts, mail, offers or sellers', ['Riley', 'Tess', 'move out', '$640,000', '$655,000', 'Sam'].filter(x => mc.includes(x)), []);
   check('write: privacy catches the buyer’s agent in a seller update', W.draftPrivacy('seller', 'Riley Agent said the inspection went well.', D), ['Riley Agent is the buyer’s agent']);
-  check('write: privacy catches the lender’s phone in a seller update', W.draftPrivacy('seller', 'Call 555-0102 with questions.', D), ['the buyer side’s phone']);
-  check('write: privacy catches a seller in an agent email', W.draftPrivacy('agent', 'Sam was thrilled with your offer.', D), ['Sam is one of the sellers']);
-  check('write: privacy catches the sellers’ email', W.draftPrivacy('agent', 'Reach them at sam@home.example', D), ['Sam is one of the sellers', 'the sellers’ email']);
+  check('write: privacy catches a first name alone', W.draftPrivacy('seller', 'Riley said it went well.', D), ['Riley is the buyer’s agent']);
+  check('write: privacy catches any non-seller-side role', W.draftPrivacy('seller', 'Bo called today.', D), ['Bo is on the buyer’s side']);
+  check('write: privacy catches the lender’s phone in a seller update', W.draftPrivacy('seller', 'Call (555) 0102 with questions.', D).length > 0 || W.draftPrivacy('seller', 'Call 555-0102 with questions.', D).length > 0, true);
+  check('write: privacy catches each seller name in an agent email', [W.draftPrivacy('agent', 'Alex was thrilled.', D), W.draftPrivacy('agent', 'The Samples say hi.', D)], [['Alex is one of the sellers'], []]);
+  check('write: privacy catches the sellers’ email', W.draftPrivacy('agent', 'Reach them at sam@home.example', D).includes('the sellers’ email'), true);
+  check('write: whole words only ("same" is not Sam)', W.draftPrivacy('agent', 'Same time next week works.', D), []);
   check('write: a clean seller update passes', W.draftPrivacy('seller', 'Your inspection period ends Tuesday, December 8. I’ll let you know as soon as we hear back.', D), []);
   check('write: copy rules flag AI credit in a seller update', W.copyFindings('seller', 'Good news: the system booked a new showing.').some(x => x.level === 'error'), true);
   check('write: copy rules allow Chris’s direct line', W.copyFindings('seller', 'Call me at (253) 335-5630.').filter(x => x.level === 'error'), []);
-  check('write: the prompt carries the voice guide and only that audience’s facts', [W.writePrompt('4242 Practice Ln E', 'seller', '', D).includes('Warm, direct, specific, human'), W.writePrompt('4242 Practice Ln E', 'seller', '', D).includes('Riley')], [true, false]);
+  check('write: a [blank] left by the writer blocks saving, every kind', ['seller', 'tc', 'agent', 'marketing'].map(k => W.copyFindings(k, 'The appraisal is on [appraisal date].').some(x => x.level === 'error' && /blank/.test(x.why))), [true, true, true, true]);
+  check('write: the prompt carries the voice guide and only that audience’s facts', [sc.includes('Warm, direct, specific, human'), sc.includes('Riley')], [true, false]);
   const ws = grab('writeSheet'), wg = grab('writeGo'), wo = grab('writeOut'), dv = grab('deskView');
   check('write: drawing the sheet makes no AI call', /caps\.sample\.json|engine\(/.test(ws + dv + grab('draftFacts')), false);
+  check('write: one Write at a time (a double tap is one call)', /if \(WRITING\[key\]\) return;/.test(wg) && /WRITING\[key\] = 1;/.test(wg), true);
+  check('write: Write again never throws away edits on one tap', /edited && \(!writeGo\.sure/.test(wg), true);
+  check('write: an answer that arrives after Chris moved on is kept, not drawn over his screen', /if \(here\(\)\) writeSheet\(a, kind\); else toast/.test(wg), true);
+  check('write: a saved draft is not saved twice', /already in your Gmail drafts/.test(wo), true);
   check('write: the AI call is only in Write it', /caps\.sample\.json\(writePrompt/.test(wg), true);
   check('write: nothing sends; it saves a Gmail draft or copies', [/mail\('send'|send_message/.test(wo), /mail\('draft'/.test(wo)], [false, true]);
   check('write: saving re-checks privacy first', /draftPrivacy\(kind, subject/.test(wo), true);

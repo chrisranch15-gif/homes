@@ -1486,10 +1486,10 @@ function draftFacts(a) {   // everything the draft may use, from what the Office
   const timeline = ((S.sheet && S.sheet.sellertl) || []).filter(r => sameHome(r[1], a) && r[2]).slice(-8).map(r => [r[0], r[2], r[3], r[4]].filter(Boolean).join(' · '));
   const marketing = ((S.sheet && S.sheet.marketing) || []).filter(r => homeKey(r[1]) === homeKey(a)).slice(-6).map(r => [r[0], r[2]].filter(Boolean).join(' · '));
   // Only what's verified for this exact home (Codex, Dec 4): offers whose address is this home's whole address, contacts Chris confirmed
-  // ("Looks good") on this home, and email the inbox sort tied to this one listing. Anything uncertain is left out, not guessed.
+  // ("Looks good") on this home. No inbox email until a thread is linked to a home for sure. Anything uncertain is left out, not guessed.
   const offers = offersFor(a).filter(r => homeKey(r[1]) === homeKey(a)).map(r => ({ buyers: r[2], agent: r[3], price: r[5] ? money(r[5]) : '', financing: r[6], status: r[9] }));
   const contacts = (typeof dealContacts === 'function' ? dealContacts(a) : []).filter(r => r.ok && homeKey(r[0]) === homeKey(a)).map(r => [r[1], r[2], r[3], r[4], r[5]]);
-  const mail = (S.inbox || []).filter(m => m.deal && m.deal === a && !(m.homes && m.homes.length > 1)).slice(0, 6).map(m => [m.date, m.from, m.subject, String(m.snippet || '').slice(0, 200)].filter(Boolean).join(' · '));
+  const mail = [];   // first release: no inbox email at all. The inbox sort ties a thread to a home by a guess (house number, street), not a verified link (Codex, Dec 4)
   const k = filesFor(a, l.city), facts = k && !k.ambiguous ? [k.look ? 'Campaign files built in the ' + k.look + ' look' : '', l.page ? 'Property page: ' + l.page : ''].filter(Boolean) : [];
   // The privacy net is wider than the prompt: every offer and contact on file near this address, confirmed or not, is a name to keep out.
   const block = { offers: offersFor(a).map(r => ({ buyers: r[2], agent: r[3] })), contacts: (typeof dealContacts === 'function' ? dealContacts(a) : []).map(r => [r[1], r[2], r[3], r[4], r[5]]) };

@@ -272,7 +272,12 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     const f = DF(HOME);
     check('facts: only this unit’s offers', f.offers.map(o => o.agent), ['Riley Agent']);
     check('facts: only contacts you confirmed on this unit', f.contacts.map(c => c[1]), ['Riley Agent']);
-    check('facts: only email tied to this one listing (not same number, not digits in a subject, not two homes)', f.mail.length === 1 && /ours/.test(f.mail[0]), true);
+    check('facts: no inbox email reaches a draft, even one the inbox sort tied to this home (a guess, not a link)', f.mail, []);
+    { // Codex @ 971f168: a thread that names a different unit, when only one unit is loaded, still never reaches the prompt
+      const st2 = { sheet: { offers: [] }, inbox: [{ deal: HOME, subject: 'Re: 13157 175th Ave E #P5 docs', from: 'tc@example.invalid', snippet: 'Unit P5 closing papers' }] };
+      const f2 = new Function('S', 'listings', 'stageOf', 'shadowRows', 'ohList', 'offersFor', 'money', 'dealContacts', 'filesFor', 'day', 'dueAt', 'sameHome', grabConst('ROADS') + '\n' + ['homeKey', 'cityKey', 'draftFacts'].map(grab).join('\n') + '; return draftFacts;')(
+        st2, () => [{ address: HOME, city: 'Bonney Lake' }], () => ({ key: 'live', label: 'Live' }), () => [], () => [], () => [], n => '$' + n, () => [], () => null, () => '', () => 0, () => true)(HOME);
+      check('facts: email about another unit, sorted to the only loaded unit, stays out', [f2.mail, JSON.stringify(f2).includes('P5')], [[], false]); }
   }
   check('write: To is blank on every saved draft', /mail\('draft', \{ to: \[\], subject/.test(wo) && !/to\.email/.test(wo + ws), true);
   check('write: unsaved edits say they’re on this device only, and the note follows each edit', /Kept on this device only<\/b> until you tap Save to Gmail drafts/.test(ws) && /kept\.innerHTML = \(dup \?/.test(ws), true);

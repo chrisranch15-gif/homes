@@ -400,7 +400,8 @@ if (!html.includes("const DESK_19917 = (window.claude && window.claude.use) ? 'h
     check('dictate results: two identical finals at separate indexes: both kept', run([[F('yes')], [F('yes'), F('yes')]]).out, ['yes', 'yes']);
     check('dictate results: an interim after a final: only the final goes in', [run([[F('call the lender'), I('tomor')]]).out, DH.dictateHeard(null, [F('call the lender'), I('tomor')]).interim], [['call the lender'], 'tomor']);
     check('dictate results: words only in progress never go in', run([[I('call the lender')]]).out, []);
-    check('dictate results: a restarted (shorter) list counts as new phrases', run([[F('first part'), F('second part')], [F('third part')]]).out, ['first part', 'second part', 'third part']);
+    check('dictate results: a shrinking list (trailing words in progress dropped) never re-adds a final', run([[F('send Friday'), I('not')], [F('send Friday')]]).out, ['send Friday']);
+    check('dictate results: a new recognizer (no state) starts fresh', [run([[F('send Friday')]]).out, DH.dictateHeard(null, [F('send Friday')]).add], [['send Friday'], ['send Friday']]);
   }
   { const M = o => DH.dictateMode(Object.assign({ here: true, off: false, api: true, hasAvailable: true, hasLocal: true, status: 'available', remoteAllowed: false }, o));
     check('dictate privacy: button only when on-device speech is available', [M({}), M({ status: 'downloadable' }), M({ status: 'downloading' }), M({ status: 'unavailable' }), M({ status: 'none' }), M({ hasAvailable: false, status: '' }), M({ hasLocal: false })], ['button', 'tip', 'tip', 'tip', 'tip', 'tip', 'tip']);

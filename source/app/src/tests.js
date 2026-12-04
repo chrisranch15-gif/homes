@@ -398,8 +398,8 @@ var LCTests = (function () {
       && eq(run([[F('do not send')], [F('do not send'), F('do not send until Friday')]]), ['do not send', 'do not send until Friday'])
       && eq(run([[F('yes')], [F('yes'), F('yes')]]), ['yes', 'yes'])
       && eq(run([[F('call the lender'), I('tomor')]]), ['call the lender']) && eq(run([[I('call the lender')]]), [])
-      && eq(run([[F('first part'), F('second part')], [F('third part')]]), ['first part', 'second part', 'third part']);
-    return { pass: ok, detail: 'A repeated event goes in once; “do not send” and “do not send until Friday” both kept; identical phrases both kept' };
+      && eq(run([[F('send Friday'), I('not')], [F('send Friday')]]), ['send Friday']) && eq(LC.dictateHeard(null, [F('send Friday')]).add, ['send Friday']);
+    return { pass: ok, detail: 'A repeated event goes in once; “do not send” and “do not send until Friday” both kept; identical phrases both kept; a shrinking list never re-adds a final; a new recognizer starts fresh' };
   });
   test('Dictate', 'The Dictate button shows only when speech is verified to stay on this device', function (LC) {
     var M = function (o) { var b = { here: true, off: false, api: true, hasAvailable: true, hasLocal: true, status: 'available', remoteAllowed: false }; for (var k in o) b[k] = o[k]; return LC.dictateMode(b); };

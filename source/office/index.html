@@ -1117,14 +1117,14 @@ function dictateInsert(text, selStart, selEnd, said) {   // pure: where dictated
 function dictateHeard(st, list) {   // pure: one batch of results [{t, final}] -> the finished phrases to add now, the words still in progress, the new state.
   // Only by result index: a final at an index already put in is skipped; every new final index goes in whole, even if it repeats words.
   st = st || {}; var seen = {}, k, add = [], interim = '';
-  if ((list || []).length >= (st.len || 0)) for (k in (st.seen || {})) seen[k] = st.seen[k];   // a shorter list means the browser started a new one: its indexes are new
+  for (k in (st.seen || {})) seen[k] = st.seen[k];   // finals put in stay put in for the life of this recognizer (a shorter list only drops trailing words in progress); a new recognizer starts with no state
   for (var i = 0; i < (list || []).length; i++) {
     var x = list[i] || {}, t = String(x.t == null ? '' : x.t).replace(/\s+/g, ' ').trim(); if (!t) continue;
     if (!x.final) { interim += (interim ? ' ' : '') + t; continue; }
     if (seen[i] !== undefined) continue;   // this index is already in
     seen[i] = t; add.push(t);
   }
-  return { add: add, interim: interim, st: { seen: seen, len: (list || []).length } };
+  return { add: add, interim: interim, st: { seen: seen } };
 }
 function dictateMode(o) {   // pure: 'button' only when speech is verified to stay on this device; otherwise 'tip' (the keyboard microphone)
   // o: { here, off, api, hasAvailable, hasLocal, status, remoteAllowed }. status is SpeechRecognition.available(...) for processLocally.

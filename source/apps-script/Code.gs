@@ -1411,17 +1411,22 @@ function deskNoteRead_(t) { return t instanceof Date ? t.toISOString() : String(
 function deskNote_(d) {
   const hold = reason => ({ ok: false, hold: true, reason: reason });
   if (PropertiesService.getScriptProperties().getProperty('DESK_NOTES_OFF')) return hold('Desk notes are kept on each device for now.');
-  const desk = String(d.desk || ''), home = homeKey_(d.address);
-  if (!/^L-[A-Za-z0-9-]{1,40}$/.test(desk) || !home) return hold('This save doesn\u2019t say which Desk and home it\u2019s for.');
-  const listed = tab_('Listings', ['Address']).getDataRange().getDisplayValues().slice(1)
-    .filter(r => r[0] && homeKey_(r[0]) === home && !/^removed$/i.test(String(r[3] || '').trim()));
-  if (listed.length !== 1) return hold(listed.length ? 'This home is on more than one Listings row.' : 'This home isn\u2019t on the Listings tab.');
-  // The Desk-to-home tie comes from the Listings row, never from the request: the row must name a Desk (its Desk column), and this
-  // Desk must be that one: the Desk id written in that cell if there is one (L-...), otherwise "L-" and the home's street number
-  // (the Desk's own id rule; the live 19917 row holds the Desk's link, which names no id).
-  const deskCell = String(listed[0][6] || '').trim(), named = deskCell.match(/(?:^|[^A-Za-z0-9])(L-[A-Za-z0-9-]{1,40})/), num = (String(listed[0][0]).match(/^\s*(\d+)/) || [])[1];
-  if (!deskCell) return hold('This home has no Desk on the Listings tab.');
-  if (named ? named[1] !== desk : !(num && desk === 'L-' + num)) return hold('This Desk isn\u2019t the one on this home\u2019s Listings row.');
+  const desk = String(d.desk || ''), link = String(d.link || ''), home = homeKey_(d.address);
+  if (!/^L-[A-Za-z0-9-]{1,40}$/.test(desk) || !/^[A-Za-z0-9]{10,40}$/.test(link) || !home) return hold('This save doesn\u2019t say which Desk and home it\u2019s for.');
+  // The Desk-to-home tie comes from the Listings tab, never from the request, and holds for the very first save too. A row names
+  // its Desk in the Desk column, either by id (L-...) or by the Desk's saved link (https://claude.ai/artifact/<id>, optionally #desk).
+  // Exactly one live row may name this Desk, and it must be the home asked about. Anything else (no row, two rows, a cell that is
+  // some other link) is held and the note stays on the device.
+  const ls = book_().getSheetByName('Listings');   // looked up, never created
+  if (!ls) return hold('There\u2019s no Listings tab.');
+  const live = ls.getDataRange().getDisplayValues().slice(1).filter(r => r[0] && !/^removed$/i.test(String(r[3] || '').trim()));
+  const names = cell => { cell = String(cell || '').trim(); const id = cell.match(/^(L-[A-Za-z0-9-]{1,40})$/), url = cell.match(/^https:\/\/claude\.ai\/artifact\/([A-Za-z0-9]{10,40})(?:#desk)?$/);
+    return (id && id[1] === desk) || (url && url[1] === link); };
+  const mine = live.filter(r => names(r[6]));
+  if (mine.length !== 1) return hold(mine.length ? 'More than one Listings row names this Desk.' : 'No Listings row names this Desk.');
+  if (homeKey_(mine[0][0]) !== home) return hold('This Desk belongs to another home on the Listings tab.');
+  const listed = live.filter(r => homeKey_(r[0]) === home);
+  if (listed.length !== 1) return hold('This home is on more than one Listings row.');
   const me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
   let sh = book_().getSheetByName('Desk notes');   // a read never creates the tab; the first save does
   const rows = () => sh ? sh.getDataRange().getValues().slice(1).map((r, i) => ({ r: r, at: i + 2 })).filter(x => x.r[0] === desk) : [];

@@ -17,7 +17,7 @@ d = json.loads(subprocess.run(['node', '-e', "const F=require('%s/fixture.js');c
 d['Listings'][1][3] = 'Pending'
 d['Deal contacts'] = [['Address', 'Role', 'Name', 'Email', 'Phone', 'Company', 'By', 'When'], [HOME, 'Lender', 'Pat Practice', 'pat@lender.invalid', '', 'Practice Lending', 'TC', '2026-12-01 09:00']]
 d.setdefault('Seller updates', [['When', 'Address', 'Headline', 'Message', 'By']])
-d['Listings'].append(['19917 145th St E', 'Practice', 1, 'Pending', '', '', 'practice', '', '2026-11-01', ''])   # the Desk's home (practice copy of the row)
+d['Listings'].append(['19917 145th St E', 'Practice', 1, 'Pending', '', '', 'https://claude.ai/artifact/E6iKnuAbJ77ML5sArMqhEq#desk', '', '2026-11-01', ''])   # the Desk's home (practice copy of the row)
 SYNC = 'window.RANCH_NOTES' in open(DESK).read()   # a Desk that keeps notes on every signed-in device
 json.dump(d, open(state, 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY}, open(state + '.props', 'w'))
 srv = subprocess.Popen(['node', HERE + '/server.js', '--root', root, '--state', state, '--port', str(PORT)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

@@ -17,7 +17,7 @@ desk = lambda f: shutil.copy(f, root + '/desk/index.html')
 desk(NEW)
 HERE = R + '/source/practice'; state = t + '/sheet.json'
 d = json.loads(subprocess.run(['node', '-e', "const F=require('%s/fixture.js');console.log(JSON.stringify(F.data()))" % HERE], capture_output=True, text=True, check=True).stdout)
-d['Listings'].append(['19917 145th St E', 'Practice', 1, 'Pending', '', '', 'practice', '', '2026-11-01', ''])
+d['Listings'].append(['19917 145th St E', 'Practice', 1, 'Pending', '', '', 'https://claude.ai/artifact/E6iKnuAbJ77ML5sArMqhEq#desk', '', '2026-11-01', ''])
 json.dump(d, open(state, 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY}, open(state + '.props', 'w'))
 srv = None
 def start():

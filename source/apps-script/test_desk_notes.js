@@ -2,15 +2,16 @@
 // Runs the real Code.gs in the practice simulator, on a fictional listing. Nothing here touches Google.
 'use strict';
 const { loadEngine, Book } = require('../practice/gas_sim'), F = require('../practice/fixture');
-const KEY = 'practice-office-key-0123456789abcdef', HOME = '4242 Practice Ln E', DESK = 'L-4242';
+const KEY = 'practice-office-key-0123456789abcdef', HOME = '4242 Practice Ln E', DESK = 'L-4242', LINK = 'PracticeDeskLink0001';
+const deskUrl = id => 'https://claude.ai/artifact/' + id + '#desk';
 let n = 0; const fails = [];
 const check = (what, got, want) => { n++; const a = JSON.stringify(got), b = JSON.stringify(want); if (a !== b) fails.push(what + ': got ' + a + ', want ' + b); };
 function fresh(extra) {
-  const data = F.data(); data.Listings[1][6] = 'https://desk.example.invalid/practice#desk';   // the practice home names its Desk
+  const data = F.data(); data.Listings[1][6] = deskUrl(LINK);   // the practice home names its Desk by the Desk's saved link
   if (extra) extra(data);
   const book = new Book('P', data);
   const E = loadEngine({ books: { P: book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
-  const call = b => E.post(Object.assign({ type: 'office', key: KEY, op: 'deskNote', desk: DESK, address: HOME }, b));
+  const call = b => E.post(Object.assign({ type: 'office', key: KEY, op: 'deskNote', desk: DESK, link: LINK, address: HOME }, b));
   return { E, book, call, tab: name => (book.sheets && book.sheets[name]) ? book.sheets[name].rows : (book.getSheetByName(name) ? book.getSheetByName(name).getDataRange().getValues() : null) };
 }
 let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
@@ -75,21 +76,36 @@ let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
   check('the same Desk can’t write to another home', [r.ok, !!r.hold, tab('Desk notes')[1][3]], [false, true, 'Bound to 4242']);
   check('or read another home’s notes under its id', [call({ action: 'get', address: '5151 Other Practice Way' }).ok], [false]);
 }
-{ // the very first write: the Desk-to-home tie comes from Listings, never from the request (two synthetic listings, empty notes tab)
+{ // the very first write: the Desk-to-home tie comes from Listings, never from the request (empty notes tab every time)
   const other = '5151 Other Practice Way';
-  const two = d => d.Listings.push([other, 'Practice', 1, 'Active', '', '', 'https://desk.example.invalid/other#desk', '', '', '']);
-  { const { call, tab } = fresh(two);
+  { const { call, tab } = fresh(d => d.Listings.push([other, 'Practice', 1, 'Active', '', '', deskUrl('OtherDeskLink0002'), '', '', '']));
     const r = call({ action: 'save', address: other, note: 'homeBookNote', text: 'First write aimed at the other home', base: 0, opId: id() });
-    check('first write: this Desk can’t claim another listing, even with no notes saved yet', [r.ok, !!r.hold, tab('Desk notes')], [false, true, null]);
+    check('first write: this Desk can’t claim another listing', [r.ok, !!r.hold, tab('Desk notes')], [false, true, null]);
     check('first read under another listing: refused too', call({ action: 'get', address: other }).ok, false);
-    check('the other listing’s own Desk can still save', [call({ action: 'save', desk: 'L-5151', address: other, note: 'homeBookNote', text: 'Other home', base: 0, opId: id() }).ok], [true]); }
-  { const { call, tab } = fresh(d => { two(d); d.Listings[d.Listings.length - 1][6] = ''; });
-    check('a listing with no Desk on its row takes no notes', [call({ action: 'save', desk: 'L-5151', address: other, note: 'homeBookNote', text: 'x', base: 0, opId: id() }).hold, tab('Desk notes')], [true, null]); }
+    check('the other listing’s own Desk can save', call({ action: 'save', desk: 'L-5151', link: 'OtherDeskLink0002', address: other, note: 'homeBookNote', text: 'Other home', base: 0, opId: id() }).ok, true); }
+  { // two different listings with the same street number, link-only Desk cells, before any note exists
+    const twin = '4242 Twin Practice Ave';
+    const { call, tab } = fresh(d => d.Listings.push([twin, 'Practice', 1, 'Active', '', '', deskUrl('TwinDeskLink0003'), '', '', '']));
+    const r = call({ action: 'save', address: twin, note: 'homeBookNote', text: 'Same number, other street', base: 0, opId: id() });
+    check('same street number, other listing: this Desk can’t claim it on the first save', [r.ok, !!r.hold, tab('Desk notes')], [false, true, null]);
+    check('and the twin’s Desk can’t claim this one', call({ action: 'save', link: 'TwinDeskLink0003', note: 'homeBookNote', text: 'x', base: 0, opId: id() }).hold, true);
+    check('each Desk saves under its own row', [call({ action: 'save', note: 'homeBookNote', text: 'Mine', base: 0, opId: id() }).ok,
+      call({ action: 'save', desk: 'L-4242-T', link: 'TwinDeskLink0003', address: twin, note: 'homeBookNote', text: 'Twin', base: 0, opId: id() }).ok], [true, true]); }
+  { const { call, tab } = fresh(d => { d.Listings.push(['5252 Shared Link Rd', 'Practice', 1, 'Active', '', '', deskUrl(LINK), '', '', '']); });
+    check('two rows naming the same Desk link: held (ambiguous)', [call({ action: 'get' }).hold, tab('Desk notes')], [true, null]); }
+  { const { call } = fresh(d => { d.Listings[1][6] = 'https://homes.ranchpnw.com/4242'; });
+    check('a Desk cell holding some other link takes no notes', [call({ action: 'get' }).hold, call({ action: 'save', note: 'homeBookNote', text: 'x', base: 0, opId: id() }).hold], [true, true]); }
+  { const { call, tab } = fresh(d => { d.Listings[1][6] = ''; });
+    check('a listing with no Desk on its row takes no notes', [call({ action: 'save', note: 'homeBookNote', text: 'x', base: 0, opId: id() }).hold, tab('Desk notes')], [true, null]); }
+  { const { call } = fresh();
+    check('a request without the Desk’s link is held', [call({ action: 'get', link: '' }).hold, call({ action: 'get', link: undefined }).hold], [true, true]); }
   { const { call } = fresh(d => { d.Listings[1][6] = 'L-PRACTICE-7'; });
-    check('a Desk named in the row’s Desk cell is accepted', call({ action: 'save', desk: 'L-PRACTICE-7', note: 'homeBookNote', text: 'Named Desk', base: 0, opId: id() }).ok, true);
-    check('and the street-number id is then refused', call({ action: 'get' }).ok, false); }
+    check('a Desk named by id in the cell is accepted', call({ action: 'save', desk: 'L-PRACTICE-7', note: 'homeBookNote', text: 'Named Desk', base: 0, opId: id() }).ok, true);
+    check('and no other Desk id is', call({ action: 'get' }).ok, false); }
   { const { call, tab } = fresh();
     check('opening a Desk (a read) never creates the notes tab', [call({ action: 'get' }).ok, tab('Desk notes')], [true, null]); }
+  { const { call, book, tab } = fresh(); delete book.sheets.Listings;
+    check('no Listings tab: held, and a read or save never creates it', [call({ action: 'get' }).hold, call({ action: 'save', note: 'homeBookNote', text: 'x', base: 0, opId: id() }).hold, tab('Listings'), tab('Desk notes')], [true, true, null, null]); }
 }
 { // two Listings rows for one home, a removed row, and the off switch
   check('two Listings rows for the home: held', (() => { const { call } = fresh(d => d.Listings.push([HOME, 'Practice', 1, 'Active', '', '', '', '', ''])); return call({ action: 'get' }).hold; })(), true);

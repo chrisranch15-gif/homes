@@ -10,7 +10,8 @@ const NOTE_FIELDS = ['closingNote', 'homeBookNote'];
 const DESK_NOTES_SYNC = 'This copy of the Desk saves changes on this phone or computer only, except the closing note and the home book note, which reach your other signed-in devices.';
 const noteMeta = () => (DB.noteSync = DB.noteSync || {});
 const noteOp = () => 'n-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
-const noteReq = b => NOTE_SYNC(Object.assign({ desk: LID, address: V('address') }, b)).catch(e => ({ ok: false, hold: true, reason: (e && e.message) || 'offline' }));
+const DESK_LINK_ID = (String(ARTIFACT_URL).match(/^https:\/\/claude\.ai\/artifact\/([A-Za-z0-9]{10,40})$/) || [])[1] || '';   // this Desk's saved link, set at build (ship.sh)
+const noteReq = b => NOTE_SYNC(Object.assign({ desk: LID, link: DESK_LINK_ID, address: V('address') }, b)).catch(e => ({ ok: false, hold: true, reason: (e && e.message) || 'offline' }));
 async function notePush(k) {   // sends this device's note; keeps it here whatever happens
   const m = noteMeta(), x = m[k] || (m[k] = { rev: 0 });
   const text = L()[k] || '';

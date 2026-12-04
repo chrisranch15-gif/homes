@@ -1689,7 +1689,7 @@ function draftContext(a, kind, d) {
   if (mk) (d.facts || []).filter(x => want('link') || !/https?:|Property page/i.test(x)).forEach(x => lines.push('Fact: ' + sc(x)));
   if (mk && want('link') && L.page && !(d.facts || []).some(x => /Property page/i.test(x))) lines.push('Fact: Property page: ' + L.page);
   if (mk && String(d.answer || '').trim()) lines.push((d.ask ? 'Asked first: ' + String(d.ask).trim() + '\n' : '') + 'Answer from the agent (use it as given): ' + String(d.answer).trim());
-  if (mk && d.skipped) lines.push('The agent chose to write without more detail: write from the facts above and do not describe what a photo shows.');
+  if (mk && d.skipped) lines.push('The agent chose to write without more detail: write from the facts above; do not describe what a photo shows or guess at any missing detail. Do not ask a question.');
   return lines.join('\n');
 }
 // Names and details a draft for this audience must not carry: the buyer side for sellers and the public, the sellers for agents.
@@ -1748,26 +1748,31 @@ function writePrompt(a, kind, note, d) {
   const K = WRITE_KINDS[kind];
   return `You write for ${SIG.name}, ${SIG.team} (${SIG.brokerage}). Write as ${SIG.name.split(' ')[0]} ("I", or "we" for the team).
 Job: ${K.ask}
-${note ? 'What they want it to say: ' + note + '\n' : ''}Rules: use only the facts below; ${kind === 'marketing' ? 'never leave a [bracketed blank]: if you need a detail you don’t have (for example what a photo shows), reply {"question": "one short, clear question for ' + SIG.name.split(' ')[0] + '"} instead of a draft' : 'if something asked for isn\'t in them, leave a short [bracketed blank] instead of guessing'}. Never mention AI, a system or automation. Never invent prices, dates or features. Sellers never see the buyer side's names or contact details; agents never see the sellers' or other offers.
+${note ? 'What they want it to say: ' + note + '\n' : ''}Rules: use only the facts below; ${kind === 'marketing' && d && d.skipped ? 'never leave a [bracketed blank] and never ask a question: write it from the facts you have' : kind === 'marketing' ? 'never leave a [bracketed blank]: if you need a detail you don’t have (for example what a photo shows), reply {"question": "one short, clear question for ' + SIG.name.split(' ')[0] + '"} instead of a draft' : 'if something asked for isn\'t in them, leave a short [bracketed blank] instead of guessing'}. Never mention AI, a system or automation. Never invent prices, dates or features. Sellers never see the buyer side's names or contact details; agents never see the sellers' or other offers.
 HOW ${SIG.name.split(' ')[0].toUpperCase()} WRITES:
 ${VOICE}
 FACTS:
 ${draftContext(a, kind, Object.assign({}, d, { to: draftTo(kind, d), note }))}
-Reply as JSON: {"subject": "email subject, or empty for marketing copy", "body": "the draft"}${kind === 'marketing' ? ', or {"question": "…"} if you need one detail first' : ''}`;
+Reply as JSON: {"subject": "email subject, or empty for marketing copy", "body": "the draft"}${kind === 'marketing' && !(d && d.skipped) ? ', or {"question": "…"} if you need one detail first' : ''}`;
 }
 const WRITING = {};   // one Write at a time per home and kind
 function draftKey(a, kind) { const l = listings().find(x => x.address === a) || {}; return 'draft.' + homeKey(a) + '.' + cityKey(l.city) + '.' + kind; }
 function writeSheet(a, kind, st) {
   st = st || {}; const K = WRITE_KINDS[kind] || WRITE_KINDS.seller, d = draftFacts(a), to = draftTo(kind, d), key = draftKey(a, kind), busy = !!WRITING[key];
+  if (!st.sure && writeGo.sure && writeGo.sure.key === key) writeGo.sure = null;   // the "Tap again" warning is only armed while it's on screen
   let saved = {}; try { saved = JSON.parse(store(key) || '{}') || {}; } catch (e) { saved = {}; }
   const body = st.body != null ? st.body : saved.body || '', subject = st.subject != null ? st.subject : saved.subject || '', note = st.note != null ? st.note : saved.note || '';
   const edited = !!(saved.body && saved.orig != null && saved.body !== saved.orig), sure = st.sure, mk = kind === 'marketing';
   const ask = mk && saved.ask && saved.askNote === note ? saved.ask : '', answer = mk && saved.askNote === note ? saved.answer || '' : '';   // a question belongs to the note it was asked about
+  // The follow-up stays on screen for this note, even after a caption is written, so he can change course (Chris, Dec 4):
+  // Write without it (no answer, no repeat of the question) or Clear answer (keeps his request and the caption, no writing call).
+  const fq = mk && saved.askNote === note ? (saved.ask || saved.asked || '') : '', noAns = mk && madeWithout(saved, note, body, answer);
+  const sureSkip = !!(sure && writeGo.sure && writeGo.sure.key === key && writeGo.sure.skip);   // "Tap again" repeats exactly the action he tapped
   sheet(`<p class="date" data-write="${esc(key)}">Write with me · ${esc(a)}</p><h3>${esc(K.t)}</h3>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px">${Object.entries(WRITE_KINDS).map(([k, x]) => `<button type="button" class="pill${k === kind ? '' : ' ghost'}" data-act="write" data-a="${esc(a)}" data-v="${k}">${esc(x.t)}</button>`).join('')}</div>
     <form id="wrf" class="form" autocomplete="off"><label class="s" for="wrn">What should it say? (optional)</label><input id="wrn" name="note" data-dictate value="${esc(note)}" ${busy ? 'readonly' : ''} placeholder="${kind === 'seller' ? 'e.g. first weekend of showings went well' : kind === 'tc' ? 'e.g. confirm the appraisal date' : kind === 'agent' ? 'e.g. thank them and ask for feedback' : 'e.g. caption for the kitchen photo'}">
-    ${ask ? `<div data-ask style="margin-top:8px;padding:10px 12px;border-left:3px solid var(--accent,#9a7b4f);background:var(--soft,rgba(154,123,79,.08));border-radius:8px"><label class="s" for="wra" style="display:block;color:inherit;margin-bottom:6px"><b>${esc(ask)}</b></label><input id="wra" name="answer" data-dictate value="${esc(answer)}" ${busy ? 'readonly' : ''} placeholder="Your answer"><div class="acts" style="margin-top:6px"><button type="button" class="pill ghost" data-act="writeskip" data-a="${esc(a)}" data-v="${kind}" ${caps.sample && !busy ? '' : 'disabled'}>Write without it</button></div></div>` : ''}
-    <div class="acts" style="margin-top:8px"><button type="button" class="pill" data-act="writego" data-a="${esc(a)}" data-v="${kind}" ${caps.sample && !busy ? '' : 'disabled'}>${busy ? 'Writing…' : sure ? 'Tap again: replaces your edits' : ask ? 'Write it with this' : body ? 'Write it again' : 'Write it'}</button>${caps.sample ? '' : '<span class="s">Writing help is off right now. You can still type it here.</span>'}</div></form>
+    ${fq ? `<div data-ask style="margin-top:8px;padding:10px 12px;border-left:3px solid var(--accent,#9a7b4f);background:var(--soft,rgba(154,123,79,.08));border-radius:8px"><label class="s" for="wra" style="display:block;color:inherit;margin-bottom:6px"><b>${esc(fq)}</b></label><input id="wra" name="answer" data-dictate value="${esc(answer)}" ${busy ? 'readonly' : ''} placeholder="Your answer">${noAns ? `<p class="s" data-noans style="margin:6px 0 0">${esc(noAns)}</p>` : ''}<div class="acts" style="margin-top:6px"><button type="button" class="pill ghost" data-act="writeskip" data-a="${esc(a)}" data-v="${kind}" ${caps.sample && !busy ? '' : 'disabled'}>Write without it</button><button type="button" class="pill ghost" data-act="writeclear" data-a="${esc(a)}" data-v="${kind}" ${!busy && answer.trim() ? '' : 'disabled'}>Clear answer</button></div></div>` : ''}
+    <div class="acts" style="margin-top:8px"><button type="button" class="pill" data-act="${sureSkip ? 'writeskip' : 'writego'}" data-main${sure ? ' data-sure' : ''} data-a="${esc(a)}" data-v="${kind}" ${caps.sample && !busy ? '' : 'disabled'}>${busy ? 'Writing…' : sure ? (sureSkip ? 'Tap again: replaces your edits, without the answer' : 'Tap again: replaces your edits') : ask && !followUp(saved, note, answer).skipped ? 'Write it with this' : body ? 'Write it again' : 'Write it'}</button>${caps.sample ? '' : '<span class="s">Writing help is off right now. You can still type it here.</span>'}</div></form>
     ${kind === 'marketing' ? '' : `<p class="s" style="margin:12px 0 0" data-to>To: left blank. You add who it goes to in Gmail.${to ? ' Written for ' + esc(to.name) + ', the ' + (kind === 'tc' ? 'TC' : 'buyer’s agent') + ' you confirmed on this deal.' : ''}</p>`}
     ${kind === 'marketing' ? '' : `<input id="wrs" class="cgin" aria-label="Subject" placeholder="Subject" value="${esc(subject)}" style="margin-top:8px" ${busy ? 'readonly' : ''}>`}
     <textarea id="wrb" class="cgin" data-dictate rows="9" aria-label="Draft" placeholder="Your draft shows here. Edit anything." style="margin-top:8px" ${busy ? 'readonly' : ''}>${esc(body)}</textarea>
@@ -1775,6 +1780,7 @@ function writeSheet(a, kind, st) {
     <div class="acts" style="margin-top:10px;flex-wrap:wrap">${kind === 'marketing' ? '' : `<button type="button" class="pill" data-act="writesave" data-a="${esc(a)}" data-v="${kind}">Save to Gmail drafts</button>`}<button type="button" class="pill ghost" data-act="writecopy" data-a="${esc(a)}" data-v="${kind}">Copy</button><button type="button" class="pill ghost" data-act="deskback" data-a="${esc(a)}">Back to the listing</button></div>
     <p class="s" style="margin:10px 0 0;font-size:12px" data-kept>${keptLine(kind, saved.savedAt && saved.savedBody === body, !!body)}</p>`);
   const c = $('#sheet .card'); if (c) { c.style.maxWidth = '640px'; c.style.width = 'calc(100vw - 24px)'; }
+  const disarm = () => { if (writeGo.sure && writeGo.sure.key === key) writeGo.sure = null; const m = $('#sheet [data-main][data-sure]'); if (m) { m.removeAttribute('data-sure'); m.dataset.act = 'writego'; m.textContent = $('#wrb').value ? 'Write it again' : 'Write it'; } };
   const recheck = () => { const txt = ($('#wrs') ? $('#wrs').value + '\n' : '') + $('#wrb').value, pv = draftPrivacy(kind, txt, d), cf = copyFindings(kind, txt), bad = pv.length || cf.some(x => x.level === 'error');
     let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
     const next = Object.assign({}, cur, { subject: $('#wrs') ? $('#wrs').value : '', body: $('#wrb').value, note: ($('#wrn') || {}).value || '', orig: st.orig != null ? st.orig : (cur.orig || ''), at: Date.now() });
@@ -1785,8 +1791,35 @@ function writeSheet(a, kind, st) {
     document.querySelectorAll('[data-act="writesave"]').forEach(b => { b.disabled = busy || !!bad || !$('#wrb').value.trim() || !!dup; });
     document.querySelectorAll('[data-act="writecopy"]').forEach(b => { b.disabled = busy || !!bad || !$('#wrb').value.trim(); }); };
   if ($('#wrf')) $('#wrf').onsubmit = e => e.preventDefault();   // Return in "What should it say?" never reloads the page or writes on its own
-  $('#wrb').oninput = recheck; if ($('#wrs')) $('#wrs').oninput = recheck; if ($('#wrn')) $('#wrn').oninput = () => { recheck(); const q = $('#sheet [data-ask]'); if (q && $('#wrn').value !== saved.askNote) { q.remove(); let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign(cur, { ask: '', asked: '', askNote: '', answer: '', skipped: '' }))); } catch (e) { } } }; recheck();   // a new note drops the old question and answer
-  if ($('#wra')) $('#wra').oninput = () => { let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign(cur, { answer: $('#wra').value }))); } catch (e) { } };
+  $('#wrb').oninput = () => { disarm(); recheck(); }; if ($('#wrs')) $('#wrs').oninput = () => { disarm(); recheck(); }; if ($('#wrn')) $('#wrn').oninput = () => { disarm(); recheck(); const q = $('#sheet [data-ask]'); if (q && $('#wrn').value !== saved.askNote) { q.remove(); let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign(cur, { ask: '', asked: '', askNote: '', answer: '', skipped: false, skipAnswer: '' }))); } catch (e) { } } }; recheck();   // a new note drops the old question and answer
+  if ($('#wra')) $('#wra').oninput = () => { let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign(cur, { answer: $('#wra').value }))); } catch (e) { }   // a new answer is used again; an empty box keeps Write without it
+    disarm(); const n = $('#sheet [data-noans]'); if (n && !madeWithout(cur, note, cur.body || '', $('#wra').value)) n.remove(); document.querySelectorAll('[data-act="writeclear"]').forEach(b => { b.disabled = busy || !$('#wra').value.trim(); }); };
+}
+// The follow-up rule, in one place. "Write without it" is a flag tied to the note it was chosen for (an empty note counts too),
+// and stays until he gives a new answer: an empty box or the same unused answer keeps it; Clear answer keeps it.
+function followUp(cur, note, box, skip) {
+  cur = cur || {}; const mine = cur.askNote === note, b = String(box == null ? (mine ? cur.answer || '' : '') : box).trim();
+  const held = mine && cur.skipped === true && (!b || b === String(cur.skipAnswer || '').trim());
+  const skipped = !!skip || held;
+  return { mine, skipped, answer: mine && !skipped ? b : '', unused: held && !!b };
+}
+// The note under the answer says what the caption on screen was actually written from (madeWith, stored when it came back),
+// not what the box says now: a skip that never produced a caption claims nothing.
+function madeWithout(cur, note, body, box) {
+  const m = cur && cur.madeWith, b = String(box || '').trim();
+  if (!m || !body || !b || cur.askNote !== note || m.note !== note || body !== cur.orig) return '';
+  if (m.skipped) return 'The caption below was written without this answer.';
+  return b !== String(m.answer || '').trim() ? 'The caption below was written before this answer.' : '';
+}
+// What a Write tap is confirming: the exact draft, the request, the answer and the action. Any change needs a fresh confirmation.
+function writeSig(key, cur, note, box, skip) { return JSON.stringify([key, cur.body || '', cur.subject || '', note, box == null ? null : String(box), !!skip]); }
+function writeClear(a, kind) {   // Clear answer: takes out his follow-up answer only. No writing call; the request, the question and any caption stay.
+  const key = draftKey(a, kind); if (WRITING[key]) return;
+  let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
+  const w = $('#wra'), b = $('#wrb'), n = $('#wrn');
+  writeGo.sure = null;   // never leave a hidden "Tap again: replaces your edits" armed
+  try { store(key, JSON.stringify(Object.assign({}, cur, { answer: '' }, b ? { body: b.value } : {}, n ? { note: n.value } : {}))); } catch (e) { }   // Write without it, if chosen, still holds
+  writeSheet(a, kind); const f = $('#wra'); if (f) f.focus();
 }
 // The line under the draft: Marketing copy is only ever copied; the emails can also be saved as a Gmail draft he sends himself.
 function keptLine(kind, saved, has) {
@@ -1797,25 +1830,33 @@ async function writeGo(a, kind, skip) {
   if (!caps.sample) return toast('Writing help is off right now.');
   const key = draftKey(a, kind); if (WRITING[key]) return;
   let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
-  const edited = !!(cur.body && cur.body.trim() && cur.body !== (cur.orig || ''));
-  if (edited && (!writeGo.sure || writeGo.sure.key !== key || Date.now() - writeGo.sure.t > 15000)) { writeGo.sure = { key, t: Date.now() }; return writeSheet(a, kind, { sure: true }); }   // never throw away his edits on one tap
+  // Everything this Write uses is read now, from this draft's own sheet, before any wait: never from whatever is open later.
+  const here = () => { const h = $('#sheet [data-write]'); return !!h && h.dataset.write === key; }, mine0 = here();
+  const note = mine0 && $('#wrn') ? $('#wrn').value : cur.note || '', box = mine0 && $('#wra') ? $('#wra').value : null;
+  skip = !!skip;
+  const edited = !!(cur.body && cur.body.trim() && cur.body !== (cur.orig || '')), sig = writeSig(key, cur, note, box, skip);
+  const ok = writeGo.sure && writeGo.sure.key === key && writeGo.sure.sig === sig && Date.now() - writeGo.sure.t <= 15000;
+  if (edited && !ok) { writeGo.sure = { key, t: Date.now(), skip, sig }; return writeSheet(a, kind, { sure: true }); }   // never throw away his edits on one tap; a changed action asks again
   writeGo.sure = null;
-  const note = ($('#wrn') || {}).value || cur.note || '', d = draftFacts(a), mk = kind === 'marketing';
-  const mine = mk && cur.askNote === note, answer = mine && !skip ? (($('#wra') || {}).value || cur.answer || '').trim() : '';   // an answer belongs to the note it answered
-  const skipped = mk && (skip || (mine && cur.skipped === note) ? note : '');   // "Write without it": no question for this note again
+  const d = draftFacts(a), mk = kind === 'marketing';
+  const fu = mk ? followUp(cur, note, box, skip) : { mine: false, skipped: false, answer: '' };   // an answer belongs to the note it answered, and is never used after Write without it
+  const mine = fu.mine, skipped = fu.skipped, answer = fu.answer;
   if (mk) {   // a photo the writer can't see: ask first, and make no writing call until it's answered or skipped
     const q = skipped ? '' : mine && cur.ask && !answer ? cur.ask : photoQuestion(note, answer);
-    if (q) { try { store(key, JSON.stringify(Object.assign({}, cur, { note, ask: q, askNote: note, answer: '', skipped: '' }))); } catch (e) { } writeSheet(a, kind); const w = $('#wra'); if (w) w.focus(); return; }
+    if (q) { try { store(key, JSON.stringify(Object.assign({}, cur, { note, ask: q, askNote: note, answer: '', skipped: false, skipAnswer: '' }))); } catch (e) { } writeSheet(a, kind); const w = $('#wra'); if (w) w.focus(); return; }
     if (answer) { d.answer = answer; d.ask = mine ? cur.ask || cur.asked || '' : ''; }
     if (skipped) d.skipped = true;
   }
-  WRITING[key] = 1; writeSheet(a, kind);
-  const here = () => { const h = $('#sheet [data-write]'); return h && h.dataset.write === key; };
+  // the follow-up state this Write leaves behind, worked out now; a skip is kept before the call, so a question or an error can't undo it
+  const kept = mk ? (skipped ? (mine ? (box != null ? box : cur.answer || '') : '') : answer) : '', keptSkip = skipped && mine ? String(kept || '').trim() : '';
+  if (mk && skipped) try { store(key, JSON.stringify(Object.assign({}, cur, { note, askNote: note, ask: mine ? cur.ask || '' : '', asked: mine ? cur.asked || '' : '', answer: kept, skipped: true, skipAnswer: keptSkip }))); } catch (e) { }
+  WRITING[key] = 1; if (here()) writeSheet(a, kind);
   try { const r = await caps.sample.json(writePrompt(a, kind, note, d)) || {}, body = String(r.body || '').trim(), subject = String(r.subject || '').trim();
     const blank = mk && body.match(/\[([^\]\n]{1,80})\]/), q = mk ? String(r.question || '').trim() || (blank ? 'One detail is missing (' + blank[1] + '). What should it say?' : '') : '';
-    if (q) { try { store(key, JSON.stringify(Object.assign({}, cur, { note, ask: q.slice(0, 200), askNote: note, answer: '', skipped: '' }))); } catch (e) { } delete WRITING[key]; if (here()) { writeSheet(a, kind); const w = $('#wra'); if (w) w.focus(); } else toast('One question before the caption on ' + a.split(',')[0] + '.'); return; }
+    if (q && skipped) { delete WRITING[key]; if (here()) writeSheet(a, kind); toast('That one needed a detail I don’t have. Add one to your note, or tap Write without it again.'); return; }   // never ask the same question again after Write without it
+    if (q) { let now = {}; try { now = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign({}, now, { note, ask: q.slice(0, 200), askNote: note, answer: '', skipped: false, skipAnswer: '' }))); } catch (e) { } delete WRITING[key]; if (here()) { writeSheet(a, kind); const w = $('#wra'); if (w) w.focus(); } else toast('One question before the caption on ' + a.split(',')[0] + '.'); return; }
     if (!body) throw new Error('No draft came back. Try again.');
-    try { store(key, JSON.stringify(mk ? { subject, body, note, orig: body, at: Date.now(), ask: '', asked: answer ? d.ask || '' : '', askNote: note, answer, skipped } : { subject, body, note, orig: body, at: Date.now() })); } catch (e) { }   // a used question closes; its answer stays with the note
+    try { store(key, JSON.stringify(mk ? { subject, body, note, orig: body, at: Date.now(), ask: '', asked: d.ask || (mine ? cur.ask || cur.asked || '' : ''), askNote: note, answer: kept, skipped: !!skipped, skipAnswer: keptSkip, madeWith: { note, skipped: !!skipped, answer: skipped ? '' : answer } } : { subject, body, note, orig: body, at: Date.now() })); } catch (e) { }   // a used question closes; its answer stays with the note
     delete WRITING[key]; if (here()) writeSheet(a, kind); else toast('Your ' + WRITE_KINDS[kind].t.toLowerCase() + ' draft is ready on ' + a.split(',')[0] + '.');
   } catch (e) { delete WRITING[key]; if (here()) writeSheet(a, kind); toast(/locked/.test(e.message || '') ? 'Please sign in to your office again.' : 'That didn’t work: ' + (e.message || e)); }
 }
@@ -2350,6 +2391,7 @@ document.addEventListener('click', async e => {
   else if (a === 'write') writeSheet(x, b.dataset.v);
   else if (a === 'writego') writeGo(x, b.dataset.v);
   else if (a === 'writeskip') writeGo(x, b.dataset.v, true);
+  else if (a === 'writeclear') writeClear(x, b.dataset.v);
   else if (a === 'writesave' || a === 'writecopy') writeOut(x, b.dataset.v, a === 'writesave' ? 'save' : 'copy', b);
   else if (a === 'deskback') deskView(x);
   else if (a === 'newcode') { const ad = b.dataset.a, l = listings().find(x => x.address === ad) || listings().find(x => homeKey(x.address) === homeKey(ad)) || {}, old = String(l.code || '').toUpperCase(); if (!old) return;

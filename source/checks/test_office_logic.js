@@ -278,7 +278,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
 //    and the writing helper runs only when Chris taps Write (never on open or load).
 {
   const SIG = { name: 'Chris Ranch', team: 'The Ranch Real Estate Group', brokerage: 'Keller Williams Realty Puget Sound' };
-  const W = new Function('COPY_RULES', 'VOICE', 'SIG', grabConst('WRITE_KINDS') + '\n' + grabConst('ASKS') + '\n' + html.match(/const PIC = [^\n]*\n/)[0] + grabConst('NOT_NAMES') + '\nlet COPY_BROKEN = "";\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'draftTo', 'writePrompt', 'askedFor', 'photoQuestion', 'scrubMk', 'keptLine'].map(grab).join('\n') + '\n' + html.match(/const sameName = [^\n]*\n/)[0] + '; return { draftContext, draftPrivacy, copyFindings, draftTo, writePrompt, askedFor, photoQuestion, scrubMk, keptLine };')(
+  const W = new Function('COPY_RULES', 'VOICE', 'SIG', grabConst('WRITE_KINDS') + '\n' + grabConst('ASKS') + '\n' + html.match(/const PIC = [^\n]*\n/)[0] + grabConst('NOT_NAMES') + '\nlet COPY_BROKEN = "";\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'draftTo', 'writePrompt', 'askedFor', 'photoQuestion', 'scrubMk', 'keptLine', 'followUp'].map(grab).join('\n') + '\n' + html.match(/const sameName = [^\n]*\n/)[0] + '; return { draftContext, draftPrivacy, copyFindings, draftTo, writePrompt, askedFor, photoQuestion, scrubMk, keptLine, followUp };')(
     JSON.parse(fs.readFileSync(path.join(__dirname, 'copy_rules.json'), 'utf8')), '- Warm, direct, specific, human.', SIG);
   const D = { l: { address: '4242 Practice Ln E', city: 'Practice', price: 650000, sellers: 'Sam and Alex Sample' }, stage: 'Under contract',
     dates: [{ t: 'Inspection ends · Tue, Dec 8', seller: false }, { t: 'Movers come · Fri, Dec 11', seller: true }],
@@ -342,6 +342,15 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     check('photo question: no photo in the note → none', W.photoQuestion('short caption for just listed', ''), '');
     check('photo question: a photo with no room named still asks', W.photoQuestion('caption for this photo', '') !== '', true);
     check('photo question: "photos of the deck"', /deck photo/.test(W.photoQuestion('caption for photos of the deck', '')), true);
+    { const F = W.followUp, A = (o, n, b, k) => (r => [r.skipped, r.answer, r.unused])(F(o, n, b, k));   // Write without it / Clear answer (Chris, Dec 4)
+      check('follow-up: an answer for this note is used', A({ askNote: 'n', answer: 'oak' }, 'n', null), [false, 'oak', false]);
+      check('follow-up: Write without it never uses the typed answer', A({ askNote: 'n', answer: 'oak' }, 'n', 'oak', true), [true, '', false]);
+      check('follow-up: an empty note still counts as skipped (no answer leaks)', [A({ askNote: '', answer: 'SECRET' }, '', 'SECRET', true), A({ askNote: '', answer: 'SECRET', skipped: true, skipAnswer: 'SECRET' }, '', 'SECRET')], [[true, '', false], [true, '', true]]);
+      check('follow-up: after Write without it, the same unused answer or an empty box keeps it', [A({ askNote: 'n', answer: 'oak', skipped: true, skipAnswer: 'oak' }, 'n', 'oak'), A({ askNote: 'n', skipped: true, skipAnswer: 'oak' }, 'n', '')], [[true, '', true], [true, '', false]]);
+      check('follow-up: a new answer after Write without it is used', A({ askNote: 'n', skipped: true, skipAnswer: 'oak' }, 'n', 'walnut'), [false, 'walnut', false]);
+      check('follow-up: an old string skip from an earlier version never counts as a skip with an empty note', A({ askNote: '', answer: 'x', skipped: '' }, '', 'x'), [false, 'x', false]);
+      check('follow-up: another note’s answer is never used', A({ askNote: 'other', answer: 'oak' }, 'n', null), [false, '', false]); }
+    check('caption: Write without it drops the question option from the instructions', (p => [/reply \{"question"/.test(p), /\{"question": "…"\}/.test(p), /never ask a question/.test(p)])(W.writePrompt('4242 Practice Ln E', 'marketing', 'caption for the kitchen photo', Object.assign({}, D, { skipped: true }))), [false, false, true]);
     check('photo question: "a photo of the deck"', /^I can't see the deck photo\./.test(W.photoQuestion('Write a caption for a photo of the deck', '')), true);
     check('photo question: two rooms read as photos', /^I can't see the kitchen and primary bath photos\./.test(W.photoQuestion('caption for the kitchen and primary bath photos', '')), true);
     check('photo question: no room-specific example for a deck', /island/.test(W.photoQuestion('caption for the deck photo', '')), false);
@@ -379,7 +388,23 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('write: unsaved edits say they’re on this device only, and the note follows each edit', /Kept on this device only<\/b> until you tap Save to Gmail drafts/.test(W.keptLine('seller', false, true)) && /kept\.innerHTML = keptLine\(kind, dup, /.test(ws) && /data-kept>\$\{keptLine\(kind, /.test(ws), true);
   check('write: drawing the sheet makes no AI call', /caps\.sample\.json|engine\(/.test(ws + dv + grab('draftFacts')), false);
   check('write: one Write at a time (a double tap is one call)', /if \(WRITING\[key\]\) return;/.test(wg) && /WRITING\[key\] = 1;/.test(wg), true);
-  check('write: Write again never throws away edits on one tap', /edited && \(!writeGo\.sure/.test(wg), true);
+  check('write: Write again never throws away edits on one tap', /if \(edited && !ok\) \{ writeGo\.sure = \{ key, t: Date\.now\(\), skip, sig \}/.test(wg), true);
+  { // Codex @ a369406 P1: after the wait, nothing is read from whatever sheet is open; P2: confirmation is bound to the exact action
+    const after = wg.slice(wg.indexOf('await caps.sample.json'));
+    check('write: nothing after the writer answers reads the open sheet’s note or answer', /\$\('#wr[anb]'\)(?!; if \(w\) w\.focus)/.test(after) || !/if \(here\(\)\) \{ writeSheet\(a, kind\); const w = \$\('#wra'\); if \(w\) w\.focus\(\); \}/.test(after), false);   // focusing the box on this draft's own sheet is the one use
+    check('write: the answer and note are read before the wait, only from this draft’s own sheet', /mine0 = here\(\)/.test(wg) && /box = mine0 && \$\('#wra'\)/.test(wg) && /note = mine0 && \$\('#wrn'\)/.test(wg), true);
+    check('write: the skip is kept before the call, so a question or an error can’t undo it', wg.indexOf("skipped: true, skipAnswer: keptSkip") > -1 && wg.indexOf("skipped: true, skipAnswer: keptSkip") < wg.indexOf('await caps.sample.json'), true);
+    check('write: "Tap again" never inherits a skip', /writeGo\.sure\.skip\)/.test(wg), false);
+    const WS = new Function(grab('writeSig') + '; return writeSig;')(), base = { body: 'edited', subject: '' };
+    const s0 = WS('draft.a.marketing', base, 'kitchen', 'oak', false);
+    check('write: the confirmation is for this draft only', s0 === WS('draft.b.marketing', base, 'kitchen', 'oak', false), false);
+    check('write: a changed note, answer, caption or action needs a fresh confirmation', [WS('draft.a.marketing', base, 'bath', 'oak', false), WS('draft.a.marketing', base, 'kitchen', 'pine', false), WS('draft.a.marketing', { body: 'edited more' }, 'kitchen', 'oak', false), WS('draft.a.marketing', base, 'kitchen', 'oak', true)].some(x => x === s0), false);
+    check('write: the same action on the same text confirms', WS('draft.a.marketing', { body: 'edited', subject: '' }, 'kitchen', 'oak', false) === s0, true);
+    const MW = new Function(grab('madeWithout') + '; return madeWithout;')();
+    const made = (sk, an) => ({ askNote: 'k', orig: 'cap', madeWith: { note: 'k', skipped: sk, answer: an } });
+    check('write: label: written without the answer only when that caption was', [MW(made(true, ''), 'k', 'cap', 'oak'), MW(made(false, 'oak'), 'k', 'cap', 'oak'), MW(made(false, 'oak'), 'k', 'cap', 'pine')], ['The caption below was written without this answer.', '', 'The caption below was written before this answer.']);
+    check('write: label: a skip that never made a caption, an edited caption or another note claims nothing', [MW({ askNote: 'k', skipped: true, skipAnswer: 'oak', orig: 'cap' }, 'k', 'cap', 'oak'), MW(made(true, ''), 'k', 'cap edited', 'oak'), MW(made(true, ''), 'other', 'cap', 'oak'), MW(made(true, ''), 'k', 'cap', '')], ['', '', '', '']);
+  }
   check('write: an answer that arrives after Chris moved on is kept, not drawn over his screen', /if \(here\(\)\) writeSheet\(a, kind\); else toast/.test(wg), true);
   check('write: a saved draft is not saved twice', /already in your Gmail drafts/.test(wo), true);
   check('write: the AI call is only in Write it', /caps\.sample\.json\(writePrompt/.test(wg), true);

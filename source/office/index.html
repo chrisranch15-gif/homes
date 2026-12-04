@@ -1478,25 +1478,56 @@ const WRITE_KINDS = {
   seller: { t: 'Seller update', aud: 'sellers', check: 'client', ask: 'An update to the sellers about their home: what happened, what’s next, what to expect, expectations set low. No address (it’s their house).' },
   tc: { t: 'Reply to the TC', aud: 'tc', check: 'pro', ask: 'A short email to the transaction coordinator on this file: one warm line, the ask or the answer, a warm close. Property address in the subject.' },
   agent: { t: 'Email to an agent', aud: 'agent', check: 'pro', ask: 'A short professional email to another agent (the buyer’s agent on this deal, or agents in general while it’s on the market). Property address in the subject. One warm line, the point, a warm close.' },
-  marketing: { t: 'Marketing copy', aud: 'public', check: 'caption', ask: 'Marketing copy for this listing (a social caption unless Chris asks for something else). Only facts given below; never invent a feature, price or date.' } };
+  marketing: { t: 'Marketing copy', aud: 'public', check: 'caption', ask: 'A short social caption for this listing: one or two lines, under 35 words, unless the note asks for something longer. Only facts given below and what the agent tells you; never invent a feature, price or date. No price, street address or link unless the note asks for one.' } };
+// Marketing copy (Chris, Dec 4, 2026): "When I ask for a short caption, give me one or two lines using facts you have. Include price,
+// address, or a link only if I ask. If you need a detail about a photo you can't see, ask me one clear question beside the input
+// before drafting." The writer can't see photos, so a note about a photo gets one question first (no writing call until it's answered).
+const ASKS = { price: /\$\s?\d|\b(?:prices?|priced|pricing|cost|costs|asking(?: price| amount)?|list(?:ed)? (?:at|for))\b/gi, address: /\b(?:address|street address|location|located|where it is|where it's)\b/gi, link: /\b(?:links?|url|website|web page|property page|listing page)\b/gi };
+function askedFor(k, note) {   // the note asks for it, and doesn't say "no price", "don't include the address", "without a link"
+  const n = String(note || ''), re = new RegExp(ASKS[k].source, 'gi'); let m;
+  while ((m = re.exec(n))) { if (!/\b(?:no|not|don['’]?t|do not|without|skip|leave out|leave off|never|minus|exclude|excluding)\b(?:\s+\S+){0,3}\s*$/i.test(n.slice(0, m.index))) return true; }
+  return false;
+}
+const PIC = '(?:photo|picture|pic|image)s?';
+function photoQuestion(note, answer) {   // the one question to ask before a caption about a photo, or '' when it can be written
+  const n = String(note || '').replace(/\bphoto ?shoots?\b|\bphotographer\b/gi, ' ');   // a shoot or the photographer isn't a photo to describe
+  if (String(answer || '').trim()) return '';
+  const art = /^(?:the|this|that|these|those|our|a|an|my|your)$/i, tidy = x => String(x || '').trim().toLowerCase().split(/\s+(?:the|this|that|these|those|our|a|an|my|for|of|about|on|in)\s+/).pop().replace(/^(?:the|this|that|these|those|our|a|an|my)\s+/, '').trim();
+  const named = [n.match(new RegExp("\\b(?:the|this|that|these|those|our|a|an|my)\\s+([a-z][a-z' -]{1,28}?)\\s+" + PIC + "\\b", 'i')), n.match(new RegExp('\\b' + PIC + "\\s+(?:of|from)\\s+(?:the\\s+|our\\s+)?([a-z][a-z' -]{1,28}?)(?:[.,!?;]|\\s+(?:with|and|for|that|to)\\b|$)", 'i'))]
+    .map(m => m ? tidy(m[1]) : '').find(w => w && !art.test(w));
+  const pointed = new RegExp('\\b(?:the|this|that|these|those|my|our)\\s+' + PIC + '\\b(?!\\s+(?:are|is)\\s+(?:up|live|in|posted|done|ready))', 'i').test(n);   // "this photo" (not "the photos are up")
+  if (named) return `I can't see the ${named} ${/\band\b|,/.test(named) ? 'photos' : 'photo'}. What should the caption say about it? One detail is enough, like what stands out in it.`;
+  return pointed ? `I can't see the photo. What's in it, and what should the caption say about it? One detail is enough.` : '';
+}
+function scrubMk(x, a, keep) {   // a marketing fact line without the price or the street when the note didn't ask for them
+  let t = String(x || '');
+  if (!keep.price) t = t.replace(/\$\s?\d[\d,.]*(?:\s*(?:k|m|million|thousand)\b)?/gi, '');
+  const st = String(a || '').split(',')[0].trim();
+  if (!keep.address && st.length > 3) t = t.replace(new RegExp(st.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), 'the home');
+  return t.replace(/\s{2,}/g, ' ').replace(/\s+([·,.])/g, '$1').trim();
+}
 // What the draft may know. Sellers' drafts never carry the buyer side (rule 4); an agent's draft never carries the sellers or the
 // other offers (the sellers' negotiating position); marketing gets listing facts only.
 function draftContext(a, kind, d) {
-  d = d || {}; const L = d.l || {}, lines = [];
-  lines.push('Home: ' + a + (L.city ? ', ' + L.city : '') + (L.price ? ' · list price $' + Number(String(L.price).replace(/[^\d.]/g, '') || 0).toLocaleString('en-US') : '') + ' · stage: ' + (d.stage || ''));
+  d = d || {}; const L = d.l || {}, lines = [], mk = kind === 'marketing', want = k => !mk || askedFor(k, d.note), keep = { price: want('price'), address: want('address') }, sc = x => mk ? scrubMk(x, a, keep) : x;
+  const price = L.price && want('price') ? ' · list price $' + Number(String(L.price).replace(/[^\d.]/g, '') || 0).toLocaleString('en-US') : '';
+  lines.push('Home: ' + (want('address') ? a + (L.city ? ', ' + L.city : '') : 'a home' + (L.city ? ' in ' + L.city : '')) + price + ' · stage: ' + (d.stage || ''));
   if (d.dom) lines.push('Days on market: ' + d.dom);
   if (kind === 'seller' || kind === 'tc') { if (L.sellers) lines.push('Sellers: ' + L.sellers); }
-  (d.dates || []).filter(x => kind === 'seller' || kind === 'tc' || !x.seller).forEach(x => lines.push('Date: ' + x.t));
-  (d.ohs || []).forEach(x => lines.push('Open house: ' + x));
+  (d.dates || []).filter(x => kind === 'seller' || kind === 'tc' || !x.seller).forEach(x => lines.push('Date: ' + sc(x.t)));
+  (d.ohs || []).forEach(x => lines.push('Open house: ' + sc(x)));
   if (kind === 'seller' || kind === 'tc') (d.timeline || []).forEach(x => lines.push('Seller timeline: ' + x));
-  if (kind !== 'agent') (d.marketing || []).forEach(x => lines.push('Marketing done: ' + x));
+  if (kind !== 'agent') (d.marketing || []).forEach(x => lines.push('Marketing done: ' + sc(x)));
   if (kind === 'seller') (d.offers || []).forEach(o => lines.push('Offer: ' + [o.price, o.financing, o.status].filter(Boolean).join(' · ')));
   if (kind === 'tc') (d.offers || []).forEach(o => lines.push('Offer: ' + [o.price, o.financing, o.status, o.buyers, o.agent].filter(Boolean).join(' · ')));
   if (kind === 'agent' && d.to) { const theirs = (d.offers || []).filter(o => sameName(o.agent, d.to.name)); if (theirs.length === 1) lines.push('Their offer: ' + [theirs[0].price, theirs[0].financing, theirs[0].status].filter(Boolean).join(' · ')); }
   if (kind === 'tc') (d.contacts || []).forEach(c => lines.push('Deal contact: ' + c.filter(Boolean).join(' · ')));
   if ((kind === 'agent' || kind === 'tc') && d.to) lines.push('Writing to: ' + d.to.name);
   if (kind === 'tc') (d.mail || []).forEach(m => lines.push('Recent email: ' + m));
-  if (kind === 'marketing') (d.facts || []).forEach(x => lines.push('Fact: ' + x));
+  if (mk) (d.facts || []).filter(x => want('link') || !/https?:|Property page/i.test(x)).forEach(x => lines.push('Fact: ' + sc(x)));
+  if (mk && want('link') && L.page && !(d.facts || []).some(x => /Property page/i.test(x))) lines.push('Fact: Property page: ' + L.page);
+  if (mk && String(d.answer || '').trim()) lines.push((d.ask ? 'Asked first: ' + String(d.ask).trim() + '\n' : '') + 'Answer from the agent (use it as given): ' + String(d.answer).trim());
+  if (mk && d.skipped) lines.push('The agent chose to write without more detail: write from the facts above and do not describe what a photo shows.');
   return lines.join('\n');
 }
 // Names and details a draft for this audience must not carry: the buyer side for sellers and the public, the sellers for agents.
@@ -1554,12 +1585,12 @@ function writePrompt(a, kind, note, d) {
   const K = WRITE_KINDS[kind];
   return `You write for ${SIG.name}, ${SIG.team} (${SIG.brokerage}). Write as ${SIG.name.split(' ')[0]} ("I", or "we" for the team).
 Job: ${K.ask}
-${note ? 'What they want it to say: ' + note + '\n' : ''}Rules: use only the facts below; if something asked for isn't in them, leave a short [bracketed blank] instead of guessing. Never mention AI, a system or automation. Never invent prices, dates or features. Sellers never see the buyer side's names or contact details; agents never see the sellers' or other offers.
+${note ? 'What they want it to say: ' + note + '\n' : ''}Rules: use only the facts below; ${kind === 'marketing' ? 'never leave a [bracketed blank]: if you need a detail you don’t have (for example what a photo shows), reply {"question": "one short, clear question for ' + SIG.name.split(' ')[0] + '"} instead of a draft' : 'if something asked for isn\'t in them, leave a short [bracketed blank] instead of guessing'}. Never mention AI, a system or automation. Never invent prices, dates or features. Sellers never see the buyer side's names or contact details; agents never see the sellers' or other offers.
 HOW ${SIG.name.split(' ')[0].toUpperCase()} WRITES:
 ${VOICE}
 FACTS:
-${draftContext(a, kind, Object.assign({}, d, { to: draftTo(kind, d) }))}
-Reply as JSON: {"subject": "email subject, or empty for marketing copy", "body": "the draft"}`;
+${draftContext(a, kind, Object.assign({}, d, { to: draftTo(kind, d), note }))}
+Reply as JSON: {"subject": "email subject, or empty for marketing copy", "body": "the draft"}${kind === 'marketing' ? ', or {"question": "…"} if you need one detail first' : ''}`;
 }
 const WRITING = {};   // one Write at a time per home and kind
 function draftKey(a, kind) { const l = listings().find(x => x.address === a) || {}; return 'draft.' + homeKey(a) + '.' + cityKey(l.city) + '.' + kind; }
@@ -1567,17 +1598,19 @@ function writeSheet(a, kind, st) {
   st = st || {}; const K = WRITE_KINDS[kind] || WRITE_KINDS.seller, d = draftFacts(a), to = draftTo(kind, d), key = draftKey(a, kind), busy = !!WRITING[key];
   let saved = {}; try { saved = JSON.parse(store(key) || '{}') || {}; } catch (e) { saved = {}; }
   const body = st.body != null ? st.body : saved.body || '', subject = st.subject != null ? st.subject : saved.subject || '', note = st.note != null ? st.note : saved.note || '';
-  const edited = !!(saved.body && saved.orig != null && saved.body !== saved.orig), sure = st.sure;
+  const edited = !!(saved.body && saved.orig != null && saved.body !== saved.orig), sure = st.sure, mk = kind === 'marketing';
+  const ask = mk && saved.ask && saved.askNote === note ? saved.ask : '', answer = mk && saved.askNote === note ? saved.answer || '' : '';   // a question belongs to the note it was asked about
   sheet(`<p class="date" data-write="${esc(key)}">Write with me · ${esc(a)}</p><h3>${esc(K.t)}</h3>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px">${Object.entries(WRITE_KINDS).map(([k, x]) => `<button type="button" class="pill${k === kind ? '' : ' ghost'}" data-act="write" data-a="${esc(a)}" data-v="${k}">${esc(x.t)}</button>`).join('')}</div>
-    <form id="wrf" class="form" autocomplete="off"><label class="s" for="wrn">What should it say? (optional)</label><input id="wrn" name="note" value="${esc(note)}" placeholder="${kind === 'seller' ? 'e.g. first weekend of showings went well' : kind === 'tc' ? 'e.g. confirm the appraisal date' : kind === 'agent' ? 'e.g. thank them and ask for feedback' : 'e.g. caption for the kitchen photo'}">
-    <div class="acts" style="margin-top:8px"><button type="button" class="pill" data-act="writego" data-a="${esc(a)}" data-v="${kind}" ${caps.sample && !busy ? '' : 'disabled'}>${busy ? 'Writing…' : sure ? 'Tap again: replaces your edits' : body ? 'Write it again' : 'Write it'}</button>${caps.sample ? '' : '<span class="s">Writing help is off right now. You can still type it here.</span>'}</div></form>
+    <form id="wrf" class="form" autocomplete="off"><label class="s" for="wrn">What should it say? (optional)</label><input id="wrn" name="note" value="${esc(note)}" ${busy ? 'readonly' : ''} placeholder="${kind === 'seller' ? 'e.g. first weekend of showings went well' : kind === 'tc' ? 'e.g. confirm the appraisal date' : kind === 'agent' ? 'e.g. thank them and ask for feedback' : 'e.g. caption for the kitchen photo'}">
+    ${ask ? `<div data-ask style="margin-top:8px;padding:10px 12px;border-left:3px solid var(--accent,#9a7b4f);background:var(--soft,rgba(154,123,79,.08));border-radius:8px"><label class="s" for="wra" style="display:block;color:inherit;margin-bottom:6px"><b>${esc(ask)}</b></label><input id="wra" name="answer" value="${esc(answer)}" ${busy ? 'readonly' : ''} placeholder="Your answer"><div class="acts" style="margin-top:6px"><button type="button" class="pill ghost" data-act="writeskip" data-a="${esc(a)}" data-v="${kind}" ${caps.sample && !busy ? '' : 'disabled'}>Write without it</button></div></div>` : ''}
+    <div class="acts" style="margin-top:8px"><button type="button" class="pill" data-act="writego" data-a="${esc(a)}" data-v="${kind}" ${caps.sample && !busy ? '' : 'disabled'}>${busy ? 'Writing…' : sure ? 'Tap again: replaces your edits' : ask ? 'Write it with this' : body ? 'Write it again' : 'Write it'}</button>${caps.sample ? '' : '<span class="s">Writing help is off right now. You can still type it here.</span>'}</div></form>
     ${kind === 'marketing' ? '' : `<p class="s" style="margin:12px 0 0" data-to>To: left blank. You add who it goes to in Gmail.${to ? ' Written for ' + esc(to.name) + ', the ' + (kind === 'tc' ? 'TC' : 'buyer’s agent') + ' you confirmed on this deal.' : ''}</p>`}
     ${kind === 'marketing' ? '' : `<input id="wrs" class="cgin" aria-label="Subject" placeholder="Subject" value="${esc(subject)}" style="margin-top:8px" ${busy ? 'readonly' : ''}>`}
     <textarea id="wrb" class="cgin" rows="9" aria-label="Draft" placeholder="Your draft shows here. Edit anything." style="margin-top:8px" ${busy ? 'readonly' : ''}>${esc(body)}</textarea>
     <div id="wrchk" style="margin-top:8px"></div>
     <div class="acts" style="margin-top:10px;flex-wrap:wrap">${kind === 'marketing' ? '' : `<button type="button" class="pill" data-act="writesave" data-a="${esc(a)}" data-v="${kind}">Save to Gmail drafts</button>`}<button type="button" class="pill ghost" data-act="writecopy" data-a="${esc(a)}" data-v="${kind}">Copy</button><button type="button" class="pill ghost" data-act="deskback" data-a="${esc(a)}">Back to the listing</button></div>
-    <p class="s" style="margin:10px 0 0;font-size:12px" data-kept>${saved.savedAt && saved.savedBody === body ? 'Saved to your Gmail drafts. Change it to save it again. ' : body ? '<b>Kept on this device only</b> until you tap Save to Gmail drafts. It won’t show on your other phone or computer. ' : ''}Nothing is sent or posted from here. You send it yourself from Gmail, or paste it where it goes.</p>`);
+    <p class="s" style="margin:10px 0 0;font-size:12px" data-kept>${keptLine(kind, saved.savedAt && saved.savedBody === body, !!body)}</p>`);
   const c = $('#sheet .card'); if (c) { c.style.maxWidth = '640px'; c.style.width = 'calc(100vw - 24px)'; }
   const recheck = () => { const txt = ($('#wrs') ? $('#wrs').value + '\n' : '') + $('#wrb').value, pv = draftPrivacy(kind, txt, d), cf = copyFindings(kind, txt), bad = pv.length || cf.some(x => x.level === 'error');
     let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
@@ -1585,24 +1618,41 @@ function writeSheet(a, kind, st) {
     if (!busy) try { store(key, JSON.stringify(next)); } catch (e) { }
     $('#wrchk').innerHTML = pv.map(x => `<p class="s" style="color:var(--warn,#a4441f);margin:2px 0">Privacy: ${esc(x)}. Take it out before this goes anywhere.</p>`).join('') + cf.map(x => `<p class="s" style="color:${x.level === 'error' ? 'var(--warn,#a4441f)' : 'var(--muted,#8a8378)'};margin:2px 0">${x.level === 'error' ? 'Fix' : 'Look again'}: ${esc(x.why)}${x.sample ? ` (“${esc(x.sample)}”)` : ''}</p>`).join('');
     const dup = next.savedAt && next.savedBody === next.body && next.savedSubject === next.subject;   // already in Gmail: no second copy
-    const kept = $('#sheet [data-kept]'); if (kept) kept.innerHTML = (dup ? 'Saved to your Gmail drafts. Change it to save it again. ' : next.body.trim() ? '<b>Kept on this device only</b> until you tap Save to Gmail drafts. It won’t show on your other phone or computer. ' : '') + 'Nothing is sent or posted from here. You send it yourself from Gmail, or paste it where it goes.';
+    const kept = $('#sheet [data-kept]'); if (kept) kept.innerHTML = keptLine(kind, dup, !!next.body.trim());
     document.querySelectorAll('[data-act="writesave"]').forEach(b => { b.disabled = busy || !!bad || !$('#wrb').value.trim() || !!dup; });
     document.querySelectorAll('[data-act="writecopy"]').forEach(b => { b.disabled = busy || !!bad || !$('#wrb').value.trim(); }); };
-  $('#wrb').oninput = recheck; if ($('#wrs')) $('#wrs').oninput = recheck; if ($('#wrn')) $('#wrn').oninput = recheck; recheck();
+  if ($('#wrf')) $('#wrf').onsubmit = e => e.preventDefault();   // Return in "What should it say?" never reloads the page or writes on its own
+  $('#wrb').oninput = recheck; if ($('#wrs')) $('#wrs').oninput = recheck; if ($('#wrn')) $('#wrn').oninput = () => { recheck(); const q = $('#sheet [data-ask]'); if (q && $('#wrn').value !== saved.askNote) { q.remove(); let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign(cur, { ask: '', asked: '', askNote: '', answer: '', skipped: '' }))); } catch (e) { } } }; recheck();   // a new note drops the old question and answer
+  if ($('#wra')) $('#wra').oninput = () => { let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign(cur, { answer: $('#wra').value }))); } catch (e) { } };
 }
-async function writeGo(a, kind) {
+// The line under the draft: Marketing copy is only ever copied; the emails can also be saved as a Gmail draft he sends himself.
+function keptLine(kind, saved, has) {
+  if (kind === 'marketing') return (has ? '<b>Kept on this device only.</b> ' : '') + 'Nothing is posted from here. Tap Copy and paste it where it goes.';
+  return (saved ? 'Saved to your Gmail drafts. Change it to save it again. ' : has ? '<b>Kept on this device only</b> until you tap Save to Gmail drafts. It won’t show on your other phone or computer. ' : '') + 'Nothing is sent or posted from here. You send it yourself from Gmail, or paste it where it goes.';
+}
+async function writeGo(a, kind, skip) {
   if (!caps.sample) return toast('Writing help is off right now.');
   const key = draftKey(a, kind); if (WRITING[key]) return;
   let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
   const edited = !!(cur.body && cur.body.trim() && cur.body !== (cur.orig || ''));
   if (edited && (!writeGo.sure || writeGo.sure.key !== key || Date.now() - writeGo.sure.t > 15000)) { writeGo.sure = { key, t: Date.now() }; return writeSheet(a, kind, { sure: true }); }   // never throw away his edits on one tap
   writeGo.sure = null;
-  const note = ($('#wrn') || {}).value || cur.note || '', d = draftFacts(a);
+  const note = ($('#wrn') || {}).value || cur.note || '', d = draftFacts(a), mk = kind === 'marketing';
+  const mine = mk && cur.askNote === note, answer = mine && !skip ? (($('#wra') || {}).value || cur.answer || '').trim() : '';   // an answer belongs to the note it answered
+  const skipped = mk && (skip || (mine && cur.skipped === note) ? note : '');   // "Write without it": no question for this note again
+  if (mk) {   // a photo the writer can't see: ask first, and make no writing call until it's answered or skipped
+    const q = skipped ? '' : mine && cur.ask && !answer ? cur.ask : photoQuestion(note, answer);
+    if (q) { try { store(key, JSON.stringify(Object.assign({}, cur, { note, ask: q, askNote: note, answer: '', skipped: '' }))); } catch (e) { } writeSheet(a, kind); const w = $('#wra'); if (w) w.focus(); return; }
+    if (answer) { d.answer = answer; d.ask = mine ? cur.ask || cur.asked || '' : ''; }
+    if (skipped) d.skipped = true;
+  }
   WRITING[key] = 1; writeSheet(a, kind);
   const here = () => { const h = $('#sheet [data-write]'); return h && h.dataset.write === key; };
   try { const r = await caps.sample.json(writePrompt(a, kind, note, d)) || {}, body = String(r.body || '').trim(), subject = String(r.subject || '').trim();
+    const blank = mk && body.match(/\[([^\]\n]{1,80})\]/), q = mk ? String(r.question || '').trim() || (blank ? 'One detail is missing (' + blank[1] + '). What should it say?' : '') : '';
+    if (q) { try { store(key, JSON.stringify(Object.assign({}, cur, { note, ask: q.slice(0, 200), askNote: note, answer: '', skipped: '' }))); } catch (e) { } delete WRITING[key]; if (here()) { writeSheet(a, kind); const w = $('#wra'); if (w) w.focus(); } else toast('One question before the caption on ' + a.split(',')[0] + '.'); return; }
     if (!body) throw new Error('No draft came back. Try again.');
-    try { store(key, JSON.stringify({ subject, body, note, orig: body, at: Date.now() })); } catch (e) { }
+    try { store(key, JSON.stringify(mk ? { subject, body, note, orig: body, at: Date.now(), ask: '', asked: answer ? d.ask || '' : '', askNote: note, answer, skipped } : { subject, body, note, orig: body, at: Date.now() })); } catch (e) { }   // a used question closes; its answer stays with the note
     delete WRITING[key]; if (here()) writeSheet(a, kind); else toast('Your ' + WRITE_KINDS[kind].t.toLowerCase() + ' draft is ready on ' + a.split(',')[0] + '.');
   } catch (e) { delete WRITING[key]; if (here()) writeSheet(a, kind); toast(/locked/.test(e.message || '') ? 'Please sign in to your office again.' : 'That didn’t work: ' + (e.message || e)); }
 }
@@ -2136,6 +2186,7 @@ document.addEventListener('click', async e => {
   else if (a === 'kitview') kitView(b.dataset.k, b.dataset.v, b.dataset.s, b.dataset.w);
   else if (a === 'write') writeSheet(x, b.dataset.v);
   else if (a === 'writego') writeGo(x, b.dataset.v);
+  else if (a === 'writeskip') writeGo(x, b.dataset.v, true);
   else if (a === 'writesave' || a === 'writecopy') writeOut(x, b.dataset.v, a === 'writesave' ? 'save' : 'copy', b);
   else if (a === 'deskback') deskView(x);
   else if (a === 'newcode') { const ad = b.dataset.a, l = listings().find(x => x.address === ad) || listings().find(x => homeKey(x.address) === homeKey(ad)) || {}, old = String(l.code || '').toUpperCase(); if (!old) return;

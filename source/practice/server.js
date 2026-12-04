@@ -24,7 +24,9 @@ const ai = [], ops = {};
 // edit, privacy check and save can be rehearsed. The agent draft names a seller on purpose: the privacy check must catch it.
 const practiceDraft = p => /another agent/.test(p) ? { subject: '4242 Practice Ln E · thank you for showing', body: 'PRACTICE DRAFT. Hi Pat, thanks for showing 4242 Practice Ln E this week. Sam mentioned your buyers loved the kitchen. Any feedback you can share?' }
   : /transaction coordinator/.test(p) ? { subject: '4242 Practice Ln E · appraisal date', body: 'PRACTICE DRAFT. Hi Tess, could you confirm the appraisal date with the lender? Thank you!' }
-  : /Marketing copy/.test(p) ? { subject: '', body: 'PRACTICE DRAFT. Coming soon in Tehaleh: an open kitchen made for a slow Saturday.' }
+  : /Answer from the agent/.test(p) ? { subject: '', body: 'PRACTICE DRAFT. White oak island, morning light: a kitchen made for slow Saturdays.' }
+  : /short social caption/.test(p) && /stretch the blurb/.test(p) ? { subject: '', body: 'PRACTICE DRAFT. Welcome to this stunning home featuring [standout feature], a chef’s kitchen and more. Listed at [price]. Schedule your tour today!' }   // the long blurb with blanks Chris got (Dec 4): it must come back as a question
+  : /Marketing copy|short social caption/.test(p) ? { subject: '', body: 'PRACTICE DRAFT. Coming soon in Tehaleh: an open kitchen made for a slow Saturday.' }
   : { subject: 'This week at your home', body: 'PRACTICE DRAFT. Hi Sam and Alex, a quick update. Your photos are in and they look great. Next, I\u2019ll get the page ready for your review. I\u2019ll check in again Friday.' };
 const fakeAi = (u, o) => { const pl = String((o && o.payload) || ''); ai.push({ url: u, at: Date.now(), body: pl.slice(0, 12000) });
   const text = /You write for Chris Ranch/.test(pl) ? JSON.stringify(practiceDraft(pl)) : '[]';

@@ -385,6 +385,55 @@ if (!html.includes("const DESK_19917 = (window.claude && window.claude.use) ? 'h
 
 // 6. Codex, Dec 4: never "replied" from the sent search alone; failed searches and reads are said out loud; the reply goes to the
 //    person the row shows. loadInbox runs here against a pretend Gmail.
+// Dictate (Chris, Dec 4, 2026): dictated words go in at the cursor and never replace what he typed; dictation never submits,
+// writes, saves or sends. The browser run is python3 source/practice/rehearse_dictate.py (iPhone-sized, pretend microphone).
+{
+  const ins0 = new Function(grab('dictateInsert') + '; return dictateInsert;')(), ins = (...a) => { const o = ins0(...a); return { text: o.text, caret: o.caret }; };
+  const DH = new Function(grab('dictateHeard') + grab('dictateMode') + '; return { dictateHeard, dictateMode };')();
+  check('dictate: the inserted piece is exactly what was added', (o => [o.at, o.piece, 'Hi Pat. Talk soon'.slice(0, o.at) + o.piece + 'Hi Pat. Talk soon'.slice(o.at) === o.text])(ins0('Hi Pat. Talk soon', 7, 7, 'the appraisal is Monday.')), [7, ' The appraisal is Monday.', true]);
+  check('dictate: capital after a full stop or in an empty field', [ins('Done.', 5, 5, 'next week').text, ins('', 0, 0, 'hello').text, ins('Hi Pat,', 7, 7, 'thanks').text, ins('Really?', 7, 7, 'yes').text], ['Done. Next week', 'Hello', 'Hi Pat, thanks', 'Really? Yes']);
+  { const run = batches => { let st = null; const out = []; batches.forEach(l => { const h = DH.dictateHeard(st, l); st = h.st; out.push(...h.add); }); return { out, st }; };
+    const F = t => ({ t, final: true }), I = t => ({ t, final: false });
+    check('dictate results: a repeated event for the same final index goes in once', run([[F('hello there')], [F('hello there')]]).out, ['hello there']);
+    check('dictate results: earlier finals re-sent with each batch are not added again', run([[F('hello')], [F('hello'), F('world')]]).out, ['hello', 'world']);
+    check('dictate results: "do not send" then "do not send until Friday" at separate indexes: both kept', run([[F('do not send')], [F('do not send'), F('do not send until Friday')]]).out, ['do not send', 'do not send until Friday']);
+    check('dictate results: two identical finals at separate indexes: both kept', run([[F('yes')], [F('yes'), F('yes')]]).out, ['yes', 'yes']);
+    check('dictate results: an interim after a final: only the final goes in', [run([[F('call the lender'), I('tomor')]]).out, DH.dictateHeard(null, [F('call the lender'), I('tomor')]).interim], [['call the lender'], 'tomor']);
+    check('dictate results: words only in progress never go in', run([[I('call the lender')]]).out, []);
+    check('dictate results: a shrinking list (trailing words in progress dropped) never re-adds a final', run([[F('send Friday'), I('not')], [F('send Friday')]]).out, ['send Friday']);
+    check('dictate results: a new recognizer (no state) starts fresh', [run([[F('send Friday')]]).out, DH.dictateHeard(null, [F('send Friday')]).add], [['send Friday'], ['send Friday']]);
+  }
+  { const M = o => DH.dictateMode(Object.assign({ here: true, off: false, api: true, hasAvailable: true, hasLocal: true, status: 'available', remoteAllowed: false }, o));
+    check('dictate privacy: button only when on-device speech is available', [M({}), M({ status: 'downloadable' }), M({ status: 'downloading' }), M({ status: 'unavailable' }), M({ status: 'none' }), M({ hasAvailable: false, status: '' }), M({ hasLocal: false })], ['button', 'tip', 'tip', 'tip', 'tip', 'tip', 'tip']);
+    check('dictate privacy: iPhone Safari today (recognizer, no on-device API) gets the tip', M({ hasAvailable: false, hasLocal: false, status: 'none' }), 'tip');
+    check('dictate privacy: no recognizer, the claude.ai copy, or a refused mic: the tip', [M({ api: false }), M({ here: false }), M({ off: true })], ['tip', 'tip', 'tip']);
+    check('dictate privacy: the remote-speech switch exists, is off, and only it would allow remote', [M({ status: 'unavailable', remoteAllowed: true }), /const DICT_REMOTE_SPEECH_ALLOWED = false;/.test(html), (html.match(/DICT_REMOTE_SPEECH_ALLOWED/g) || []).length], ['button', true, 3]);
+  }
+  check('dictate: empty field', ins('', 0, 0, 'hello there'), { text: 'Hello there', caret: 11 });
+  check('dictate: at the end, adds a space', ins('First weekend went well', 23, 23, 'three showings'), { text: 'First weekend went well three showings', caret: 38 });
+  check('dictate: no cursor known goes at the end', ins('Hi Pat,', null, null, 'thanks'), { text: 'Hi Pat, thanks', caret: 14 });
+  check('dictate: in the middle keeps both sides', ins('Hi Pat. Talk soon', 7, 7, 'the appraisal is Monday.'), { text: 'Hi Pat. The appraisal is Monday. Talk soon', caret: 32 });
+  check('dictate: before punctuation, no extra space', ins('Thanks for coming', 17, 17, 'by'), { text: 'Thanks for coming by', caret: 20 });
+  check('dictate: a selection is kept, words go after it', ins('keep this', 0, 4, 'and'), { text: 'keep and this', caret: 8 });
+  check('dictate: after a space or newline, no doubled space', ins('Line one\n', 9, 9, 'line two'), { text: 'Line one\nline two', caret: 17 });
+  check('dictate: nothing heard changes nothing', ins('typed words', 5, 5, '   '), { text: 'typed words', caret: 5 });
+  check('dictate: out-of-range cursor is clamped', ins('abc', 99, -4, 'd'), { text: 'abc d', caret: 5 });
+  check('dictate: never loses a typed character', ['abc def', 'x', ''].every(v => [0, 1, v.length].every(c => { const o = ins(v, c, c, 'word').text; return o.replace(/ ?word ?/i, '') === v || o.replace(/word/i, '').replace(/\s+/g, ' ').trim() === v.replace(/\s+/g, ' ').trim(); })), true);
+  const at = html.indexOf('/* ---------- Dictate'), code = html.slice(at, html.indexOf("if (typeof document !== 'undefined' && typeof MutationObserver", at));
+  check('dictate: helper is in the Office', at > 0 && code.length > 500, true);
+  check('dictate: never submits, clicks or presses keys', /submit|\.click\(|KeyboardEvent|keydown|engine\(|tool\(|mail\(|store\(/.test(code.replace(/never submits a form[^\n]*/g, '').replace(/nothing is submitted, written, saved or sent/g, '')), false);
+  check('dictate: its button is type=button', /<button type="button" class="dict-b"/.test(code), true);
+  check('dictate: tells the page the text changed (input event), nothing more', (code.match(/dispatchEvent\(/g) || []).length === 1 && /dispatchEvent\(new Event\('input', \{ bubbles: true \}\)\)/.test(code) && /execCommand\('insertText'/.test(code), true);
+  check('dictate privacy: every recognizer asks for on-device speech, never downloads a model', /r\.processLocally = DICT\.avail === 'available'/.test(code) && /processLocally: true/.test(code) && !/\.install\(/.test(code) && !/device's own|no new service/.test(html), true);
+  check('dictate: a field switch rechecks the field and the page before it starts', /if \(!f\.isConnected \|\| !w\.isConnected \|\| f\.readOnly \|\| f\.disabled \|\| document\.visibilityState !== 'visible'\) return;/.test(code) && /DICT\.next !== want/.test(code), true);
+  check('dictate: phones listen one phrase per tap (no Android repeats)', /r\.continuous = !DICT_TOUCH/.test(code) && /Android/.test(code), true);
+  check('dictate: the live region never carries the words in progress', /class="dict-s" role="status" aria-live="polite"><\/span><span class="dict-i" aria-hidden="true">/.test(code) && !/aria-pressed/.test(code), true);
+  check('dictate: words that could not go in are shown, not dropped', /Not added: /.test(code), true);
+  check('dictate: dictateEnd builds no HTML', /innerHTML/.test(grab('dictateEnd')), false);
+  check('dictate: only the web Office listens; claude.ai gets the keyboard tip', /const DICT_HERE = \(\) => !!S\.officeMode;/.test(html), true);
+  check('dictate: Write with me, reply and TC drafts have it', ['<input id="wrn" name="note" data-dictate', '<textarea id="wrb" class="cgin" data-dictate', '<textarea id="rb" name="body" data-dictate', 'textarea name="body" data-dictate rows="16"', 'textarea name="body" data-dictate rows="10"'].map(x => html.includes(x)), [true, true, true, true, true]);
+}
+
 const inboxTests = (async () => {
   const me = 'chris@practice.invalid', ME = { test: a => String(a || '').toLowerCase().indexOf(me) >= 0 };
   const mk = (id, from, at, n) => ({ id, messageCount: n, viewUrl: '', messages: [{ id: id + '-m' + n, sender: from, subject: 'Subject ' + id, snippet: 'hi', date: new Date(Date.UTC(2026, 11, 4, 12) - at * 36e5).toISOString() }] });

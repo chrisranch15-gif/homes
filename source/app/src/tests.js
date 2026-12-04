@@ -377,6 +377,38 @@ var LCTests = (function () {
     return { pass: cards.length >= 10 && !/water view|shiplap|beneath the deck/.test(txt) && bad.ok === false && good.ok && /24×22/.test(deck.body) && deck.sources.length === 2, detail: cards.length + ' cards, each traced to its fact sources; “water view” card refused' };
   });
 
+  test('Dictate', 'Dictated words go in at the cursor and never replace what Chris typed', function (LC) {
+    var f = function (a, b, c, d) { var o = LC.dictateInsert(a, b, c, d); return { text: o.text, caret: o.caret }; }, eq = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
+    var ok = eq(f('', 0, 0, 'hello there'), { text: 'Hello there', caret: 11 })
+      && eq(f('Roof replaced in 2023.', 22, 22, 'new water heater'), { text: 'Roof replaced in 2023. New water heater', caret: 39 })
+      && eq(f('Hi Pat. Talk soon', 7, 7, 'The appraisal is Monday.'), { text: 'Hi Pat. The appraisal is Monday. Talk soon', caret: 32 })
+      && eq(f('Thanks for coming', 17, 17, 'by'), { text: 'Thanks for coming by', caret: 20 })
+      && eq(f('keep this', 0, 4, 'and'), { text: 'keep and this', caret: 8 })
+      && eq(f('Hi Pat,', null, null, 'thanks'), { text: 'Hi Pat, thanks', caret: 14 })
+      && eq(f('typed words', 5, 5, '  '), { text: 'typed words', caret: 5 })
+      && eq(f('abc', 99, -4, 'd'), { text: 'abc d', caret: 5 })
+      && eq(f('Hi Pat,', 7, 7, 'thanks'), { text: 'Hi Pat, thanks', caret: 14 });
+    return { pass: ok, detail: 'At the cursor or the end, spaced, a selection kept; nothing heard changes nothing; a capital starts a sentence' };
+  });
+  test('Dictate', 'Every finished phrase goes in once, by result index; words in progress never go in', function (LC) {
+    var eq = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); }, F = function (t) { return { t: t, final: true }; }, I = function (t) { return { t: t, final: false }; };
+    var run = function (batches) { var st = null, out = []; batches.forEach(function (l) { var h = LC.dictateHeard(st, l); st = h.st; out = out.concat(h.add); }); return out; };
+    var ok = eq(run([[F('hello there')], [F('hello there')]]), ['hello there'])
+      && eq(run([[F('hello')], [F('hello'), F('world')]]), ['hello', 'world'])
+      && eq(run([[F('do not send')], [F('do not send'), F('do not send until Friday')]]), ['do not send', 'do not send until Friday'])
+      && eq(run([[F('yes')], [F('yes'), F('yes')]]), ['yes', 'yes'])
+      && eq(run([[F('call the lender'), I('tomor')]]), ['call the lender']) && eq(run([[I('call the lender')]]), [])
+      && eq(run([[F('send Friday'), I('not')], [F('send Friday')]]), ['send Friday']) && eq(LC.dictateHeard(null, [F('send Friday')]).add, ['send Friday']);
+    return { pass: ok, detail: 'A repeated event goes in once; “do not send” and “do not send until Friday” both kept; identical phrases both kept; a shrinking list never re-adds a final; a new recognizer starts fresh' };
+  });
+  test('Dictate', 'The Dictate button shows only when speech is verified to stay on this device', function (LC) {
+    var M = function (o) { var b = { here: true, off: false, api: true, hasAvailable: true, hasLocal: true, status: 'available', remoteAllowed: false }; for (var k in o) b[k] = o[k]; return LC.dictateMode(b); };
+    var ok = M({}) === 'button' && ['downloadable', 'downloading', 'unavailable', 'none'].every(function (s) { return M({ status: s }) === 'tip'; })
+      && M({ hasAvailable: false, hasLocal: false, status: 'none' }) === 'tip' && M({ api: false }) === 'tip' && M({ here: false }) === 'tip' && M({ off: true }) === 'tip'
+      && M({ status: 'unavailable', remoteAllowed: true }) === 'button';
+    return { pass: ok, detail: 'Button only for on-device “available”; iPhone Safari today, downloads, no recognizer and claude.ai get the keyboard tip' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

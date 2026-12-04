@@ -216,6 +216,37 @@ var LC = (function () {
 
   function rid(p) { return (p || '') + Math.random().toString(36).slice(2, 8).toUpperCase(); }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  // Dictate (Dec 4, 2026): pure helpers, the same as in the Office. Where dictated words go (never over what he typed), which
+  // recognizer results are new (by result index only), and whether the button may show (only with speech verified on this device).
+  function dictateInsert(text, selStart, selEnd, said) {   // pure: where dictated words go. A selection is kept; the words go after it.
+    text = String(text == null ? '' : text); said = String(said == null ? '' : said).replace(/\s+/g, ' ').trim();
+    var n = text.length, num = function (v) { return v === null || v === undefined || v === '' || isNaN(+v) ? null : Math.max(0, Math.min(+v, n)); };
+    var s = num(selStart), e = num(selEnd); if (s === null) s = n; if (e === null || e < s) e = s;
+    if (!said) return { text: text, caret: e, at: e, piece: '' };
+    var before = text.slice(0, e), after = text.slice(e);
+    if (!before.trim() || /[.!?]["”)]?\s*$/.test(before)) said = said.charAt(0).toUpperCase() + said.slice(1);   // a new sentence starts with a capital
+    var pre = before && !/[\s(\[“"]$/.test(before) ? ' ' : '', post = after && !/^[\s.,!?;:)\]”"]/.test(after) ? ' ' : '';
+    return { text: before + pre + said + post + after, caret: (before + pre + said).length, at: e, piece: pre + said + post };
+  }
+  function dictateHeard(st, list) {   // pure: one batch of results [{t, final}] -> the finished phrases to add now, the words still in progress, the new state.
+    // Only by result index: a final at an index already put in is skipped; every new final index goes in whole, even if it repeats words.
+    st = st || {}; var seen = {}, k, add = [], interim = '';
+    for (k in (st.seen || {})) seen[k] = st.seen[k];   // finals put in stay put in for the life of this recognizer (a shorter list only drops trailing words in progress); a new recognizer starts with no state
+    for (var i = 0; i < (list || []).length; i++) {
+      var x = list[i] || {}, t = String(x.t == null ? '' : x.t).replace(/\s+/g, ' ').trim(); if (!t) continue;
+      if (!x.final) { interim += (interim ? ' ' : '') + t; continue; }
+      if (seen[i] !== undefined) continue;   // this index is already in
+      seen[i] = t; add.push(t);
+    }
+    return { add: add, interim: interim, st: { seen: seen } };
+  }
+  function dictateMode(o) {   // pure: 'button' only when speech is verified to stay on this device; otherwise 'tip' (the keyboard microphone)
+    // o: { here, off, api, hasAvailable, hasLocal, status, remoteAllowed }. status is SpeechRecognition.available(...) for processLocally.
+    o = o || {};
+    if (!o.here || o.off || !o.api) return 'tip';
+    if (o.hasAvailable && o.hasLocal && o.status === 'available') return 'button';
+    return o.remoteAllowed === true ? 'button' : 'tip';   // remote speech: off unless Chris decides otherwise (not in any screen)
+  }
   function money(n) { return '$' + Number(n).toLocaleString('en-US'); }
 
   /* ---------- Seed ---------- */
@@ -1057,6 +1088,6 @@ var LC = (function () {
   }
 
   return { TALKERS: TALKERS, POLICY_WORDS: POLICY_WORDS, ADJUSTABLE: ADJUSTABLE, LOCKED: LOCKED, KIND_WORDS: KIND_WORDS, TENANTS: TENANTS, MEDIA: MEDIA, STATES: STATES, SPINE: SPINE, SEED_FACTS: SEED_FACTS, BLOCKED_PHRASES: BLOCKED_PHRASES, SAVES: SAVES,
-    seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone };
+    seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone, dictateInsert: dictateInsert, dictateHeard: dictateHeard, dictateMode: dictateMode };
 })();
 if (typeof module !== 'undefined') module.exports = LC;

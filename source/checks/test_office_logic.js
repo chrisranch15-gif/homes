@@ -350,6 +350,13 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     check('emails still offer the Gmail draft', /Gmail/.test(W.keptLine('seller', false, true)), true);
   }
   check('write: the prompt carries the voice guide and only that audience’s facts', [sc.includes('Warm, direct, specific, human'), sc.includes('Riley')], [true, false]);
+  { // a helper used but defined nowhere it can be reached broke Write with me on every home with an upcoming TC date (Dec 4)
+    const uses = ['draftFacts', 'dealView', 'listingSheet', 'deskView'].filter(n => html.includes('function ' + n + '(')).filter(n => /\bday\(/.test(grab(n)) && !/\bday = /.test(grab(n)));
+    check('every function that calls day() defines it (there is no global day)', [uses, /\nfunction day\(/.test(html)], [[], false]); }
+  { // draftFacts runs with a dated TC row
+    const DF = new Function('S', 'listings', 'stageOf', 'shadowRows', 'dueAt', 'ohList', 'sheetRows', grab('draftFacts') + '; return draftFacts;');
+    let err = ''; try { DF({ sheet: {} }, () => [{ address: 'A' }], () => ({}), () => [['', 'A', 'Inspection ends', new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10)]], v => Date.parse(v + 'T12:00'), () => [], () => [])('A'); } catch (e) { err = e.message; }
+    check('draftFacts runs on a home with an upcoming TC date', err.includes('day is not defined'), false); }
   const ws = grab('writeSheet'), wg = grab('writeGo'), wo = grab('writeOut'), dv = grab('deskView');
   {
     const HOME = '13157 175th Ave E #P2', st = { sheet: { offers: [['', HOME, 'Pat Buyer', 'Riley Agent', '', 465000, 'FHA', '', '', 'Received'], ['', '13157 175th Ave E #P3', 'Jo Other', 'Kim Rival', '', 470000, 'Cash', '', '', 'Received']] },

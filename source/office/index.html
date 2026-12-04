@@ -1722,6 +1722,7 @@ function copyFindings(kind, text) {
 }
 function draftFacts(a) {   // everything the draft may use, from what the Office already loaded (no extra calls, no AI)
   const l = listings().find(x => x.address === a) || { address: a }, stg = stageOf(a), now = Date.now() - 864e5 / 2;
+  const day = t => new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });   // was undefined here: Write with me broke on any home with an upcoming TC date
   const dates = shadowRows(a).map(r => ({ r, t: dueAt(r[3]) })).filter(x => x.t && x.t >= now).sort((x, y) => x.t - y.t).slice(0, 6).map(x => ({ seller: /^seller date:/i.test(String(x.r[2])), t: String(x.r[2]).replace(/^seller date:\s*/i, '').slice(0, 90) + ' · ' + day(x.t) }));
   const ohs = ohList(a).map(r => [r[2], r[3] && r[4] ? r[3] + '–' + r[4] : ''].filter(Boolean).join(' '));
   const timeline = ((S.sheet && S.sheet.sellertl) || []).filter(r => sameHome(r[1], a) && r[2]).slice(-8).map(r => [r[0], r[2], r[3], r[4]].filter(Boolean).join(' · '));

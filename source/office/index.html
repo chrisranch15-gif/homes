@@ -1399,8 +1399,12 @@ function kitStage(a, city) {
   return { key: k, why: /coming soon/i.test(st) && k === 'ready' ? 'Coming soon' : '' };
 }
 const STAGE_AT = { ready: 0, live: 1, contract: 2, closed: 3 }, MOMENT_AT = { listed: [1, 'Says “Just listed”, so it waits for go-live'], contract: [2, 'Announces the contract, so it waits until you’re under contract'], sold: [3, 'Announces the sale, so it waits until it closes'] };
+const MOMENT_HOLD = { contract: 'Announces the contract. It waits for you: the Office can’t confirm mutual acceptance yet', sold: 'Announces the sale. It waits for you: the Office can’t confirm the closing yet' };
 function pieceState(p, stage) {   // stage from kitStage (the Sheet), so marking a home live in the Sheet changes this at once
   const m = MOMENT_AT[p.moment], at = STAGE_AT[stage] != null ? STAGE_AT[stage] : 0;
+  // Contract and sold announcements always wait in this release: matching words in Listings and Deals don't prove mutual
+  // acceptance or a closing, and the Office has no verified record of either yet (Codex @ 69ed3be). Links and other files stay.
+  if (MOMENT_HOLD[p.moment]) return { state: 'waits', why: MOMENT_HOLD[p.moment] };
   return m && at < m[0] ? { state: 'waits', why: m[1] } : p.gap ? { state: 'draft', why: p.gap } : { state: 'ready', why: '' };
 }
 const PIECE_STATE = { ready: ['Ready', 'var(--ok,#2f6b3a)'], waits: ['Waits for go-live', 'var(--muted,#8a8378)'], draft: ['Draft', 'var(--warn,#a4441f)'] };

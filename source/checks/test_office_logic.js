@@ -60,7 +60,7 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
 //    every campaign file, each with an honest state. Only "ready" counts; prepared, unconfirmed and missing never do. Writes nothing.
 function grabConst(name) { const m = html.match(new RegExp('const ' + name + ' = ([\\s\\S]*?\\});')); if (!m) throw new Error('missing const ' + name); return 'const ' + name + ' = ' + m[1] + ';'; }
 const ST_SRC = html.match(/const ST_LIVE = [^;]*;/)[0] + '\n';
-const KIT_SRC = [grabConst('ROADS'), grabConst('KIT_STATE'), grabConst('PIECE_STATE')].join('\n') + '\n' + ST_SRC + html.match(/const STAGE_AT = [^\n]*\n/)[0] + ['pieceState', 'homeKey', 'cityKey', 'filesFor', 'listingKit', 'kitUrl', 'kitFiles', 'gmailFind', 'partnerFiles', 'kitStage', 'kitBlock'].map(grab).join('\n');
+const KIT_SRC = [grabConst('ROADS'), grabConst('KIT_STATE'), grabConst('PIECE_STATE')].join('\n') + '\n' + ST_SRC + html.match(/const STAGE_AT = [^\n]*\n/)[0] + html.match(/const MOMENT_HOLD = [^\n]*\n/)[0] + ['pieceState', 'homeKey', 'cityKey', 'filesFor', 'listingKit', 'kitUrl', 'kitFiles', 'gmailFind', 'partnerFiles', 'kitStage', 'kitBlock'].map(grab).join('\n');
 const PIECES = [{ id: 'carousel-1', name: 'Instagram carousel · slide 1', kind: 'social', file: 'carousel-1.jpg', img: 'carousel-1.jpg', moment: 'listed', gap: '' },
   { id: 'carousel-2', name: 'Instagram carousel · slide 2', kind: 'social', file: 'carousel-2.jpg', img: 'carousel-2.jpg', moment: '', gap: '' },
   { id: 'agent-email', name: 'Agent email', kind: 'email', file: 'agent-email.html', img: 'agent-email.jpg', moment: 'listed', gap: '' },
@@ -97,8 +97,10 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('piece: just-listed waits before go-live', pieceState({ moment: 'listed' }, 'ready').state, 'waits');
   check('piece: just-listed is ready once live', pieceState({ moment: 'listed' }, 'live').state, 'ready');
   check('piece: under-contract waits while live', pieceState({ moment: 'contract' }, 'live').state, 'waits');
-  check('piece: under-contract ready under contract', pieceState({ moment: 'contract' }, 'contract').state, 'ready');
-  check('piece: sold waits until closed', [pieceState({ moment: 'sold' }, 'contract').state, pieceState({ moment: 'sold' }, 'closed').state], ['waits', 'ready']);
+  // Codex @ 69ed3be: status words can't prove mutual acceptance or a closing, so these always wait in this release
+  check('piece: under-contract still waits when the Sheet says contract', pieceState({ moment: 'contract' }, 'contract'), { state: 'waits', why: 'Announces the contract. It waits for you: the Office can’t confirm mutual acceptance yet' });
+  check('piece: sold waits, even when the Sheet says closed', [pieceState({ moment: 'sold' }, 'contract').state, pieceState({ moment: 'sold' }, 'closed').state], ['waits', 'waits']);
+  check('piece: just-listed and everyday files are unaffected', [pieceState({ moment: 'listed' }, 'contract').state, pieceState({}, 'closed').state], ['ready', 'ready']);
   check('piece: a missing fact makes a draft', pieceState({ gap: 'No price yet, so the price line is blank' }, 'live'), { state: 'draft', why: 'No price yet, so the price line is blank' });
   check('piece: unknown stage counts as not live', pieceState({ moment: 'listed' }, undefined).state, 'waits');
   // the stage the files go by: this exact home's Listings/Deals rows only (Codex, Dec 4)

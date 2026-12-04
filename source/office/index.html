@@ -198,19 +198,22 @@ function doneWho() { if (!S.officeMode) return caps.mcp ? 'claude.ai' : ''; if (
   const o = S.office; return String(o.me || (o.emails || [])[0] || '').toLowerCase(); }
 function doneScope() { const who = doneWho(); return who ? doneHash(SHEET + '|' + (S.officeMode ? 'office:' + who : who)) : ''; }   // '' = not signed in
 function doneUnbound(r) { return !r.scope || /^unknown:/.test(r.scope); }
+function doneOwnSheet(r) { return r.scope === 'unknown:' + doneHash(SHEET); }   // an older build tagged unsigned clears with their Sheet; only those can be sent from this Sheet
 const DONEQ_P = 'doneq.op.';
+// Set aside, never thrown away: added to doneq.bad once (the same text is not added again). False if the device wouldn't keep it.
+function doneAside(text) { const prev = store('doneq.bad'); if (prev != null && prev.split('\n').includes(text)) return true;
+  const keep = prev ? prev + '\n' + text : text; store('doneq.bad', keep); return store('doneq.bad') === keep; }
 function doneRead(k) { const raw = store(k); if (raw == null || raw === '') return null;
   try { const r = JSON.parse(raw); if (r && typeof r === 'object' && r.op && r.id && k === DONEQ_P + r.op) return r; } catch (e) { }
-  const prev = store('doneq.bad'), keep = prev ? prev + '\n' + raw : raw;   // set aside, never thrown away
-  if ((store('doneq.bad', keep), store('doneq.bad') === keep)) { storeDel(k); S.doneBad = true; doneTick++; } else S.doneStuck = true;   // stuck: left as it was, never sent
+  if (doneAside(raw)) { storeDel(k); S.doneBad = true; doneTick++; } else S.doneStuck = true;   // stuck: left as it was, never sent
   return null; }
 // One-time move of the older single-list format (doneq) into one key per record. The old list goes only once every record is safe.
 function doneMigrate() { const raw = store('doneq'); if (!raw) return;
   let q = null; try { q = JSON.parse(raw); } catch (e) { }
-  if (!Array.isArray(q)) { const prev = store('doneq.bad'), keep = prev ? prev + '\n' + raw : raw; if ((store('doneq.bad', keep), store('doneq.bad') === keep)) { storeDel('doneq'); S.doneBad = true; } else S.doneStuck = true; return; }
-  let all = true; q.forEach(r => { if (!(r && typeof r === 'object' && r.op && r.id)) { const prev = store('doneq.bad'), t = JSON.stringify(r), keep = prev ? prev + '\n' + t : t; store('doneq.bad', keep); if (store('doneq.bad') !== keep) all = false; else S.doneBad = true; return; }
-    if (store(DONEQ_P + r.op) == null && !doneSave(r)) all = false; });
-  if (all) storeDel('doneq'); else S.doneStuck = true; doneTick++; }
+  if (!Array.isArray(q)) { if (doneAside(raw)) { storeDel('doneq'); S.doneBad = true; doneTick++; } else S.doneStuck = true; return; }
+  let all = true; q.forEach(r => { if (!(r && typeof r === 'object' && r.op && r.id)) { if (doneAside(JSON.stringify(r))) S.doneBad = true; else all = false; return; }
+    if (store(DONEQ_P + r.op) == null && !doneSave(r)) all = false; });   // doneSave bumps doneTick only when it writes
+  if (all) { storeDel('doneq'); doneTick++; } else S.doneStuck = true; }
 function doneQueue() { doneMigrate(); const out = [];
   storeKeys(DONEQ_P).forEach(k => { const r = doneRead(k); if (r) out.push(r); });
   return out.sort((a, b) => (a.t || 0) - (b.t || 0) || (a.op < b.op ? -1 : 1)); }
@@ -269,7 +272,7 @@ async function flushDone(fresh, kept) {
         await append('Hub done', send.map(r => [r.at, r.id, r.how + ' · op:' + r.op, doneSubj[r.op] || ''])); if (!same()) throw 0;
         have = await doneOps(); if (!same()) throw 0; }
       ok = mine.filter(r => have.has(r.op)).map(r => r.op); }
-    catch (e) { ok = []; }
+    catch (e) { ok = []; if (e === 0 && !doneScope()) toast('Your office signed out before ' + (mine.length === 1 ? 'this clear' : 'these clears') + ' synced. ' + (mine.length === 1 ? 'It’s' : 'They’re') + ' kept on this device and sync' + (mine.length === 1 ? 's' : '') + ' after you sign in again.'); }
     finally { flushDone.busy = false; }
     if (ok.length) doneDrop(ok);
   }
@@ -299,7 +302,8 @@ function donePendingHtml() {
   const paused = saved.filter(donePaused).length;
   if (saved.length) lines.push(`${saved.length === 1 ? '1 clear is' : saved.length + ' clears are'} saved on this device and waiting to sync to your other devices${full ? ' (the list is full, so new clears stay on this device only until these go)' : ''}.${paused ? ` Your Sheet didn’t confirm ${paused === saved.length ? (paused === 1 ? 'it' : 'them') : paused + ' of them'} after two tries, so ${paused === 1 ? 'it’s' : 'they’re'} paused to avoid copies.` : ''} <button class="linkbtn" data-act="donesync">Try now</button>`);
   if (held.length) lines.push(`${held.length === 1 ? '1 clear isn’t' : held.length + ' clears aren’t'} kept on this device (it wouldn’t save ${held.length === 1 ? 'it' : 'them'}). If ${held.length === 1 ? 'it doesn’t' : 'they don’t'} sync before you leave this page, clear ${held.length === 1 ? 'it' : 'them'} again later.${saved.length ? '' : ' <button class="linkbtn" data-act="donesync">Try now</button>'}`);
-  if (unbound.length && who) lines.push(`${unbound.length === 1 ? '1 clear' : unbound.length + ' clears'} on this device ${unbound.length === 1 ? 'isn’t' : 'aren’t'} tied to any sign-in, so ${unbound.length === 1 ? 'it isn’t' : 'they aren’t'} sent. <button class="linkbtn" data-act="donebind">Send as ${esc(who)}</button> <button class="linkbtn" data-act="doneunbound">Remove ${unbound.length === 1 ? 'it' : 'them'}</button>`);
+  const own = unbound.filter(doneOwnSheet).length;
+  if (unbound.length && who) lines.push(`${unbound.length === 1 ? '1 clear' : unbound.length + ' clears'} on this device ${unbound.length === 1 ? 'isn’t' : 'aren’t'} tied to any sign-in, so ${unbound.length === 1 ? 'it isn’t' : 'they aren’t'} sent.${own < unbound.length ? ` ${own ? unbound.length - own + ' of them' : unbound.length === 1 ? 'It' : 'They'} can’t be matched to this Sheet, so only Remove is offered for ${own ? 'those' : unbound.length === 1 ? 'it' : 'them'}.` : ''} ${own ? `<button class="linkbtn" data-act="donebind">Send ${own === 1 ? 'it' : own} as ${esc(who)}</button> ` : ''}<button class="linkbtn" data-act="doneunbound">Remove ${unbound.length === 1 ? 'it' : 'them'}</button>`);
   if (other.length && S.ready && doneScope()) lines.push(`${other.length === 1 ? '1 clear' : other.length + ' clears'} from a different sign-in ${other.length === 1 ? 'stays' : 'stay'} on this device and won’t be sent. <button class="linkbtn" data-act="donediscard">Remove ${other.length === 1 ? 'it' : 'them'}</button>`);
   if (S.doneStuck) lines.push('Some clears saved on this device couldn’t be read or set aside, so they stay as they are and aren’t sent.');
   if (S.doneBad || store('doneq.bad')) lines.push('Some clears saved earlier on this device couldn’t be read. They’re set aside, not sent. <button class="linkbtn" data-act="donebad">Remove them</button>');
@@ -972,7 +976,7 @@ function needs() {
     out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${r[1]}`, s: 'Their sneak-peek page and email are ready. Send it whenever you like; it’s in your drafts.',
       acts: `${r[3] ? `<a class="pill" href="${esc(r[3])}" target="_blank" rel="noopener">Open the email</a>` : ''}${r[4] ? `<a class="pill ghost" href="${esc(r[4])}" target="_blank" rel="noopener">See their page</a>` : ''}<button class="pill ghost" data-act="pvsent" data-k="${esc(k)}" data-t="${esc(r[1])}">I sent it</button>` }); });
   Object.values(shoots()).forEach(x => { const k = hk(x.address); const when = toDate(x.ready); if (!x.address || pv[k] || !/ready|deliver/i.test(x.status || '') || !when || Date.now() - when > 5 * 864e5) return;   // only fresh deliveries (last 5 days)
-    if (!ids.has('pvstart:' + k)) { markStarted({ id: 'pvstart:' + k, subject: x.address }, 'started'); runLaunchNow(x.address, true); }   // start it the moment the Office sees the photos are in
+    if (!ids.has('pvstart:' + k) && !doneBlocked()) { markStarted({ id: 'pvstart:' + k, subject: x.address }, 'started'); runLaunchNow(x.address, true); }   // start it the moment the Office sees the photos are in
     out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${x.address}`, s: 'Making the sellers’ sneak-peek page and email now. It shows up here in a few minutes.', acts: `<button class="pill ghost" data-act="pvgo" data-a="${esc(x.address)}">Start it again</button>` }); });
   return out;
 }
@@ -2427,10 +2431,13 @@ document.addEventListener('click', async e => {
   }
   else if (a === 'donesync') { const wait = doneWait(); if (wait) toast(wait.replace(/^It syncs/, 'These sync')); else { doneBump(donePending().mine.filter(donePaused).map(r => r.op), DONE_TRIES - 1); flushDone().then(() => { if (donePending().mine.length) toast('Still waiting. Your Sheet didn’t confirm them yet.'); }); } }
   else if (a === 'donebad') { if (b.dataset.sure) { store('doneq.bad', ''); S.doneBad = false; render(); toast('Removed from this device. Nothing was sent.'); } else { b.dataset.sure = '1'; b.textContent = 'Tap again to remove'; } }
-  else if (a === 'donebind') { const scope = doneScope(), { unbound } = donePending(); if (!scope) toast(doneBlocked().replace(' Nothing was cleared.', ''));   // only on a tap, only while signed in
-    else if (b.dataset.sure) { unbound.forEach(r => doneEdit(r.op, x => { x.scope = scope; })); render(); flushDone(); toast('Sending ' + (unbound.length === 1 ? 'it' : 'them') + ' as ' + doneWho() + '.'); } else { b.dataset.sure = '1'; b.textContent = 'Tap again to send ' + unbound.length + ' as ' + doneWho(); } }
-  else if (a === 'doneunbound') { const { unbound } = donePending(); if (b.dataset.sure) { doneDrop(unbound.map(r => r.op)); render(); toast('Removed from this device. Nothing was sent.'); } else { b.dataset.sure = '1'; b.textContent = 'Tap again to remove ' + unbound.length; } }
-  else if (a === 'donediscard') { const { other } = donePending(); if (b.dataset.sure) { doneDrop(other.map(r => r.op)); render(); toast('Removed from this device. Nothing was sent.'); } else { b.dataset.sure = '1'; b.textContent = 'Tap again to remove ' + other.length; } }
+  // Send as, Remove: the second tap acts on exactly the clears, count and sign-in the first tap named, or on nothing.
+  else if (a === 'donebind') { const scope = doneScope(), who = doneWho(), mine = donePending().unbound.filter(doneOwnSheet).map(r => r.op); if (!scope) toast(doneBlocked().replace(' Nothing was cleared.', ''));   // only on a tap, only while signed in
+    else if (b.dataset.sure) { const ops = JSON.parse(b.dataset.ops || '[]'); if (b.dataset.who !== who || b.dataset.scope !== scope || ops.some(o => !mine.includes(o))) { render(); toast('That list changed. Nothing was sent; check it and tap again.'); }
+      else { ops.forEach(o => doneEdit(o, x => { x.scope = scope; })); render(); flushDone(); toast('Sending ' + (ops.length === 1 ? 'it' : ops.length) + ' as ' + who + '.'); } }
+    else if (mine.length) { b.dataset.sure = '1'; b.dataset.ops = JSON.stringify(mine); b.dataset.who = who; b.dataset.scope = scope; b.textContent = 'Tap again to send ' + mine.length + ' as ' + who; } }
+  else if (a === 'doneunbound') { const now = donePending().unbound.map(r => r.op); if (b.dataset.sure) { const ops = JSON.parse(b.dataset.ops || '[]'), go = ops.filter(o => now.includes(o)); doneDrop(go); render(); toast(go.length ? 'Removed from this device. Nothing was sent.' : 'Nothing to remove.'); } else { b.dataset.sure = '1'; b.dataset.ops = JSON.stringify(now); b.textContent = 'Tap again to remove ' + now.length; } }
+  else if (a === 'donediscard') { const now = donePending().other.map(r => r.op); if (b.dataset.sure) { const ops = JSON.parse(b.dataset.ops || '[]'), go = ops.filter(o => now.includes(o)); doneDrop(go); render(); toast(go.length ? 'Removed from this device. Nothing was sent.' : 'Nothing to remove.'); } else { b.dataset.sure = '1'; b.dataset.ops = JSON.stringify(now); b.textContent = 'Tap again to remove ' + now.length; } }
   else if (a === 'mdone' && Date.now() - (S.inboxMoved || 0) < 700) toast('The list just updated. Check the email and tap ✕ again.');
   else if (a === 'mdone') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m && markDone(m, 'cleared') !== false) { render(); toast('Cleared. It’s under “cleared” if you need it.'); } }
   else if (a === 'later') { S.showLater = true; render(); }
@@ -2455,7 +2462,7 @@ document.addEventListener('click', async e => {
   else if (a === 'nclear') { if (markDone({ id: b.dataset.k, subject: b.dataset.t }, 'cleared') !== false) { render(); toast('Cleared. It comes back only if something changes.'); } }
   else if (a === 'ndecline') { const k = b.dataset.k, t = b.dataset.t, it = needs().find(x => nkey(x) === k), soc = it && it.soc;   // a declined social set with a why gets redone now (Chris, Dec 1, 2026)
     sheet(`<p class="date">Decline</p><h3>${esc(t)}</h3><form id="declf"><div class="field"><label for="dw">What’s not right? ${soc ? '' : '(optional)'}</label><textarea id="dw" name="w" ${soc ? 'required ' : ''}placeholder="Wrong photo on the first post"></textarea></div><p class="s" style="margin:-4px 0 14px">Nothing goes out. ${soc ? 'Tell me what to change and I’ll redo these posts right away. The new ones come back here for your OK.' : 'What you write here goes into your weekly review so the next one is better.'}</p><div class="acts"><button class="pill">Decline</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
-    $('#declf').onsubmit = async e => { e.preventDefault(); const w = e.target.w.value.trim();
+    $('#declf').onsubmit = async e => { e.preventDefault(); const w = e.target.w.value.trim(), no = doneBlocked(); if (no) return toast(no);   // signed out: nothing redone, nothing declined
       if (w && soc) { const btn = e.target.querySelector('button'); btn.disabled = true;
         try { await socRedo(soc, w); } catch (err) { btn.disabled = false; return toast('Couldn’t start the redo, so nothing changed. Try again in a moment.'); } }
       markDone({ id: k, subject: t }, 'declined'); if (w) append('Papercuts', [[nowStamp(), 'Chris', 'Office · ' + t, '', '', 'Declined: ' + w, '', 'New', '', 'from Chris']]).catch(() => { });
@@ -2474,7 +2481,7 @@ document.addEventListener('click', async e => {
   else if (a === 'rmask') removeAsk(x);
   else if (a === 'title') titleSheet(x);
   else if (a === 'asktc') { CHAT.length = 0; concierge(); TCDEAL = x; CHAT.tc = x; const h = $('#sheet .date'); if (h) h.textContent = 'Your TC · ' + x; const q = $('#cgq'); if (q) { q.placeholder = 'Ask about ' + x.split(',')[0] + ', or tell me what to check'; q.focus(); } }
-  else if (a === 'bfix') { const bad = b.dataset.b.toLowerCase(), good = b.dataset.m, id = b.dataset.id; b.disabled = true;   // one fix reaches every place the wrong address lives (whole addresses only)
+  else if (a === 'bfix') { const bad = b.dataset.b.toLowerCase(), good = b.dataset.m, id = b.dataset.id; if (doneBlocked()) return toast(doneBlocked().replace('Nothing was cleared.', 'Nothing was changed.')); b.disabled = true;   // one fix reaches every place the wrong address lives (whole addresses only)
     try { let n = 0; const rs = ((S.sheet && S.sheet.dcontacts) || []).filter(r => String(r[3] || '').toLowerCase().trim() === bad), adds = [], seenH = {};
       rs.forEach(r => { if (seenH[hk(r[0])]) return; seenH[hk(r[0])] = 1; adds.push([r[0], 'Remove', '', bad, '', '', 'Chris (bounced)', nowStamp()], [r[0], r[1], r[2], good, r[4], r[5], 'Chris (fixed after bounce)', nowStamp()]); });
       if (adds.length) { await append('Deal contacts', adds); S.sheet.dcontacts = (S.sheet.dcontacts || []).concat(adds); n += adds.length / 2; }
@@ -2483,7 +2490,7 @@ document.addEventListener('click', async e => {
       S.bounces = (S.bounces || []).filter(x => x.id !== id); markDone({ id: 'bounce:' + id, subject: bad }, 'cleared'); render();
       toast(n ? `Fixed in ${n} place${n === 1 ? '' : 's'}. ${good} is used from now on.` : `Nothing on file used ${bad}. Use ${good} next time; the send check will catch it.`); } catch (e) { b.disabled = false; toast('Not fixed. ' + (e.message || 'Try again.')); } }
   else if (a === 'listwrite') listSheet(b.dataset.k, Number(b.dataset.n) || 0);
-  else if (a === 'listgo') { const f = $('#lsf'), title = f.t.value.trim(), m = f.m.value.trim(); if (!title || !m) return toast('Add a subject and a message.'); b.disabled = true;
+  else if (a === 'listgo') { const f = $('#lsf'), title = f.t.value.trim(), m = f.m.value.trim(); if (!title || !m) return toast('Add a subject and a message.'); if (doneBlocked()) return toast(doneBlocked().replace('Nothing was cleared.', 'Nothing was approved.')); b.disabled = true;
     const row = [nowStamp(), 'The Retreat at Glacier Pointe', title, m, '', 'Approved', '', b.dataset.k + ':' + Date.now().toString(36)].map(c => /^[=+\-@]/.test(String(c)) ? "'" + c : c);   // he wrote it and tapped Send: that's the approval
     try { await append('Follower notices', [row]); (S.sheet.fnotices = S.sheet.fnotices || []).push(row); { const c = needs().find(x => /Clubhouse news list/.test(x.t)); if (c) markDone({ id: nkey(c), subject: c.t }, 'cleared'); } close(); render(); toast('Approved. It goes out within 15 minutes (or at 8 AM).'); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
   else if (a === 'fnopen') fnSheet(Number(b.dataset.i));
@@ -2572,7 +2579,7 @@ document.addEventListener('click', async e => {
   else if (a === 'buyeraddgo') { const f = $('#baf'); if (!f.reportValidity()) return; const v = Object.fromEntries(new FormData(f)), code = newBuyerCode(v.names); b.disabled = true;
     const r = [code, v.names, v.agent, nowStamp(), 'Getting started', '', '', '', '', v.phone || '', (v.email || '').toLowerCase(), 'Added in the Office', ''];
     try { await append('Buyers', [r]); (S.sheet.buyers = S.sheet.buyers || []).push(r); render(); buyerSheet(code); toast('Portal ready. Code ' + code); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
-  else if (a === 'leaddone') { const id = b.dataset.k; doneLocal(id); render(); toast('Handled. It’s off your list.'); doneWrite([nowStamp(), id, 'Handled by call or text', x || '']); }
+  else if (a === 'leaddone') { if (markDone({ id: b.dataset.k, subject: x || '' }, 'Handled by call or text') === false) return; render(); toast('Handled. It’s off your list.'); }
   else if (a === 'sellerdates') sellerDatesSheet(x);
   else if (a === 'offeraccept') { const n = +b.dataset.r, r = ((S.sheet && S.sheet.offers) || [])[n - 2];
     if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again: ' + offerWho(r || []) + ' accepted'; b.classList.remove('ghost'); return; }
@@ -2582,7 +2589,7 @@ document.addEventListener('click', async e => {
   else if (a === 'offermail') { const t = b.dataset.t, ad = ($('#sheet h3') && $('#sheet .date').textContent) || ''; S.offerMail = Object.assign({}, S.offerMail, { [t]: 'loading' }); const re = () => { const a2 = listings().find(l => l.address.toUpperCase() === ad.toUpperCase()); offersSheet(a2 ? a2.address : ad); }; re();
     try { const g = await tool('Gmail', 'get_thread', { threadId: t, messageFormat: 'PLAIN_TEXT' }); S.offerMail[t] = ((g && g.messages) || []).filter(m => !/no-?reply|do-?not-?reply|mailer-daemon|notifications?@/i.test(m.sender || '')); }
     catch (err) { S.offerMail[t] = { error: err.message || 'not available' }; } re(); }
-  else if (a === 'fbok') { const id = 'fb:' + b.dataset.k; doneLocal(id); render(); toast('Removed. Feedback is in.'); doneWrite([nowStamp(), id, 'Feedback received', x || '']); }
+  else if (a === 'fbok') { if (markDone({ id: 'fb:' + b.dataset.k, subject: x || '' }, 'Feedback received') === false) return; render(); toast('Removed. Feedback is in.'); }
   else if (a === 'tccall') { b.disabled = true; tcCall(b.dataset.k, b.dataset.v); }
   else if (a === 'tcsend') { b.disabled = true; tcSend(b.dataset.k); }
   else if (a === 'tcsavesend') { const f = b.closest('form'); if (!f) return; if (/\[\s*chris\b/i.test(f.subject.value + ' ' + f.body.value)) return toast('Fill in the [Chris …] spot first.');

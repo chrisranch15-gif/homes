@@ -101,7 +101,8 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('piece: unknown stage counts as not live', pieceState({ moment: 'listed' }, undefined).state, 'waits');
   // the stage the files go by: this exact home's Listings/Deals rows only (Codex, Dec 4)
   {
-    const KS = (rows, ds) => new Function('S', 'deals', grabConst('ROADS') + '\n' + ['homeKey', 'cityKey', 'kitStage'].map(grab).join('\n') + '; return kitStage;')({ sheet: { listings: [['Address']].concat(rows) } }, () => ds || []);
+    const toDate = v => { const t = Date.parse(v); return isNaN(t) ? null : t; };
+    const KS = (rows, ds) => new Function('S', 'toDate', grabConst('ROADS') + '\n' + ['homeKey', 'cityKey', 'kitStage'].map(grab).join('\n') + '; return kitStage;')({ sheet: { listings: [['Address']].concat(rows), deals: (ds || []).map(x => ['', x.address, x.side || 'Listing', x.status, '', '', '', x.contract || '']) } }, toDate);
     check('stage: Coming soon is not live, even with a page', KS([['13157 175th Ave E #P2', 'Bonney Lake', 465000, 'Coming soon', '', 'https://homes.ranchpnw.com/13157']])('13157 175th Ave E #P2', 'Bonney Lake').key, 'ready');
     check('stage: Active is live', KS([['13157 175th Ave E #P2', 'Bonney Lake (Tehaleh)', 465000, 'Active']])('13157 175th Ave E #P2', 'Bonney Lake').key, 'live');
     check('stage: an accepted offer alone doesn’t make it under contract', KS([['4242 Practice Ln E', 'Practice', 1, 'Active']])('4242 Practice Ln E', 'Practice').key, 'live');
@@ -109,6 +110,9 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     check('stage: two units at different stages stay apart', [KS([['100 Main St #53', 'Tacoma', 1, 'Pending'], ['100 Main St #54', 'Tacoma', 1, 'Active']])('100 Main St #54', 'Tacoma').key, KS([['100 Main St #53', 'Tacoma', 1, 'Pending'], ['100 Main St #54', 'Tacoma', 1, 'Active']])('100 Main St #53', 'Tacoma').key], ['live', 'contract']);
     check('stage: another unit’s sale doesn’t unlock sold pieces', KS([['100 Main St #54', 'Tacoma', 1, 'Active']], [{ address: '100 Main St #53', status: 'Closed' }])('100 Main St #54', 'Tacoma').key, 'live');
     check('stage: the same street in another city never lends its deal', KS([['9 Oak Ave', 'Tacoma', 1, 'Active'], ['9 Oak Ave', 'Puyallup', 1, 'Sold']], [{ address: '9 Oak Ave', status: 'Closed' }])('9 Oak Ave', 'Tacoma').key, 'live');
+    check('stage: an old buy-side deal on the same home doesn’t make it sold', KS([['9 Oak Ave', 'Tacoma', 1, 'Active']], [{ address: '9 Oak Ave', side: 'Buyer', status: 'Closed' }])('9 Oak Ave', 'Tacoma').key, 'live');
+    check('stage: a terminated contract isn’t under contract', KS([['9 Oak Ave', 'Tacoma', 1, 'Active']], [{ address: '9 Oak Ave', status: 'Contract terminated' }])('9 Oak Ave', 'Tacoma').key, 'live');
+    check('stage: a deal dated before this listing doesn’t count', KS([['9 Oak Ave', 'Tacoma', 1, 'Active', '', '', '', '', '2026-11-20']], [{ address: '9 Oak Ave', status: 'Closed', contract: '2021-05-01' }])('9 Oak Ave', 'Tacoma').key, 'live');
     check('stage: no Listings row unlocks nothing', KS([])('9 Oak Ave', 'Tacoma').key, 'ready');
     check('stage: a blank status is not live', KS([['9 Oak Ave', 'Tacoma', 1, '']])('9 Oak Ave', 'Tacoma').key, 'ready');
     check('stage: the kit uses it, not stageOf', /listingKit\(l, filesFor\(a, l\.city\), Object\.fromEntries\(LAUNCH_LOOKS\), kitStage\(a, l\.city\)\.key\)/.test(grab('kitBlock')), true);
@@ -177,7 +181,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   const HOME = '4242 Practice Ln E';
   const L = { address: HOME, city: 'Practice', price: 650000, status: 'Active', sellers: 'Practice sellers', page: 'https://homes.ranchpnw.com/4242', code: 'PRAC-0001', listed: Date.now() - 3 * 864e5 };
   const stubs = {
-    listings: () => [L], stageOf: () => ({ key: 'live', label: 'Live' }), shootFor: () => null, S: { sheet: { marketing: [], docs: [], listings: [[HOME, 'Practice', 650000, 'Active']] }, codeSure: null }, deals: () => [], CALENDARS: [],
+    listings: () => [L], stageOf: () => ({ key: 'live', label: 'Live' }), shootFor: () => null, S: { sheet: { marketing: [], docs: [], listings: [[HOME, 'Practice', 650000, 'Active']] }, codeSure: null }, deals: () => [], CALENDARS: [], toDate: v => { const t = Date.parse(v); return isNaN(t) ? null : t; },
     hk: new Function(grab('hk') + '; return hk;')(), offersFor: () => [['', HOME, 'Buyer', '', '', 640000]], offerAccepted: () => false, offerWho: () => 'Buyer',
     SocialUI: undefined, setsFor: () => [], lastPosted: () => 0, shortDay: () => '', esc: s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
     doneIds: () => new Set(), shootAppt: () => '', shootDate: () => '', socialAsked: () => false, money: n => '$' + n, STAGES: [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Under contract'], ['closed', 'Closed']],

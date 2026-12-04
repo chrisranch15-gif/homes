@@ -59,7 +59,8 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
 // 5. The listing kit on the main listing screen (Chris, Dec 3-4, 2026): property page, shareable gallery, private seller portal and
 //    every campaign file, each with an honest state. Only "ready" counts; prepared, unconfirmed and missing never do. Writes nothing.
 function grabConst(name) { const m = html.match(new RegExp('const ' + name + ' = ([\\s\\S]*?\\});')); if (!m) throw new Error('missing const ' + name); return 'const ' + name + ' = ' + m[1] + ';'; }
-const KIT_SRC = [grabConst('ROADS'), grabConst('KIT_STATE'), grabConst('PIECE_STATE')].join('\n') + '\n' + html.match(/const STAGE_AT = [^\n]*\n/)[0] + ['pieceState', 'homeKey', 'cityKey', 'filesFor', 'listingKit', 'kitUrl', 'kitFiles', 'gmailFind', 'partnerFiles', 'kitStage', 'kitBlock'].map(grab).join('\n');
+const ST_SRC = html.match(/const ST_LIVE = [^;]*;/)[0] + '\n';
+const KIT_SRC = [grabConst('ROADS'), grabConst('KIT_STATE'), grabConst('PIECE_STATE')].join('\n') + '\n' + ST_SRC + html.match(/const STAGE_AT = [^\n]*\n/)[0] + ['pieceState', 'homeKey', 'cityKey', 'filesFor', 'listingKit', 'kitUrl', 'kitFiles', 'gmailFind', 'partnerFiles', 'kitStage', 'kitBlock'].map(grab).join('\n');
 const PIECES = [{ id: 'carousel-1', name: 'Instagram carousel · slide 1', kind: 'social', file: 'carousel-1.jpg', img: 'carousel-1.jpg', moment: 'listed', gap: '' },
   { id: 'carousel-2', name: 'Instagram carousel · slide 2', kind: 'social', file: 'carousel-2.jpg', img: 'carousel-2.jpg', moment: '', gap: '' },
   { id: 'agent-email', name: 'Agent email', kind: 'email', file: 'agent-email.html', img: 'agent-email.jpg', moment: 'listed', gap: '' },
@@ -79,7 +80,8 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('kit: files reason counts each state', all[3].why, 'Estate Editorial look · 2 ready · 2 wait for go-live · 1 draft · 1 missing');
   check('kit: the portal reason never repeats the code', all[2].why.indexOf('PRAC-0001'), -1);
   check('kit: a code alone is not access', all[2].why, 'Code saved on the listing · Practice sellers. Whether the sellers’ access is on isn’t checked from this screen.');
-  check('kit: the Sheet page link wins over the built one', listingKit({ page: 'https://homes.ranchpnw.com/4242-x' }, FULL, looks)[0].href, 'https://homes.ranchpnw.com/4242-x');
+  check('kit: a saved link that isn’t this listing’s page stays openable but says Check', [listingKit({ page: 'https://homes.ranchpnw.com/4242-x' }, FULL, looks)[0].href, listingKit({ page: 'https://homes.ranchpnw.com/4242-x' }, FULL, looks)[0].state], ['https://homes.ranchpnw.com/4242-x', 'check']);
+  check('kit: a saved link with no page in the site files is Check', listingKit({ page: 'https://homes.ranchpnw.com/4242' }, null, looks)[0].state, 'check');
   check('kit: built page with no Listings link is not ready', st({}, FULL)[0], 'page:prepared');
   check('kit: coming soon page says so', listingKit({ page: 'https://homes.ranchpnw.com/4242' }, Object.assign({}, FULL, { soon: true }), looks)[0].why, 'homes.ranchpnw.com/4242 · Coming soon version, hidden from search');
   check('kit: no portal code says why', listingKit({}, FULL, looks)[2].why, 'No portal code yet. It’s made when you launch.');
@@ -102,20 +104,37 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   // the stage the files go by: this exact home's Listings/Deals rows only (Codex, Dec 4)
   {
     const toDate = v => { const t = Date.parse(v); return isNaN(t) ? null : t; };
-    const KS = (rows, ds) => new Function('S', 'toDate', grabConst('ROADS') + '\n' + ['homeKey', 'cityKey', 'kitStage'].map(grab).join('\n') + '; return kitStage;')({ sheet: { listings: [['Address']].concat(rows), deals: (ds || []).map(x => ['', x.address, x.side || 'Listing', x.status, '', '', '', x.contract || '']) } }, toDate);
+    const KS = (rows, ds) => new Function('S', 'toDate', grabConst('ROADS') + '\n' + ST_SRC + ['homeKey', 'cityKey', 'kitStage'].map(grab).join('\n') + '; return kitStage;')({ sheet: { listings: [['Address']].concat(rows), deals: (ds || []).map(x => ['', x.address, x.side || 'Listing', x.status, '', '', '', x.contract === undefined ? '2026-12-01' : x.contract]) } }, toDate);
     check('stage: Coming soon is not live, even with a page', KS([['13157 175th Ave E #P2', 'Bonney Lake', 465000, 'Coming soon', '', 'https://homes.ranchpnw.com/13157']])('13157 175th Ave E #P2', 'Bonney Lake').key, 'ready');
     check('stage: Active is live', KS([['13157 175th Ave E #P2', 'Bonney Lake (Tehaleh)', 465000, 'Active']])('13157 175th Ave E #P2', 'Bonney Lake').key, 'live');
     check('stage: an accepted offer alone doesn’t make it under contract', KS([['4242 Practice Ln E', 'Practice', 1, 'Active']])('4242 Practice Ln E', 'Practice').key, 'live');
     check('stage: Deals says mutual → under contract', KS([['4242 Practice Ln E', 'Practice', 1, 'Active']], [{ address: '4242 Practice Ln E', status: 'Mutual acceptance' }])('4242 Practice Ln E', 'Practice').key, 'contract');
     check('stage: two units at different stages stay apart', [KS([['100 Main St #53', 'Tacoma', 1, 'Pending'], ['100 Main St #54', 'Tacoma', 1, 'Active']])('100 Main St #54', 'Tacoma').key, KS([['100 Main St #53', 'Tacoma', 1, 'Pending'], ['100 Main St #54', 'Tacoma', 1, 'Active']])('100 Main St #53', 'Tacoma').key], ['live', 'contract']);
     check('stage: another unit’s sale doesn’t unlock sold pieces', KS([['100 Main St #54', 'Tacoma', 1, 'Active']], [{ address: '100 Main St #53', status: 'Closed' }])('100 Main St #54', 'Tacoma').key, 'live');
-    check('stage: the same street in another city never lends its deal', KS([['9 Oak Ave', 'Tacoma', 1, 'Active'], ['9 Oak Ave', 'Puyallup', 1, 'Sold']], [{ address: '9 Oak Ave', status: 'Closed' }])('9 Oak Ave', 'Tacoma').key, 'live');
+    check('stage: the same street in another city never lends its deal (Check, not sold)', KS([['9 Oak Ave', 'Tacoma', 1, 'Active'], ['9 Oak Ave', 'Puyallup', 1, 'Sold']], [{ address: '9 Oak Ave', status: 'Closed' }])('9 Oak Ave', 'Tacoma').key, 'check');
     check('stage: an old buy-side deal on the same home doesn’t make it sold', KS([['9 Oak Ave', 'Tacoma', 1, 'Active']], [{ address: '9 Oak Ave', side: 'Buyer', status: 'Closed' }])('9 Oak Ave', 'Tacoma').key, 'live');
     check('stage: a terminated contract isn’t under contract', KS([['9 Oak Ave', 'Tacoma', 1, 'Active']], [{ address: '9 Oak Ave', status: 'Contract terminated' }])('9 Oak Ave', 'Tacoma').key, 'live');
     check('stage: a deal dated before this listing doesn’t count', KS([['9 Oak Ave', 'Tacoma', 1, 'Active', '', '', '', '', '2026-11-20']], [{ address: '9 Oak Ave', status: 'Closed', contract: '2021-05-01' }])('9 Oak Ave', 'Tacoma').key, 'live');
     check('stage: no Listings row unlocks nothing', KS([])('9 Oak Ave', 'Tacoma').key, 'ready');
     check('stage: a blank status is not live', KS([['9 Oak Ave', 'Tacoma', 1, '']])('9 Oak Ave', 'Tacoma').key, 'ready');
-    check('stage: the kit uses it, not stageOf', /listingKit\(l, filesFor\(a, l\.city\), Object\.fromEntries\(LAUNCH_LOOKS\), kitStage\(a, l\.city\)\.key\)/.test(grab('kitBlock')), true);
+    check('stage: the kit uses it, not stageOf', /const stg = kitStage\(a, l\.city\), parts = listingKit\(l, filesFor\(a, l\.city\), Object\.fromEntries\(LAUNCH_LOOKS\), stg\.key\)/.test(grab('kitBlock')), true);
+    // Codex P1 @ 4f57d98: newest deal decides, exact words only, unsure is Check
+    const A = [['9 Oak Ave', 'Tacoma', 1, 'Active']], ok = (ds, rows) => KS(rows || A, ds)('9 Oak Ave', 'Tacoma').key;
+    check('stage: pending then terminated is not under contract', ok([{ address: '9 Oak Ave', status: 'Pending' }, { address: '9 Oak Ave', status: 'Terminated' }]), 'live');
+    check('stage: Listings still Pending after a termination is Check', ok([{ address: '9 Oak Ave', status: 'Pending' }, { address: '9 Oak Ave', status: 'Terminated' }], [['9 Oak Ave', 'Tacoma', 1, 'Pending']]), 'check');
+    check('stage: pending a hold is not under contract', ok([{ address: '9 Oak Ave', status: 'Pending' }, { address: '9 Oak Ave', status: 'On hold' }]), 'live');
+    check('stage: “mutual acceptance not confirmed” unlocks nothing', ok([{ address: '9 Oak Ave', status: 'Mutual acceptance not confirmed' }]), 'live');
+    check('stage: “pending mutual confirmation” is Check, not contract', ok([{ address: '9 Oak Ave', status: 'Pending mutual confirmation' }]), 'check');
+    check('stage: “no mutual acceptance” unlocks nothing', ok([{ address: '9 Oak Ave', status: 'No mutual acceptance' }]), 'live');
+    check('stage: Pending with no contract date is Check', ok([{ address: '9 Oak Ave', status: 'Pending', contract: '' }]), 'check');
+    check('stage: Under contract with a date is contract', ok([{ address: '9 Oak Ave', status: 'Under contract' }]), 'contract');
+    check('stage: a stale deal from before this listing is ignored', ok([{ address: '9 Oak Ave', status: 'Pending', contract: '2020-01-01' }], [['9 Oak Ave', 'Tacoma', 1, 'Active', '', '', '', '', '2026-11-20']]), 'live');
+    check('stage: two Listings rows for one home is Check', ok([], [['9 Oak Ave', 'Tacoma', 1, 'Active'], ['9 Oak Ave', 'Tacoma', 1, 'Pending']]), 'check');
+    check('stage: a Listings row with no city is Check', ok([], [['9 Oak Ave', '', 1, 'Active']]), 'check');
+    check('stage: no city asked for is Check', KS(A)('9 Oak Ave', '').key, 'check');
+    check('stage: a status word it doesn’t know is Check', ok([], [['9 Oak Ave', 'Tacoma', 1, 'Activ']]), 'check');
+    check('stage: real Sheet shapes (19917 Pending + dated deal; 11532 Active + Active deal)', [KS([['19917 145th St E', 'Bonney Lake (Tehaleh)', 1, 'Pending']], [{ address: '19917 145th St E', status: 'Pending', contract: '2026-11-24' }])('19917 145th St E', 'Bonney Lake (Tehaleh)').key, KS([['11532 SE 173rd St #53', 'Renton', 1, 'Active']], [{ address: '11532 SE 173rd St #53', status: 'Active', contract: '' }])('11532 SE 173rd St #53', 'Renton').key], ['contract', 'live']);
+    check('stage: 239 as it is today (Preparing) is before launch', KS([['239 S 301st St, Federal Way, WA 98003', 'Federal Way', '', 'Preparing']])('239 S 301st St, Federal Way, WA 98003', 'Federal Way').key, 'ready');
   }
   // a partner's file (Rich Hunt's loan flyer) opens from Gmail; it's never copied to the public site
   {

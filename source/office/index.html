@@ -1342,7 +1342,8 @@ function listingKit(l, k, looks, stage) {
   const H = 'https://homes.ranchpnw.com/', amb = !!(k && k.ambiguous); if (amb) k = null;
   const look = (k && k.look) || '', ps = ((k && k.pieces) || []).map(p => Object.assign({}, p, pieceState(p, stage))), lookName = (looks && looks[look]) || look, n = st => ps.filter(p => p.state === st).length;
   const built = !!(k && k.page), page = l.page || '';
-  const pageRow = page ? { state: 'ready', href: page, why: page.replace(/^https?:\/\//, '') + (k && k.soon ? ' · Coming soon version, hidden from search' : '') }
+  const mine = built && page.replace(/^https?:\/\/(www\.)?/, '').replace(/\.html$|\/$/, '') === 'homes.ranchpnw.com/' + k.key;   // the saved link is this listing's page in the site files
+  const pageRow = page ? { state: mine ? 'ready' : 'check', href: page, why: page.replace(/^https?:\/\//, '') + (mine ? (k.soon ? ' · Coming soon version, hidden from search' : '') : ' · saved on your listing, but it isn’t this listing’s page in the site files, so check it opens') }
     : built ? { state: 'prepared', href: H + k.key, why: 'Built' + (k.soon ? ' as a Coming soon page' : '') + ', but your Listings row has no page link yet' }
     : { state: 'missing', why: 'Not built yet. It goes up when you approve the launch.' };
   const g = (k && k.gallery) || 'none';
@@ -1360,22 +1361,32 @@ function listingKit(l, k, looks, stage) {
   if (amb) rows.forEach(x => { if (x.id !== 'portal' && x.id !== 'page') Object.assign(x, { state: 'check', href: '', pieces: [], why: 'More than one home in the files matches this address, so nothing is shown until that’s sorted out.' }); });
   return rows.map(x => Object.assign(x, { ready: x.state === 'ready' }));
 }
-// The stage the campaign files go by (Codex, Dec 4): only what the Sheet says about this exact home (street, unit and city), never an accepted offer
-// alone, and Coming soon is not live. Two homes that can't be told apart, or no row at all, unlock nothing.
+// The stage the campaign files go by (Codex, Dec 4): only exact status words about this exact home (street, unit and city), never an accepted
+// offer alone, and Coming soon is not live. The newest listing-side deal decides: a termination or hold cancels an older pending row.
+// Anything the Office can't read for sure (two rows, no city, a status word it doesn't know, a contract with no date) is Check, which unlocks nothing.
+const ST_LIVE = /^(active|live|for sale)$/i, ST_CONTRACT = /^(pending|pending (inspection|feasibility|financing|short sale)|under contract|mutual acceptance)$/i,
+  ST_CLOSED = /^(sold|closed)$/i, ST_BEFORE = /^(|preparing|coming soon|pre-?listing|draft)$/i, ST_OFF = /cancel|terminat|fail|withdr|expir|hold|back on market|\b(not|no|unconfirmed|unclear|awaiting|waiting)\b/i;
 function kitStage(a, city) {
-  const same = r => homeKey(r[0]) === homeKey(a) && (!city || !r[1] || cityKey(r[1]) === cityKey(city));
-  const raw = ((S.sheet && S.sheet.listings) || []).filter(r => r[0] && r[0] !== 'Address' && !/^removed$/i.test(r[3] || ''));
-  const mine = raw.filter(same), row = mine[mine.length - 1], st = String((row && row[3]) || '');
-  const others = raw.filter(r => homeKey(r[0]) === homeKey(a) && !same(r)).length;   // the same street address in another city: the Deals tab has no city, so it can't be trusted
-  // Deals: listing-side rows for this home only, newest last, never one from before this listing (an old purchase) and never a cancelled one
-  const listed = row ? toDate(row[8]) : null;
-  const ds = others ? [] : ((S.sheet && S.sheet.deals) || []).filter(r => r[1] && homeKey(r[1]) === homeKey(a) && /list|sell/i.test(String(r[2] || '')) && !/cancel|terminat|fail|withdr|expir/i.test(String(r[3] || ''))
-    && !(listed && toDate(r[7]) && toDate(r[7]) < listed)), d = ds[ds.length - 1], dst = String((d && d[3]) || '');
-  if (!row) return { key: 'ready', why: 'No Listings row for this exact address' };
-  if (/sold|closed/i.test(st) || /closed|sold/i.test(dst)) return { key: 'closed' };
-  if (/pending|contract/i.test(st) || /pending|contract|mutual/i.test(dst)) return { key: 'contract' };
-  if (/\b(active|live|for sale)\b/i.test(st) && !/coming soon/i.test(st)) return { key: 'live' };
-  return { key: 'ready', why: /coming soon/i.test(st) ? 'Coming soon' : '' };
+  const want = homeKey(a), c = cityKey(city), norm = v => String(v || '').trim().replace(/\s+/g, ' '), chk = why => ({ key: 'check', why });
+  const raw = ((S.sheet && S.sheet.listings) || []).filter(r => r[0] && r[0] !== 'Address' && !/^removed$/i.test(norm(r[3])));
+  const home = want ? raw.filter(r => homeKey(r[0]) === want) : [], mine = c ? home.filter(r => r[1] && cityKey(r[1]) === c) : [];
+  if (!home.length) return { key: 'ready', why: 'No Listings row for this exact address' };
+  if (!c || !mine.length) return chk('The Listings row for this address has no city that matches');
+  if (mine.length > 1) return chk('More than one Listings row for this home');
+  const row = mine[0], st = norm(row[3]), listed = toDate(row[8]);
+  const ds = (S.sheet && S.sheet.deals || []).filter(r => r[1] && homeKey(r[1]) === want && /list|sell/i.test(String(r[2] || '')) && !(listed && toDate(r[7]) && toDate(r[7]) < listed));
+  if (ds.length && home.length > 1) return chk('This street address is on more than one Listings row, so its deal can’t be matched');   // Deals has no city
+  const d = ds[ds.length - 1], dst = d ? norm(d[3]) : '', off = !!d && ST_OFF.test(dst);
+  let dk = '';
+  if (d && !off) {
+    if (ST_CLOSED.test(dst) || ST_CONTRACT.test(dst)) { if (!toDate(d[7])) return chk('Deals says “' + dst + '” but has no contract date'); dk = ST_CLOSED.test(dst) ? 'closed' : 'contract'; }
+    else if (!ST_LIVE.test(dst)) return chk('Deals says “' + dst + '”, which the Office doesn’t read as a stage');
+  }
+  const lk = ST_CLOSED.test(st) ? 'closed' : ST_CONTRACT.test(st) ? 'contract' : ST_LIVE.test(st) ? 'live' : ST_BEFORE.test(st) ? 'ready' : '';
+  if (!lk) return chk('Listings says “' + st + '”, which the Office doesn’t read as a stage');
+  if (off && (lk === 'contract' || lk === 'closed')) return chk('Listings says “' + st + '” but the newest deal says “' + dst + '”');
+  const at = { ready: 0, live: 1, contract: 2, closed: 3 }, k = dk && at[dk] > at[lk] ? dk : lk;
+  return { key: k, why: /coming soon/i.test(st) && k === 'ready' ? 'Coming soon' : '' };
 }
 const STAGE_AT = { ready: 0, live: 1, contract: 2, closed: 3 }, MOMENT_AT = { listed: [1, 'Says “Just listed”, so it waits for go-live'], contract: [2, 'Announces the contract, so it waits until you’re under contract'], sold: [3, 'Announces the sale, so it waits until it closes'] };
 function pieceState(p, stage) {   // stage from kitStage (the Sheet), so marking a home live in the Sheet changes this at once
@@ -1410,14 +1421,14 @@ function kitView(key, id, state, why) {
   const old = document.getElementById('kitview'); if (old) old.remove(); document.body.appendChild(box); const c = box.querySelector('[data-kitclose]'); if (c) c.focus();
 }
 function kitBlock(a, l, desk) {
-  const parts = listingKit(l, filesFor(a, l.city), Object.fromEntries(LAUNCH_LOOKS), kitStage(a, l.city).key), n = parts.filter(x => x.ready).length;
+  const stg = kitStage(a, l.city), parts = listingKit(l, filesFor(a, l.city), Object.fromEntries(LAUNCH_LOOKS), stg.key), n = parts.filter(x => x.ready).length;
   const go = (u, t) => `<a class="pill ghost" href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`;
   const acts = x => x.id === 'page' ? (x.href ? go(x.href, x.state === 'ready' ? 'Public page' : 'Open page') : '')
     : x.id === 'gallery' ? (x.state === 'ready' ? go(x.href, 'Open gallery') : '')
     : x.id === 'portal' ? (x.href ? go(x.href, 'Seller portal') + `<button class="pill ghost" type="button" data-act="newcode" data-a="${esc(a)}">${S.codeSure && S.codeSure.a === a && Date.now() - S.codeSure.t < 15000 ? 'Tap again: old link stops working' : 'New portal code'}</button>` : '')
     : desk ? go(desk, 'Marketing studio') : '';
   const mark = { ready: ['✓', 'var(--ok,#2f6b3a)'], unverified: ['?', 'var(--warn,#a4441f)'], prepared: ['◐', 'var(--muted,#8a8378)'], check: ['?', 'var(--muted,#8a8378)'], missing: ['○', 'var(--muted,#8a8378)'] };
-  return `<h4 class="mini" style="margin-top:16px">Listing kit · ${n} of ${parts.length} ready</h4><p class="s" style="margin:-2px 0 8px">Gallery and files as of the last Office update.</p><div class="group">${parts.map(x => `<div class="row plain" data-kit="${x.id}" data-state="${x.state}" style="align-items:flex-start;flex-wrap:wrap"><span style="width:22px;flex:none;font-size:16px;color:${mark[x.state][1]}" aria-hidden="true">${mark[x.state][0]}</span><div class="body" style="min-width:0;flex:1 1 220px"><div class="t" style="font-size:15px">${x.t} · ${KIT_STATE[x.state]}</div><div class="s">${esc(x.why)}</div>${x.id === 'files' ? kitFiles(x) : ''}</div>${acts(x) ? `<div class="acts" style="flex-wrap:wrap">${acts(x)}</div>` : ''}</div>`).join('')}</div>`;
+  return `<h4 class="mini" style="margin-top:16px">Listing kit · ${n} of ${parts.length} ready</h4><p class="s" style="margin:-2px 0 8px">Gallery and files as of the last Office update.${stg.key === 'check' ? ' Stage: Check. ' + esc(stg.why) + '. Files that announce a listing, contract or sale wait until that’s sorted out.' : ''}</p><div class="group">${parts.map(x => `<div class="row plain" data-kit="${x.id}" data-state="${x.state}" style="align-items:flex-start;flex-wrap:wrap"><span style="width:22px;flex:none;font-size:16px;color:${mark[x.state][1]}" aria-hidden="true">${mark[x.state][0]}</span><div class="body" style="min-width:0;flex:1 1 220px"><div class="t" style="font-size:15px">${x.t} · ${KIT_STATE[x.state]}</div><div class="s">${esc(x.why)}</div>${x.id === 'files' ? kitFiles(x) : ''}</div>${acts(x) ? `<div class="acts" style="flex-wrap:wrap">${acts(x)}</div>` : ''}</div>`).join('')}</div>`;
 }
 // Tools that lived only on the old "All tools" screen (listingSheet, retired Dec 3, 2026), now under "More for this listing".
 function moreTools(c) {

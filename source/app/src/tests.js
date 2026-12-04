@@ -409,6 +409,32 @@ var LCTests = (function () {
     return { pass: ok, detail: 'Button only for on-device “available”; iPhone Safari today, downloads, no recognizer and claude.ai get the keyboard tip' };
   });
 
+  test('Desk sync', 'A checklist item travels as one marked line, and only Desk notes and checklist items sync', function (LC) {
+    var ok = LC.taskLine('x', '  Order the  appraisal ') === '[x] Order the appraisal' && LC.taskLine('', 'a') === '[ ] a' && LC.taskLine('-', 'a') === '[-] a'
+      && LC.taskLine(' ', 'y'.repeat(300)).length === 204 && JSON.stringify(LC.taskOf('[x] Order it')) === '{"state":"x","text":"Order it"}' && LC.taskOf('Order it') === null
+      && ['closingNote', 'homeBookNote', 'dealNote', 'task-abc123'].every(LC.syncKey) && !['price', 'status', 'task-AB', 'sellerNote', 'task-'].some(LC.syncKey);
+    return { pass: ok, detail: '“[ ] open”, “[x] done”, “[-] removed”; price, status and anything else never sync' };
+  });
+  test('Desk sync', 'Opening the Desk never drops what this device holds', function (LC) {
+    var S = function (t, r) { return { text: t, rev: r }; }, st = function (s, x, h) { return LC.syncStep(s, x, h).act; };
+    var ok = st(null, null, 'mine') === 'push' && LC.syncStep(null, null, 'mine').base === 0                  // first sync, nothing shared yet: send it
+      && st(S('', 2), null, 'mine') === 'push' && LC.syncStep(S('', 2), null, 'mine').base === 0             // an empty shared value never overwrites a device value: sent from version 0, so it comes back as a conflict
+      && st(S('theirs', 2), null, 'mine') === 'push'                                                          // different values: a conflict, both kept
+      && st(S('same', 2), null, 'same') === 'take' && st(S('theirs', 2), null, '') === 'take'                 // nothing here: take the shared one
+      && st(null, null, '') === 'none'
+      && st(S('theirs', 3), { rev: 2, text: 'old', pending: true }, 'mine') === 'push'                        // waiting here: sent, never replaced
+      && st(S('theirs', 3), { rev: 2, text: 'old' }, 'changed elsewhere') === 'push'                          // changed outside a sync: sent from its version
+      && st(S('theirs', 3), { rev: 2, text: 'old' }, 'old') === 'take' && st(S('', 3), { rev: 2, text: 'old' }, 'old') === 'take'
+      && st(S('old', 2), { rev: 2, text: 'old' }, 'old') === 'none';
+    return { pass: ok, detail: 'Pending, offline and pre-sync values are sent, never overwritten; a different shared value comes back as a choice' };
+  });
+  test('Desk sync', '“Saved across devices” only after the shared record confirms it', function (LC) {
+    var s = LC.syncState;
+    var ok = s({ rev: 3 }) === 'synced' && s({ rev: 3, pending: true }) === 'pending' && s({ rev: 0, pending: true }) === 'pending' && s({ rev: 3, conflict: { text: 'x' } }) === 'conflict'
+      && s({ rev: 3 }, 'offline') === 'hold' && s({}) === '' && s(null) === '' && s({ rev: 3, pending: true }, 'offline') === 'pending';
+    return { pass: ok, detail: 'Waiting or offline reads “will sync”; two versions read “pick one”; nothing reads saved until confirmed' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

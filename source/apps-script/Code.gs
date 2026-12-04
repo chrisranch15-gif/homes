@@ -1389,8 +1389,11 @@ function officePost_(d) {
     return { ok: false, reason: 'unknown' };
   } catch (err) { return { ok: false, reason: String(err && err.message || err).slice(0, 300) }; }
 }
-/* ---------- Desk notes: the web Desk's two notes, kept in the Sheet so every signed-in device shows the same one (Dec 4, 2026) ----------
-   Notes only; everything else in the web Desk stays on the device. Every save is checked here, not trusted from the page:
+/* ---------- Desk notes: the web Desk's notes and deal checklist, kept in the Sheet so every signed-in device shows the same one (Dec 4, 2026) ----------
+   The closing note and the home book note (the pilot), plus Chris's own deal notes and deal checklist items (everyday sync, practice
+   first). Each checklist item is its own record: Note "task-<id>", Text "[ ] item" (open), "[x] item" (done) or "[-] item" (removed),
+   versioned and kept in history exactly like a note. None of these saves sends, publishes, drafts or changes access; everything
+   else in the web Desk stays on the device. Every save is checked here, not trusted from the page:
    - it arrives on the office route, so the office password was checked (officePost_), and it's recorded under the account the engine runs as;
    - it names its Desk and home, the home must be exactly one live row on Listings, and a Desk stays bound to the home it first saved for;
    - it names one of the two notes, the version it was edited from (base) and its own save id (opId). Anything missing is refused
@@ -1403,7 +1406,14 @@ function officePost_(d) {
    A note typed straight into the "Desk notes" tab reaches devices only if its Version number is raised too. */
 const DESK_NOTE_HEADERS = ['Desk', 'Address', 'Note', 'Text', 'Version', 'Saved', 'By', 'Save id'];
 const DESK_NOTE_HISTORY = ['Replaced', 'Desk', 'Address', 'Note', 'Text', 'Version', 'Saved', 'By', 'Save id'];
-const DESK_NOTE_FIELDS = { closingNote: 'Closing note', homeBookNote: 'Home book note' };
+const DESK_NOTE_FIELDS = { closingNote: 'Closing note', homeBookNote: 'Home book note', dealNote: 'Deal notes' };
+const DESK_TASK_KEY = /^task-[a-z0-9]{6,24}$/, DESK_TASK_TEXT = /^\[[ x-]\] \S[^\n]{0,199}$/, DESK_TASK_MAX = 80;
+// which records a Desk may save: the three notes by name, or one checklist item ("task-<id>") whose text is one marked line
+function deskNoteKind_(note, text) {
+  if (Object.prototype.hasOwnProperty.call(DESK_NOTE_FIELDS, note)) return '';
+  if (!DESK_TASK_KEY.test(note)) return 'That isn\u2019t one of the Desk notes.';
+  return DESK_TASK_TEXT.test(deskNoteClean_(text)) ? '' : 'A checklist item is one line, marked [ ], [x] or [-].';
+}
 function deskNoteClean_(t) { return String(t == null ? '' : t).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, 4000); }
 // Always written with a leading apostrophe: Sheets keeps it as plain text (never a formula, date or number) and drops the apostrophe on read.
 function deskNoteText_(t) { return "'" + deskNoteClean_(t); }
@@ -1440,13 +1450,14 @@ function deskNote_(d) {
   if (d.action === 'get') return { ok: true, notes: view(list) };
   if (d.action !== 'save') return hold('Unknown note action.');
   const note = String(d.note || ''), base = d.base, op = String(d.opId || '');
-  if (!Object.prototype.hasOwnProperty.call(DESK_NOTE_FIELDS, note)) return hold('That isn\u2019t one of the Desk notes.');
+  const kind = deskNoteKind_(note, d.text); if (kind) return hold(kind);
   if (typeof base !== 'number' || !Number.isInteger(base) || base < 0) return hold('This save doesn\u2019t say which version it was edited from.');
   if (!/^[A-Za-z0-9-]{8,64}$/.test(op)) return hold('This save has no save id.');
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, hold: true, retry: true, reason: 'Busy for a moment.' };
   try {
     sh = tab_('Desk notes', DESK_NOTE_HEADERS); list = rows(); wrong = bound(list); if (wrong) return hold(wrong);
     const cur = list.find(x => x.r[2] === note), rev = cur ? Number(cur.r[4]) || 0 : 0;
+    if (!cur && DESK_TASK_KEY.test(note) && list.filter(x => DESK_TASK_KEY.test(String(x.r[2]))).length >= DESK_TASK_MAX) return hold('This checklist is full.');
     // a retry of a save that already landed: same save id AND same words (a reused id with different words is a new edit, checked below)
     if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, notes: view(list) };
     if (base !== rev) return { ok: false, conflict: true, current: view(list)[note] || { text: '', rev: 0, saved: 0 }, notes: view(list) };

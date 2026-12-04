@@ -125,5 +125,43 @@ let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
   const { E, call } = fresh(); E.props.DESK_NOTES_OFF = '1';
   check('DESK_NOTES_OFF: held, the Desk keeps notes on the device', [call({ action: 'get' }).ok, call({ action: 'get' }).hold], [false, true]);
 }
+{ // everyday sync: Chris's deal notes and deal checklist items, through the same binding, versions, save ids, conflicts and history
+  const { E, book, call, tab } = fresh();
+  const d1 = call({ action: 'save', note: 'dealNote', text: 'Practice: lender wants the HOA cert by Friday.', base: 0, opId: id() });
+  check('deal notes save like the other notes', [d1.ok, d1.rev, d1.notes.dealNote.text], [true, 1, 'Practice: lender wants the HOA cert by Friday.']);
+  const t1 = call({ action: 'save', note: 'task-abc123', text: '[ ] Order the practice appraisal', base: 0, opId: id() });
+  check('a new checklist item is its own record, version 1', [t1.ok, t1.rev, t1.notes['task-abc123'].text], [true, 1, '[ ] Order the practice appraisal']);
+  const t2 = call({ action: 'save', note: 'task-abc123', text: '[x] Order the practice appraisal', base: 1, opId: 'op-tick-00000001' });
+  check('checking it off is the next version', [t2.ok, t2.rev, call({ action: 'get' }).notes['task-abc123'].text], [true, 2, '[x] Order the practice appraisal']);
+  check('a retried check-off lands once', [call({ action: 'save', note: 'task-abc123', text: '[x] Order the practice appraisal', base: 1, opId: 'op-tick-00000001' }).same, tab('Desk notes').filter(r => r[2] === 'task-abc123').length], [true, 1]);
+  const stale = call({ action: 'save', note: 'task-abc123', text: '[ ] Order the practice appraisal', base: 1, opId: id() });
+  check('unchecking from an older version is a conflict and overwrites nothing', [stale.ok, stale.conflict, stale.current.text, stale.current.rev, call({ action: 'get' }).notes['task-abc123'].text], [false, true, '[x] Order the practice appraisal', 2, '[x] Order the practice appraisal']);
+  check('the open version of the item is kept in history', tab('Desk notes history').slice(1).filter(r => r[3] === 'task-abc123').map(r => [r[4], r[5]]), [['[ ] Order the practice appraisal', 1]]);
+  const rm = call({ action: 'save', note: 'task-abc123', text: '[-] Order the practice appraisal', base: 2, opId: id() });
+  check('removing an item is a marked version, never a deleted row', [rm.ok, rm.rev, tab('Desk notes').filter(r => r[2] === 'task-abc123').length, tab('Desk notes history').slice(1).filter(r => r[3] === 'task-abc123').length], [true, 3, 1, 2]);
+  check('items are filed under the Desk key from Listings', tab('Desk notes').filter(r => r[2] === 'task-abc123').map(r => r[0]), ['artifact-' + LINK]);
+  const held = b => { const r = call(Object.assign({ action: 'save', base: 0, opId: id() }, b)); return [r.ok, !!r.hold]; };
+  check('an item text without its [ ] mark is held', held({ note: 'task-def456', text: 'Order the appraisal' }), [false, true]);
+  check('an item over one line is held', held({ note: 'task-def456', text: '[ ] Line one\nline two' }), [false, true]);
+  check('an empty item is held', held({ note: 'task-def456', text: '[x] ' }), [false, true]);
+  check('an item over 200 characters is held', held({ note: 'task-def456', text: '[ ] ' + 'x'.repeat(201) }), [false, true]);
+  check('a made-up item key is held', held({ note: 'task-AB', text: '[ ] x' }), [false, true]);
+  check('an outward field name is still held', held({ note: 'price', text: '[ ] 1' }), [false, true]);
+  check('a formula-looking item is plain text', call({ action: 'save', note: 'task-fff999', text: '[ ] =HYPERLINK("x")', base: 0, opId: id() }).notes['task-fff999'].text, '[ ] =HYPERLINK("x")');
+  check('nothing was written by a refused item', tab('Desk notes').filter(r => r[2] === 'task-def456').length, 0);
+  for (let i = 0; i < 78; i++) call({ action: 'save', note: 'task-cap' + String(i).padStart(4, '0'), text: '[ ] Practice item ' + i, base: 0, opId: id() });
+  check('a checklist holds at most 80 items (removed ones count)', [held({ note: 'task-overcap1', text: '[ ] One too many' }), call({ action: 'save', note: 'task-cap0001', text: '[x] Practice item 1', base: 1, opId: id() }).ok], [[false, true], true]);
+  const other = '5151 Other Practice Way';
+  const o = fresh(d => d.Listings.push([other, 'Practice', 1, 'Active', '', '', deskUrl('OtherDeskLink0002'), '', '', '']));
+  const wrong = o.call({ action: 'save', address: other, note: 'task-abc123', text: '[x] Wrong listing', base: 0, opId: id() });
+  check('a checklist item for another listing is refused, no tab created', [wrong.ok, !!wrong.hold, o.tab('Desk notes')], [false, true, null]);
+  const ow = o.call({ action: 'save', link: 'OtherDeskLink0002', note: 'dealNote', text: 'x', base: 0, opId: id() });
+  check('another Desk’s link for this home is refused (mismatched binding)', [ow.ok, !!ow.hold, o.tab('Desk notes')], [false, true, null]);
+  E.props.DESK_NOTES_OFF = '1';
+  check('DESK_NOTES_OFF holds checklist items too', [call({ action: 'save', note: 'task-zzz111', text: '[ ] Off', base: 0, opId: id() }).hold, tab('Desk notes').filter(r => r[2] === 'task-zzz111').length], [true, 0]);
+  delete E.props.DESK_NOTES_OFF;
+  check('no mail, drafts or outside calls from any note or checklist save', [E.log.mail.length, E.log.drafts.length, E.log.fetches.length], [0, 0, 0]);
+  check('only the two Desk notes tabs were added', Object.keys(book.sheets).filter(n => !(n in F.data())).sort(), ['Desk notes', 'Desk notes history']);
+}
 if (fails.length) { console.log('Desk notes (engine): ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Desk notes (engine): all ' + n + ' passed');

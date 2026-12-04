@@ -1,12 +1,12 @@
 // Outside claude.ai (office.ranchpnw.com/desk) the Desk has no shared store yet, so these notes stay in this browser (Dec 4, 2026).
 const NOTE_HERE_ONLY = 'Saved on this phone or computer only. To see it on your other devices, edit it in the Desk on claude.ai.';
 const DESK_HERE_ONLY = 'This copy of the Desk saves changes on this phone or computer only. To see them on your other devices, make them in the Desk on claude.ai.';
-// Desk notes on every signed-in device (Dec 4, 2026, practice first): on office.ranchpnw.com/desk the closing note and the home book
-// note are also saved through the engine (op deskNote), which checks the office password, the Desk and its home, the version each
-// edit started from and a save id. The note on this device is never thrown away: a save that can't land stays here, marked, and is
+// Desk notes on every signed-in device (Dec 4, 2026, practice first): on office.ranchpnw.com/desk the closing note, the home book
+// note, Chris's deal notes and his deal checklist items are also saved through the engine (op deskNote), which checks the office
+// password, the Desk and its home, the version each edit started from and a save id. The note on this device is never thrown away: a save that can't land stays here, marked, and is
 // tried again when the Desk opens or comes back to the front; a save from an older version comes back for Chris to choose.
 const NOTE_SYNC = typeof window !== 'undefined' && typeof window.RANCH_NOTES === 'function' ? window.RANCH_NOTES : null;
-const NOTE_FIELDS = ['closingNote', 'homeBookNote'];
+const NOTE_FIELDS = ['closingNote', 'homeBookNote', 'dealNote'];   // plus one record per deal checklist item (task-<id>, LC.syncKey)
 /* ---------- Dictate (Chris, Dec 4, 2026) ----------
    An optional Dictate button beside the fields where Chris writes in his own words (any field marked data-dictate). Same as the Office.
    Privacy (Codex, Dec 4): the button shows only when the browser confirms speech is processed on this device
@@ -133,46 +133,90 @@ if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') 
   window.addEventListener('pagehide', () => { DICT.next = null; if (DICT.rec) dictateEnd(); });
   dictateProbe();
 }
-const DESK_NOTES_SYNC = 'This copy of the Desk saves changes on this phone or computer only, except the closing note and the home book note, which reach your other signed-in devices.';
+const DESK_NOTES_SYNC = 'This copy of the Desk saves changes on this phone or computer only, except your deal notes, deal checklist, closing note and home book note, which reach your other signed-in devices.';
 const noteMeta = () => (DB.noteSync = DB.noteSync || {});
 const noteOp = () => 'n-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+const SYNC_DEV = DICT_TOUCH ? 'phone' : 'computer';
+const isTask = k => /^task-/.test(k);
+const syncGet = k => isTask(k) ? ((L().dealTasks || {})[k] || '') : (L()[k] || '');   // a note's text, or a checklist item's marked line
+const syncSet = (k, v) => { if (isTask(k)) (L().dealTasks = L().dealTasks || {})[k] = v; else L()[k] = v; };
 const DESK_LINK_ID = (String(ARTIFACT_URL).match(/^https:\/\/claude\.ai\/artifact\/([A-Za-z0-9]{10,40})$/) || [])[1] || '';   // this Desk's saved link, set at build (ship.sh)
 const noteReq = b => NOTE_SYNC(Object.assign({ desk: LID, link: DESK_LINK_ID, address: V('address') }, b)).catch(e => ({ ok: false, hold: true, reason: (e && e.message) || 'offline' }));
-async function notePush(k) {   // sends this device's note; keeps it here whatever happens
+const notePushQ = {};
+function notePush(k) {   // one save at a time per field, so a quick second edit goes out from the version the first one made
+  const p = (notePushQ[k] || Promise.resolve()).then(() => notePushNow(k)); notePushQ[k] = p.catch(() => { }); return p;
+}
+async function notePushNow(k) {   // sends this device's value; keeps it here whatever happens
   const m = noteMeta(), x = m[k] || (m[k] = { rev: 0 });
-  const text = L()[k] || '';
+  const text = syncGet(k);
   if (!x.op || x.sent !== text) { x.op = noteOp(); x.sent = text; }   // a save id always goes with exactly one text
   x.pending = true; dirty = true; scheduleSave();
   const r = await noteReq({ action: 'save', note: k, text: text, base: x.rev || 0, opId: x.op });
+  const same = r && r.conflict && r.current && r.current.text === text && r.current.rev;   // the shared record already holds exactly this: nothing to choose
   if (r && r.ok) { Object.assign(x, { rev: r.rev, text: text, pending: false, op: null, sent: null, conflict: null, at: Date.now() }); }
+  else if (same) { Object.assign(x, { rev: r.current.rev, text: text, pending: false, op: null, sent: null, conflict: null, at: r.current.saved || Date.now() }); }
   else if (r && r.conflict) x.conflict = r.current || { text: '', rev: 0 };
-  dirty = true; scheduleSave(); return r && r.ok ? 'synced' : r && r.conflict ? 'conflict' : 'held';
+  dirty = true; scheduleSave(); return (r && r.ok) || same ? 'synced' : r && r.conflict ? 'conflict' : 'held';
 }
-async function notesPull() {   // on open and on coming back to the front: newer notes from other devices, then anything waiting here
-  if (!NOTE_SYNC || !E) return;
-  const r = await noteReq({ action: 'get' }); if (!r || !r.ok) { ui.noteHold = (r && r.reason) || 'offline'; render(); return; }
-  ui.noteHold = null; const m = noteMeta(), l = L();
-  for (const k of NOTE_FIELDS) {
-    const s = r.notes && r.notes[k], x = m[k], here = l[k] || '';
-    // waiting here, or changed here outside a sync (say, in the older Desk during a rollback): send it, from the version it started from
-    if (x && (x.pending || (typeof x.text === 'string' && here !== x.text))) { if (!x.pending) x.op = null; await notePush(k); continue; }
-    if (!x) {   // first time this device syncs: a note already written here is kept and offered, never overwritten
-      if (!s) { if (here) await notePush(k); continue; }
-      if (!here || here === s.text) { l[k] = s.text; m[k] = { rev: s.rev, text: s.text, at: s.saved }; continue; }
-      m[k] = { rev: 0 }; await notePush(k); continue;
+async function notesPull() {   // on open, on coming back to the front and when the connection returns: other devices' changes, then anything waiting here
+  if (!NOTE_SYNC || !E || notesPull.busy) return;
+  notesPull.busy = true;
+  try {
+    const r = await noteReq({ action: 'get' }); if (!r || !r.ok) { ui.noteHold = (r && r.reason) || 'offline'; render(); return; }
+    ui.noteHold = null; const m = noteMeta();
+    const keys = [...new Set(NOTE_FIELDS.concat(Object.keys(L().dealTasks || {}), Object.keys(r.notes || {})))].filter(LC.syncKey);
+    for (const k of keys) {
+      const s = r.notes && r.notes[k], x = m[k], step = LC.syncStep(s, x, syncGet(k));
+      // waiting here, changed here outside a sync (say, in the older Desk during a rollback), or already here before this device's
+      // first sync: sent from the version it started from, so a different shared value comes back as a choice, never an overwrite
+      if (step.act === 'push') { if (x && step.fresh) x.op = null; await notePush(k); }
+      else if (step.act === 'take') { syncSet(k, s.text); m[k] = Object.assign(x || {}, { rev: s.rev, text: s.text, at: s.saved, conflict: null }); }
     }
-    if (s && s.rev > x.rev) { l[k] = s.text; Object.assign(x, { rev: s.rev, text: s.text, at: s.saved, conflict: null }); }
-  }
-  dirty = true; scheduleSave(); render();
+    dirty = true; scheduleSave(); render();
+  } finally { notesPull.busy = false; }
+}
+const taskWords = t => { const o = LC.taskOf(t); return o ? (o.state === 'x' ? 'Done: ' : o.state === '-' ? 'Removed: ' : 'To do: ') + o.text : t; };
+function noteChoice(k, x) {   // both versions side by side; nothing is dropped until Chris picks
+  const show = t => (isTask(k) ? taskWords(t) : t) || '(empty)';
+  return `<div class="notice noprint" data-note-conflict="${k}" style="margin-top:12px"><p style="margin:0 0 8px"><b>Two versions, pick one.</b></p>
+    <p class="small muted" style="margin:0">On this ${SYNC_DEV}</p><p class="serif" style="margin:0 0 10px;white-space:pre-wrap">${esc(show(syncGet(k)))}</p>
+    <p class="small muted" style="margin:0">From your other device${x.conflict.saved ? ' · ' + esc(when(x.conflict.saved)) : ''}</p><p class="serif" style="margin:0 0 10px;white-space:pre-wrap">${esc(show(x.conflict.text))}</p>
+    <button class="btn small" data-act="note-keep" data-v="${k}">Keep mine everywhere</button> <button class="btn ghost small" data-act="note-take" data-v="${k}">Use that version</button></div>`;
 }
 function noteLabel(k, cls) {
   if (caps.db) return '';
   if (!NOTE_SYNC) return `<p class="small muted ${cls || ''}" data-here-only>${NOTE_HERE_ONLY}</p>`;
-  const x = noteMeta()[k] || {};
-  if (x.conflict) return `<div class="notice noprint" data-note-conflict="${k}" style="margin-top:12px"><p style="margin:0 0 8px"><b>Another device saved a different version${x.conflict.saved ? ' (' + esc(when(x.conflict.saved)) + ')' : ''}.</b> Yours is shown above and is still on this device.</p><p class="serif" style="margin:0 0 10px;white-space:pre-wrap">${esc(x.conflict.text || '(empty)')}</p><button class="btn small" data-act="note-keep" data-v="${k}">Keep mine everywhere</button> <button class="btn ghost small" data-act="note-take" data-v="${k}">Use that version</button></div>`;
-  if (ui.noteHold && !x.pending && !x.conflict) return `<p class="small muted ${cls || ''}" data-here-only>Saved on this device. Notes aren’t reaching your other devices right now.</p>`;
-  if (x.pending) return `<p class="small muted ${cls || ''}" data-note-held>Saved on this device. It hasn’t reached your other devices yet; it tries again when the Desk opens.</p>`;
-  return x.rev ? `<p class="small muted ${cls || ''}" data-note-synced>On all your signed-in devices.</p>` : '';
+  const x = noteMeta()[k] || {}, st = LC.syncState(x, ui.noteHold);
+  if (st === 'conflict') return noteChoice(k, x);
+  if (st === 'hold') return `<p class="small muted ${cls || ''}" data-here-only>Saved on this ${SYNC_DEV}. Your other devices can’t be reached right now.</p>`;
+  if (st === 'pending') return `<p class="small muted ${cls || ''}" data-note-held>Saved on this ${SYNC_DEV} · will sync</p>`;
+  return st === 'synced' ? `<p class="small muted ${cls || ''}" data-note-synced>Saved across devices</p>` : '';
+}
+async function syncEdit(k, v) {   // one edit to a synced field: kept here first, then sent; the answer decides the words
+  syncSet(k, v); dirty = true; scheduleSave();
+  if (!NOTE_SYNC || caps.db) { render(); return caps.db ? 'db' : 'here'; }
+  const x = noteMeta()[k] || (noteMeta()[k] = { rev: 0 }); x.op = noteOp(); x.conflict = null; render();
+  const how = await notePush(k); render(); return how;
+}
+const syncToast = how => toast(how === 'synced' ? 'Saved across devices.' : how === 'conflict' ? 'Two versions, pick one.' : how === 'db' ? 'Saved.' : how === 'here' ? NOTE_HERE_ONLY : 'Saved on this ' + SYNC_DEV + ' · will sync.');
+/* ---------- Deal notes and deal checklist (Chris, Dec 4, 2026): his own, internal only ----------
+   Only the agent sees these (staff only, never on a seller or buyer page, the portals, the listing pages or in any message). Nothing
+   here sends, publishes, drafts or changes access: a checked item is a private reminder, not an action. */
+function dealWorkBlock() {
+  if (!isStaff()) return '';
+  const l = L(), m = noteMeta(), note = l.dealNote || '', sync = !!NOTE_SYNC && !caps.db;
+  const items = Object.keys(l.dealTasks || {}).sort().map(k => [k, LC.taskOf(l.dealTasks[k])]).filter(([k, t]) => t && (t.state !== '-' || (m[k] || {}).conflict));
+  const st = k => sync ? LC.syncState(m[k], ui.noteHold) : '';
+  const states = items.map(([k]) => st(k)), all = s => states.length && states.every(x => x === s);
+  const foot = !sync ? (items.length ? noteLabel(items[0][0]) : '') : states.some(x => x === 'pending') ? `<p class="small muted" data-tasks-held>Saved on this ${SYNC_DEV} · will sync</p>`
+    : states.some(x => x === 'hold') ? `<p class="small muted" data-here-only>Saved on this ${SYNC_DEV}. Your other devices can’t be reached right now.</p>` : all('synced') ? '<p class="small muted" data-tasks-synced>Saved across devices</p>' : '';
+  return `<div class="sharebar noprint" id="dealwork"><div class="eyebrow">My deal notes · only you see these</div>
+    ${ui.editing === 'deal-note' ? `<form data-form="book-note" data-k="dealNote" style="margin-top:10px"><div class="field"><textarea name="text" data-dictate rows="5" aria-label="Deal notes">${esc(note)}</textarea></div><button class="btn">Save note</button> <button type="button" class="btn text small" data-act="edit" data-v="">Cancel</button>${noteLabel('dealNote')}</form>`
+      : `<p class="small" style="margin:8px 0 0;white-space:pre-wrap" data-deal-note>${note ? esc(note) : '<span class="muted">No notes yet.</span>'}</p><button class="btn text small" data-act="edit" data-v="deal-note">${note ? 'Edit notes' : 'Add a note'}</button>${noteLabel('dealNote')}`}
+    <div class="small" style="font-weight:600;margin:16px 0 4px">Checklist</div>
+    ${items.map(([k, t]) => `<div data-task="${k}" data-sync="${st(k)}"><div style="display:flex;align-items:flex-start;gap:8px"><label class="check" style="flex:1;margin:6px 0;${t.state === 'x' ? 'opacity:.6' : ''}"><input type="checkbox" data-act="task-tick" data-v="${k}" ${t.state === 'x' ? 'checked' : ''} ${t.state === '-' ? 'disabled' : ''}> <span>${esc(t.text)}${st(k) === 'pending' ? ' <span class="muted">· will sync</span>' : ''}</span></label>${t.state !== '-' ? `<button type="button" class="btn text small" data-act="task-rm" data-v="${k}" aria-label="Remove ${esc(t.text)}">Remove</button>` : ''}</div>${st(k) === 'conflict' ? noteChoice(k, m[k]) : ''}</div>`).join('') || '<p class="small muted" style="margin:4px 0">Nothing on your list yet.</p>'}
+    <form data-form="task-add" style="display:flex;gap:8px;margin-top:8px"><input name="text" maxlength="200" placeholder="Add an item, e.g. order the appraisal" aria-label="New checklist item" style="flex:1;min-width:0" required><button class="btn small">Add</button></form>
+    ${foot}</div>`;
 }
 /* ============================================================
    FOLLOW THIS HOME (buyers) · personal link is the sign-in
@@ -399,10 +443,12 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') location.hash = 'desk-kit';
 });
 Object.assign(A, {
-  'note-keep': async el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return; x.rev = x.conflict.rev; x.op = noteOp(); x.conflict = null; const how = await notePush(k); render(); toast(how === 'synced' ? 'Your version is now on every signed-in device.' : 'Kept on this device; it’ll try again.'); },
+  'note-keep': async el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return; x.rev = x.conflict.rev; x.op = noteOp(); x.conflict = null; const how = await notePush(k); render(); toast(how === 'synced' ? 'Saved across devices.' : how === 'conflict' ? 'Two versions, pick one.' : 'Saved on this ' + SYNC_DEV + ' · will sync.'); },
+  'task-tick': async el => { const k = el.dataset.v, t = LC.taskOf(syncGet(k)); if (!t || t.state === '-') return render(); syncToast(await syncEdit(k, LC.taskLine(t.state === 'x' ? ' ' : 'x', t.text))); },
+  'task-rm': async el => { const k = el.dataset.v, t = LC.taskOf(syncGet(k)); if (!t) return; syncToast(await syncEdit(k, LC.taskLine('-', t.text))); },
   'note-take': el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return;
-    x.replaced = [{ text: L()[k] || '', at: Date.now() }].concat(x.replaced || []).slice(0, 5);   // the version set aside stays on this device
-    L()[k] = x.conflict.text; Object.assign(x, { rev: x.conflict.rev, text: x.conflict.text, at: x.conflict.saved, pending: false, op: null, sent: null, conflict: null }); dirty = true; scheduleSave(); render(); toast('Using the version from your other device.'); },
+    x.replaced = [{ text: syncGet(k), at: Date.now() }].concat(x.replaced || []).slice(0, 5);   // the version set aside stays on this device
+    syncSet(k, x.conflict.text); Object.assign(x, { rev: x.conflict.rev, text: x.conflict.text, at: x.conflict.saved, pending: false, op: null, sent: null, conflict: null }); dirty = true; scheduleSave(); render(); toast('Using the version from your other device.'); },
 });
 Object.assign(A, {
   follow: () => followSheet(),
@@ -442,11 +488,9 @@ Object.assign(FORMS, {
     sheet(`<div class="eyebrow">You’re following</div><h3>${r.existing ? 'Welcome back.' : 'Done. We’ll tell you the moment anything changes.'}</h3>${SITE ? `<p class="muted">We’ll email ${esc(c.email)} the moment the price, an open house or the status changes. Reply STOP any time.</p><button class="btn wide" data-act="close">Back to the home</button>` : `<p class="muted">Your personal link is your sign-in — no password. Code <b>${esc(r.follower.code)}</b>.</p><a class="btn wide" href="#following">Open my homes</a>`}`); },
   'follow-login': f => { try { E.followerView(LID, f.code.value.trim()); session.follower = f.code.value.trim().toUpperCase(); ui.followError = false; keepSession(); } catch (e) { ui.followError = true; } render(); },
   'book-login': f => { try { E.homeBook(LID, f.code.value.trim()); session.book = f.code.value.trim().toUpperCase(); ui.bookError = false; keepSession(); } catch (e) { ui.bookError = true; } render(); },
-  'book-note': async f => { const k = f.dataset.k; L()[k] = f.elements.text.value.trim(); ui.editing = null; dirty = true; scheduleSave();
-    if (!NOTE_SYNC || caps.db) { render(); return toast(caps.db ? 'Saved.' : NOTE_HERE_ONLY); }
-    const x = noteMeta()[k] || (noteMeta()[k] = { rev: 0 }); x.op = noteOp(); x.conflict = null; render();
-    const how = await notePush(k); render();
-    toast(how === 'synced' ? 'Saved. It’s on your other signed-in devices too.' : how === 'conflict' ? 'Saved on this device. Another device saved a different version; choose which to keep.' : 'Saved on this device. It’ll reach your other devices when the Desk can connect.'); },
+  'book-note': async f => { const k = f.dataset.k; if (NOTE_FIELDS.indexOf(k) < 0) return; ui.editing = null; syncToast(await syncEdit(k, f.elements.text.value.trim())); },
+  'task-add': async f => { const v = f.elements.text.value.replace(/\s+/g, ' ').trim(); if (!v) return;
+    const k = 'task-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); syncToast(await syncEdit(k, LC.taskLine(' ', v))); },
   fav: f => { L().favorites.push({ name: f.elements.name.value.trim(), cat: f.cat.value.trim(), why: f.why.value.trim() }); dirty = true; scheduleSave(); render(); },
   talker: f => { const r = E.addTalker(LID, { room: f.room.value, title: f.title.value, body: f.body.value }); toast(r.ok ? 'Card added.' : 'Not added — it repeats a removed claim (' + r.blocked.join(', ') + ').'); },
   quick: f => { keepQuick(f); const s = ui.qs || 1;

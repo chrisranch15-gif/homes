@@ -9,6 +9,7 @@ Nothing here talks to Google, the live Sheet, Gmail, Metricool, or the live site
 | `fixture.js` | A fictional listing (4242 Practice Ln E), its sellers, and planted buyer-side names and contacts that must never reach a seller. |
 | `server.js` | A local web app: serves the built pages (portal, listing pages) with their engine address pointed at the practice engine. Saves the practice Sheet to a file after every write. `--crash-after-writes N` stops it mid-save to rehearse an interruption. |
 | `rehearse.py` | The listing rehearsal: builds the page from the listing record, checks facts and photos, opens the real seller portal in a browser, and checks privacy, saving, refresh, a second device, an interrupted save, rollback and deal stage. |
+| `bench_inbox.py` | The inbox speed bench: two builds of the Office side by side on one made-up mailbox, Gmail answering after a fixed wait, at phone width. Times tap → usable list, counts the Gmail requests the first screen waited on and every model call, and checks deal mail, the two-homes flag and the read-later rows on every run. `--a old.html --b source/office/index.html --shots DIR`. |
 
 Run it (Node 18+, Python 3, Playwright with Chrome or Chromium):
 

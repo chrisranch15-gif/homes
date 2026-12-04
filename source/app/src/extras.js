@@ -1,5 +1,6 @@
 // Outside claude.ai (office.ranchpnw.com/desk) the Desk has no shared store yet, so these notes stay in this browser (Dec 4, 2026).
 const NOTE_HERE_ONLY = 'Saved on this phone or computer only. To see it on your other devices, edit it in the Desk on claude.ai.';
+const DESK_HERE_ONLY = 'This copy of the Desk saves changes on this phone or computer only. To see them on your other devices, make them in the Desk on claude.ai.';
 /* ============================================================
    FOLLOW THIS HOME (buyers) · personal link is the sign-in
    ============================================================ */

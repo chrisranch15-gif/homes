@@ -263,6 +263,7 @@ var LC = (function () {
       return { act: 'push', base: 0 };
     }
     if (s && s.rev > (x.rev || 0)) return { act: 'take' };
+    if (!s && x.rev && here) return { act: 'push', base: 0, fresh: true };   // marked saved, but the shared record is gone (a row deleted, the Desk re-bound): send it again
     return { act: 'none' };
   }
   function syncState(x, hold) {   // what the label says: 'conflict' | 'pending' | 'hold' | 'synced' | '' (never 'synced' until the shared record confirmed it)

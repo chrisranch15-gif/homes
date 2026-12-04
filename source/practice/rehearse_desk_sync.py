@@ -157,6 +157,15 @@ try:
         pc.locator('#dealwork [data-note-conflict="dealNote"] [data-act="note-keep"]').click(); pc.wait_for_timeout(2500)
         check(note('dealNote')[3] == 'Practice note written on this computer before it ever synced.', '“Keep mine everywhere” sends it')
 
+        print('8b. A shared record that went missing is sent again; an over-long note is kept to what the Sheet holds')
+        gone = item(t1)[2]
+        restart(lambda s: s.__setitem__('Desk notes', [r for r in s['Desk notes'] if r[2] != gone]))
+        desk(pa); check(item(t1) and item(t1)[3] == '[x] ' + t1 and ticked(pa, t1) and synced(pa), 'an item whose row was deleted from the Sheet is sent again from the phone, still checked')
+        longnote = 'Practice long note. ' * 230
+        write(pa, longnote); local = pa.evaluate("() => JSON.parse(localStorage.getItem('lc.state')).tenants")
+        held_here = [l.get('dealNote', '') for t in local.values() for k, l in t['listings'].items() if k == 'L-19917'][0]
+        check(3990 <= len(note('dealNote')[3]) <= 4000 and held_here == note('dealNote')[3] and synced(pa), 'a note over 4,000 characters: the phone keeps exactly what the Sheet keeps, so “saved across devices” is true (Sheet %d, phone %d, labels %s)' % (len(note('dealNote')[3]), len(held_here), pa.locator('#dealwork [data-note-synced], #dealwork [data-note-held], #dealwork [data-here-only], #dealwork [data-note-conflict]').all_inner_texts()))
+
         print('9. No outward action')
         log = json.loads(urllib.request.urlopen(U + '/__practice/log').read())
         out = [k for k in log['ops'] if k.startswith('tool:') and not any(w in k for w in ('get_values', 'read', 'list', 'search', 'get_'))]

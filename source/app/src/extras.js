@@ -134,6 +134,7 @@ if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') 
   dictateProbe();
 }
 const DESK_NOTES_SYNC = 'This copy of the Desk saves changes on this phone or computer only, except your deal notes, deal checklist, closing note and home book note, which reach your other signed-in devices.';
+const DESK_NOTES_WAIT = 'This copy of the Desk saves changes on this phone or computer only. Your deal notes, deal checklist, closing note and home book note are kept here and sync when your other devices can be reached.';
 const noteMeta = () => (DB.noteSync = DB.noteSync || {});
 const noteOp = () => 'n-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 const SYNC_DEV = DICT_TOUCH ? 'phone' : 'computer';
@@ -169,7 +170,7 @@ async function notesPull() {   // on open, on coming back to the front and when 
       const s = r.notes && r.notes[k], x = m[k], step = LC.syncStep(s, x, syncGet(k));
       // waiting here, changed here outside a sync (say, in the older Desk during a rollback), or already here before this device's
       // first sync: sent from the version it started from, so a different shared value comes back as a choice, never an overwrite
-      if (step.act === 'push') { if (x && step.fresh) x.op = null; await notePush(k); }
+      if (step.act === 'push') { if (x && step.fresh) x.op = null; if (x && step.base === 0) x.rev = 0; await notePush(k); }
       else if (step.act === 'take') { syncSet(k, s.text); m[k] = Object.assign(x || {}, { rev: s.rev, text: s.text, at: s.saved, conflict: null }); }
     }
     dirty = true; scheduleSave(); render();
@@ -181,7 +182,7 @@ function noteChoice(k, x) {   // both versions side by side; nothing is dropped 
   return `<div class="notice noprint" data-note-conflict="${k}" style="margin-top:12px"><p style="margin:0 0 8px"><b>Two versions, pick one.</b></p>
     <p class="small muted" style="margin:0">On this ${SYNC_DEV}</p><p class="serif" style="margin:0 0 10px;white-space:pre-wrap">${esc(show(syncGet(k)))}</p>
     <p class="small muted" style="margin:0">From your other device${x.conflict.saved ? ' · ' + esc(when(x.conflict.saved)) : ''}</p><p class="serif" style="margin:0 0 10px;white-space:pre-wrap">${esc(show(x.conflict.text))}</p>
-    <button class="btn small" data-act="note-keep" data-v="${k}">Keep mine everywhere</button> <button class="btn ghost small" data-act="note-take" data-v="${k}">Use that version</button></div>`;
+    <button class="btn small" data-act="note-keep" data-v="${k}">Keep mine everywhere</button>${x.conflict.rev ? ` <button class="btn ghost small" data-act="note-take" data-v="${k}">Use that version</button>` : ''}</div>`;
 }
 function noteLabel(k, cls) {
   if (caps.db) return '';
@@ -193,6 +194,7 @@ function noteLabel(k, cls) {
   return st === 'synced' ? `<p class="small muted ${cls || ''}" data-note-synced>Saved across devices</p>` : '';
 }
 async function syncEdit(k, v) {   // one edit to a synced field: kept here first, then sent; the answer decides the words
+  v = String(v || '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, 4000);   // what the engine keeps (deskNoteClean_), so both hold the same words
   syncSet(k, v); dirty = true; scheduleSave();
   if (!NOTE_SYNC || caps.db) { render(); return caps.db ? 'db' : 'here'; }
   const x = noteMeta()[k] || (noteMeta()[k] = { rev: 0 }); x.op = noteOp(); x.conflict = null; render();
@@ -202,16 +204,17 @@ const syncToast = how => toast(how === 'synced' ? 'Saved across devices.' : how 
 /* ---------- Deal notes and deal checklist (Chris, Dec 4, 2026): his own, internal only ----------
    Only the agent sees these (staff only, never on a seller or buyer page, the portals, the listing pages or in any message). Nothing
    here sends, publishes, drafts or changes access: a checked item is a private reminder, not an action. */
-function dealWorkBlock() {
-  if (!isStaff()) return '';
-  const l = L(), m = noteMeta(), note = l.dealNote || '', sync = !!NOTE_SYNC && !caps.db;
+const DEAL_TASKS_MAX = 80;   // the engine's DESK_TASK_MAX
+function dealWorkBlock() {   // the web Desk only: on claude.ai the Desk's saved state is shared with everyone who opens the artifact, so these stay out of it
+  if (!isStaff() || !NOTE_SYNC || caps.db) return '';
+  const l = L(), m = noteMeta(), note = l.dealNote || '';
   const items = Object.keys(l.dealTasks || {}).sort().map(k => [k, LC.taskOf(l.dealTasks[k])]).filter(([k, t]) => t && (t.state !== '-' || (m[k] || {}).conflict));
-  const st = k => sync ? LC.syncState(m[k], ui.noteHold) : '';
+  const st = k => LC.syncState(m[k], ui.noteHold);
   const states = items.map(([k]) => st(k)), all = s => states.length && states.every(x => x === s);
-  const foot = !sync ? (items.length ? noteLabel(items[0][0]) : '') : states.some(x => x === 'pending') ? `<p class="small muted" data-tasks-held>Saved on this ${SYNC_DEV} · will sync</p>`
+  const foot = states.some(x => x === 'pending') ? `<p class="small muted" data-tasks-held>Saved on this ${SYNC_DEV} · will sync</p>`
     : states.some(x => x === 'hold') ? `<p class="small muted" data-here-only>Saved on this ${SYNC_DEV}. Your other devices can’t be reached right now.</p>` : all('synced') ? '<p class="small muted" data-tasks-synced>Saved across devices</p>' : '';
   return `<div class="sharebar noprint" id="dealwork"><div class="eyebrow">My deal notes · only you see these</div>
-    ${ui.editing === 'deal-note' ? `<form data-form="book-note" data-k="dealNote" style="margin-top:10px"><div class="field"><textarea name="text" data-dictate rows="5" aria-label="Deal notes">${esc(note)}</textarea></div><button class="btn">Save note</button> <button type="button" class="btn text small" data-act="edit" data-v="">Cancel</button>${noteLabel('dealNote')}</form>`
+    ${ui.editing === 'deal-note' ? `<form data-form="book-note" data-k="dealNote" style="margin-top:10px"><div class="field"><textarea name="text" data-dictate rows="5" maxlength="4000" aria-label="Deal notes">${esc(note)}</textarea></div><button class="btn">Save note</button> <button type="button" class="btn text small" data-act="edit" data-v="">Cancel</button>${noteLabel('dealNote')}</form>`
       : `<p class="small" style="margin:8px 0 0;white-space:pre-wrap" data-deal-note>${note ? esc(note) : '<span class="muted">No notes yet.</span>'}</p><button class="btn text small" data-act="edit" data-v="deal-note">${note ? 'Edit notes' : 'Add a note'}</button>${noteLabel('dealNote')}`}
     <div class="small" style="font-weight:600;margin:16px 0 4px">Checklist</div>
     ${items.map(([k, t]) => `<div data-task="${k}" data-sync="${st(k)}"><div style="display:flex;align-items:flex-start;gap:8px"><label class="check" style="flex:1;margin:6px 0;${t.state === 'x' ? 'opacity:.6' : ''}"><input type="checkbox" data-act="task-tick" data-v="${k}" ${t.state === 'x' ? 'checked' : ''} ${t.state === '-' ? 'disabled' : ''}> <span>${esc(t.text)}${st(k) === 'pending' ? ' <span class="muted">· will sync</span>' : ''}</span></label>${t.state !== '-' ? `<button type="button" class="btn text small" data-act="task-rm" data-v="${k}" aria-label="Remove ${esc(t.text)}">Remove</button>` : ''}</div>${st(k) === 'conflict' ? noteChoice(k, m[k]) : ''}</div>`).join('') || '<p class="small muted" style="margin:4px 0">Nothing on your list yet.</p>'}
@@ -446,7 +449,7 @@ Object.assign(A, {
   'note-keep': async el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return; x.rev = x.conflict.rev; x.op = noteOp(); x.conflict = null; const how = await notePush(k); render(); toast(how === 'synced' ? 'Saved across devices.' : how === 'conflict' ? 'Two versions, pick one.' : 'Saved on this ' + SYNC_DEV + ' · will sync.'); },
   'task-tick': async el => { const k = el.dataset.v, t = LC.taskOf(syncGet(k)); if (!t || t.state === '-') return render(); syncToast(await syncEdit(k, LC.taskLine(t.state === 'x' ? ' ' : 'x', t.text))); },
   'task-rm': async el => { const k = el.dataset.v, t = LC.taskOf(syncGet(k)); if (!t) return; syncToast(await syncEdit(k, LC.taskLine('-', t.text))); },
-  'note-take': el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return;
+  'note-take': el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict || !x.conflict.rev) return;
     x.replaced = [{ text: syncGet(k), at: Date.now() }].concat(x.replaced || []).slice(0, 5);   // the version set aside stays on this device
     syncSet(k, x.conflict.text); Object.assign(x, { rev: x.conflict.rev, text: x.conflict.text, at: x.conflict.saved, pending: false, op: null, sent: null, conflict: null }); dirty = true; scheduleSave(); render(); toast('Using the version from your other device.'); },
 });
@@ -490,6 +493,7 @@ Object.assign(FORMS, {
   'book-login': f => { try { E.homeBook(LID, f.code.value.trim()); session.book = f.code.value.trim().toUpperCase(); ui.bookError = false; keepSession(); } catch (e) { ui.bookError = true; } render(); },
   'book-note': async f => { const k = f.dataset.k; if (NOTE_FIELDS.indexOf(k) < 0) return; ui.editing = null; syncToast(await syncEdit(k, f.elements.text.value.trim())); },
   'task-add': async f => { const v = f.elements.text.value.replace(/\s+/g, ' ').trim(); if (!v) return;
+    if (Object.values(L().dealTasks || {}).filter(t => !/^\[-\] /.test(t)).length >= DEAL_TASKS_MAX) return toast('Your checklist holds ' + DEAL_TASKS_MAX + ' items. Remove one first.');
     const k = 'task-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); syncToast(await syncEdit(k, LC.taskLine(' ', v))); },
   fav: f => { L().favorites.push({ name: f.elements.name.value.trim(), cat: f.cat.value.trim(), why: f.why.value.trim() }); dirty = true; scheduleSave(); render(); },
   talker: f => { const r = E.addTalker(LID, { room: f.room.value, title: f.title.value, body: f.body.value }); toast(r.ok ? 'Card added.' : 'Not added — it repeats a removed claim (' + r.blocked.join(', ') + ').'); },

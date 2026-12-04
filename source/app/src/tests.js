@@ -425,7 +425,9 @@ var LCTests = (function () {
       && st(S('theirs', 3), { rev: 2, text: 'old', pending: true }, 'mine') === 'push'                        // waiting here: sent, never replaced
       && st(S('theirs', 3), { rev: 2, text: 'old' }, 'changed elsewhere') === 'push'                          // changed outside a sync: sent from its version
       && st(S('theirs', 3), { rev: 2, text: 'old' }, 'old') === 'take' && st(S('', 3), { rev: 2, text: 'old' }, 'old') === 'take'
-      && st(S('old', 2), { rev: 2, text: 'old' }, 'old') === 'none';
+      && st(S('old', 2), { rev: 2, text: 'old' }, 'old') === 'none'
+      && st(null, { rev: 2, text: 'old' }, 'old') === 'push' && LC.syncStep(null, { rev: 2, text: 'old' }, 'old').base === 0      // marked saved but the shared record is gone: sent again
+      && st(null, { rev: 2, text: '' }, '') === 'none';
     return { pass: ok, detail: 'Pending, offline and pre-sync values are sent, never overwritten; a different shared value comes back as a choice' };
   });
   test('Desk sync', '“Saved across devices” only after the shared record confirms it', function (LC) {

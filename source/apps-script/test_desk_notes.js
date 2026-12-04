@@ -149,8 +149,13 @@ let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
   check('an outward field name is still held', held({ note: 'price', text: '[ ] 1' }), [false, true]);
   check('a formula-looking item is plain text', call({ action: 'save', note: 'task-fff999', text: '[ ] =HYPERLINK("x")', base: 0, opId: id() }).notes['task-fff999'].text, '[ ] =HYPERLINK("x")');
   check('nothing was written by a refused item', tab('Desk notes').filter(r => r[2] === 'task-def456').length, 0);
-  for (let i = 0; i < 78; i++) call({ action: 'save', note: 'task-cap' + String(i).padStart(4, '0'), text: '[ ] Practice item ' + i, base: 0, opId: id() });
-  check('a checklist holds at most 80 items (removed ones count)', [held({ note: 'task-overcap1', text: '[ ] One too many' }), call({ action: 'save', note: 'task-cap0001', text: '[x] Practice item 1', base: 1, opId: id() }).ok], [[false, true], true]);
+  for (let i = 0; i < 79; i++) call({ action: 'save', note: 'task-cap' + String(i).padStart(4, '0'), text: '[ ] Practice item ' + i, base: 0, opId: id() });
+  check('a checklist holds at most 80 open or done items; the removed one doesn’t count', [held({ note: 'task-overcap1', text: '[ ] One too many' }), call({ action: 'save', note: 'task-cap0001', text: '[x] Practice item 1', base: 1, opId: id() }).ok], [[false, true], true]);
+  call({ action: 'save', note: 'task-cap0002', text: '[-] Practice item 2', base: 1, opId: id() });
+  check('removing one makes room for a new one', call({ action: 'save', note: 'task-overcap2', text: '[ ] Room again', base: 0, opId: id() }).ok, true);
+  { const c = fresh(); for (let i = 0; i < 400; i++) c.call({ action: 'save', note: 'task-row' + String(i).padStart(4, '0'), text: '[-] Removed practice item ' + i, base: 0, opId: id() });
+    const r = c.call({ action: 'save', note: 'task-row9999', text: '[ ] Past the ceiling', base: 0, opId: id() });
+    check('at most 400 item records in all, removed ones included', [r.ok, !!r.hold, c.tab('Desk notes').length - 1], [false, true, 400]); }
   const other = '5151 Other Practice Way';
   const o = fresh(d => d.Listings.push([other, 'Practice', 1, 'Active', '', '', deskUrl('OtherDeskLink0002'), '', '', '']));
   const wrong = o.call({ action: 'save', address: other, note: 'task-abc123', text: '[x] Wrong listing', base: 0, opId: id() });

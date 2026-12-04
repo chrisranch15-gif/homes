@@ -1396,7 +1396,9 @@ function officePost_(d) {
    else in the web Desk stays on the device. Every save is checked here, not trusted from the page:
    - it arrives on the office route, so the office password was checked (officePost_), and it's recorded under the account the engine runs as;
    - it names its Desk and home, the home must be exactly one live row on Listings, and a Desk stays bound to the home it first saved for;
-   - it names one of the two notes, the version it was edited from (base) and its own save id (opId). Anything missing is refused
+   - it names one of the Desk notes (closingNote, homeBookNote, dealNote) or one checklist item (task-<id>, one line marked [ ], [x]
+     or [-], at most DESK_TASK_MAX on the list and DESK_TASK_ROWS records in all; deskNoteKind_), the version it was edited from
+     (base) and its own save id (opId). Anything missing is refused
      with hold: true, and the Desk keeps the note on the device. A retried save (same opId) lands once; a save from an older version
      never overwrites a newer one: it comes back as a conflict with the saved text, for Chris to choose.
    Every change copies the version it replaces to "Desk notes history", so any earlier note can be put back.
@@ -1407,7 +1409,7 @@ function officePost_(d) {
 const DESK_NOTE_HEADERS = ['Desk', 'Address', 'Note', 'Text', 'Version', 'Saved', 'By', 'Save id'];
 const DESK_NOTE_HISTORY = ['Replaced', 'Desk', 'Address', 'Note', 'Text', 'Version', 'Saved', 'By', 'Save id'];
 const DESK_NOTE_FIELDS = { closingNote: 'Closing note', homeBookNote: 'Home book note', dealNote: 'Deal notes' };
-const DESK_TASK_KEY = /^task-[a-z0-9]{6,24}$/, DESK_TASK_TEXT = /^\[[ x-]\] \S[^\n]{0,199}$/, DESK_TASK_MAX = 80;
+const DESK_TASK_KEY = /^task-[a-z0-9]{6,24}$/, DESK_TASK_TEXT = /^\[[ x-]\] \S[^\n]{0,199}$/, DESK_TASK_MAX = 80, DESK_TASK_ROWS = 400;   // 80 open or done; removed ones are kept but don't count, up to 400 records
 // which records a Desk may save: the three notes by name, or one checklist item ("task-<id>") whose text is one marked line
 function deskNoteKind_(note, text) {
   if (Object.prototype.hasOwnProperty.call(DESK_NOTE_FIELDS, note)) return '';
@@ -1457,7 +1459,8 @@ function deskNote_(d) {
   try {
     sh = tab_('Desk notes', DESK_NOTE_HEADERS); list = rows(); wrong = bound(list); if (wrong) return hold(wrong);
     const cur = list.find(x => x.r[2] === note), rev = cur ? Number(cur.r[4]) || 0 : 0;
-    if (!cur && DESK_TASK_KEY.test(note) && list.filter(x => DESK_TASK_KEY.test(String(x.r[2]))).length >= DESK_TASK_MAX) return hold('This checklist is full.');
+    if (!cur && DESK_TASK_KEY.test(note)) { const ts = list.filter(x => DESK_TASK_KEY.test(String(x.r[2])));
+      if (ts.length >= DESK_TASK_ROWS || ts.filter(x => !/^\[-\] /.test(deskNoteRead_(x.r[3]))).length >= DESK_TASK_MAX) return hold('This checklist is full.'); }
     // a retry of a save that already landed: same save id AND same words (a reused id with different words is a new edit, checked below)
     if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, notes: view(list) };
     if (base !== rev) return { ok: false, conflict: true, current: view(list)[note] || { text: '', rev: 0, saved: 0 }, notes: view(list) };

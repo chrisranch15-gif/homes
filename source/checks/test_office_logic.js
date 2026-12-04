@@ -108,8 +108,8 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     check('stage: Coming soon is not live, even with a page', KS([['13157 175th Ave E #P2', 'Bonney Lake', 465000, 'Coming soon', '', 'https://homes.ranchpnw.com/13157']])('13157 175th Ave E #P2', 'Bonney Lake').key, 'ready');
     check('stage: Active is live', KS([['13157 175th Ave E #P2', 'Bonney Lake (Tehaleh)', 465000, 'Active']])('13157 175th Ave E #P2', 'Bonney Lake').key, 'live');
     check('stage: an accepted offer alone doesn’t make it under contract', KS([['4242 Practice Ln E', 'Practice', 1, 'Active']])('4242 Practice Ln E', 'Practice').key, 'live');
-    check('stage: Deals says mutual → under contract', KS([['4242 Practice Ln E', 'Practice', 1, 'Active']], [{ address: '4242 Practice Ln E', status: 'Mutual acceptance' }])('4242 Practice Ln E', 'Practice').key, 'contract');
-    check('stage: two units at different stages stay apart', [KS([['100 Main St #53', 'Tacoma', 1, 'Pending'], ['100 Main St #54', 'Tacoma', 1, 'Active']])('100 Main St #54', 'Tacoma').key, KS([['100 Main St #53', 'Tacoma', 1, 'Pending'], ['100 Main St #54', 'Tacoma', 1, 'Active']])('100 Main St #53', 'Tacoma').key], ['live', 'contract']);
+    check('stage: Deals says mutual → under contract', KS([['4242 Practice Ln E', 'Practice', 1, 'Active', '', '', '', '', '2026-11-20']], [{ address: '4242 Practice Ln E', status: 'Mutual acceptance' }])('4242 Practice Ln E', 'Practice').key, 'contract');
+    { const U = KS([['100 Main St #53', 'Tacoma', 1, 'Pending'], ['100 Main St #54', 'Tacoma', 1, 'Active']], [{ address: '100 Main St #53', status: 'Pending' }]); check('stage: two units at different stages stay apart', [U('100 Main St #54', 'Tacoma').key, U('100 Main St #53', 'Tacoma').key], ['live', 'contract']); }
     check('stage: another unit’s sale doesn’t unlock sold pieces', KS([['100 Main St #54', 'Tacoma', 1, 'Active']], [{ address: '100 Main St #53', status: 'Closed' }])('100 Main St #54', 'Tacoma').key, 'live');
     check('stage: the same street in another city never lends its deal (Check, not sold)', KS([['9 Oak Ave', 'Tacoma', 1, 'Active'], ['9 Oak Ave', 'Puyallup', 1, 'Sold']], [{ address: '9 Oak Ave', status: 'Closed' }])('9 Oak Ave', 'Tacoma').key, 'check');
     check('stage: an old buy-side deal on the same home doesn’t make it sold', KS([['9 Oak Ave', 'Tacoma', 1, 'Active']], [{ address: '9 Oak Ave', side: 'Buyer', status: 'Closed' }])('9 Oak Ave', 'Tacoma').key, 'live');
@@ -127,13 +127,27 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     check('stage: “pending mutual confirmation” is Check, not contract', ok([{ address: '9 Oak Ave', status: 'Pending mutual confirmation' }]), 'check');
     check('stage: “no mutual acceptance” unlocks nothing', ok([{ address: '9 Oak Ave', status: 'No mutual acceptance' }]), 'live');
     check('stage: Pending with no contract date is Check', ok([{ address: '9 Oak Ave', status: 'Pending', contract: '' }]), 'check');
-    check('stage: Under contract with a date is contract', ok([{ address: '9 Oak Ave', status: 'Under contract' }]), 'contract');
+    check('stage: Under contract with a date is contract', ok([{ address: '9 Oak Ave', status: 'Under contract' }], [['9 Oak Ave', 'Tacoma', 1, 'Active', '', '', '', '', '2026-11-20']]), 'contract');
     check('stage: a stale deal from before this listing is ignored', ok([{ address: '9 Oak Ave', status: 'Pending', contract: '2020-01-01' }], [['9 Oak Ave', 'Tacoma', 1, 'Active', '', '', '', '', '2026-11-20']]), 'live');
     check('stage: two Listings rows for one home is Check', ok([], [['9 Oak Ave', 'Tacoma', 1, 'Active'], ['9 Oak Ave', 'Tacoma', 1, 'Pending']]), 'check');
     check('stage: a Listings row with no city is Check', ok([], [['9 Oak Ave', '', 1, 'Active']]), 'check');
     check('stage: no city asked for is Check', KS(A)('9 Oak Ave', '').key, 'check');
     check('stage: a status word it doesn’t know is Check', ok([], [['9 Oak Ave', 'Tacoma', 1, 'Activ']]), 'check');
     check('stage: real Sheet shapes (19917 Pending + dated deal; 11532 Active + Active deal)', [KS([['19917 145th St E', 'Bonney Lake (Tehaleh)', 1, 'Pending']], [{ address: '19917 145th St E', status: 'Pending', contract: '2026-11-24' }])('19917 145th St E', 'Bonney Lake (Tehaleh)').key, KS([['11532 SE 173rd St #53', 'Renton', 1, 'Active']], [{ address: '11532 SE 173rd St #53', status: 'Active', contract: '' }])('11532 SE 173rd St #53', 'Renton').key], ['contract', 'live']);
+    // independent review of 91f51f0: Listings and the newest deal must agree
+    const L = (st, ds, listed) => ok(ds, [['9 Oak Ave', 'Tacoma', 1, st, '', '', '', '', listed === undefined ? '2026-11-20' : listed]]);
+    check('stage: Listings Pending with no deal is Check', L('Pending', []), 'check');
+    check('stage: Listings Sold with no deal is Check', L('Sold', []), 'check');
+    check('stage: Listings Pending, newest deal back to Active, is Check', L('Pending', [{ address: '9 Oak Ave', status: 'Pending' }, { address: '9 Oak Ave', status: 'Active', contract: '' }]), 'check');
+    check('stage: Listings Sold, deal Active, is Check', L('Sold', [{ address: '9 Oak Ave', status: 'Active', contract: '' }]), 'check');
+    check('stage: Listings Sold, deal still Pending, is Check', L('Sold', [{ address: '9 Oak Ave', status: 'Pending' }]), 'check');
+    check('stage: Listings Pending, deal Closed, is closed (one step ahead)', L('Pending', [{ address: '9 Oak Ave', status: 'Closed' }]), 'closed');
+    check('stage: Preparing with a Closed deal is Check, never sold', L('Preparing', [{ address: '9 Oak Ave', status: 'Closed' }]), 'check');
+    check('stage: Coming soon with a Pending deal is Check', L('Coming soon', [{ address: '9 Oak Ave', status: 'Pending' }]), 'check');
+    check('stage: Active with a Closed deal is Check (two steps)', L('Active', [{ address: '9 Oak Ave', status: 'Closed' }]), 'check');
+    check('stage: Active with a dated Pending deal is contract', L('Active', [{ address: '9 Oak Ave', status: 'Pending' }]), 'contract');
+    check('stage: no Listed date, an old Closed deal is Check, not sold', L('Active', [{ address: '9 Oak Ave', status: 'Closed', contract: '2019-03-01' }], ''), 'check');
+    check('stage: no Listed date, a Pending deal can’t move an Active home', L('Active', [{ address: '9 Oak Ave', status: 'Pending' }], ''), 'check');
     check('stage: 239 as it is today (Preparing) is before launch', KS([['239 S 301st St, Federal Way, WA 98003', 'Federal Way', '', 'Preparing']])('239 S 301st St, Federal Way, WA 98003', 'Federal Way').key, 'ready');
   }
   // a partner's file (Rich Hunt's loan flyer) opens from Gmail; it's never copied to the public site

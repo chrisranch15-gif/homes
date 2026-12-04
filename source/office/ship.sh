@@ -37,6 +37,7 @@ python3 "$HOMES/source/checks/test_social_made.py" >/dev/null || { echo "NOT SHI
 python3 "$HOMES/source/checks/golden_listing.py" >/dev/null 2>&1 || { echo "NOT SHIPPING: Golden Listing Test failed (python3 source/checks/golden_listing.py)"; exit 1; }
 python3 "$HOMES/source/marketing/build_assets.py"
 SRC=$(mktemp); python3 "$HOMES/source/office/inject_sites.py" "$HOMES/source/office/index.html" "$HOMES/source/office/sites.json" "$SRC"
+python3 "$HOMES/source/checks/kit_privacy.py" "$SRC" || { echo "NOT SHIPPING: the listing kit would share something private"; exit 1; }
 # Every page is built into a staging folder first; nothing shipped is touched until every check below passes
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT; mkdir -p "$STAGE/homes-office" "$STAGE/office/desk" "$STAGE/hub"
 

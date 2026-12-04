@@ -366,8 +366,8 @@ const KNOWN = { '19917 145th st': { sqft: 2772, beds: 5, baths: 2.75, city: 'Bon
 function dealFor(a) { const n = (String(a).match(/^\d{3,6}/) || [])[0]; return n && (S.inbox || []).find(m => m.kind === 'deal' && !m.replied && (String(m.deal).indexOf(n) === 0 || (m.subject + m.snippet).indexOf(n) >= 0)); }
 function sameHome(x, a) { const n = (String(a || '').match(/^\d{1,6}/) || [])[0]; return n ? new RegExp('^\\s*' + n + '(?!\\d)').test(String(x || '')) : !!a && hk(x) === hk(a); }   // "100 Main" never matches "1001 Elm"
 function offersFor(a) { return ((S.sheet && S.sheet.offers) || []).filter(r => sameHome(r[1], a) && !/withdrawn|rejected|expired/i.test(r[9] || '')); }
-function listings() { const rows = (S.sheet && S.sheet.listings || []).filter(r => r[0] && r[0] !== 'Address' && !/^removed$/i.test(r[3] || '')), last = {}; rows.forEach(r => { last[hk(r[0]) || r[0]] = r; });   // one row per home: a re-entered row replaces the older one
-  return rows.filter(r => last[hk(r[0]) || r[0]] === r).map(r => ({ address: r[0], city: r[1], price: r[2], status: r[3] || 'Active', sellers: r[4], page: r[5], desk: r[6], code: r[7], listed: toDate(r[8]), photo: r[9] })); }
+function listings() { const rows = (S.sheet && S.sheet.listings || []).filter(r => r[0] && r[0] !== 'Address' && !/^removed$/i.test(r[3] || '')), last = {}; rows.forEach(r => { last[homeKey(r[0]) || r[0]] = r; });   // one row per home: a re-entered row replaces the older one
+  return rows.filter(r => last[homeKey(r[0]) || r[0]] === r).map(r => ({ address: r[0], city: r[1], price: r[2], status: r[3] || 'Active', sellers: r[4], page: r[5], desk: r[6], code: r[7], listed: toDate(r[8]), photo: r[9] })); }
 function deals() { return latestBy(S.sheet && S.sheet.deals, 1).map(r => ({ address: r[1], side: r[2], status: r[3], price: Number(String(r[4]).replace(/[^\d.]/g, '')) || 0, pct: Number(String(r[5]).replace(/[^\d.]/g, '')) || 0, gci: Number(String(r[6]).replace(/[^\d.]/g, '')) || 0, contract: toDate(r[7]), closing: toDate(r[8]), notes: r[9] })); }
 /* ---------- TC shadow mode: what the TC would have done, side by side with what happened. Nothing here sends. ---------- */
 function shadowKey(r) { return [r[0], r[1], String(r[2] || '').slice(0, 60)].join(' · '); }
@@ -1320,30 +1320,75 @@ function deskSocial(a, num, stg) { const sets = setsFor(num), lp = lastPosted(a)
   return `<div class="lrow" style="display:block"><span class="s" style="display:block">${lp ? 'Last posted ' + shortDay(lp) + ' (' + Math.max(0, Math.floor((Date.now() - lp) / 864e5)) + ' days ago)' : 'Nothing posted yet'}</span>
     ${sets.map(st => `<div style="margin-top:10px"><span class="s" style="display:block;font-weight:600">${esc(socLabel(st))}${st.made ? ' · made ' + shortDay(Date.parse(st.made)) : ''}</span><span style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${st.posts.map(p => `<img src="${esc(ASSET_BASE + p.th[0])}" alt="${esc(p.kind)}" style="width:56px;height:70px;object-fit:cover;border-radius:6px">`).join('')}</span></div>`).join('')}
     <span class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${sets.length ? `<button class="pill ghost" data-act="socopen" data-k="${esc(num)}">See them</button>` : ''}${stg.key !== 'ready' ? (socialAsked(num) ? '<span class="s">New posts are being made.</span>' : `<button class="pill" data-act="socfresh" data-a="${esc(a)}">Create social posts</button>`) : ''}</span></div>`; }
-// The listing kit: the four things a listing hands out, each Ready or Missing with a plain reason (Chris, Dec 3, 2026).
+// The listing kit: the four things a listing hands out, plus every campaign file, each with an honest state (Chris, Dec 3-4, 2026).
 // Reads only what the Office already has: the Listings row (page, code, sellers) and LISTING_FILES (built files). Writes nothing.
-function filesFor(a) { const num = (String(a).match(/^\d+/) || [''])[0]; return Object.values(LISTING_FILES || {}).find(k => k.address ? hk(k.address) === hk(a) : !!num && k.key === num) || null; }   // the whole address must match: another home with the same number never borrows these
+// States: ready (usable now), prepared (built or saved, but a step is still yours), check (can't be confirmed from here), missing.
+// Only "ready" counts toward "N of 4 ready".
+const ROADS = { street: 'st', avenue: 'ave', av: 'ave', road: 'rd', drive: 'dr', boulevard: 'blvd', lane: 'ln', court: 'ct', place: 'pl', highway: 'hwy', terrace: 'ter', circle: 'cir', parkway: 'pkwy',
+  north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw' };
+// The whole street address, unit included: "13157 175th Avenue East, Unit P2" and "13157 175th Ave E #P2" are the same home; #P2 and #P3 are not.
+function homeKey(s) { const ps = String(s || '').split(','); return [ps[0]].concat(ps.slice(1).filter(x => /^\s*(#|apt\b|apartment\b|unit\b|ste\b|suite\b)/i.test(x))).join(' ').toLowerCase().replace(/#/g, ' unit ').replace(/\b(apt|apartment|ste|suite|unit|no)\b\.?/g, ' unit ').replace(/[^a-z0-9 ]/g, ' ')
+  .split(/\s+/).filter(Boolean).map(w => ROADS[w] || w).join(' ').replace(/(unit )+/g, 'unit '); }
+function cityKey(s) { return String(s || '').split(',')[0].replace(/\(.*?\)/g, ' ').toLowerCase().replace(/\b(wa|washington)\b|\d+/g, ' ').replace(/[^a-z]/g, ''); }   // "Bonney Lake (Tehaleh)", "Bonney Lake, WA 98391" and "Bonney Lake" are one city
+// Which built files belong to this listing. Fails closed: no address on file, or more than one match, gives nothing (never a guess).
+function filesFor(a, city) {
+  const want = homeKey(a), c = cityKey(city || String(a).split(',').slice(1).find(x => !/^\s*(#|apt\b|apartment\b|unit\b|ste\b|suite\b)/i.test(x)));
+  if (!want) return null;
+  const hits = Object.values(LISTING_FILES || {}).filter(k => k.address && homeKey(k.address) === want && !(c && k.city && cityKey(k.city) !== c));
+  return hits.length === 1 ? hits[0] : hits.length > 1 ? { ambiguous: true, key: '', pieces: [] } : null;
+}
+const KIT_STATE = { ready: 'Ready', prepared: 'Not shared yet', check: 'Check', missing: 'Missing' };
 function listingKit(l, k, looks) {
-  const H = 'https://homes.ranchpnw.com/', page = l.page || (k && k.page ? H + k.key : ''), look = (k && k.look) || '', pr = (k && k.print) || [], so = (k && k.social) || [];
-  const lookName = (looks && looks[look]) || look, base = k ? H + 'marketing/' + k.key + '/' + look + '/' : '';
-  return [
-    { id: 'page', t: 'Property page', ready: !!page, href: page, why: page ? page.replace(/^https?:\/\//, '') : 'Not built yet. It goes up when you approve the launch.' },
-    { id: 'gallery', t: 'Shareable gallery', ready: !!(k && k.preview), href: k && k.preview ? H + 'preview/' + k.preview : '',
-      why: k && k.preview ? 'Unlisted link for your sellers, no sign-in' : k && k.token ? 'A gallery link is saved but the page isn’t published yet' : 'Not made yet. It’s made once the photos are in.' },
-    { id: 'portal', t: 'Private seller portal', ready: !!l.code, href: l.code ? H + 'sellers#code=' + l.code : '',
-      why: l.code ? 'Code set' + (l.sellers ? ' · ' + l.sellers : '') : 'No portal code yet. It’s made when you launch.' },
-    { id: 'files', t: 'Social & print files', ready: pr.length + so.length > 0, files: look ? pr.concat(so).map(f => [f, base + f]) : [],
-      why: pr.length + so.length ? lookName + ' look · ' + pr.length + ' print, ' + so.length + ' social' : look ? lookName + ' look picked, nothing built yet' : 'Not made yet. Built at launch from the listing’s facts.' }];
+  const H = 'https://homes.ranchpnw.com/', amb = !!(k && k.ambiguous); if (amb) k = null;
+  const look = (k && k.look) || '', ps = (k && k.pieces) || [], lookName = (looks && looks[look]) || look, n = st => ps.filter(p => p.state === st).length;
+  const built = !!(k && k.page), page = l.page || '';
+  const pageRow = page ? { state: 'ready', href: page, why: page.replace(/^https?:\/\//, '') + (k && k.soon ? ' · Coming soon version, hidden from search' : '') }
+    : built ? { state: 'prepared', href: H + k.key, why: 'Built' + (k.soon ? ' as a Coming soon page' : '') + ', but your Listings row has no page link yet' }
+    : { state: 'missing', why: 'Not built yet. It goes up when you approve the launch.' };
+  const g = (k && k.gallery) || 'none';
+  const galRow = g === 'approved' ? { state: 'ready', href: H + 'preview/' + k.preview, why: 'You approved it' + (k.approved ? ' ' + k.approved : '') + ' · opens without a sign-in, fine for sellers to forward' }
+    : g === 'unapproved' ? { state: 'prepared', why: 'Made at an unlisted link, but your OK to share it isn’t on record yet, so it isn’t linked here' }
+    : g === 'saved' ? { state: 'prepared', why: 'A gallery link is saved but the page isn’t published yet' }
+    : { state: 'missing', why: 'Not made yet. It’s made once the photos are in.' };
+  const portRow = l.code ? { state: 'check', href: H + 'sellers#code=' + l.code, why: 'Code saved on the listing' + (l.sellers ? ' · ' + l.sellers : '') + '. Whether the sellers’ access is on isn’t checked from this screen.' }
+    : { state: 'missing', why: 'No portal code yet. It’s made when you launch.' };
+  const fileWhy = ps.length ? [lookName + ' look', n('ready') + ' ready', n('waits') ? n('waits') + ' wait for go-live' : '', n('draft') ? n('draft') + ' draft' + (n('draft') > 1 ? 's' : '') : '', (k.missing || []).length ? k.missing.length + ' missing' : ''].filter(Boolean).join(' · ')
+    : look ? lookName + ' look picked, nothing built yet' : 'Not made yet. Built at launch from the listing’s facts.';
+  const rows = [Object.assign({ id: 'page', t: 'Property page' }, pageRow), Object.assign({ id: 'gallery', t: 'Shareable photo gallery' }, galRow),
+    Object.assign({ id: 'portal', t: 'Private seller portal' }, portRow),
+    { id: 'files', t: 'Campaign files', state: n('ready') ? 'ready' : ps.length ? 'prepared' : 'missing', why: fileWhy, key: k && k.key, look, pieces: ps, missing: (k && k.missing) || [] }];
+  if (amb) rows.forEach(x => { if (x.id !== 'portal' && x.id !== 'page') Object.assign(x, { state: 'check', href: '', pieces: [], why: 'More than one home in the files matches this address, so nothing is shown until that’s sorted out.' }); });
+  return rows.map(x => Object.assign(x, { ready: x.state === 'ready' }));
+}
+const PIECE_STATE = { ready: ['Ready', 'var(--ok,#2f6b3a)'], waits: ['Waits for go-live', 'var(--muted,#8a8378)'], draft: ['Draft', 'var(--warn,#a4441f)'] };
+function kitUrl(k, look, f) { return (ASSET_BASE || 'https://homes.ranchpnw.com/') + (/^marketing\//.test(f) ? f : 'marketing/' + k + '/' + look + '/' + f); }
+function kitFiles(x) {
+  if (!x.pieces || !x.pieces.length) return x.missing && x.missing.length ? `<p class="s" style="margin:6px 0 0">Missing: ${esc(x.missing.join(', '))}</p>` : '';
+  const groups = [['social', 'Social'], ['email', 'Agent email'], ['print', 'Print']];
+  return `<details style="margin-top:8px" data-kitfiles><summary class="linkbtn">See all ${x.pieces.length} files</summary>${groups.map(([kd, t]) => { const ps = x.pieces.filter(p => p.kind === kd); return ps.length ? `<p class="s" style="margin:10px 0 6px;font-weight:600">${t}</p><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px">${ps.map(p => `<button type="button" class="kitp" data-act="kitview" data-k="${esc(x.key)}" data-v="${esc(p.id)}" style="all:unset;cursor:pointer;display:block;min-width:0"><span style="display:block;aspect-ratio:4/5;border-radius:8px;overflow:hidden;background:var(--line,#eee)">${p.img ? `<img loading="lazy" src="${esc(kitUrl(x.key, x.look, p.img))}" alt="" style="width:100%;height:100%;object-fit:cover;display:block">` : ''}</span><span style="display:block;font-size:13px;line-height:1.25;margin-top:4px">${esc(p.name)}</span><span style="display:block;font-size:12px;color:${PIECE_STATE[p.state][1]}">${PIECE_STATE[p.state][0]}</span></button>`).join('')}</div>` : ''; }).join('')}${x.missing.length ? `<p class="s" style="margin:10px 0 0">Missing in this look: ${esc(x.missing.join(', '))}</p>` : ''}</details>`;
+}
+// One file, big enough to check on a phone, with Open and Download. Nothing is sent or posted from here.
+function kitView(key, id) {
+  const k = (LISTING_FILES || {})[key], p = k && (k.pieces || []).find(y => y.id === id); if (!p) return toast('That file isn’t in this Office update.');
+  const src = kitUrl(key, k.look, p.file), img = p.img ? kitUrl(key, k.look, p.img) : '', name = String(p.file).split('/').pop(), dl = key + '-' + k.look + '-' + name;
+  const box = document.createElement('div'); box.id = 'kitview'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', p.name);
+  box.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(14,16,18,.92);display:flex;flex-direction:column;padding:calc(12px + env(safe-area-inset-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px));color:#fff';
+  box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="min-width:0"><div style="font-size:16px;font-weight:600">${esc(p.name)}</div><div style="font-size:13px;opacity:.8">${esc(PIECE_STATE[p.state][0])}${p.why ? ' · ' + esc(p.why) : ''}</div></div><button type="button" class="pill ghost" data-kitclose style="color:#fff;border-color:rgba(255,255,255,.5)">Close</button></div>
+    <div style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center;margin:12px 0">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:6px">` : '<span style="opacity:.8">No preview image. Open it to see it.</span>'}</div>
+    <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><a class="pill" href="${esc(src)}" target="_blank" rel="noopener">Open${p.kind === 'print' ? ' the PDF' : ''}</a><a class="pill ghost" style="color:#fff;border-color:rgba(255,255,255,.5)" href="${esc(src)}" download="${esc(dl)}" target="_blank" rel="noopener">Download</a></div>`;
+  const shut = () => { box.remove(); document.removeEventListener('keydown', esc_); }, esc_ = e => { if (e.key === 'Escape') shut(); };
+  box.addEventListener('click', e => { if (e.target === box || e.target.closest('[data-kitclose]')) shut(); }); document.addEventListener('keydown', esc_);
+  const old = document.getElementById('kitview'); if (old) old.remove(); document.body.appendChild(box); const c = box.querySelector('[data-kitclose]'); if (c) c.focus();
 }
 function kitBlock(a, l, desk) {
-  const parts = listingKit(l, filesFor(a), Object.fromEntries(LAUNCH_LOOKS)), n = parts.filter(x => x.ready).length;
+  const parts = listingKit(l, filesFor(a, l.city), Object.fromEntries(LAUNCH_LOOKS)), n = parts.filter(x => x.ready).length;
   const go = (u, t) => `<a class="pill ghost" href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`;
-  const acts = x => x.id === 'page' ? (x.ready ? go(x.href, 'Public page') : '')
-    : x.id === 'gallery' ? (x.ready ? go(x.href, 'Open gallery') : '')
-    : x.id === 'portal' ? (x.ready ? go(x.href, 'Seller portal') + `<button class="pill ghost" type="button" data-act="newcode" data-a="${esc(a)}">${S.codeSure && S.codeSure.a === a && Date.now() - S.codeSure.t < 15000 ? 'Tap again: old link stops working' : 'New portal code'}</button>` : '')
+  const acts = x => x.id === 'page' ? (x.href ? go(x.href, x.state === 'ready' ? 'Public page' : 'Open page') : '')
+    : x.id === 'gallery' ? (x.state === 'ready' ? go(x.href, 'Open gallery') : '')
+    : x.id === 'portal' ? (x.href ? go(x.href, 'Seller portal') + `<button class="pill ghost" type="button" data-act="newcode" data-a="${esc(a)}">${S.codeSure && S.codeSure.a === a && Date.now() - S.codeSure.t < 15000 ? 'Tap again: old link stops working' : 'New portal code'}</button>` : '')
     : desk ? go(desk, 'Marketing studio') : '';
-  const list = x => x.files && x.files.length ? `<details style="margin-top:6px"><summary class="linkbtn">See the files</summary><span style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${x.files.map(([f, u]) => `<a class="pill ghost" style="font-size:13px" href="${esc(u)}" target="_blank" rel="noopener">${esc(f.replace(/\.\w+$/, ''))}</a>`).join('')}</span></details>` : '';
-  return `<h4 class="mini" style="margin-top:16px">Listing kit · ${n} of ${parts.length} ready</h4><p class="s" style="margin:-2px 0 8px">Gallery and files as of the last Office update.</p><div class="group">${parts.map(x => `<div class="row plain" data-kit="${x.id}" style="align-items:center"><span style="width:22px;flex:none;font-size:16px;color:${x.ready ? 'var(--ok,#2f6b3a)' : 'var(--muted,#8a8378)'}" aria-hidden="true">${x.ready ? '✓' : '○'}</span><div class="body"><div class="t" style="font-size:15px">${x.t} · ${x.ready ? 'Ready' : 'Missing'}</div><div class="s">${esc(x.why)}</div>${list(x)}</div>${acts(x) ? `<div class="acts">${acts(x)}</div>` : ''}</div>`).join('')}</div>`;
+  const mark = { ready: ['✓', 'var(--ok,#2f6b3a)'], prepared: ['◐', 'var(--muted,#8a8378)'], check: ['?', 'var(--muted,#8a8378)'], missing: ['○', 'var(--muted,#8a8378)'] };
+  return `<h4 class="mini" style="margin-top:16px">Listing kit · ${n} of ${parts.length} ready</h4><p class="s" style="margin:-2px 0 8px">Gallery and files as of the last Office update.</p><div class="group">${parts.map(x => `<div class="row plain" data-kit="${x.id}" data-state="${x.state}" style="align-items:flex-start;flex-wrap:wrap"><span style="width:22px;flex:none;font-size:16px;color:${mark[x.state][1]}" aria-hidden="true">${mark[x.state][0]}</span><div class="body" style="min-width:0;flex:1 1 220px"><div class="t" style="font-size:15px">${x.t} · ${KIT_STATE[x.state]}</div><div class="s">${esc(x.why)}</div>${x.id === 'files' ? kitFiles(x) : ''}</div>${acts(x) ? `<div class="acts" style="flex-wrap:wrap">${acts(x)}</div>` : ''}</div>`).join('')}</div>`;
 }
 // Tools that lived only on the old "All tools" screen (listingSheet, retired Dec 3, 2026), now under "More for this listing".
 function moreTools(c) {
@@ -1858,7 +1903,8 @@ document.addEventListener('click', async e => {
   else if (a === 'srcset') { const d = sourceDeals().find(y => y.key === x); if (!d) return; b.disabled = true; const row = [nowStamp(), d.key, d.address, d.side, d.client || '', b.dataset.v, d.guess && d.guess === b.dataset.v ? 'Matched, confirmed' : 'Chris'];
     try { await append('Deal sources', [row]); (S.sheet.dsources = S.sheet.dsources || []).push(row); const nx = whereFrom().missing[0]; render(); if (nx && $('#sheet')) sourceSheet(nx.key); else close(); toast('Saved: ' + b.dataset.v + (nx ? '. Next one up.' : '')); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
   else if (a === 'spendadd') spendSheet();
-  else if (a === 'newcode') { const ad = b.dataset.a, l = listings().find(x => hk(x.address) === hk(ad)) || {}, old = String(l.code || '').toUpperCase(); if (!old) return;
+  else if (a === 'kitview') kitView(b.dataset.k, b.dataset.v);
+  else if (a === 'newcode') { const ad = b.dataset.a, l = listings().find(x => x.address === ad) || listings().find(x => homeKey(x.address) === homeKey(ad)) || {}, old = String(l.code || '').toUpperCase(); if (!old) return;
     if (!S.codeSure || S.codeSure.a !== ad || Date.now() - S.codeSure.t > 15000) { S.codeSure = { a: ad, t: Date.now() }; return deskView(ad); } S.codeSure = null; b.disabled = true; toast('Changing the code…');
     const ch = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = new Uint32Array(8); crypto.getRandomValues(r); let tail = ''; r.forEach(n => tail += ch[n % ch.length]); const code = old.split('-')[0] + '-' + tail;
     try { // read every tab that keys on the code first, then change them all, so their checklist, facts and questions stay theirs

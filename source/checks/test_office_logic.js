@@ -56,30 +56,74 @@ if (!/socialAfterDates\(n, f\.get\('pend'\), closed\);[^\n]*'socnow:' \+ n \+ ':
 if (/caps\.sample\.json\(`You sort email/.test(html)) fails.push('the inbox still calls AI to sort on load');
 if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no longer uses the plain sort');
 
-// 5. The listing kit on the main listing screen (Chris, Dec 3, 2026): property page, shareable gallery, private seller portal,
-//    social & print files, each Ready or Missing with a plain reason. Reads what's loaded; writes nothing.
+// 5. The listing kit on the main listing screen (Chris, Dec 3-4, 2026): property page, shareable gallery, private seller portal and
+//    every campaign file, each with an honest state. Only "ready" counts; prepared, unconfirmed and missing never do. Writes nothing.
+function grabConst(name) { const m = html.match(new RegExp('const ' + name + ' = ([\\s\\S]*?\\});')); if (!m) throw new Error('missing const ' + name); return 'const ' + name + ' = ' + m[1] + ';'; }
+const KIT_SRC = [grabConst('ROADS'), grabConst('KIT_STATE'), grabConst('PIECE_STATE')].join('\n') + '\n' + ['homeKey', 'cityKey', 'filesFor', 'listingKit', 'kitUrl', 'kitFiles', 'kitBlock'].map(grab).join('\n');
+const PIECES = [{ id: 'carousel-1', name: 'Instagram carousel · slide 1', kind: 'social', file: 'carousel-1.jpg', img: 'carousel-1.jpg', state: 'waits', why: 'Says “Just listed”, so it waits for go-live' },
+  { id: 'carousel-2', name: 'Instagram carousel · slide 2', kind: 'social', file: 'carousel-2.jpg', img: 'carousel-2.jpg', state: 'ready', why: '' },
+  { id: 'agent-email', name: 'Agent email', kind: 'email', file: 'agent-email.html', img: 'agent-email.jpg', state: 'waits', why: '' },
+  { id: 'flyer', name: 'Take-one flyer', kind: 'print', file: 'flyer.pdf', img: 'marketing/thumbs/4242-editorial-flyer.jpg', state: 'draft', why: 'No price yet, so the price line is blank' },
+  { id: 'lookbook', name: 'Lookbook', kind: 'print', file: 'lookbook.pdf', img: 'marketing/thumbs/4242-editorial-lookbook.jpg', state: 'ready', why: '' }];
+const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', page: true, soon: false, gallery: 'approved', approved: '2026-12-04', preview: '4242-0123456789.html', look: 'editorial', looks: ['editorial'], pieces: PIECES, missing: ['Upgrades sheet'] };
 {
-  const listingKit = new Function(grab('listingKit') + '; return listingKit;')();
+  const K = new Function('LISTING_FILES', 'ASSET_BASE', 'S', 'esc', 'LAUNCH_LOOKS', KIT_SRC + '; return { listingKit, filesFor, homeKey, kitBlock, kitFiles };');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const { listingKit, homeKey } = K({}, '', {}, esc, []);
   const looks = { editorial: 'Estate Editorial' };
-  const full = { key: '4242', address: '4242 Practice Ln E', page: true, token: true, preview: '4242-0123456789.html', look: 'editorial', print: ['lookbook.pdf'], social: ['carousel-1.jpg'] };
-  const st = (l, k) => listingKit(l, k, looks).map(x => x.id + ':' + (x.ready ? 'Ready' : 'Missing'));
-  const all = listingKit({ address: '4242 Practice Ln E', code: 'PRAC-0001', sellers: 'Practice sellers' }, full, looks);
-  check('kit: everything there', st({ code: 'X' }, full), ['page:Ready', 'gallery:Ready', 'portal:Ready', 'files:Ready']);
-  check('kit: links', all.map(x => x.href || (x.files || []).map(f => f[1]).join(',')), ['https://homes.ranchpnw.com/4242', 'https://homes.ranchpnw.com/preview/4242-0123456789.html', 'https://homes.ranchpnw.com/sellers#code=PRAC-0001', 'https://homes.ranchpnw.com/marketing/4242/editorial/lookbook.pdf,https://homes.ranchpnw.com/marketing/4242/editorial/carousel-1.jpg']);
-  check('kit: files reason', all[3].why, 'Estate Editorial look · 1 print, 1 social');
+  const st = (l, k) => listingKit(l, k, looks).map(x => x.id + ':' + x.state);
+  const all = listingKit({ address: '4242 Practice Ln E', page: 'https://homes.ranchpnw.com/4242', code: 'PRAC-0001', sellers: 'Practice sellers' }, FULL, looks);
+  check('kit: everything there, but the portal is never claimed', st({ page: 'https://homes.ranchpnw.com/4242', code: 'X' }, FULL), ['page:ready', 'gallery:ready', 'portal:check', 'files:ready']);
+  check('kit: only ready counts', all.filter(x => x.ready).length, 3);
+  check('kit: links', all.map(x => x.href || ''), ['https://homes.ranchpnw.com/4242', 'https://homes.ranchpnw.com/preview/4242-0123456789.html', 'https://homes.ranchpnw.com/sellers#code=PRAC-0001', '']);
+  check('kit: files reason counts each state', all[3].why, 'Estate Editorial look · 2 ready · 2 wait for go-live · 1 draft · 1 missing');
   check('kit: the portal reason never repeats the code', all[2].why.indexOf('PRAC-0001'), -1);
-  check('kit: the Sheet page link wins over the built one', listingKit({ page: 'https://homes.ranchpnw.com/4242-x' }, full, looks)[0].href, 'https://homes.ranchpnw.com/4242-x');
-  check('kit: no portal code', st({}, full), ['page:Ready', 'gallery:Ready', 'portal:Missing', 'files:Ready']);
-  check('kit: no portal code says why', listingKit({}, full, looks)[2].why, 'No portal code yet. It’s made when you launch.');
-  check('kit: no pieces at all', st({}, null), ['page:Missing', 'gallery:Missing', 'portal:Missing', 'files:Missing']);
-  check('kit: no pieces, plain reasons', listingKit({}, null, looks).map(x => x.why), ['Not built yet. It goes up when you approve the launch.', 'Not made yet. It’s made once the photos are in.', 'No portal code yet. It’s made when you launch.', 'Not made yet. Built at launch from the listing’s facts.']);
-  const noTok = Object.assign({}, full, { token: false, preview: '' });
-  check('kit: no preview token', st({ code: 'X' }, noTok), ['page:Ready', 'gallery:Missing', 'portal:Ready', 'files:Ready']);
-  check('kit: no preview token, no link', listingKit({}, noTok, looks)[1].href, '');
-  check('kit: token saved but page not published', listingKit({}, Object.assign({}, full, { preview: '' }), looks)[1].why, 'A gallery link is saved but the page isn’t published yet');
-  check('kit: look picked, nothing built', listingKit({}, Object.assign({}, full, { print: [], social: [] }), looks)[3].why, 'Estate Editorial look picked, nothing built yet');
+  check('kit: a code alone is not access', all[2].why, 'Code saved on the listing · Practice sellers. Whether the sellers’ access is on isn’t checked from this screen.');
+  check('kit: built page with no Listings link is not ready', st({}, FULL)[0], 'page:prepared');
+  check('kit: coming soon page says so', listingKit({ page: 'https://homes.ranchpnw.com/4242' }, Object.assign({}, FULL, { soon: true }), looks)[0].why, 'homes.ranchpnw.com/4242 · Coming soon version, hidden from search');
+  check('kit: no portal code says why', listingKit({}, FULL, looks)[2].why, 'No portal code yet. It’s made when you launch.');
+  check('kit: no files at all', st({}, null), ['page:missing', 'gallery:missing', 'portal:missing', 'files:missing']);
+  check('kit: no files, plain reasons', listingKit({}, null, looks).map(x => x.why), ['Not built yet. It goes up when you approve the launch.', 'Not made yet. It’s made once the photos are in.', 'No portal code yet. It’s made when you launch.', 'Not made yet. Built at launch from the listing’s facts.']);
+  const una = Object.assign({}, FULL, { gallery: 'unapproved', preview: '', approved: '' });
+  check('kit: gallery without your OK is not shared and has no link', [listingKit({}, una, looks)[1].state, listingKit({}, una, looks)[1].href || ''], ['prepared', '']);
+  check('kit: token saved but page not published', listingKit({}, Object.assign({}, FULL, { gallery: 'saved', preview: '' }), looks)[1].why, 'A gallery link is saved but the page isn’t published yet');
+  check('kit: no gallery', listingKit({}, Object.assign({}, FULL, { gallery: 'none', preview: '' }), looks)[1].state, 'missing');
+  check('kit: only drafts and waits is not ready', listingKit({}, Object.assign({}, FULL, { pieces: PIECES.filter(p => p.state !== 'ready') }), looks)[3].state, 'prepared');
+  check('kit: look picked, nothing built', listingKit({}, Object.assign({}, FULL, { pieces: [], missing: [] }), looks)[3].why, 'Estate Editorial look picked, nothing built yet');
+  check('kit: two matches show nothing', st({ code: 'X' }, { ambiguous: true, pieces: [] }), ['page:missing', 'gallery:check', 'portal:check', 'files:check']);
+  // the same home written different ways matches; a different unit, direction or city never does (Codex P0, PR #14)
+  check('address: same home, other spelling', homeKey('13157 175th Avenue East, Unit P2'), homeKey('13157 175th Ave E #P2'));
+  check('address: another unit is another home', homeKey('11532 SE 173rd St #53') === homeKey('11532 SE 173rd St #54'), false);
+  check('address: unit vs no unit', homeKey('11532 SE 173rd St #53') === homeKey('11532 SE 173rd St'), false);
+  check('address: direction matters', homeKey('239 S 301st St') === homeKey('239 N 301st St'), false);
+  const LF = { a: { key: 'a', address: '239 S 301st St', city: 'Federal Way', pieces: [] }, b: { key: 'b', address: '11532 SE 173rd St #53', city: 'Renton', pieces: [] },
+    c: { key: 'c', address: '11532 SE 173rd St #54', city: 'Renton', pieces: [] }, d: { key: 'd', address: '500 Main St', city: 'Kent', pieces: [] }, e: { key: 'e', address: '500 Main St', city: 'Auburn', pieces: [] },
+    f: { key: 'f', address: '777 Elm St', pieces: [] }, g: { key: 'g', address: '777 Elm Street', pieces: [] }, n: { key: '900', address: '', page: true } };
+  const ff = K(LF, '', {}, esc, []).filesFor;
+  check('files: same address finds its files', (ff('239 S 301st St', 'Federal Way') || {}).key, 'a');
+  check('files: same address, no city given', (ff('239 S 301st St') || {}).key, 'a');
+  check('files: another home with the same number gets nothing', ff('239 Main St'), null);
+  check('files: the right unit', (ff('11532 SE 173rd St #54', 'Renton') || {}).key, 'c');
+  check('files: a unit with no files gets nothing', ff('11532 SE 173rd St #55', 'Renton'), null);
+  check('files: the building without a unit gets nothing', ff('11532 SE 173rd St', 'Renton'), null);
+  check('files: unit after a comma is not a city', (ff('11532 SE 173rd St, Unit 54') || {}).key, 'c');
+  check('files: city after a comma', ff('239 S 301st St, Seattle'), null);
+  check('files: city with a community in brackets', (ff('239 S 301st St', 'Federal Way (Twin Lakes)') || {}).key, 'a');
+  check('files: city with state and zip', (ff('239 S 301st St', 'Federal Way, WA 98003') || {}).key, 'a');
+  check('files: other city', ff('239 S 301st St', 'Seattle'), null);
+  check('files: same street, the right city', (ff('500 Main St', 'Auburn') || {}).key, 'e');
+  check('files: same street, two cities, none given: nothing', !!(ff('500 Main St') || {}).ambiguous, true);
+  check('files: two files for one home: nothing', !!(ff('777 Elm St') || {}).ambiguous, true);
+  check('files: no address on file never matches by number', ff('900 Oak Ave'), null);
+  // the files list: one tile per file, each with its state; links stay inside this listing's folder
+  const kb = K({ '4242': FULL }, '', {}, esc, [['editorial', 'Estate Editorial']]);
+  const tiles = kb.kitFiles(listingKit({}, FULL, looks)[3]);
+  check('files list: one tile per file', (tiles.match(/data-act="kitview"/g) || []).length, 5);
+  check('files list: every tile is this listing', [...tiles.matchAll(/data-k="([^"]+)"/g)].every(m => m[1] === '4242'), true);
+  check('files list: previews point at this listing', [...tiles.matchAll(/src="([^"]+)"/g)].map(m => m[1]), ['https://homes.ranchpnw.com/marketing/4242/editorial/carousel-1.jpg', 'https://homes.ranchpnw.com/marketing/4242/editorial/carousel-2.jpg', 'https://homes.ranchpnw.com/marketing/4242/editorial/agent-email.jpg', 'https://homes.ranchpnw.com/marketing/thumbs/4242-editorial-flyer.jpg', 'https://homes.ranchpnw.com/marketing/thumbs/4242-editorial-lookbook.jpg']);
+  check('files list: states shown', ['Ready', 'Waits for go-live', 'Draft'].every(t => tiles.includes(t)), true);
+  check('files list: missing named', tiles.includes('Missing in this look: Upgrades sheet'), true);
 }
-
 // 6. The old "All tools" screen (listingSheet) is retired: each of its actions has a home on the main listing screen (deskView).
 //    The screen is rendered here with practice data and every action is looked for in what it draws.
 {
@@ -87,12 +131,6 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
   check('more: always prep, market, files', moreTools({}).map(x => x.act || x.imp), ['prep', 'market', 'files']);
   check('more: before launch keeps launch, order photos, open title', moreTools({ stage: 'ready' }).map(x => x.act), ['launch', 'shoot', 'title', 'prep', 'market', 'files']);
   check('more: live keeps Zillow & Redfin numbers after the first entry', moreTools({ stage: 'live' }).map(x => x.act), ['prep', 'portals', 'market', 'files']);
-  {
-    const LISTING_FILES = { '239': { key: '239', address: '239 S 301st St', preview: '239-x.html' }, 'lot': { key: 'lot', address: '', page: true } };
-    const filesFor = new Function('LISTING_FILES', 'hk', grab('filesFor') + '; return filesFor;')(LISTING_FILES, new Function(grab('hk') + '; return hk;')());
-    check('files: same address finds its files', (filesFor('239 S 301st St') || {}).key, '239');
-    check('files: another home with the same number gets nothing', filesFor('239 Main St'), null);
-  }
   check('more: offers and seller questions when there are some', moreTools({ offers: 2, offerSub: '2 offers · best $1', questions: 1, question: 'When is the open house?', docs: 3 }).map(x => [x.act || x.imp, x.t]),
     [['offers', 'Compare offers'], ['questions', 'Seller question: 1'], ['prep', 'Seller checklist & home facts'], ['market', 'Market stats for the sellers'], ['files', 'Deal documents']]);
   check('more: accepted offer', moreTools({ offers: 1, accepted: true }).map(x => x.t)[0], 'Accepted offer');
@@ -108,12 +146,12 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
     shadowRows: () => [], dueAt: () => 0, upNext: () => [], upCard: () => '', SIGN_SETS: {}, DESK_19917: 'https://office.ranchpnw.com/desk/#desk', dcSection: () => '',
     ohList: () => [], whatChanged: () => '', socLabel: () => '', ASSET_BASE: '', whereFrom: () => ({ missing: [] }), I: { chev: '' }, $: () => null,
     ImproveUI: { questionsFor: () => [{ r: ['', '', '', '', 'When is the open house?', '', '', '', 'For Chris'] }] },
-    LISTING_FILES: { '4242': { key: '4242', address: HOME, page: true, token: true, preview: '4242-0123456789.html', look: 'editorial', print: ['lookbook.pdf'], social: [] } },
+    LISTING_FILES: { '4242': FULL },
     LAUNCH_LOOKS: [['editorial', 'Estate Editorial']] };
   let shown = '';
   stubs.sheet = h => { shown = h; };
   const names = Object.keys(stubs);
-  const src = ['deskView', 'row2', 'deskSocial', 'filesFor', 'listingKit', 'kitBlock', 'moreTools'].map(grab).join('\n');
+  const src = KIT_SRC + '\n' + ['deskView', 'row2', 'deskSocial', 'moreTools'].map(grab).join('\n');
   new Function(...names, src + '; return deskView;')(...names.map(n => stubs[n]))(HOME);
   const acts = new Set([...shown.matchAll(/data-(act|imp)="([^"]+)"/g)].map(m => (m[1] === 'imp' ? 'imp:' : '') + m[2]));
   // every action the old screen had (offers, questions, prep, market, files, launch/shoot/phototell/title before launch, feedback/portals live, socopen/socfresh, rmask, close)
@@ -121,7 +159,8 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
     check('desk view has ' + a, acts.has(a), true);
   check('desk view: no "All tools" link left', /listingold/.test(shown), false);
   check('desk view: kit block shown', (shown.match(/data-kit="/g) || []).length, 4);
-  check('desk view: kit counts', /Listing kit · 4 of 4 ready/.test(shown), true);
+  check('desk view: kit counts only what is ready (portal access is never assumed)', /Listing kit · 3 of 4 ready/.test(shown), true);
+  check('desk view: files list with every piece', (shown.match(/data-act="kitview"/g) || []).length, 5);
   check('desk view: same seller portal link', shown.includes('href="https://homes.ranchpnw.com/sellers#code=PRAC-0001"'), true);
   check('desk view: same public page link', shown.includes('href="https://homes.ranchpnw.com/4242"'), true);
   check('desk view: gallery link', shown.includes('href="https://homes.ranchpnw.com/preview/4242-0123456789.html"'), true);

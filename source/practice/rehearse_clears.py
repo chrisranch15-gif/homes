@@ -13,6 +13,9 @@ MAIL = [
     {'id': 'tperson', 'messages': [{'from': 'Carmen Example <carmen@example.invalid>', 'to': ME, 'subject': 'Monday meeting', 'body': 'Are we still on for Monday at 10?', 'daysAgo': 0.3}]},
     {'id': 'tpaint', 'messages': [{'from': 'Alex Example <alex@example.invalid>', 'to': ME, 'subject': 'Paint colors', 'body': 'Which paint color did the sellers pick?', 'daysAgo': 0.4}]},
     {'id': 'tperson2', 'messages': [{'from': 'Jamie Example <jamie@example.invalid>', 'to': ME, 'subject': 'Gutter quote', 'body': 'Did the gutter quote come in?', 'daysAgo': 0.5}]},
+    {'id': 'ttab1', 'messages': [{'from': 'Riley Example <riley@example.invalid>', 'to': ME, 'subject': 'Lockbox code', 'body': 'What is the lockbox code?', 'daysAgo': 0.6}]},
+    {'id': 'ttab2', 'messages': [{'from': 'Morgan Example <morgan@example.invalid>', 'to': ME, 'subject': 'Staging date', 'body': 'When is staging?', 'daysAgo': 0.7}]},
+    {'id': 'tlock', 'messages': [{'from': 'Sam Example <sam@example.invalid>', 'to': ME, 'subject': 'Inspection', 'body': 'Inspection Friday?', 'daysAgo': 0.8}]},
     {'id': 'tcoffee', 'messages': [{'from': 'Dana Example <dana@example.invalid>', 'to': ME, 'subject': 'Coffee Tuesday', 'body': 'Coffee Tuesday morning?', 'daysAgo': 0.9}]},
 ]
 
@@ -70,7 +73,8 @@ def main():
             check([r[1] for r in ph.evaluate("() => doneQueue().map(r => [0, r.id])")] == ['tpaint'], 'it waits in the phone queue')
             tt = toast(ph); check('this device' in tt and 'synced to' not in tt, 'the phone says plainly it has not synced: ' + tt)
             check('1 clear is saved on this device and waiting to sync' in ph.inner_text('#inbox') and ph.locator('[data-act="donesync"]').count() == 1, 'the inbox shows a lasting pending line with Try now')
-            check('Which paint color' not in (ph.evaluate("() => localStorage.getItem('ranch.doneq')") or '') and 'Paint colors' not in (ph.evaluate("() => localStorage.getItem('ranch.doneq')") or ''), 'the pending list on the phone holds no email subject')
+            saved = ph.evaluate("() => Object.keys(localStorage).filter(k => k.startsWith('ranch.doneq')).map(k => localStorage.getItem(k)).join('|')")
+            check('tpaint' in saved and 'Which paint color' not in saved and 'Paint colors' not in saved, 'the pending record on the phone holds no email subject')
             ph.evaluate('() => loadSheet().then(render)'); ph.wait_for_timeout(2500)   # a page can't reload with no signal; this is the Office's own refresh
             check('tpaint' not in listed(ph) and [r[1] for r in ph.evaluate("() => doneQueue().map(r => [0, r.id])")] == ['tpaint'], 'after a refresh with no signal it is still cleared and still queued')
             lp.reload(); lp.wait_for_timeout(3500)
@@ -113,6 +117,22 @@ def main():
                 except Exception: pass
             lp.reload(); lp.wait_for_timeout(3500)
             check('tperson2' not in listed(lp), 'the laptop shows it cleared')
+
+            print('\n7. Two tabs on the laptop, no signal, each clears one: both survive and both go up')
+            lp2 = laptop.new_page(); lp2.on('pageerror', lambda e: lerr.append(str(e))); lp2.goto('http://localhost:%d/office/' % PORT); lp2.wait_for_timeout(3500)
+            laptop.set_offline(True)
+            lp.locator('[data-act="mdone"][data-id="ttab1"]').evaluate('b => b.click()'); lp2.locator('[data-act="mdone"][data-id="ttab2"]').evaluate('b => b.click()'); lp.wait_for_timeout(1500)
+            keys = lp.evaluate("() => Object.keys(localStorage).filter(k => k.startsWith('ranch.doneq.op.')).map(k => JSON.parse(localStorage.getItem(k)).id).sort()")
+            check(keys == ['ttab1', 'ttab2'], 'both clears are saved on the laptop, one record each: ' + str(keys))
+            lp2.close(); laptop.set_offline(False); lp.reload(); lp.wait_for_timeout(4000)
+            check(hubdone().count('ttab1') == 1 and hubdone().count('ttab2') == 1 and lp.evaluate("() => doneQueue().length") == 0, 'after a reload both reach the Sheet once and the list is empty')
+
+            print('\n8. Locked out: a clear is refused, out loud, and nothing is kept under a guess')
+            ph.evaluate("() => { localStorage.setItem('ranch.officeKey', ''); render(); }"); ph.wait_for_timeout(300)
+            before = ph.evaluate("() => Object.keys(localStorage).filter(k => k.startsWith('ranch.doneq.op.')).length")
+            ph.evaluate("() => { const b = document.querySelector('[data-act=\"mdone\"][data-id=\"tlock\"]'); if (b) b.click(); else markDone((S.inbox || []).find(m => m.id === 'tlock'), 'cleared'); }"); ph.wait_for_timeout(800)
+            tt = toast(ph); check('Sign in to your office first' in tt and 'Nothing was cleared' in tt, 'the phone says to sign in first: ' + tt)
+            check('tlock' not in hubdone() and ph.evaluate("() => Object.keys(localStorage).filter(k => k.startsWith('ranch.doneq.op.')).length") == before, 'nothing was sent or queued')
             check(not perr and not lerr, 'no script errors in either session' + ('' if not (perr or lerr) else ': ' + (perr + lerr)[0][:200]))
             b.close()
     finally:

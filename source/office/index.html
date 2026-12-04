@@ -1303,6 +1303,7 @@ function deskView(a) {
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 4px">${STAGES.map(([k, t], i) => `<span class="pill${i === at ? '' : ' ghost'}" style="pointer-events:none;${i > at ? 'opacity:.45' : ''}">${esc(i === at ? stg.label : t)}</span>`).join('')}</div>
     ${stg.key === 'live' && l.listed ? `<p class="s" style="margin:4px 0 0">Day ${Math.floor((Date.now() - l.listed) / 864e5) + 1} on the market</p>` : ''}
     ${stg.key === 'contract' || stg.key === 'closed' ? `<div style="margin:14px 0 4px"><button class="pill" data-act="asktc" data-a="${esc(a)}">Ask the TC</button> <span class="s">Type or talk: “Has the appraisal been ordered?”</span></div>` : ''}
+    <div style="margin:14px 0 4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="s" style="width:100%">Write with me</span>${Object.entries(WRITE_KINDS).map(([k, x]) => `<button type="button" class="pill ghost" data-act="write" data-a="${esc(a)}" data-v="${k}">${esc(x.t)}</button>`).join('')}</div>
     ${mine.length ? `<h4 class="mini" style="margin-top:16px">Waiting on you</h4><div class="group">${mine.map(upCard).join('')}</div>` : ''}
     ${dates ? `<h4 class="mini" style="margin-top:16px">Next dates</h4>${dates}` : ''}
     ${stg.key === 'contract' || stg.key === 'closed' ? dcSection(a) : ''}
@@ -1394,6 +1395,119 @@ function kitBlock(a, l, desk) {
     : desk ? go(desk, 'Marketing studio') : '';
   const mark = { ready: ['✓', 'var(--ok,#2f6b3a)'], prepared: ['◐', 'var(--muted,#8a8378)'], check: ['?', 'var(--muted,#8a8378)'], missing: ['○', 'var(--muted,#8a8378)'] };
   return `<h4 class="mini" style="margin-top:16px">Listing kit · ${n} of ${parts.length} ready</h4><p class="s" style="margin:-2px 0 8px">Gallery and files as of the last Office update.</p><div class="group">${parts.map(x => `<div class="row plain" data-kit="${x.id}" data-state="${x.state}" style="align-items:flex-start;flex-wrap:wrap"><span style="width:22px;flex:none;font-size:16px;color:${mark[x.state][1]}" aria-hidden="true">${mark[x.state][0]}</span><div class="body" style="min-width:0;flex:1 1 220px"><div class="t" style="font-size:15px">${x.t} · ${KIT_STATE[x.state]}</div><div class="s">${esc(x.why)}</div>${x.id === 'files' ? kitFiles(x) : ''}</div>${acts(x) ? `<div class="acts" style="flex-wrap:wrap">${acts(x)}</div>` : ''}</div>`).join('')}</div>`;
+}
+// Write with me (Chris, Dec 4, 2026): a seller update, a reply to the TC, an email to another agent, or marketing copy, from the
+// listing screen. Reuses the Office's one writing helper (caps.sample: the engine's AI in the web Office, Claude inside claude.ai)
+// and the playbooks: voice.md and the copy rules are built in by inject_sites.py. Runs only when Chris taps Write; nothing is
+// sent or posted from here: he edits, then copies it or saves a Gmail draft he sends himself.
+const VOICE = /*__VOICE__*/'';
+const COPY_RULES = /*__COPY_RULES__*/{ rules: [] };
+const WRITE_KINDS = {
+  seller: { t: 'Seller update', aud: 'sellers', check: 'client', ask: 'An update to the sellers about their home: what happened, what’s next, what to expect, expectations set low. No address (it’s their house).' },
+  tc: { t: 'Reply to the TC', aud: 'tc', check: 'pro', ask: 'A short email to the transaction coordinator on this file: one warm line, the ask or the answer, a warm close. Property address in the subject.' },
+  agent: { t: 'Email to an agent', aud: 'agent', check: 'pro', ask: 'A short professional email to another agent (the buyer’s agent on this deal, or agents in general while it’s on the market). Property address in the subject. One warm line, the point, a warm close.' },
+  marketing: { t: 'Marketing copy', aud: 'public', check: 'caption', ask: 'Marketing copy for this listing (a social caption unless Chris asks for something else). Only facts given below; never invent a feature, price or date.' } };
+// What the draft may know. Sellers' drafts never carry the buyer side (rule 4); agents' drafts never carry the sellers'.
+function draftContext(a, kind, d) {
+  d = d || {}; const L = d.l || {}, lines = [];
+  lines.push('Home: ' + a + (L.city ? ', ' + L.city : '') + (L.price ? ' · list price $' + Number(String(L.price).replace(/[^\d.]/g, '') || 0).toLocaleString('en-US') : '') + ' · stage: ' + (d.stage || ''));
+  if (d.dom) lines.push('Days on market: ' + d.dom);
+  if (kind !== 'agent' && L.sellers) lines.push('Sellers: ' + L.sellers);
+  (d.dates || []).forEach(x => lines.push('Date: ' + x));
+  (d.ohs || []).forEach(x => lines.push('Open house: ' + x));
+  if (kind !== 'agent') (d.timeline || []).forEach(x => lines.push('Seller timeline: ' + x));
+  (d.marketing || []).forEach(x => lines.push('Marketing done: ' + x));
+  (d.offers || []).forEach(o => lines.push('Offer: ' + (kind === 'seller' || kind === 'marketing' ? [o.price, o.financing, o.status].filter(Boolean).join(' · ') : [o.price, o.financing, o.status, o.buyers, o.agent].filter(Boolean).join(' · '))));
+  if (kind === 'tc' || kind === 'agent') (d.contacts || []).forEach(c => lines.push('Deal contact: ' + c.filter(Boolean).join(' · ')));
+  if (kind === 'tc' || kind === 'agent') (d.mail || []).forEach(m => lines.push('Recent email: ' + m));
+  if (kind === 'marketing') (d.facts || []).forEach(x => lines.push('Fact: ' + x));
+  return lines.join('\n');
+}
+// Names and details a draft for this audience must not carry: the buyer side for sellers and the public, the sellers for agents.
+function draftPrivacy(kind, text, d) {
+  d = d || {}; const t = String(text || '').toLowerCase(), out = [], seen = {}, hit = (v, why) => { v = String(v || '').trim(); const k = v.toLowerCase(); if (v.length > 2 && !seen[k] && t.includes(k)) { seen[k] = 1; out.push(why.replace('%', v)); } };
+  const names = s => String(s || '').split(/\s*(?:,|&|\band\b|\/)\s*/i).map(x => x.trim()).filter(x => x.length > 2);
+  if (kind === 'seller' || kind === 'marketing') {
+    (d.offers || []).forEach(o => { names(o.buyers).forEach(n => hit(n, '% is on the buyer’s side')); names(o.agent).forEach(n => hit(n, '% is the buyer’s agent')); });
+    (d.contacts || []).filter(c => /buyer|lender|loan/i.test(c[0] || '')).forEach(c => { hit(c[1], '% is on the buyer’s side'); hit(c[2], 'the buyer side’s email'); hit(c[3], 'the buyer side’s phone'); });
+  }
+  if (kind === 'agent' || kind === 'marketing') { names((d.l || {}).sellers).forEach(n => hit(n, '% is one of the sellers')); (d.sellerEmails || []).forEach(e => hit(e, 'the sellers’ email')); }
+  return [...new Set(out)];
+}
+function copyFindings(kind, text) {
+  const out = [], k = (WRITE_KINDS[kind] || {}).check || 'client';
+  ((COPY_RULES && COPY_RULES.rules) || []).forEach(r => { if (r.kinds && r.kinds.indexOf(k) < 0) return; let re; try { re = new RegExp(r.pattern, 'g' + (/i/.test(r.flags || '') ? 'i' : '')); } catch (e) { return; }
+    const ms = (String(text || '').match(re) || []).filter(m => !(r.allow || []).some(a => m.indexOf(a) >= 0 || a.indexOf(m) >= 0)); if (ms.length) out.push({ level: r.level || 'warn', why: r.why || r.id, sample: ms[0] }); });
+  return out;
+}
+function draftFacts(a) {   // everything the draft may use, from what the Office already loaded (no extra calls, no AI)
+  const l = listings().find(x => x.address === a) || { address: a }, stg = stageOf(a), now = Date.now() - 864e5 / 2;
+  const dates = shadowRows(a).map(r => ({ r, t: dueAt(r[3]) })).filter(x => x.t && x.t >= now).sort((x, y) => x.t - y.t).slice(0, 6).map(x => String(x.r[2]).replace(/^seller date:\s*/i, '').slice(0, 90) + ' · ' + day(x.t));
+  const ohs = ohList(a).map(r => [r[2], r[3] && r[4] ? r[3] + '–' + r[4] : ''].filter(Boolean).join(' '));
+  const timeline = ((S.sheet && S.sheet.sellertl) || []).filter(r => sameHome(r[1], a) && r[2]).slice(-8).map(r => [r[0], r[2], r[3], r[4]].filter(Boolean).join(' · '));
+  const marketing = ((S.sheet && S.sheet.marketing) || []).filter(r => homeKey(r[1]) === homeKey(a)).slice(-6).map(r => [r[0], r[2]].filter(Boolean).join(' · '));
+  const offers = offersFor(a).map(r => ({ buyers: r[2], agent: r[3], price: r[5] ? money(r[5]) : '', financing: r[6], status: r[9] }));
+  const contacts = (typeof dealContacts === 'function' ? dealContacts(a) : []).map(r => [r[1], r[2], r[3], r[4], r[5]]);
+  const n = (String(a).match(/^\d{3,6}/) || [''])[0], mail = (S.inbox || []).filter(m => n && (String(m.deal || '').indexOf(n) === 0 || String(m.subject || '').indexOf(n) >= 0)).slice(0, 6).map(m => [m.date, m.from, m.subject, String(m.snippet || '').slice(0, 200)].filter(Boolean).join(' · '));
+  const k = filesFor(a, l.city), facts = k && !k.ambiguous ? [k.look ? 'Campaign files built in the ' + k.look + ' look' : '', l.page ? 'Property page: ' + l.page : ''].filter(Boolean) : [];
+  return { l, stage: stg.label || stg.key, dom: stg.key === 'live' && l.listed ? Math.floor((Date.now() - l.listed) / 864e5) + 1 : 0, dates, ohs, timeline, marketing, offers, contacts, mail, facts };
+}
+function draftTo(kind, d) {   // who the draft is addressed to, shown before anything is saved
+  const c = (d.contacts || []), find = re => c.find(x => re.test(x[0] || '') && /@/.test(x[2] || ''));
+  const r = kind === 'tc' ? find(/\btc\b|coordinator/i) : kind === 'agent' ? find(/buyer.?s? agent|^agent/i) : null;
+  return r ? { name: r[1] || '', email: r[2] } : null;
+}
+function writePrompt(a, kind, note, d) {
+  const K = WRITE_KINDS[kind];
+  return `You write for Chris Ranch, The Ranch Real Estate Group (Keller Williams Realty Puget Sound). Write as Chris ("I", or "we" for Chris and his team).
+Job: ${K.ask}
+${note ? 'What Chris wants it to say: ' + note + '\n' : ''}Rules: use only the facts below; if something Chris asked for isn't in them, leave a short [bracketed blank] for him instead of guessing. Never mention AI, a system or automation. Never invent prices, dates or features. Sellers never see the buyer side's names or contact details; agents never see the sellers'.
+HOW CHRIS WRITES:
+${VOICE}
+FACTS:
+${draftContext(a, kind, d)}
+Reply as JSON: {"subject": "email subject, or empty for marketing copy", "body": "the draft"}`;
+}
+function writeSheet(a, kind, st) {
+  st = st || {}; const K = WRITE_KINDS[kind] || WRITE_KINDS.seller, d = draftFacts(a), to = draftTo(kind, d), key = 'draft.' + homeKey(a) + '.' + kind;
+  let saved = {}; try { saved = JSON.parse(store(key) || '{}') || {}; } catch (e) { saved = {}; }
+  const body = st.body != null ? st.body : saved.body || '', subject = st.subject != null ? st.subject : saved.subject || '';
+  sheet(`<p class="date">Write with me · ${esc(a)}</p><h3>${esc(K.t)}</h3>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px">${Object.entries(WRITE_KINDS).map(([k, x]) => `<button type="button" class="pill${k === kind ? '' : ' ghost'}" data-act="write" data-a="${esc(a)}" data-v="${k}">${esc(x.t)}</button>`).join('')}</div>
+    <form id="wrf" class="form" autocomplete="off"><label class="s" for="wrn">What should it say? (optional)</label><input id="wrn" name="note" value="${esc(st.note || '')}" placeholder="${kind === 'seller' ? 'e.g. first weekend of showings went well' : kind === 'tc' ? 'e.g. confirm the appraisal date' : kind === 'agent' ? 'e.g. thank them and ask for feedback' : 'e.g. caption for the kitchen photo'}">
+    <div class="acts" style="margin-top:8px"><button type="button" class="pill" data-act="writego" data-a="${esc(a)}" data-v="${kind}" ${caps.sample ? '' : 'disabled'}>${st.busy ? 'Writing…' : body ? 'Write it again' : 'Write it'}</button>${caps.sample ? '' : '<span class="s">Writing help is off right now. You can still type it here.</span>'}</div></form>
+    ${to ? `<p class="s" style="margin:12px 0 0">To: ${esc(to.name)} · ${esc(to.email)}</p>` : kind === 'marketing' ? '' : '<p class="s" style="margin:12px 0 0">To: you add who it goes to in Gmail.</p>'}
+    ${kind === 'marketing' ? '' : `<input id="wrs" class="cgin" aria-label="Subject" placeholder="Subject" value="${esc(subject)}" style="margin-top:8px">`}
+    <textarea id="wrb" class="cgin" rows="9" aria-label="Draft" placeholder="Your draft shows here. Edit anything." style="margin-top:8px">${esc(body)}</textarea>
+    <div id="wrchk" style="margin-top:8px"></div>
+    <div class="acts" style="margin-top:10px;flex-wrap:wrap">${kind === 'marketing' ? '' : `<button type="button" class="pill" data-act="writesave" data-a="${esc(a)}" data-v="${kind}">Save to Gmail drafts</button>`}<button type="button" class="pill ghost" data-act="writecopy" data-a="${esc(a)}" data-v="${kind}">Copy</button><button type="button" class="pill ghost" data-act="deskback" data-a="${esc(a)}">Back to the listing</button></div>
+    <p class="s" style="margin:10px 0 0;font-size:12px">Nothing is sent or posted from here. You send it yourself from Gmail, or paste it where it goes.</p>`);
+  const c = $('#sheet .card'); if (c) { c.style.maxWidth = '640px'; c.style.width = 'calc(100vw - 24px)'; }
+  const recheck = () => { const txt = ($('#wrs') ? $('#wrs').value + '\n' : '') + $('#wrb').value, pv = draftPrivacy(kind, txt, d), cf = copyFindings(kind, txt), bad = pv.length || cf.some(x => x.level === 'error');
+    try { store(key, JSON.stringify({ subject: $('#wrs') ? $('#wrs').value : '', body: $('#wrb').value, orig: (st.orig != null ? st.orig : saved.orig) || '', at: Date.now() })); } catch (e) { }
+    $('#wrchk').innerHTML = pv.map(x => `<p class="s" style="color:var(--warn,#a4441f);margin:2px 0">Privacy: ${esc(x)}. Take it out before this goes anywhere.</p>`).join('') + cf.map(x => `<p class="s" style="color:${x.level === 'error' ? 'var(--warn,#a4441f)' : 'var(--muted,#8a8378)'};margin:2px 0">${x.level === 'error' ? 'Fix' : 'Look again'}: ${esc(x.why)} (“${esc(x.sample)}”)</p>`).join('');
+    document.querySelectorAll('[data-act="writesave"],[data-act="writecopy"]').forEach(b => { b.disabled = !!bad || !$('#wrb').value.trim(); }); };
+  $('#wrb').oninput = recheck; if ($('#wrs')) $('#wrs').oninput = recheck; recheck();
+}
+async function writeGo(a, kind) {
+  if (!caps.sample) return toast('Writing help is off right now.');
+  const note = ($('#wrn') || {}).value || '', d = draftFacts(a);
+  writeSheet(a, kind, { note, busy: true, body: ($('#wrb') || {}).value, subject: ($('#wrs') || {}).value });
+  try { const r = await caps.sample.json(writePrompt(a, kind, note, d)) || {}, body = String(r.body || '').trim(), subject = String(r.subject || '').trim();
+    if (!body) throw new Error('No draft came back. Try again.');
+    writeSheet(a, kind, { note, body, subject, orig: body });
+  } catch (e) { writeSheet(a, kind, { note }); toast(/locked/.test(e.message || '') ? 'Please sign in to your office again.' : 'That didn’t work: ' + (e.message || e)); }
+}
+async function writeOut(a, kind, how, btn) {
+  const d = draftFacts(a), to = draftTo(kind, d), key = 'draft.' + homeKey(a) + '.' + kind, body = $('#wrb').value, subject = $('#wrs') ? $('#wrs').value : '';
+  if (draftPrivacy(kind, subject + '\n' + body, d).length) return toast('Take out the private details first.');
+  let orig = ''; try { orig = (JSON.parse(store(key) || '{}') || {}).orig || ''; } catch (e) { }
+  btn.disabled = true;
+  try {
+    if (how === 'copy') { await navigator.clipboard.writeText(subject && kind !== 'marketing' ? subject + '\n\n' + body : body); toast('Copied.'); }
+    else { await mail('draft', { to: to ? [to.email] : [], subject, body, orig, kind: WRITE_KINDS[kind].t.toLowerCase(), aud: WRITE_KINDS[kind].aud, home: a }); toast('Saved to your Gmail drafts. Review and send it from Gmail.'); try { localStorage.removeItem('ranch.' + key); } catch (e) { } }
+  } catch (e) { toast('That didn’t work: ' + (e.message || e)); }
+  btn.disabled = false;
 }
 // Tools that lived only on the old "All tools" screen (listingSheet, retired Dec 3, 2026), now under "More for this listing".
 function moreTools(c) {
@@ -1909,6 +2023,10 @@ document.addEventListener('click', async e => {
     try { await append('Deal sources', [row]); (S.sheet.dsources = S.sheet.dsources || []).push(row); const nx = whereFrom().missing[0]; render(); if (nx && $('#sheet')) sourceSheet(nx.key); else close(); toast('Saved: ' + b.dataset.v + (nx ? '. Next one up.' : '')); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
   else if (a === 'spendadd') spendSheet();
   else if (a === 'kitview') kitView(b.dataset.k, b.dataset.v, b.dataset.s, b.dataset.w);
+  else if (a === 'write') writeSheet(x, b.dataset.v);
+  else if (a === 'writego') writeGo(x, b.dataset.v);
+  else if (a === 'writesave' || a === 'writecopy') writeOut(x, b.dataset.v, a === 'writesave' ? 'save' : 'copy', b);
+  else if (a === 'deskback') deskView(x);
   else if (a === 'newcode') { const ad = b.dataset.a, l = listings().find(x => x.address === ad) || listings().find(x => homeKey(x.address) === homeKey(ad)) || {}, old = String(l.code || '').toUpperCase(); if (!old) return;
     if (!S.codeSure || S.codeSure.a !== ad || Date.now() - S.codeSure.t > 15000) { S.codeSure = { a: ad, t: Date.now() }; return deskView(ad); } S.codeSure = null; b.disabled = true; toast('Changing the code…');
     const ch = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = new Uint32Array(8); crypto.getRandomValues(r); let tail = ''; r.forEach(n => tail += ch[n % ch.length]); const code = old.split('-')[0] + '-' + tail;

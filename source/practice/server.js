@@ -20,8 +20,15 @@ const PROPS = STATE + '.props';   // the engine's Script properties survive a re
 const MAIL = arg('--mail', ''), ME = arg('--me', 'agent@practice.invalid');
 const box = MAIL ? makeMailbox({ me: ME, threads: JSON.parse(fs.readFileSync(MAIL, 'utf8')) }) : null;
 const ai = [], ops = {};
-const fakeAi = (u, o) => { ai.push({ url: u, at: Date.now(), body: String((o && o.payload) || '').slice(0, 400) });
-  return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ content: [{ type: 'text', text: '[]' }], usage: { input_tokens: 0, output_tokens: 0 } }) }; };
+// Write with me asks for {"subject","body"}: the pretend AI hands back a fixed practice draft (marked PRACTICE), so the
+// edit, privacy check and save can be rehearsed. The agent draft names a seller on purpose: the privacy check must catch it.
+const practiceDraft = p => /another agent/.test(p) ? { subject: '4242 Practice Ln E · thank you for showing', body: 'PRACTICE DRAFT. Hi Pat, thanks for showing 4242 Practice Ln E this week. Sam mentioned your buyers loved the kitchen. Any feedback you can share?' }
+  : /transaction coordinator/.test(p) ? { subject: '4242 Practice Ln E · appraisal date', body: 'PRACTICE DRAFT. Hi Tess, could you confirm the appraisal date with the lender? Thank you!' }
+  : /Marketing copy/.test(p) ? { subject: '', body: 'PRACTICE DRAFT. Coming soon in Tehaleh: an open kitchen made for a slow Saturday.' }
+  : { subject: 'This week at your home', body: 'PRACTICE DRAFT. Hi Sam and Alex, a quick update. Your photos are in and they look great. Next, I\u2019ll get the page ready for your review. I\u2019ll check in again Friday.' };
+const fakeAi = (u, o) => { const pl = String((o && o.payload) || ''); ai.push({ url: u, at: Date.now(), body: pl.slice(0, 12000) });
+  const text = /You write for Chris Ranch/.test(pl) ? JSON.stringify(practiceDraft(pl)) : '[]';
+  return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ content: [{ type: 'text', text }], usage: { input_tokens: 0, output_tokens: 0 } }) }; };
 const E = loadEngine({ gmail: box ? box.GmailApp : undefined, me: ME, fetch: fakeAi, books: { P: book }, props: fs.existsSync(PROPS) ? JSON.parse(fs.readFileSync(PROPS, 'utf8')) : { SHEET_ID: 'P' } });
 const saveProps = () => fs.writeFileSync(PROPS, JSON.stringify(E.props));
 

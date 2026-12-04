@@ -1,0 +1,129 @@
+// Desk notes on every signed-in device (engine side): node source/apps-script/test_desk_notes.js
+// Runs the real Code.gs in the practice simulator, on a fictional listing. Nothing here touches Google.
+'use strict';
+const { loadEngine, Book } = require('../practice/gas_sim'), F = require('../practice/fixture');
+const KEY = 'practice-office-key-0123456789abcdef', HOME = '4242 Practice Ln E', DESK = 'L-4242', LINK = 'PracticeDeskLink0001';
+const deskUrl = id => 'https://claude.ai/artifact/' + id + '#desk';
+let n = 0; const fails = [];
+const check = (what, got, want) => { n++; const a = JSON.stringify(got), b = JSON.stringify(want); if (a !== b) fails.push(what + ': got ' + a + ', want ' + b); };
+function fresh(extra) {
+  const data = F.data(); data.Listings[1][6] = deskUrl(LINK);   // the practice home names its Desk by the Desk's saved link
+  if (extra) extra(data);
+  const book = new Book('P', data);
+  const E = loadEngine({ books: { P: book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
+  const call = b => E.post(Object.assign({ type: 'office', key: KEY, op: 'deskNote', desk: DESK, link: LINK, address: HOME }, b));
+  return { E, book, call, tab: name => (book.sheets && book.sheets[name]) ? book.sheets[name].rows : (book.getSheetByName(name) ? book.getSheetByName(name).getDataRange().getValues() : null) };
+}
+let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
+
+{ // the basics: empty, save, read back, next save, a retry lands once, an old base never overwrites
+  const { call, tab } = fresh();
+  check('nothing saved yet', call({ action: 'get' }).notes, {});
+  const s1 = call({ action: 'save', note: 'homeBookNote', text: 'First practice note', base: 0, opId: 'op-a-00000001' });
+  check('first save', [s1.ok, s1.rev, s1.notes.homeBookNote.text], [true, 1, 'First practice note']);
+  check('second device reads it', call({ action: 'get' }).notes.homeBookNote.text, 'First practice note');
+  check('retry of the same save lands once', [call({ action: 'save', note: 'homeBookNote', text: 'First practice note', base: 0, opId: 'op-a-00000001' }).same, tab('Desk notes').length], [true, 2]);
+  const s2 = call({ action: 'save', note: 'homeBookNote', text: 'Second, line one\nline two', base: 1, opId: 'op-a-00000002' });
+  check('next save keeps its line breaks', [s2.ok, s2.rev, s2.notes.homeBookNote.text], [true, 2, 'Second, line one\nline two']);
+  const stale = call({ action: 'save', note: 'homeBookNote', text: 'Edited from version 1 elsewhere', base: 1, opId: 'op-b-00000001' });
+  check('a save from an older version is a conflict, nothing written', [stale.ok, stale.conflict, stale.current.text, stale.current.rev, call({ action: 'get' }).notes.homeBookNote.text], [false, true, 'Second, line one\nline two', 2, 'Second, line one\nline two']);
+  check('every change keeps the version it replaced', tab('Desk notes history').slice(1).map(r => [r[4], r[5]]), [['First practice note', 1]]);
+  check('the two notes are separate', call({ action: 'save', note: 'closingNote', text: 'Closing', base: 0, opId: id() }).notes.closingNote.rev, 1);
+  check('a formula-looking note is stored as text and read back as typed', call({ action: 'save', note: 'closingNote', text: '=HYPERLINK("x")', base: 1, opId: id() }).notes.closingNote.text, '=HYPERLINK("x")');
+  check('the note row records the account the engine runs as', tab('Desk notes')[1][6], 'agent@practice.invalid');
+}
+{ // what is actually written to the Sheet (before Sheets drops the leading apostrophe): every note and history cell is plain text
+  const { book, call, tab } = fresh(), raw = [];
+  const sp = book.getSheetByName('Listings').constructor.prototype, rp = book.getSheetByName('Listings').getRange(1, 1).constructor.prototype;
+  const ap = sp.appendRow, sv = rp.setValues;
+  sp.appendRow = function (v) { raw.push([this.name].concat(v)); return ap.call(this, v); };
+  rp.setValues = function (v) { v.forEach(r => raw.push([this.sheet.name].concat(r))); return sv.call(this, v); };
+  try {
+    call({ action: 'save', note: 'closingNote', text: '=IMPORTXML("http://x.invalid","//a")', base: 0, opId: id() });
+    call({ action: 'save', note: 'closingNote', text: 'Later edit', base: 1, opId: id() });
+    call({ action: 'save', note: 'homeBookNote', text: '12/5', base: 0, opId: id() });
+  } finally { sp.appendRow = ap; rp.setValues = sv; }
+  const texts = raw.filter(r => /^Desk notes/.test(r[0]) && r.length > 5).map(r => [r[0], r[0] === 'Desk notes' ? r[4] : r[5]]).filter(t => t[1] !== 'Text');   // not the header rows
+  check('a formula-looking note is never written as a formula, in the note tab or its history', texts.every(t => String(t[1]).startsWith("'")), true);
+  check('the history copy of a formula-looking note is that note, as text', texts.filter(t => t[0] === 'Desk notes history').map(t => t[1]), ["'=IMPORTXML(\"http://x.invalid\",\"//a\")"]);
+  check('a date-looking note reads back as typed', call({ action: 'get' }).notes.homeBookNote.text, '12/5');
+}
+{ // a save id reused with different words is a new edit, not a retry (an older Desk changed the note while a save was unanswered)
+  const { call } = fresh();
+  call({ action: 'save', note: 'homeBookNote', text: 'Sent, reply lost', base: 0, opId: 'op-lost-0001' });
+  const r = call({ action: 'save', note: 'homeBookNote', text: 'Changed in the older Desk', base: 0, opId: 'op-lost-0001' });
+  check('same save id, different words: a conflict, never reported as saved', [r.ok, !!r.same, !!r.conflict, r.current && r.current.text], [false, false, true, 'Sent, reply lost']);
+  check('same save id, same words: still a retry', call({ action: 'save', note: 'homeBookNote', text: 'Sent, reply lost', base: 0, opId: 'op-lost-0001' }).same, true);
+}
+{ // every save is bound server-side: password, Desk, home, note, version and save id are all required
+  const { E, call, tab } = fresh();
+  check('wrong office password', E.post({ type: 'office', key: 'nope', op: 'deskNote', action: 'get', desk: DESK, address: HOME }).reason, 'locked');
+  const held = b => { const r = call(b); return [r.ok, !!r.hold]; };
+  check('no Desk named (a legacy or hand-made request)', held({ action: 'save', desk: undefined, note: 'homeBookNote', text: 'x', base: 0, opId: id() }), [false, true]);
+  check('no home named', held({ action: 'save', address: '', note: 'homeBookNote', text: 'x', base: 0, opId: id() }), [false, true]);
+  check('a home not on Listings', held({ action: 'save', address: '1 Nowhere Rd', note: 'homeBookNote', text: 'x', base: 0, opId: id() }), [false, true]);
+  check('no version (base) given', held({ action: 'save', note: 'homeBookNote', text: 'x', opId: id() }), [false, true]);
+  check('a version written as text', held({ action: 'save', note: 'homeBookNote', text: 'x', base: '0', opId: id() }), [false, true]);
+  check('no save id', held({ action: 'save', note: 'homeBookNote', text: 'x', base: 0 }), [false, true]);
+  check('a field that isn’t a Desk note', held({ action: 'save', note: 'price', text: '1', base: 0, opId: id() }), [false, true]);
+  check('nothing was written by any refused save', tab('Desk notes') ? tab('Desk notes').length : 1, 1);
+  call({ action: 'save', note: 'homeBookNote', text: 'Bound to 4242', base: 0, opId: id() });
+}
+{ // a Desk stays bound to the home it first saved for
+  const { call, tab } = fresh(d => d.Listings.push(['5151 Other Practice Way', 'Practice', 1, 'Active', '', '', '', '', '']));
+  call({ action: 'save', note: 'homeBookNote', text: 'Bound to 4242', base: 0, opId: id() });
+  const r = call({ action: 'save', address: '5151 Other Practice Way', note: 'homeBookNote', text: 'Wrong home', base: 1, opId: id() });
+  check('the same Desk can’t write to another home', [r.ok, !!r.hold, tab('Desk notes')[1][3]], [false, true, 'Bound to 4242']);
+  check('or read another home’s notes under its id', [call({ action: 'get', address: '5151 Other Practice Way' }).ok], [false]);
+}
+{ // the very first write: the Desk-to-home tie comes from Listings, never from the request (empty notes tab every time)
+  const other = '5151 Other Practice Way';
+  { const { call, tab } = fresh(d => d.Listings.push([other, 'Practice', 1, 'Active', '', '', deskUrl('OtherDeskLink0002'), '', '', '']));
+    const r = call({ action: 'save', address: other, note: 'homeBookNote', text: 'First write aimed at the other home', base: 0, opId: id() });
+    check('first write: this Desk can’t claim another listing', [r.ok, !!r.hold, tab('Desk notes')], [false, true, null]);
+    check('first read under another listing: refused too', call({ action: 'get', address: other }).ok, false);
+    check('the other listing’s own Desk can save', call({ action: 'save', desk: 'L-5151', link: 'OtherDeskLink0002', address: other, note: 'homeBookNote', text: 'Other home', base: 0, opId: id() }).ok, true); }
+  { // two different listings with the same street number, link-only Desk cells, before any note exists
+    const twin = '4242 Twin Practice Ave';
+    const { call, tab } = fresh(d => d.Listings.push([twin, 'Practice', 1, 'Active', '', '', deskUrl('TwinDeskLink0003'), '', '', '']));
+    const r = call({ action: 'save', address: twin, note: 'homeBookNote', text: 'Same number, other street', base: 0, opId: id() });
+    check('same street number, other listing: this Desk can’t claim it on the first save', [r.ok, !!r.hold, tab('Desk notes')], [false, true, null]);
+    check('and the twin’s Desk can’t claim this one', call({ action: 'save', link: 'TwinDeskLink0003', note: 'homeBookNote', text: 'x', base: 0, opId: id() }).hold, true);
+    check('each Desk saves under its own row', [call({ action: 'save', note: 'homeBookNote', text: 'Mine', base: 0, opId: id() }).ok,
+      call({ action: 'save', desk: 'L-4242-T', link: 'TwinDeskLink0003', address: twin, note: 'homeBookNote', text: 'Twin', base: 0, opId: id() }).ok], [true, true]); }
+  { const { call, tab } = fresh(d => { d.Listings.push(['5252 Shared Link Rd', 'Practice', 1, 'Active', '', '', deskUrl(LINK), '', '', '']); });
+    check('two rows naming the same Desk link: held (ambiguous)', [call({ action: 'get' }).hold, tab('Desk notes')], [true, null]); }
+  { const { call } = fresh(d => { d.Listings[1][6] = 'https://homes.ranchpnw.com/4242'; });
+    check('a Desk cell holding some other link takes no notes', [call({ action: 'get' }).hold, call({ action: 'save', note: 'homeBookNote', text: 'x', base: 0, opId: id() }).hold], [true, true]); }
+  { const { call, tab } = fresh(d => { d.Listings[1][6] = ''; });
+    check('a listing with no Desk on its row takes no notes', [call({ action: 'save', note: 'homeBookNote', text: 'x', base: 0, opId: id() }).hold, tab('Desk notes')], [true, null]); }
+  { const { call } = fresh();
+    check('a request without the Desk’s link is held', [call({ action: 'get', link: '' }).hold, call({ action: 'get', link: undefined }).hold], [true, true]); }
+  { const { call } = fresh(d => { d.Listings[1][6] = 'L-PRACTICE-7'; });
+    check('a Desk named by id in the cell is accepted', call({ action: 'save', desk: 'L-PRACTICE-7', note: 'homeBookNote', text: 'Named Desk', base: 0, opId: id() }).ok, true);
+    check('and no other Desk id is', call({ action: 'get' }).ok, false); }
+  { const { call, tab } = fresh();
+    check('opening a Desk (a read) never creates the notes tab', [call({ action: 'get' }).ok, tab('Desk notes')], [true, null]); }
+  { const { call, book, tab } = fresh(); delete book.sheets.Listings;
+    check('no Listings tab: held, and a read or save never creates it', [call({ action: 'get' }).hold, call({ action: 'save', note: 'homeBookNote', text: 'x', base: 0, opId: id() }).hold, tab('Listings'), tab('Desk notes')], [true, true, null, null]); }
+}
+{ // the storage key comes from the Listings binding, never from the Desk id a request sends (link-bound row)
+  const other = '5151 Other Practice Way';
+  const { call, tab } = fresh(d => d.Listings.push([other, 'Practice', 1, 'Active', '', '', 'L-5151', '', '', '']));
+  const a = call({ action: 'save', note: 'homeBookNote', text: 'From Desk id A', base: 0, opId: id() });
+  const b = call({ action: 'save', desk: 'L-SOMETHING-ELSE', note: 'homeBookNote', text: 'From Desk id B', base: 0, opId: id() });
+  check('same link and home, two request Desk ids: one record, the second is a conflict with the first', [a.ok, b.ok, !!b.conflict, b.current && b.current.text], [true, false, true, 'From Desk id A']);
+  check('one record, filed under the link from Listings', tab('Desk notes').slice(1).map(r => [r[0], r[2], r[3]]), [['artifact-' + LINK, 'homeBookNote', 'From Desk id A']]);
+  check('a read under another request id sees that same record', call({ action: 'get', desk: 'L-ANY-ID' }).notes.homeBookNote.text, 'From Desk id A');
+  const own = call({ action: 'save', desk: 'L-5151', link: 'OtherDeskLink0002', address: other, note: 'homeBookNote', text: 'Other Desk', base: 0, opId: id() });
+  const reserve = call({ action: 'save', desk: 'L-5151', note: 'closingNote', text: 'Trying the other Desk’s key', base: 0, opId: id() });
+  check('a link-bound request using another Desk’s id is held (two rows would match) and writes nothing under that Desk’s key', [own.ok, reserve.ok, !!reserve.hold, tab('Desk notes').slice(1).filter(r => r[0] === 'L-5151').map(r => r[3])], [true, false, true, ['Other Desk']]);
+  check('and that Desk’s own saves still work', call({ action: 'save', desk: 'L-5151', link: 'OtherDeskLink0002', address: other, note: 'closingNote', text: 'Other closing', base: 0, opId: id() }).ok, true);
+}
+{ // two Listings rows for one home, a removed row, and the off switch
+  check('two Listings rows for the home: held', (() => { const { call } = fresh(d => d.Listings.push([HOME, 'Practice', 1, 'Active', '', '', '', '', ''])); return call({ action: 'get' }).hold; })(), true);
+  const { E, call } = fresh(); E.props.DESK_NOTES_OFF = '1';
+  check('DESK_NOTES_OFF: held, the Desk keeps notes on the device', [call({ action: 'get' }).ok, call({ action: 'get' }).hold], [false, true]);
+}
+if (fails.length) { console.log('Desk notes (engine): ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
+console.log('Desk notes (engine): all ' + n + ' passed');

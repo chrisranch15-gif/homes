@@ -1,6 +1,53 @@
 // Outside claude.ai (office.ranchpnw.com/desk) the Desk has no shared store yet, so these notes stay in this browser (Dec 4, 2026).
 const NOTE_HERE_ONLY = 'Saved on this phone or computer only. To see it on your other devices, edit it in the Desk on claude.ai.';
 const DESK_HERE_ONLY = 'This copy of the Desk saves changes on this phone or computer only. To see them on your other devices, make them in the Desk on claude.ai.';
+// Desk notes on every signed-in device (Dec 4, 2026, practice first): on office.ranchpnw.com/desk the closing note and the home book
+// note are also saved through the engine (op deskNote), which checks the office password, the Desk and its home, the version each
+// edit started from and a save id. The note on this device is never thrown away: a save that can't land stays here, marked, and is
+// tried again when the Desk opens or comes back to the front; a save from an older version comes back for Chris to choose.
+const NOTE_SYNC = typeof window !== 'undefined' && typeof window.RANCH_NOTES === 'function' ? window.RANCH_NOTES : null;
+const NOTE_FIELDS = ['closingNote', 'homeBookNote'];
+const DESK_NOTES_SYNC = 'This copy of the Desk saves changes on this phone or computer only, except the closing note and the home book note, which reach your other signed-in devices.';
+const noteMeta = () => (DB.noteSync = DB.noteSync || {});
+const noteOp = () => 'n-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+const DESK_LINK_ID = (String(ARTIFACT_URL).match(/^https:\/\/claude\.ai\/artifact\/([A-Za-z0-9]{10,40})$/) || [])[1] || '';   // this Desk's saved link, set at build (ship.sh)
+const noteReq = b => NOTE_SYNC(Object.assign({ desk: LID, link: DESK_LINK_ID, address: V('address') }, b)).catch(e => ({ ok: false, hold: true, reason: (e && e.message) || 'offline' }));
+async function notePush(k) {   // sends this device's note; keeps it here whatever happens
+  const m = noteMeta(), x = m[k] || (m[k] = { rev: 0 });
+  const text = L()[k] || '';
+  if (!x.op || x.sent !== text) { x.op = noteOp(); x.sent = text; }   // a save id always goes with exactly one text
+  x.pending = true; dirty = true; scheduleSave();
+  const r = await noteReq({ action: 'save', note: k, text: text, base: x.rev || 0, opId: x.op });
+  if (r && r.ok) { Object.assign(x, { rev: r.rev, text: text, pending: false, op: null, sent: null, conflict: null, at: Date.now() }); }
+  else if (r && r.conflict) x.conflict = r.current || { text: '', rev: 0 };
+  dirty = true; scheduleSave(); return r && r.ok ? 'synced' : r && r.conflict ? 'conflict' : 'held';
+}
+async function notesPull() {   // on open and on coming back to the front: newer notes from other devices, then anything waiting here
+  if (!NOTE_SYNC || !E) return;
+  const r = await noteReq({ action: 'get' }); if (!r || !r.ok) { ui.noteHold = (r && r.reason) || 'offline'; render(); return; }
+  ui.noteHold = null; const m = noteMeta(), l = L();
+  for (const k of NOTE_FIELDS) {
+    const s = r.notes && r.notes[k], x = m[k], here = l[k] || '';
+    // waiting here, or changed here outside a sync (say, in the older Desk during a rollback): send it, from the version it started from
+    if (x && (x.pending || (typeof x.text === 'string' && here !== x.text))) { if (!x.pending) x.op = null; await notePush(k); continue; }
+    if (!x) {   // first time this device syncs: a note already written here is kept and offered, never overwritten
+      if (!s) { if (here) await notePush(k); continue; }
+      if (!here || here === s.text) { l[k] = s.text; m[k] = { rev: s.rev, text: s.text, at: s.saved }; continue; }
+      m[k] = { rev: 0 }; await notePush(k); continue;
+    }
+    if (s && s.rev > x.rev) { l[k] = s.text; Object.assign(x, { rev: s.rev, text: s.text, at: s.saved, conflict: null }); }
+  }
+  dirty = true; scheduleSave(); render();
+}
+function noteLabel(k, cls) {
+  if (caps.db) return '';
+  if (!NOTE_SYNC) return `<p class="small muted ${cls || ''}" data-here-only>${NOTE_HERE_ONLY}</p>`;
+  const x = noteMeta()[k] || {};
+  if (x.conflict) return `<div class="notice noprint" data-note-conflict="${k}" style="margin-top:12px"><p style="margin:0 0 8px"><b>Another device saved a different version${x.conflict.saved ? ' (' + esc(when(x.conflict.saved)) + ')' : ''}.</b> Yours is shown above and is still on this device.</p><p class="serif" style="margin:0 0 10px;white-space:pre-wrap">${esc(x.conflict.text || '(empty)')}</p><button class="btn small" data-act="note-keep" data-v="${k}">Keep mine everywhere</button> <button class="btn ghost small" data-act="note-take" data-v="${k}">Use that version</button></div>`;
+  if (ui.noteHold && !x.pending && !x.conflict) return `<p class="small muted ${cls || ''}" data-here-only>Saved on this device. Notes aren’t reaching your other devices right now.</p>`;
+  if (x.pending) return `<p class="small muted ${cls || ''}" data-note-held>Saved on this device. It hasn’t reached your other devices yet; it tries again when the Desk opens.</p>`;
+  return x.rev ? `<p class="small muted ${cls || ''}" data-note-synced>On all your signed-in devices.</p>` : '';
+}
 /* ============================================================
    FOLLOW THIS HOME (buyers) · personal link is the sign-in
    ============================================================ */
@@ -96,8 +143,8 @@ function closingBook() {
   return bookShell('CLOSING BOOK', `${preview ? `<div class="banner noprint" style="text-align:center">Preview — your seller sees this once the home is under contract. It fills in as the sale unfolds.</div>` : ''}
   <section class="bcover">${img('front-dusk', '', 'loading="eager"')}<div class="scrim"></div><div class="c"><div class="eyebrow" style="color:#D9C2A0">The story of a sale</div><h1>${esc(street())}</h1><p>${esc(V('community'))} · Bonney Lake, Washington${closed ? ' · ' + fmtDay(closed.at) : ''}</p></div></section>
   <section class="bsec narrow"><div class="eyebrow">A note from ${esc(T().agent.name.split(' ')[0])}</div>
-    ${staff && ui.editing === 'closing-note' ? `<form data-form="book-note" data-k="closingNote" class="noprint"><div class="field"><textarea name="text" rows="5">${esc(note)}</textarea></div><button class="btn">Save note</button>${caps.db ? '' : `<p class="small muted" data-here-only>${NOTE_HERE_ONLY}</p>`}</form>`
-    : `<p class="serif bnote">${esc(note)}</p><p class="small muted">— ${esc(T().agent.name)}</p>${staff ? '<button class="btn text small noprint" data-act="edit" data-v="closing-note">Edit note</button>' + (caps.db ? '' : `<p class="small muted noprint" data-here-only>${NOTE_HERE_ONLY}</p>`) : ''}`}</section>
+    ${staff && ui.editing === 'closing-note' ? `<form data-form="book-note" data-k="closingNote" class="noprint"><div class="field"><textarea name="text" rows="5">${esc(note)}</textarea></div><button class="btn">Save note</button>${noteLabel('closingNote')}</form>`
+    : `<p class="serif bnote">${esc(note)}</p><p class="small muted">— ${esc(T().agent.name)}</p>${staff ? '<button class="btn text small noprint" data-act="edit" data-v="closing-note">Edit note</button>' + noteLabel('closingNote', 'noprint') : ''}`}</section>
   <section class="bsec narrow"><div class="eyebrow">By the numbers</div><div class="bnums">${nums.map(([v, k]) => `<div><div class="v">${Number(v).toLocaleString()}</div><div class="k">${k}</div></div>`).join('')}${dom ? `<div><div class="v">${dom}</div><div class="k">days from launch to contract</div></div>` : ''}</div>
     <p class="small muted">Counted by your own listing’s site and signs. Zillow and Redfin views aren’t included — there’s no legitimate feed, so we never estimate them.</p></section>
   <section class="bsec narrow"><div class="eyebrow">How it unfolded</div><div class="btl">${tl.length ? tl.map(([at, t, d]) => `<div><span class="d">${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span><span><b>${esc(t)}</b>${d ? ' — ' + esc(d) : ''}</span></div>`).join('') : '<div class="muted">The timeline fills in as the sale unfolds.</div>'}</div></section>
@@ -122,8 +169,8 @@ function homeBook() {
   return bookShell('HOME BOOK', `${preview && staff ? `<div class="banner noprint" style="text-align:center">Preview — the new owners get this at closing with a private link${l.homeBook ? ' (' + esc(l.homeBook.code) + ')' : ''}, after you approve it.</div>` : ''}
   <section class="bcover">${img('great-room', '', 'loading="eager"')}<div class="scrim"></div><div class="c"><div class="eyebrow" style="color:#D9C2A0">Your home book</div><h1>Welcome to ${esc(street())}</h1><p>${esc(V('community'))} · Bonney Lake, Washington</p></div></section>
   <section class="bsec narrow"><div class="eyebrow">From ${esc(T().agent.name.split(' ')[0])}</div>
-    ${staff && ui.editing === 'home-note' ? `<form data-form="book-note" data-k="homeBookNote" class="noprint"><div class="field"><textarea name="text" rows="5">${esc(note)}</textarea></div><button class="btn">Save note</button>${caps.db ? '' : `<p class="small muted" data-here-only>${NOTE_HERE_ONLY}</p>`}</form>`
-    : `<p class="serif bnote">${esc(note)}</p>${staff ? '<button class="btn text small noprint" data-act="edit" data-v="home-note">Edit note</button>' + (caps.db ? '' : `<p class="small muted noprint" data-here-only>${NOTE_HERE_ONLY}</p>`) : ''}`}</section>
+    ${staff && ui.editing === 'home-note' ? `<form data-form="book-note" data-k="homeBookNote" class="noprint"><div class="field"><textarea name="text" rows="5">${esc(note)}</textarea></div><button class="btn">Save note</button>${noteLabel('homeBookNote')}</form>`
+    : `<p class="serif bnote">${esc(note)}</p>${staff ? '<button class="btn text small noprint" data-act="edit" data-v="home-note">Edit note</button>' + noteLabel('homeBookNote', 'noprint') : ''}`}</section>
   <section class="bsec narrow"><div class="eyebrow">Your home at a glance</div><div class="bfacts">${facts.map(f => `<div><div class="k">${esc(f.label)}</div><div>${esc(f.value)}</div></div>`).join('')}</div>
     <p class="small muted">From the verified listing record. Confirm details against your inspection report and disclosures.</p></section>
   <section class="bsec narrow"><div class="eyebrow">Your first week</div><div class="list">${first.map(x => `<div><span aria-hidden="true">○</span><span>${esc(x)}</span></div>`).join('')}</div></section>
@@ -226,6 +273,12 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') location.hash = 'desk-kit';
 });
 Object.assign(A, {
+  'note-keep': async el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return; x.rev = x.conflict.rev; x.op = noteOp(); x.conflict = null; const how = await notePush(k); render(); toast(how === 'synced' ? 'Your version is now on every signed-in device.' : 'Kept on this device; it’ll try again.'); },
+  'note-take': el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return;
+    x.replaced = [{ text: L()[k] || '', at: Date.now() }].concat(x.replaced || []).slice(0, 5);   // the version set aside stays on this device
+    L()[k] = x.conflict.text; Object.assign(x, { rev: x.conflict.rev, text: x.conflict.text, at: x.conflict.saved, pending: false, op: null, sent: null, conflict: null }); dirty = true; scheduleSave(); render(); toast('Using the version from your other device.'); },
+});
+Object.assign(A, {
   follow: () => followSheet(),
   unfollow: () => { E.emit(LID, 'follow.stopped', { code: session.follower }); toast('Stopped. Nothing more will be sent.'); },
   'follow-out': () => { session.follower = null; keepSession(); location.hash = 'story'; },
@@ -263,7 +316,11 @@ Object.assign(FORMS, {
     sheet(`<div class="eyebrow">You’re following</div><h3>${r.existing ? 'Welcome back.' : 'Done. We’ll tell you the moment anything changes.'}</h3>${SITE ? `<p class="muted">We’ll email ${esc(c.email)} the moment the price, an open house or the status changes. Reply STOP any time.</p><button class="btn wide" data-act="close">Back to the home</button>` : `<p class="muted">Your personal link is your sign-in — no password. Code <b>${esc(r.follower.code)}</b>.</p><a class="btn wide" href="#following">Open my homes</a>`}`); },
   'follow-login': f => { try { E.followerView(LID, f.code.value.trim()); session.follower = f.code.value.trim().toUpperCase(); ui.followError = false; keepSession(); } catch (e) { ui.followError = true; } render(); },
   'book-login': f => { try { E.homeBook(LID, f.code.value.trim()); session.book = f.code.value.trim().toUpperCase(); ui.bookError = false; keepSession(); } catch (e) { ui.bookError = true; } render(); },
-  'book-note': f => { L()[f.dataset.k] = f.elements.text.value.trim(); ui.editing = null; dirty = true; scheduleSave(); render(); toast(caps.db ? 'Saved.' : NOTE_HERE_ONLY); },
+  'book-note': async f => { const k = f.dataset.k; L()[k] = f.elements.text.value.trim(); ui.editing = null; dirty = true; scheduleSave();
+    if (!NOTE_SYNC || caps.db) { render(); return toast(caps.db ? 'Saved.' : NOTE_HERE_ONLY); }
+    const x = noteMeta()[k] || (noteMeta()[k] = { rev: 0 }); x.op = noteOp(); x.conflict = null; render();
+    const how = await notePush(k); render();
+    toast(how === 'synced' ? 'Saved. It’s on your other signed-in devices too.' : how === 'conflict' ? 'Saved on this device. Another device saved a different version; choose which to keep.' : 'Saved on this device. It’ll reach your other devices when the Desk can connect.'); },
   fav: f => { L().favorites.push({ name: f.elements.name.value.trim(), cat: f.cat.value.trim(), why: f.why.value.trim() }); dirty = true; scheduleSave(); render(); },
   talker: f => { const r = E.addTalker(LID, { room: f.room.value, title: f.title.value, body: f.body.value }); toast(r.ok ? 'Card added.' : 'Not added — it repeats a removed claim (' + r.blocked.join(', ') + ').'); },
   quick: f => { keepQuick(f); const s = ui.qs || 1;

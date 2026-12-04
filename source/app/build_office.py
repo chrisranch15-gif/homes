@@ -32,6 +32,14 @@ adapter = r'''<script>
       .then(function (r) { return r.json(); })
       .then(function (j) { if (!j.ok) { if (j.reason === 'locked') { try { localStorage.removeItem('ranch.officeKey'); } catch (e) {} location.replace('/?desk=1'); } throw { message: j.reason || 'Engine error' }; } return j; });
   }
+  // Desk notes (closing note, home book note) on every signed-in device: the engine checks and answers; a refusal or no
+  // connection comes back as an answer (never thrown), so the Desk keeps the note on this device and says so.
+  window.RANCH_NOTES = function (b) {
+    b.type = 'office'; b.key = key; b.op = 'deskNote';
+    return fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(b) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.reason === 'locked') { try { localStorage.removeItem('ranch.officeKey'); } catch (e) {} location.replace('/?desk=1'); } return j || { ok: false, hold: true }; });
+  };
   var mcp = { callTool: function (server, name, input) {
     if (/Metricool|Drive/.test(server)) return Promise.reject({ message: server + ' opens from claude.ai for now.' });
     return engine({ op: 'tool', server: server, name: name, input: input }).then(function (j) { return j.result; });

@@ -17,6 +17,8 @@ d = json.loads(subprocess.run(['node', '-e', "const F=require('%s/fixture.js');c
 d['Listings'][1][3] = 'Pending'
 d['Deal contacts'] = [['Address', 'Role', 'Name', 'Email', 'Phone', 'Company', 'By', 'When'], [HOME, 'Lender', 'Pat Practice', 'pat@lender.invalid', '', 'Practice Lending', 'TC', '2026-12-01 09:00']]
 d.setdefault('Seller updates', [['When', 'Address', 'Headline', 'Message', 'By']])
+d['Listings'].append(['19917 145th St E', 'Practice', 1, 'Pending', '', '', 'https://claude.ai/artifact/E6iKnuAbJ77ML5sArMqhEq#desk', '', '2026-11-01', ''])   # the Desk's home (practice copy of the row)
+SYNC = 'window.RANCH_NOTES' in open(DESK).read()   # a Desk that keeps notes on every signed-in device
 json.dump(d, open(state, 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY}, open(state + '.props', 'w'))
 srv = subprocess.Popen(['node', HERE + '/server.js', '--root', root, '--state', state, '--port', str(PORT)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 sheet = lambda: json.load(open(state))
@@ -73,13 +75,15 @@ try:
         check(local, 'Desk home note saved on this device')
         pa.reload(); pa.wait_for_timeout(3000)
         check(note in pa.inner_text('body'), 'after a refresh this device still shows the note')
-        check(pa.locator('[data-here-only]').count() > 0, 'the note says it is kept on this device only (honest label)')
+        if SYNC: check(pa.locator('[data-note-synced]').count() > 0, 'the note says it is on all signed-in devices')
+        else: check(pa.locator('[data-here-only]').count() > 0, 'the note says it is kept on this device only (honest label)')
         print('4. A second session (another device)')
         Bx, pb, eb = session()
         pb.evaluate('a => deskView(a)', HOME); pb.wait_for_timeout(800)
         check('pat.practice@lender.invalid' in pb.text_content('#sheet') and 'pat@lender.invalid' not in pb.text_content('#sheet'), 'second device sees the corrected contact and not the old address')
         pb.goto(U + '/desk/#home-book'); pb.wait_for_timeout(3500)
-        check(note in pb.inner_text('body'), 'second device sees the Desk home note')
+        if SYNC: check(note in pb.inner_text('body'), 'second device sees the Desk home note')
+        else: check(note not in pb.inner_text('body'), 'second device does not see it: this Desk keeps notes on the device (known, labeled)')
         pb.goto(U + '/desk/#desk'); pb.wait_for_timeout(3000)
         print('errors:', ea[:2], eb[:2])
         b.close()

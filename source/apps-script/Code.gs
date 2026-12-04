@@ -1416,8 +1416,15 @@ function deskNote_(d) {
   const listed = tab_('Listings', ['Address']).getDataRange().getDisplayValues().slice(1)
     .filter(r => r[0] && homeKey_(r[0]) === home && !/^removed$/i.test(String(r[3] || '').trim()));
   if (listed.length !== 1) return hold(listed.length ? 'This home is on more than one Listings row.' : 'This home isn\u2019t on the Listings tab.');
-  const me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase(), sh = tab_('Desk notes', DESK_NOTE_HEADERS);
-  const rows = () => sh.getDataRange().getValues().slice(1).map((r, i) => ({ r: r, at: i + 2 })).filter(x => x.r[0] === desk);
+  // The Desk-to-home tie comes from the Listings row, never from the request: the row must name a Desk (its Desk column), and this
+  // Desk must be that one: the Desk id written in that cell if there is one (L-...), otherwise "L-" and the home's street number
+  // (the Desk's own id rule; the live 19917 row holds the Desk's link, which names no id).
+  const deskCell = String(listed[0][6] || '').trim(), named = deskCell.match(/(?:^|[^A-Za-z0-9])(L-[A-Za-z0-9-]{1,40})/), num = (String(listed[0][0]).match(/^\s*(\d+)/) || [])[1];
+  if (!deskCell) return hold('This home has no Desk on the Listings tab.');
+  if (named ? named[1] !== desk : !(num && desk === 'L-' + num)) return hold('This Desk isn\u2019t the one on this home\u2019s Listings row.');
+  const me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  let sh = book_().getSheetByName('Desk notes');   // a read never creates the tab; the first save does
+  const rows = () => sh ? sh.getDataRange().getValues().slice(1).map((r, i) => ({ r: r, at: i + 2 })).filter(x => x.r[0] === desk) : [];
   const view = list => { const o = {}; list.forEach(x => { o[x.r[2]] = { text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, saved: x.r[5] ? new Date(x.r[5]).getTime() : 0 }; }); return o; };
   const bound = list => { const b = list.find(x => homeKey_(x.r[1]) !== home); if (b) return 'This Desk\u2019s notes belong to another home.';
     const o = list.find(x => x.r[6] && String(x.r[6]).toLowerCase() !== me); return o ? 'These notes were saved under another account.' : ''; };
@@ -1430,7 +1437,7 @@ function deskNote_(d) {
   if (!/^[A-Za-z0-9-]{8,64}$/.test(op)) return hold('This save has no save id.');
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, hold: true, retry: true, reason: 'Busy for a moment.' };
   try {
-    list = rows(); wrong = bound(list); if (wrong) return hold(wrong);
+    sh = tab_('Desk notes', DESK_NOTE_HEADERS); list = rows(); wrong = bound(list); if (wrong) return hold(wrong);
     const cur = list.find(x => x.r[2] === note), rev = cur ? Number(cur.r[4]) || 0 : 0;
     // a retry of a save that already landed: same save id AND same words (a reused id with different words is a new edit, checked below)
     if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, notes: view(list) };

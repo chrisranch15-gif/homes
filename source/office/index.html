@@ -289,7 +289,8 @@ function plainSort(t, ls, AUTO) {
 // home they name). Those rows say "Checking the thread" until that read lands; a thread the summary may have misread (newest
 // message automated, or answered-or-not unclear) is never folded under FYI until it is read.
 // The full conversation itself loads when Read is tapped (readSheet). (Chris, Dec 3, 2026: summaries first, the whole thread on Read.)
-let INBOX_LOAD = 0;   // each load gets its own number: a slow check from an older load never lands on a newer list
+let INBOX_LOAD = 0;
+const INBOX_AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;   // automated senders: their message is never the one a reply goes to   // each load gets its own number: a slow check from an older load never lands on a newer list
 function sortInbox(th, AUTO) {   // plain rules, no AI (Chris, Dec 2, 2026: opening or refreshing the inbox makes zero model calls; AI help is a button he taps)
   const list = th.slice(0, 60), triage = list.map((t, i) => Object.assign({ i }, plainSort(t, listings(), AUTO)));
   const rank = { now: 0, today: 1, fyi: 2, later: 3, skip: 4 }, krank = { deal: 0, lead: 1, person: 2, auto: 3 };
@@ -306,6 +307,9 @@ async function loadInbox() {
     const [p1, p2, sp] = await Promise.all([q1, q2, 'in:sent newer_than:14d'].map(q => tool('Gmail', 'search_threads', { query: q, pageSize: 50, view: 'THREAD_VIEW_SUMMARY' }).catch(() => null)));
     if (!mine()) return;
     if (!p1 && !p2) throw new Error('Gmail didn’t answer. Tap Refresh to try again.');   // never "caught up" when the inbox wasn't read
+    // a search that failed is said out loud: the list is what loaded, not the whole inbox (Codex, Dec 4)
+    S.partial = [!p1 ? 'your last 6 days of email' : '', !p2 ? 'the deal search' : '', !sp ? 'your sent mail (so nothing is marked replied from it)' : ''].filter(Boolean);
+    S.err.inbox = '';
     const seen = {}, th = [];
     [p2, p1].forEach(p => ((p && p.threads) || []).forEach(t => { if (seen[t.id]) return; seen[t.id] = 1;
       const m = (t.messages || []).slice(-1)[0] || {}; if (!m.id) return;
@@ -315,26 +319,28 @@ async function loadInbox() {
     th.forEach(t => { if (t.id in sent) { const got = Date.parse(t.date); if (isNaN(got) || sent[t.id] >= got) t.answered = true; } });
     th.sort((x, y) => (Date.parse(y.date) || 0) - (Date.parse(x.date) || 0));
     // in a back-and-forth, the last word that counts is the last one a person wrote (auto-replies and archive notices don't count)
-    const AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;
+    const AUTO = INBOX_AUTO;
     const DEALISH = new RegExp(DEAL_WORDS.replace(/[()"]/g, '').split(' OR ').join('|') + (nums.length ? '|' + nums.join('|') : ''), 'i');
     const recheck = th.filter(t => t.count !== 1 && (AUTO.test(t.from) || (t.answered && !t.replied))).slice(0, 15), early = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
     // first screen: the summary's own answer, never hiding a thread that is still being checked (an unconfirmed "answered" stays open)
-    th.forEach(t => { if (t.answered && recheck.indexOf(t) < 0) t.replied = true; t.checking = recheck.indexOf(t) >= 0 && (t.count > 1 || t.answered) ? 'recheck' : recheck.indexOf(t) >= 0 || early.indexOf(t) >= 0 ? 'read' : ''; });   // with no message count, an automated notice is checked but stays folded
+    // the sent search only says Chris wrote in the thread at some point: that alone never marks it replied. Not checked (over the
+    // 15-thread cap, or a one-message summary) stays open as "may need a reply" until a read confirms it.
+    th.forEach(t => { if (t.answered && !t.replied && recheck.indexOf(t) < 0) t.unsure = true; t.checking = recheck.indexOf(t) >= 0 && (t.count > 1 || t.answered) ? 'recheck' : recheck.indexOf(t) >= 0 || early.indexOf(t) >= 0 ? 'read' : ''; });   // with no message count, an automated notice is checked but stays folded
     S.inbox = sortInbox(th, AUTO); S.inboxAt = Date.now(); S.busy.inbox = false; render();
     // then, behind the list: read only what the summary couldn't settle
     await Promise.all(recheck.map(async t => { if (!mine()) return; try {
       const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'MINIMAL' });
       const ms = ((g && g.messages) || []).filter(m => !AUTO.test(m.sender || ''));
-      const last = ms[ms.length - 1]; if (last) { t.replied = ME.test(last.sender || ''); if (!t.replied) { t.from = last.sender || t.from; t.snippet = last.snippet || t.snippet; t.date = last.date || t.date; } }
-      else if (t.answered) t.replied = true;
-    } catch (e) { if (t.answered) t.replied = true; } }));
+      const last = ms[ms.length - 1]; if (last) { t.replied = ME.test(last.sender || ''); delete t.unsure; if (!t.replied) { t.msgId = last.id || t.msgId; t.from = last.sender || t.from; t.snippet = last.snippet || t.snippet; t.date = last.date || t.date; t.target = 1; } }   // the row and the reply point at the same message
+      else if (t.answered) t.unsure = true;   // only automated messages came back: not settled
+    } catch (e) { if (t.answered || t.count !== 1) t.unsure = true; } }));   // the read failed: say so, never assume
     if (!mine()) return;
     // read the back-and-forth on threads that look like deals, so the sort knows where each one stands and every home they name
     const dealish = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
     await Promise.all(dealish.map(async t => { if (!mine()) return; try { const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'PLAIN_TEXT' });
       t.convo = ((g && g.messages) || []).slice(-4).map(m => `${ME.test(m.sender || '') ? 'CHRIS' : m.sender}: ${String(m.plaintextBody || m.snippet || '').replace(/\n>.*$/gs, '').replace(/\s+/g, ' ').slice(0, 500)}`).join('\n'); } catch (e) { } }));
     if (!mine()) return;
-    th.forEach(t => { delete t.checking; delete t.answered; });
+    th.forEach(t => { delete t.checking; delete t.answered; });   // t.unsure stays: shown until a later load or a Read settles it
     const was = (S.inbox || []).map(t => t.id).join();
     S.inbox = sortInbox(th, AUTO); S.inboxAt = Date.now(); if (S.inbox.map(t => t.id).join() !== was) S.inboxMoved = Date.now();   // rows moved: a ✕ aimed at the old spot waits (see 'mdone')
     store('inbox', JSON.stringify({ at: S.inboxAt, items: S.inbox }));
@@ -830,13 +836,15 @@ function needs() {
 /* ---------- views ---------- */
 function mailRow(m, faded) {
   const who = (m.from.replace(/<.*>/, '').replace(/"/g, '').trim().match(/\b\w/g) || ['·']).slice(0, 2).join('').toUpperCase();
-  return `<div class="row${faded ? ' faded' : ''}"><span class="who" aria-hidden="true">${esc(who)}</span><div class="body"><div class="t">${faded ? `<span class="tag">${m.replied ? 'Replied' : 'Cleared'}</span>` : m.urgency === 'now' ? `<span class="tag now">${m.kind === 'deal' ? 'Deal · reply now' : m.kind === 'lead' ? 'New lead' : 'Reply today'}</span>` : m.urgency === 'today' ? '<span class="tag">Reply this week</span>' : m.urgency === 'fyi' ? '<span class="tag">No reply needed</span>' : ''}${esc(m.subject)}</div><div class="s">${esc(m.from.replace(/<.*>/, '').trim())}${m.why ? ' · ' + esc(m.why) : ''}${m.deal ? ' · ' + esc(m.deal) : ''}${m.checking && !faded ? ' · Checking the thread…' : ''}</div></div><div class="acts">${faded ? '' : `<button class="pill ghost" data-act="readmail" data-id="${esc(m.id)}">Read</button>`}${!faded && m.kind !== 'auto' ? `<button class="pill ghost" data-act="reply" data-id="${esc(m.id)}">Reply</button>` : ''}${m.kind === 'deal' && /offer|counter/i.test(m.subject + ' ' + m.snippet) && !offerLogged(m) ? `<button class="pill ghost" data-act="logoffer" data-id="${esc(m.id)}">Log offer</button>` : ''}${m.url ? `<a class="pill ghost" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}${faded ? '' : `<button class="xbtn" data-act="mdone" data-id="${esc(m.id)}" aria-label="Done with ${esc(m.subject)}" title="Done — clear it">✕</button>`}</div></div>`;
+  return `<div class="row${faded ? ' faded' : ''}"><span class="who" aria-hidden="true">${esc(who)}</span><div class="body"><div class="t">${faded ? `<span class="tag">${m.replied ? 'Replied' : 'Cleared'}</span>` : m.urgency === 'now' ? `<span class="tag now">${m.kind === 'deal' ? 'Deal · reply now' : m.kind === 'lead' ? 'New lead' : 'Reply today'}</span>` : m.urgency === 'today' ? '<span class="tag">Reply this week</span>' : m.urgency === 'fyi' ? '<span class="tag">No reply needed</span>' : ''}${esc(m.subject)}</div><div class="s">${esc(m.from.replace(/<.*>/, '').trim())}${m.why ? ' · ' + esc(m.why) : ''}${m.deal ? ' · ' + esc(m.deal) : ''}${m.checking && !faded ? ' · Checking the thread…' : m.unsure && !faded ? ' · Not sure you replied: couldn’t check the thread' : ''}</div></div><div class="acts">${faded ? '' : `<button class="pill ghost" data-act="readmail" data-id="${esc(m.id)}">Read</button>`}${!faded && m.kind !== 'auto' ? `<button class="pill ghost" data-act="reply" data-id="${esc(m.id)}">Reply</button>` : ''}${m.kind === 'deal' && /offer|counter/i.test(m.subject + ' ' + m.snippet) && !offerLogged(m) ? `<button class="pill ghost" data-act="logoffer" data-id="${esc(m.id)}">Log offer</button>` : ''}${m.url ? `<a class="pill ghost" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}${faded ? '' : `<button class="xbtn" data-act="mdone" data-id="${esc(m.id)}" aria-label="Done with ${esc(m.subject)}" title="Done — clear it">✕</button>`}</div></div>`;
 }
 function inboxHtml() {
   if (S.inbox == null) return `<div class="group"><div class="empty">${S.busy.inbox ? 'Loading your inbox…' : esc(S.err.inbox || 'Not loaded yet.')}</div></div>`;
-  const v = inboxView(), up = m => m.urgency === 'now' || m.urgency === 'today' || m.checking === 'recheck', main = v.open.filter(up), later = v.open.filter(m => !up(m)), past = v.replied.concat(v.cleared);
+  const v = inboxView(), up = m => m.urgency === 'now' || m.urgency === 'today' || m.checking === 'recheck' || m.unsure, main = v.open.filter(up), later = v.open.filter(m => !up(m)), past = v.replied.concat(v.cleared);
   const showLater = S.showLater || !main.length, rows = main.concat(showLater ? later : []);
-  return `<div class="group">${rows.length ? rows.map(m => mailRow(m)).join('') : '<div class="empty">You’re caught up. Nothing needs a reply.</div>'}</div>
+  const warn = S.err.inbox ? 'Couldn’t refresh: ' + S.err.inbox + ' This is the list from ' + (S.inboxAt ? new Date(S.inboxAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'before') + '.'
+    : (S.partial || []).length ? 'Part of your inbox didn’t load (' + S.partial.join(', ') + '). Tap Refresh to try again.' : '';
+  return `${warn ? `<p class="s" data-inboxwarn style="color:var(--warn,#a4441f);margin:0 0 8px">${esc(warn)}</p>` : ''}<div class="group">${rows.length ? rows.map(m => mailRow(m)).join('') : ((S.partial || []).length ? '<div class="empty">Nothing in what loaded needs a reply, but part of your inbox didn’t load.</div>' : '<div class="empty">You’re caught up. Nothing needs a reply.</div>')}</div>
     <div class="moreline">${!showLater && later.length ? `<button class="linkbtn" data-act="later">${later.length} FYI or can wait · show</button>` : ''}${past.length ? `<button class="linkbtn" data-act="past">${S.showPast ? 'Hide' : 'Show'} ${v.replied.length ? v.replied.length + ' replied' : ''}${v.replied.length && v.cleared.length ? ' · ' : ''}${v.cleared.length ? v.cleared.length + ' cleared' : ''}</button>` : ''}</div>
     ${S.showPast && past.length ? `<div class="group">${past.map(m => mailRow(m, true)).join('')}</div>` : ''}`;
 }
@@ -1109,6 +1117,11 @@ function replySheet(m) {
     try {
       if (how === 'send' && pend) { b.textContent = 'Sending…'; await tool('Gmail', 'send_message', { draftId: pend.id }); pend = null; markDone(m, 'replied'); render(); close(); return toast('Sent.'); }   // second tap: exactly the draft he saw addressed
       b.textContent = how === 'send' ? 'Getting it ready…' : 'Saving…';
+      if (!m.target) {   // not yet read: find the newest message a person wrote before drafting (Codex, Dec 4), so the reply goes where the row says
+        const g = await tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'MINIMAL' }), hs = ((g && g.messages) || []).filter(x => !INBOX_AUTO.test(x.sender || '') && !ME.test(x.sender || ''));
+        const last = hs[hs.length - 1]; if (!last) throw new Error('there’s no message from a person to reply to here. Open it in Gmail');
+        const moved = last.id !== m.msgId && String(last.sender || '') !== String(m.from || ''); m.msgId = last.id; m.from = last.sender || m.from; m.target = 1;
+        if (moved) { const h = $('#sheet .s'); if (h) h.textContent = m.from; throw new Error('the last person who wrote is ' + String(m.from).replace(/<.*>/, '').trim() + '. Check it and tap again'); } }
       const r = await mail('draft', { replyToMessageId: m.msgId, body: f.body.value, orig: f.body.defaultValue, kind: 'reply', aud: '', home: m.subject || '' });
       if (how === 'send' && r && r.id) {   // Gmail chose the recipients from the thread: read them back and show them before anything goes
         const d = await tool('Gmail', 'get_draft', { draftId: r.id, messageFormat: 'MINIMAL' });

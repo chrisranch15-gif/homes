@@ -60,7 +60,46 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
 { const li = grab('loadInbox'), shown = li.indexOf('S.busy.inbox = false; render();'), read = li.indexOf("'get_thread'");
   if (shown < 0 || read < 0 || shown > read) fails.push('the inbox waits on whole-thread reads before showing the list');
   if ((li.slice(0, shown).match(/await /g) || []).length !== 1) fails.push('the first inbox screen waits on more than one round of Gmail requests');
-  if (!/up = m => m\.urgency === 'now' \|\| m\.urgency === 'today' \|\| m\.checking === 'recheck',/.test(html)) fails.push('rows still being checked can be folded under FYI'); }
+  if (!/up = m => m\.urgency === 'now' \|\| m\.urgency === 'today' \|\| m\.checking === 'recheck' \|\| m\.unsure,/.test(html)) fails.push('rows still being checked can be folded under FYI'); }
 
+// 6. Codex, Dec 4: never "replied" from the sent search alone; failed searches and reads are said out loud; the reply goes to the
+//    person the row shows. loadInbox runs here against a pretend Gmail.
+const inboxTests = (async () => {
+  const me = 'chris@practice.invalid', ME = { test: a => String(a || '').toLowerCase().indexOf(me) >= 0 };
+  const mk = (id, from, at, n) => ({ id, messageCount: n, viewUrl: '', messages: [{ id: id + '-m' + n, sender: from, subject: 'Subject ' + id, snippet: 'hi', date: new Date(Date.UTC(2026, 11, 4, 12) - at * 36e5).toISOString() }] });
+  const run = async (gm) => {
+    const S = { busy: {}, err: {}, inbox: null };
+    const tool = async (srv, name, a) => { if (name === 'search_threads') { const k = /in:sent/.test(a.query) ? 'sent' : /DEAL|offer/.test(a.query) ? 'deal' : 'inbox'; if (gm.fail && gm.fail[k]) throw new Error('down'); return { threads: gm[k] || [] }; }
+      if (name === 'get_thread') { if (gm.readFail && gm.readFail[a.threadId]) throw new Error('down'); return gm.threads[a.threadId] || { messages: [] }; } };
+    const src = [grab('homeOf'), grab('plainSort'), grab('sortInbox'), 'async ' + grab('loadInbox')].join('\n');
+    const f = new Function('S', 'tool', 'ME', 'listings', 'render', 'store', 'DEAL_WORDS', 'INBOX_AUTO', 'let INBOX_LOAD = 0;\n' + src + '; return loadInbox;')(
+      S, tool, ME, () => [], () => {}, () => {}, html.match(/const DEAL_WORDS = ('[^\n]*');/)[1].slice(1, -1), /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i);
+    await f(); return S;
+  };
+  const sent = id => ({ id, messageCount: 2, messages: [{ id: id + '-s', sender: 'Chris <' + me + '>', date: '2026-12-04T13:00:00Z' }] });
+  // 16 threads Chris wrote in after the newest message (sent search): over the 15 cap, one isn't read
+  const many = Array.from({ length: 16 }, (_, i) => mk('t' + i, 'Pat <pat@example.invalid>', 1 + i * 0.01, 2));
+  const thr = {}; many.forEach(t => { thr[t.id] = { messages: [{ id: t.id + '-a', sender: 'Pat <pat@example.invalid>', date: '2026-12-04T10:00:00Z' }, { id: t.id + '-b', sender: 'Chris <' + me + '>', date: '2026-12-04T13:00:00Z' }] }; });
+  let S1 = await run({ inbox: many, deal: [], sent: many.map(t => sent(t.id)), threads: thr });
+  check('inbox: a thread over the read cap is never marked replied from the sent search', S1.inbox.filter(t => t.replied).length, 15);
+  check('inbox: …it stays open, saying it couldn’t be checked', S1.inbox.filter(t => !t.replied).map(t => !!t.unsure), [true]);
+  // a read that fails, and a read that only finds automated messages
+  S1 = await run({ inbox: [mk('ta', 'Pat <pat@example.invalid>', 1, 2), mk('tb', 'Lou <lou@example.invalid>', 1, 2)], deal: [], sent: [sent('ta'), sent('tb')], readFail: { ta: 1 }, threads: { tb: { messages: [{ id: 'x', sender: 'noreply@esign.invalid' }] } } });
+  check('inbox: a failed read or a thread with only notices is not "replied"', S1.inbox.map(t => [t.id, !!t.replied, !!t.unsure]).sort(), [['ta', false, true], ['tb', false, true]]);
+  // the newest message is a notice after a person: the row and the reply point at the person's message
+  S1 = await run({ inbox: [mk('tn', 'eSign <notifications@esign.invalid>', 0.5, 3)], deal: [], sent: [], threads: { tn: { messages: [{ id: 'p1', sender: 'Chris <' + me + '>' }, { id: 'p2', sender: 'Pat <pat@example.invalid>', snippet: 'Can you confirm?' }, { id: 'p3', sender: 'eSign <notifications@esign.invalid>' }] } } });
+  check('inbox: after a notice, the row shows the person and the reply targets their message', [S1.inbox[0].from, S1.inbox[0].msgId, !!S1.inbox[0].target], ['Pat <pat@example.invalid>', 'p2', true]);
+  // one search down: what loaded shows, and it says part didn't load
+  S1 = await run({ inbox: [mk('tq', 'Pat <pat@example.invalid>', 1, 1)], deal: [], sent: [], fail: { deal: 1, sent: 1 }, threads: {} });
+  check('inbox: a failed deal or sent search is reported as partial', S1.partial, ['the deal search', 'your sent mail (so nothing is marked replied from it)']);
+  S1 = await run({ inbox: [], deal: [], sent: [], fail: { deal: 1 }, threads: {} });
+  check('inbox: empty results with a failed search never say "caught up" alone', [S1.inbox.length, S1.partial.length > 0], [0, true]);
+  S1 = await run({ inbox: [], deal: [], sent: [], fail: { deal: 1, inbox: 1 }, threads: {} });
+  check('inbox: both inbox searches down is an error, not an empty inbox', [S1.inbox, !!S1.err.inbox], [null, true]);
+  check('inbox: the error shows even over an older list', /const warn = S\.err\.inbox \?/.test(grab('inboxHtml')), true);
+  check('inbox: Reply reads the thread first when the target isn’t confirmed', /if \(!m\.target\) \{/.test(grab('replySheet')) && grab('replySheet').indexOf('if (!m.target)') < grab('replySheet').indexOf("mail('draft'"), true);
+})();
+inboxTests.then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Office logic: all passed');
+});

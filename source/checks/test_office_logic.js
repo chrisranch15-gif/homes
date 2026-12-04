@@ -55,6 +55,12 @@ if (!/socialAfterDates\(n, f\.get\('pend'\), closed\);[^\n]*'socnow:' \+ n \+ ':
 }
 if (/caps\.sample\.json\(`You sort email/.test(html)) fails.push('the inbox still calls AI to sort on load');
 if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no longer uses the plain sort');
+// 5. Summaries first (Chris, Dec 3, 2026): the list shows after one wait (the searches), before any whole thread is read;
+//    rows still being checked are never folded away (python3 source/practice/bench_inbox.py measures and verifies it end to end)
+{ const li = grab('loadInbox'), shown = li.indexOf('S.busy.inbox = false; render();'), read = li.indexOf("'get_thread'");
+  if (shown < 0 || read < 0 || shown > read) fails.push('the inbox waits on whole-thread reads before showing the list');
+  if ((li.slice(0, shown).match(/await /g) || []).length !== 1) fails.push('the first inbox screen waits on more than one round of Gmail requests');
+  if (!/up = m => m\.urgency === 'now' \|\| m\.urgency === 'today' \|\| m\.checking === 'recheck' \|\| m\.unsure,/.test(html)) fails.push('rows still being checked can be folded under FYI'); }
 
 // 5. The listing kit on the main listing screen (Chris, Dec 3-4, 2026): property page, shareable gallery, private seller portal and
 //    every campaign file, each with an honest state. Only "ready" counts; prepared, unconfirmed and missing never do. Writes nothing.
@@ -338,5 +344,78 @@ if (/function listingSheet\(|data-act="listingold"|a === 'listingold'/.test(html
 if (!/else if \(a === 'socfresh'\)[^\n]*deskView\(x\)/.test(html)) fails.push('Create social posts no longer re-draws the listing screen');
 if (!html.includes("const DESK_19917 = (window.claude && window.claude.use) ? 'https://claude.ai/artifact/E6iKnuAbJ77ML5sArMqhEq#desk' : 'https://office.ranchpnw.com/desk/#desk';")) fails.push('the 19917 Desk fallback changed');
 
+// 6. Codex, Dec 4: never "replied" from the sent search alone; failed searches and reads are said out loud; the reply goes to the
+//    person the row shows. loadInbox runs here against a pretend Gmail.
+const inboxTests = (async () => {
+  const me = 'chris@practice.invalid', ME = { test: a => String(a || '').toLowerCase().indexOf(me) >= 0 };
+  const mk = (id, from, at, n) => ({ id, messageCount: n, viewUrl: '', messages: [{ id: id + '-m' + n, sender: from, subject: 'Subject ' + id, snippet: 'hi', date: new Date(Date.UTC(2026, 11, 4, 12) - at * 36e5).toISOString() }] });
+  const run = async (gm) => {
+    const S = { busy: {}, err: {}, inbox: null };
+    const tool = async (srv, name, a) => { if (name === 'search_threads') { const k = /in:sent/.test(a.query) ? 'sent' : /DEAL|offer/.test(a.query) ? 'deal' : 'inbox'; if (gm.fail && gm.fail[k]) throw new Error('down'); return { threads: gm[k] || [] }; }
+      if (name === 'get_thread') { if (gm.readFail && gm.readFail[a.threadId]) throw new Error('down'); return gm.threads[a.threadId] || { messages: [] }; } };
+    const src = [grab('homeOf'), grab('plainSort'), grab('sortInbox'), 'async ' + grab('loadInbox')].join('\n');
+    const f = new Function('S', 'tool', 'ME', 'listings', 'render', 'store', 'DEAL_WORDS', 'INBOX_AUTO', 'let INBOX_LOAD = 0;\n' + src + '; return loadInbox;')(
+      S, tool, ME, () => [], () => {}, () => {}, html.match(/const DEAL_WORDS = ('[^\n]*');/)[1].slice(1, -1), /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i);
+    await f(); return S;
+  };
+  const sent = id => ({ id, messageCount: 2, messages: [{ id: id + '-s', sender: 'Chris <' + me + '>', date: '2026-12-04T13:00:00Z' }] });
+  // 16 threads Chris wrote in after the newest message (sent search): over the 15 cap, one isn't read
+  const many = Array.from({ length: 16 }, (_, i) => mk('t' + i, 'Pat <pat@example.invalid>', 1 + i * 0.01, 2));
+  const thr = {}; many.forEach(t => { thr[t.id] = { messages: [{ id: t.id + '-a', sender: 'Pat <pat@example.invalid>', date: '2026-12-04T10:00:00Z' }, { id: t.id + '-b', sender: 'Chris <' + me + '>', date: '2026-12-04T13:00:00Z' }] }; });
+  let S1 = await run({ inbox: many, deal: [], sent: many.map(t => sent(t.id)), threads: thr });
+  check('inbox: a thread over the read cap is never marked replied from the sent search', S1.inbox.filter(t => t.replied).length, 15);
+  check('inbox: …it stays open, saying it couldn’t be checked', S1.inbox.filter(t => !t.replied).map(t => !!t.unsure), [true]);
+  // a read that fails, and a read that only finds automated messages
+  S1 = await run({ inbox: [mk('ta', 'Pat <pat@example.invalid>', 1, 2), mk('tb', 'Lou <lou@example.invalid>', 1, 2)], deal: [], sent: [sent('ta'), sent('tb')], readFail: { ta: 1 }, threads: { tb: { messages: [{ id: 'x', sender: 'noreply@esign.invalid' }] } } });
+  check('inbox: a failed read or a thread with only notices is not "replied"', S1.inbox.map(t => [t.id, !!t.replied, !!t.unsure]).sort(), [['ta', false, true], ['tb', false, true]]);
+  // the newest message is a notice after a person: the row and the reply point at the person's message
+  S1 = await run({ inbox: [mk('tn', 'eSign <notifications@esign.invalid>', 0.5, 3)], deal: [], sent: [], threads: { tn: { messages: [{ id: 'p1', sender: 'Chris <' + me + '>' }, { id: 'p2', sender: 'Pat <pat@example.invalid>', snippet: 'Can you confirm?' }, { id: 'p3', sender: 'eSign <notifications@esign.invalid>' }] } } });
+  check('inbox: after a notice, the row shows the person and the reply targets their message', [S1.inbox[0].from, S1.inbox[0].msgId, !!S1.inbox[0].target], ['Pat <pat@example.invalid>', 'p2', true]);
+  // one search down: what loaded shows, and it says part didn't load
+  S1 = await run({ inbox: [mk('tq', 'Pat <pat@example.invalid>', 1, 1)], deal: [], sent: [], fail: { deal: 1, sent: 1 }, threads: {} });
+  check('inbox: a failed deal or sent search is reported', [S1.partial, S1.noSent], [['the deal search'], true]);
+  S1 = await run({ inbox: [], deal: [], sent: [], fail: { deal: 1 }, threads: {} });
+  check('inbox: empty results with a failed search never say "caught up" alone', [S1.inbox.length, S1.partial.length > 0], [0, true]);
+  S1 = await run({ inbox: [], deal: [], sent: [], fail: { deal: 1, inbox: 1 }, threads: {} });
+  check('inbox: both inbox searches down is an error, not an empty inbox', [S1.inbox, !!S1.err.inbox], [null, true]);
+  check('inbox: a fresh open still loads the inbox when nothing is cached', /\} else loadInbox\(\);/.test(html), true);
+  check('inbox: a partial load is never cached', /if \(!\(S\.partial \|\| \[\]\)\.length && !S\.noSent\) store\('inbox'/.test(grab('loadInbox')), true);
+  S1 = await run({ inbox: [mk('tz', 'Bank <notifications@bank.invalid>', 1, 3)], deal: [], sent: [], readFail: { tz: 1 }, threads: {} });
+  check('inbox: a notice whose read failed isn’t flagged as maybe-unanswered', !!S1.inbox[0].unsure, false);
+  check('inbox: the error shows even over an older list', /const warn = S\.err\.inbox \?/.test(grab('inboxHtml')), true);
+  // the reply composer, driven for real against a pretend Gmail (Codex P1s @ 0b86616 and 4e7b537): it only saves drafts; sending is in Gmail
+  {
+    const RS = new Function('sheet', '$', 'tool', 'mail', 'markDone', 'render', 'close', 'toast', 'esc', 'INBOX_AUTO', 'ME', grab('replySheet') + '; return replySheet;');
+    const open = (m, gm) => {
+      const log = { drafts: [], tools: [], toasts: [], sheets: [] }, save = { disabled: false, textContent: '' }, ta = { value: 'Thanks, Pat. Tuesday works.', defaultValue: '' }, el = { '#rfrom': { textContent: '' } };
+      const form = { body: ta, querySelector: () => save }; el['#replyf'] = form;
+      const tool = async (srv, name, a) => { log.tools.push(name); if (name === 'get_thread') return { messages: gm.thread.slice() }; };
+      const mail = async (how, x) => { log.drafts.push([how, x.replyToMessageId]); return { id: 'd' + log.drafts.length }; };
+      RS(h => log.sheets.push(h), q => el[q], tool, mail, () => { }, () => { }, () => { }, t => log.toasts.push(t), x => String(x), /noreply|notifications@/i, /chris@example\.invalid/i)(m);
+      return { log, el, save: () => form.onsubmit({ preventDefault() { } }), tick: () => new Promise(r => setTimeout(r, 0)) };
+    };
+    const A = { id: 'a1', sender: 'Pat <pat@example.invalid>' }, B = { id: 'b1', sender: 'Lou <lou@example.invalid>' };
+    let g = { thread: [A] }, m = { id: 't1', subject: 'Re: 9 Oak', msgId: 'a1', from: A.sender }, c = open(m, g);
+    check('reply: the composer has no Send button, only Save to drafts', [/id="rsend"/.test(c.log.sheets[0]), /Save to drafts/.test(c.log.sheets[0]), /You send it from Gmail/.test(c.log.sheets[0])], [false, true, true]);
+    // opened showing Pat; the background read then moves the row to Lou
+    Object.assign(m, { msgId: 'b1', from: B.sender, target: 1 }); g.thread.push(B);
+    await c.save(); await c.tick();
+    check('reply: a recipient change after opening blocks Save to drafts', [c.log.drafts, /Lou/.test(c.log.toasts.pop()), c.el['#rfrom'].textContent], [[], true, B.sender]);
+    await c.save(); await c.tick();
+    check('reply: after he sees the new person, Save drafts to that message', c.log.drafts, [['draft', 'b1']]);
+    check('reply: it ends in Gmail to send, naming who it answers', /Send it from Gmail[\s\S]*Your reply to Lou[\s\S]*Open in Gmail/.test(c.log.sheets.pop()), true);
+    check('reply: nothing is ever sent from the Office', c.log.tools.concat(c.log.drafts.map(d => d[0])).some(x => /send/.test(x)), false);
+    g = { thread: [A] }; m = { id: 't1', subject: 'Re: 9 Oak', msgId: 'a1', from: A.sender, target: 1 }; c = open(m, g); g.thread.push({ id: 'a2', sender: A.sender });
+    await c.save(); await c.tick();
+    check('reply: a newer message, even from the same person, is read before drafting', [c.log.drafts, /newer message/.test(c.log.toasts.pop())], [[], true]);
+    g = { thread: [{ sender: A.sender }] }; c = open({ id: 't1', subject: 'Re', msgId: 'a1', from: A.sender, target: 1 }, g);
+    await c.save(); await c.tick();
+    check('reply: a message with no id is never treated as confirmed', c.log.drafts, []);
+    check('reply: the source has no send call left', /send_message|how === 'send'/.test(grab('replySheet')), false);
+  }
+
+})();
+inboxTests.then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Office logic: all ' + checks + ' passed');
+});

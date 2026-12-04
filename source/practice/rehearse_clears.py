@@ -1,5 +1,5 @@
 """Clears rehearsal (practice only): an email cleared in the Office on a phone with no signal stays cleared on the phone, says
-plainly it has not synced, and reaches the laptop once the phone is back online (SAVES.md R2). Two signed-in browser sessions
+plainly it has not synced, and reaches the laptop once the phone is back online (save inventory R2, homes PR 24). Two signed-in browser sessions
 share one practice engine; nothing here reaches Google or Gmail.
 Run: python3 source/practice/rehearse_clears.py"""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
@@ -23,8 +23,9 @@ def main():
     subprocess.run([sys.executable, os.path.join(R, 'source/office/inject_sites.py'), os.path.join(R, 'source/office/index.html'), os.path.join(R, 'source/office/sites.json'), os.path.join(t, 'office/index.html')], check=True, capture_output=True)
     h = open(os.path.join(t, 'office/index.html')).read().replace('__MY_EMAILS__', '[]'); open(os.path.join(t, 'office/index.html'), 'w').write(h)
     d = json.loads(subprocess.run(['node', '-e', "const F=require('%s/fixture.js');console.log(JSON.stringify(F.data()))" % HERE], capture_output=True, text=True, check=True).stdout)
-    # the live Sheet has this tab; the shared fixture doesn't. 2,100 older rows prove a clear past row 2,000 still reaches the laptop
-    d['Hub done'] = [['When', 'ID', 'How', 'Subject', 'Op']] + [['2026-11-01 09:00', 'old-%d' % i, 'cleared', '', ''] for i in range(2100)]
+    # the live Sheet has this tab, exactly four columns wide (the practice engine refuses anything past D, as Sheets does);
+    # the shared fixture doesn't have it. 2,100 older rows prove a clear past row 2,000 still reaches the laptop
+    d['Hub done'] = [['When', 'Thread', 'How', 'Subject']] + [['2026-11-01 09:00', 'old-%d' % i, 'cleared', ''] for i in range(2100)]
     json.dump(d, open(state, 'w')); json.dump(MAIL, open(mail, 'w'))
     json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY}, open(state + '.props', 'w'))
     srv = subprocess.Popen(['node', os.path.join(HERE, 'server.js'), '--root', t, '--state', state, '--port', str(PORT), '--mail', mail, '--me', ME], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -55,6 +56,10 @@ def main():
             ph.evaluate('() => { S.inboxMoved = 0; }')
             ph.locator('[data-act="mdone"][data-id="tperson"]').evaluate('b => b.click()'); ph.wait_for_timeout(1200)
             check('tperson' in hubdone(), 'the clear is a Hub done row in the shared Sheet')
+            rows = [r for r in json.load(open(state))['Hub done'] if r[1] == 'tperson']
+            check(len(rows) == 1 and len(rows[0]) == 4 and str(rows[0][2]).startswith('cleared · op:'), 'the row is four columns, its operation id in How: ' + str(rows[:1]))
+            e = ph.evaluate("() => tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: \"'Hub done'!E1:E\" }).then(() => 'read', e => e.message)")
+            check('exceeds grid limits' in e, 'the practice Sheet refuses a read past column D, as the live one does: ' + e)
             check(ph.evaluate("() => doneQueue().length") == 0, 'nothing waits in the phone queue')
 
             print('\n3. Offline clear on the phone')

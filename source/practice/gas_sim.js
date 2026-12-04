@@ -35,6 +35,12 @@ function coerce(v) {
   return v;
 }
 
+// Tabs whose live grid is narrower than what a careless read or write might ask for. Sheets refuses anything past the last
+// column ("exceeds grid limits"), so practice does too. 'Hub done' is exactly When | Thread | How | Subject on the live Sheet.
+const GRID_COLS = { 'Hub done': 4 };
+function gridCheck(sheet, col, nc, ref) { const max = GRID_COLS[sheet.name];
+  if (max && col + nc - 1 > max) throw new Error(`Range ('${sheet.name}'!${ref}) exceeds grid limits. Max rows: ${sheet.getMaxRows()}, max columns: ${max}`); }
+
 class Range {
   constructor(sheet, row, col, nr, nc) { Object.assign(this, { sheet, row, col, nr: nr || 1, nc: nc || 1 }); }
   getValues() { const out = []; for (let r = 0; r < this.nr; r++) { const row = []; for (let c = 0; c < this.nc; c++) row.push(this.sheet._get(this.row + r, this.col + c)); out.push(row); } return out; }
@@ -62,10 +68,11 @@ class Sheet {
     if (typeof a === 'string') { const m = /^([A-Z]+)(\d+)?(?::([A-Z]+)(\d+)?)?$/.exec(a); if (!m) throw new Error('A1 range not supported in practice: ' + a);
       const col = s => s.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0), r1 = Number(m[2] || 1);
       const r2 = m[3] ? (m[4] ? Number(m[4]) : Math.max(this.getLastRow(), r1)) : r1;   // "A1:E" runs to the last row, as in Sheets
-      return new Range(this, r1, col(m[1]), r2 - r1 + 1, m[3] ? col(m[3]) - col(m[1]) + 1 : 1); }
-    return new Range(this, a, b, c, d); }
+      const c1 = col(m[1]), nc = m[3] ? col(m[3]) - c1 + 1 : 1; gridCheck(this, c1, nc, a);
+      return new Range(this, r1, c1, r2 - r1 + 1, nc); }
+    gridCheck(this, b, d || 1, 'R' + a + 'C' + b); return new Range(this, a, b, c, d); }
   getDataRange() { const lr = this.getLastRow(), lc = this.getLastColumn(); return new Range(this, 1, 1, Math.max(lr, 1), Math.max(lc, 1)); }
-  appendRow(vals) { const r = this.getLastRow() + 1; vals.forEach((v, i) => this._set(r, i + 1, coerce(v))); this.book._touch(this.name, r); return this; }
+  appendRow(vals) { gridCheck(this, 1, vals.length, 'A:' + vals.length); const r = this.getLastRow() + 1; vals.forEach((v, i) => this._set(r, i + 1, coerce(v))); this.book._touch(this.name, r); return this; }
   deleteRow(r) { this.rows.splice(r - 1, 1); this.book._touch(this.name, r); return this; }
   insertRowAfter(r) { this.rows.splice(r, 0, []); return this; }
   setFrozenRows() { return this; } hideSheet() { return this; } activate() { return this; }

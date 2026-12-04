@@ -504,33 +504,41 @@ const inboxTests = (async () => {
 
 })();
 
-// Office clears that fail to reach the Sheet wait in a pending list on the device and go up later (SAVES.md R2; Codex review of
+// Office clears that fail to reach the Sheet wait in a pending list on the device and go up later (save inventory R2, homes PR 24; Codex review of
 // homes PR 26): written to the list before sending, removed only when a read of the Sheet shows the operation id, never evicted.
 const clearTests = (async () => {
   const tick = () => new Promise(r => setTimeout(r, 0));
-  // one "device": its localStorage (st) and the shared Sheet can be handed to a second page load of the same device
-  const mk = (o = {}) => { const st = o.st || {}, sheet = o.sheet || [], toasts = [], timers = [];
-    const net = o.net || { up: true, lose: false, quota: false, hold: null };
+  // one "device": its localStorage (st) and the shared Sheet can be handed to a second page load of the same device.
+  // The mock Sheet is 'Hub done' as it is live: exactly four columns. Any read or write past D fails as Sheets does.
+  const COLS = 4, opOf = r => (/op:([a-z0-9]+)$/.exec(r[2] || '') || [])[1];
+  const mk = (o = {}) => { const st = o.st || {}, sheet = o.sheet || [], toasts = [], timers = [], calls = [];
+    const net = o.net || { up: true, lose: false, quota: false, hold: null, junk: null };
     const store = (k, v) => { if (v === undefined) return st[k] === undefined ? null : st[k]; if (net.quota) return; st[k] = String(v); };
-    const append = (tab, rs) => { if (!net.up) return Promise.reject(new Error('offline'));
+    const colN = s => s.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+    const append = (tab, rs) => { calls.push(['append', tab, rs.map(r => r.length)]); if (!net.up) return Promise.reject(new Error('offline'));
+      if (rs.some(r => r.length > COLS)) return Promise.reject(new Error("Range ('Hub done') exceeds grid limits. Max columns: 4"));
       const go = () => { if (!net.lose) sheet.push(...rs); };
       if (net.hold) return new Promise(res => net.hold.push(() => { go(); res(); }));
       go(); return Promise.resolve(); };
-    const sheetRows = async range => { if (!net.up) throw new Error('offline'); if (range !== "'Hub done'!E1:E") throw new Error('unexpected range ' + range); return sheet.map(r => [r[4]]); };
-    const caps = { mcp: o.mcp === null ? null : {} }, nav = { onLine: true }, S = { officeMode: true };
+    const tool = async (srv, name, a) => { calls.push([name, a.range]); if (!net.up) throw new Error('offline');
+      const m = /^'Hub done'!([A-Z]+)\d*:([A-Z]+)$/.exec(a.range || ''); if (!m) throw new Error('unexpected range ' + a.range);
+      if (colN(m[2]) > COLS) throw new Error('exceeds grid limits');
+      if (net.junk !== null && net.junk !== undefined) return net.junk;   // what a connector hands back when it fails: not { values }
+      return { values: [['When', 'Thread', 'How', 'Subject']].concat(sheet).map(r => r.slice(colN(m[1]) - 1, colN(m[2]))) }; };
+    const caps = { mcp: o.mcp === null ? null : {} }, nav = { onLine: true }, S = { officeMode: o.artifact ? false : true, ready: o.ready !== false, office: o.me === null ? null : { me: o.me || 'agent@example.invalid' } };
     if (o.key !== undefined) st['ranch.officeKey'] = o.key;
     const prefixed = (k, v) => store('ranch.' + k, v);
-    const f = new Function('store', 'append', 'sheetRows', 'toast', 'nowStamp', 'caps', 'navigator', 'setTimeout', 'clearTimeout', 'S', 'SHEET',
-      'const DONEQ_MAX = 500, doneMem = [], doneSubj = {};\n' + ['doneScope', 'doneQueue', 'doneSave', 'doneDrop', 'donePending', 'markDone', 'markStarted', 'doneLocal', 'doneWrite', 'donePendingHtml'].map(grab).join('\n')
-      + '\nasync ' + grab('doneOps') + '\nasync ' + grab('flushDone') + '; return { markDone, markStarted, flushDone, doneQueue, donePending, donePendingHtml, doneSubj };')(
-      prefixed, append, sheetRows, t => toasts.push(t), () => '2026-12-04 10:00', caps, nav, (fn, ms) => { timers.push(ms); return 0; }, () => { }, S, 'P');
-    return Object.assign(f, { st, sheet, net, toasts, timers, caps, nav, S, q: () => JSON.parse(st['ranch.doneq'] || '[]') }); };
+    const f = new Function('store', 'append', 'tool', 'toast', 'nowStamp', 'caps', 'navigator', 'setTimeout', 'clearTimeout', 'S', 'SHEET',
+      'const DONEQ_MAX = 500, doneMem = [], doneSubj = {};\n' + ['doneHash', 'doneWho', 'doneUnknown', 'doneScope', 'doneAdopt', 'doneIds', 'doneQueue', 'doneSave', 'doneDrop', 'donePending', 'markDone', 'markStarted', 'doneLocal', 'doneWrite', 'doneWait', 'donePendingHtml'].map(grab).join('\n')
+      + '\nasync ' + grab('doneOps') + '\nasync ' + grab('flushDone') + '; return { markDone, markStarted, flushDone, doneQueue, donePending, donePendingHtml, doneSubj, doneIds, doneOps, doneScope, doneAdopt };')(
+      prefixed, append, tool, t => toasts.push(t), () => '2026-12-04 10:00', caps, nav, (fn, ms) => { timers.push(ms); return 0; }, () => { }, S, o.sheetId || 'P');
+    return Object.assign(f, { st, sheet, net, toasts, timers, calls, caps, nav, S, q: () => JSON.parse(st['ranch.doneq'] || '[]') }); };
   const ids = sh => sh.map(r => r[1]);
   if (!/DONEQ_MAX = 500, doneMem = \[\], doneSubj = \{\}/.test(html)) fails.push('clears: the harness constants no longer match the Office');
 
   let c = mk({ key: 'k1' });
   await c.markDone({ id: 'm1', subject: 'Hi there' }, 'cleared');
-  check('clears: online clear writes one row with its operation id and leaves nothing pending', [ids(c.sheet), c.sheet[0][3], /^c/.test(c.sheet[0][4]), c.q().length, c.toasts.length], [['m1'], 'Hi there', true, 0, 0]);
+  check('clears: online clear writes one four-column row, its operation id in How, and leaves nothing pending', [ids(c.sheet), c.sheet[0].length, c.sheet[0][3], /^cleared · op:c[a-z0-9]+$/.test(c.sheet[0][2]), c.q().length, c.toasts.length], [['m1'], 4, 'Hi there', true, 0, 0]);
 
   c = mk({ key: 'k1' }); c.net.up = false; c.nav.onLine = false;
   await c.markDone({ id: 'm1', subject: 'Private subject' }, 'cleared'); await c.markDone({ id: 'm2', subject: 'Yo' }, 'later');
@@ -540,7 +548,7 @@ const clearTests = (async () => {
   check('clears: offline says plainly it has not synced', /back online/.test(c.toasts[0]) && !/synced to/.test(c.toasts[0]), true);
   check('clears: the inbox shows a lasting pending line with Try now', /2 clears are saved on this device[\s\S]*data-act="donesync"/.test(c.donePendingHtml()), true);
   c.net.up = true; c.nav.onLine = true; await c.flushDone();
-  check('clears: back online, both reach the Sheet in order and the list empties', [ids(c.sheet), c.q().length, c.donePendingHtml()], [['m1', 'm2'], 0, '']);
+  check('clears: back online, both reach the Sheet in order and the list empties', [ids(c.sheet), c.sheet.map(r => r[2].replace(/ · op:.*/, '')), c.q().length, c.donePendingHtml()], [['m1', 'm2'], ['cleared', 'later'], 0, '']);
   check('clears: only then does it say they synced', /2 clears from earlier are synced/.test(c.toasts.pop()), true);
   await c.flushDone(); check('clears: nothing pending, nothing written again', c.sheet.length, 2);
 
@@ -551,7 +559,7 @@ const clearTests = (async () => {
   const c2 = mk({ key: 'k1', st: c.st, sheet: c.sheet }); await c2.flushDone();
   check('clears: after a reload mid-send, the new page sends it and the list empties', [ids(c.sheet), c2.q().length], [['r1'], 0]);
   c.net.hold.forEach(f => f()); await inflight;
-  check('clears: a late answer from the old page leaves one clear (same operation id, at most a repeated row)', new Set(c.sheet.map(r => r[4])).size, 1);
+  check('clears: a late answer from the old page leaves one clear (same operation id, at most a repeated row)', new Set(c.sheet.map(opOf)).size, 1);
   check('clears: a retry after reload sends no subject', c.sheet[0][3], '');
 
   // the Sheet said yes but the row isn't there: stays pending, no "synced"
@@ -561,10 +569,27 @@ const clearTests = (async () => {
   check('clears: next try lands it once and only then says synced', [ids(c.sheet), c.q().length, /from earlier is synced/.test(c.toasts.pop())], [['l1'], 0, true]);
 
   // already in the Sheet (an earlier send landed but its answer was lost): not sent again
-  c = mk({ key: 'k1' }); await c.markDone({ id: 'a1', subject: 'S' }, 'cleared'); const rec = { op: c.sheet[0][4], id: 'a1', how: 'cleared', at: 'x' };
+  c = mk({ key: 'k1' }); await c.markDone({ id: 'a1', subject: 'S' }, 'cleared'); const rec = { op: opOf(c.sheet[0]), id: 'a1', how: 'cleared', at: 'x' };
   c.net.up = false; await c.markDone({ id: 'a2', subject: 'S' }, 'cleared'); const scope = c.q()[0].scope; c.net.up = true;
   c.st['ranch.doneq'] = JSON.stringify([Object.assign(rec, { scope })].concat(c.q())); await c.flushDone();
   check('clears: a pending clear already in the Sheet is not sent twice', ids(c.sheet), ['a1', 'a2']);
+
+  // a failed read must never look like an empty column (that would send a second row)
+  for (const [label, junk] of [['an error string', 'Error: Requested entity was not found.'], ['an empty answer', {}], ['values with no header', { values: [] }], ['a refusal object', { error: 'quota' }]]) {
+    c = mk({ key: 'k1' }); c.net.junk = junk; let threw = false; try { await c.doneOps(); } catch (e) { threw = true; }
+    await c.markDone({ id: 'j1', subject: 'S' }, 'cleared');
+    check('clears: a readback that returns ' + label + ' throws, appends nothing and keeps the clear pending', [threw, c.calls.filter(x => x[0] === 'append').length, c.q().length, /didn’t confirm/.test(c.toasts[0])], [true, 0, 1, true]);
+  }
+  c = mk({ key: 'k1' }); await c.markDone({ id: 'h1', subject: 'S' }, 'cleared'); c.sheet.push(['x', 'h2', 'cleared · op:zzz', '']);
+  check('clears: readback finds operation ids in How and nothing else', [...(await c.doneOps())].length, 2);
+
+  // the grid: never a fifth column, read or written
+  c = mk({ key: 'k1' }); await c.markDone({ id: 'g1', subject: 'S' }, 'cleared'); c.net.up = false; await c.markDone({ id: 'g2', subject: 'S' }, 'cleared'); c.net.up = true; await c.flushDone();
+  const reads = c.calls.filter(x => x[0] === 'get_values').map(x => x[1]), widths = c.calls.filter(x => x[0] === 'append').flatMap(x => x[2]);
+  check('clears: every read stays inside A–D (How only) and every row written is four columns', [[...new Set(reads)], [...new Set(widths)], ids(c.sheet)], [["'Hub done'!C1:C"], [4], ['g1', 'g2']]);
+  const hubRanges = (html.match(/'Hub done'!([A-Z]+)\d*(?::([A-Z]+)\d*)?/g) || []).map(s => s.replace(/'Hub done'!/, ''));
+  check('clears: no Hub done range in the Office goes past column D', hubRanges.filter(r => /[E-Z]/.test(r.replace(/\d/g, ''))), []);
+  check('clears: no Hub done write in the Office carries more than four values', (html.match(/append\('Hub done', [^\n]*/g) || []).filter(l => /, r\.op\]|op\]\]/.test(l)).length, 0);
 
   // storage full: nothing pretends, and the clear still tries now
   c = mk({ key: 'k1' }); c.net.quota = true; c.net.up = false;
@@ -590,20 +615,54 @@ const clearTests = (async () => {
   check('clears: and says this one could not be kept, and the inbox says the list is full', [/couldn’t keep it/.test(c.toasts.pop()), /the list is full/.test(c.donePendingHtml())], [true, true]);
   c.net.up = true; await c.flushDone(); check('clears: back online, all 500 plus the one held for this visit go up', [c.sheet.length, c.q().length], [501, 0]);
 
-  // a different sign-in: kept, shown, never sent
-  c = mk({ key: 'k1' }); c.net.up = false; await c.markDone({ id: 's1', subject: 'S' }, 'cleared');
-  const other = mk({ key: 'k2', st: c.st, sheet: c.sheet }); await other.flushDone();
-  check('clears: clears saved under another sign-in are not sent', [c.sheet.length, other.q().length], [0, 1]);
-  check('clears: and the inbox says so with a way to remove them', /from a different sign-in stays on this device[\s\S]*donediscard/.test(other.donePendingHtml()), true);
-  check('clears: the office key itself is never stored with a clear', JSON.stringify(c.q()).includes('k1'), false);
-  const back = mk({ key: 'k1', st: c.st, sheet: c.sheet }); await back.flushDone(); check('clears: signed back in as before, they go up', ids(c.sheet), ['s1']);
+  // which office a clear belongs to: who the engine signs in as, never the password
+  c = mk({ key: 'old-password' }); c.net.up = false; await c.markDone({ id: 'p1', subject: 'S' }, 'cleared');
+  const newPw = mk({ key: 'new-password', st: c.st, sheet: c.sheet }); newPw.st['ranch.officeKey'] = 'new-password'; await newPw.flushDone();
+  check('clears: after a password change, clears saved earlier on this device still go up', [ids(c.sheet), newPw.q().length], [['p1'], 0]);
+  check('clears: no password, old or new, and no hash of one is stored with a clear', [/old-password|new-password/.test(c.st['ranch.doneq'] || ''), Object.keys(c.q()[0] || { op: 1, id: 1, how: 1, at: 1, scope: 1 }).sort()], [false, ['at', 'how', 'id', 'op', 'scope']]);
+  check('clears: the scope tag reads no password', /officeKey/.test(grab('doneScope') + grab('doneWho')), false);
 
-  c = mk({ key: 'k1', mcp: null }); await c.markDone({ id: 'n1', subject: 'S' }, 'cleared');
-  check('clears: not signed in: says it syncs once signed in, never "back online"', /signed in/.test(c.toasts[0]) && !/back online/.test(c.toasts[0]), true);
+  c = mk({ key: 'k1', me: 'one@example.invalid' }); c.net.up = false; await c.markDone({ id: 's1', subject: 'S' }, 'cleared');
+  const other = mk({ key: 'k1', me: 'two@example.invalid', st: c.st, sheet: c.sheet }); await other.flushDone();
+  check('clears: clears saved under another office sign-in are not sent', [c.sheet.length, other.q().length], [0, 1]);
+  check('clears: and the inbox says so with a way to remove them', /from a different sign-in stays on this device[\s\S]*donediscard/.test(other.donePendingHtml()), true);
+  other.S.ready = false;
+  check('clears: before start-up finishes, the "different sign-in" line stays hidden', /different sign-in/.test(other.donePendingHtml()), false);
+  const back = mk({ key: 'k1', me: 'one@example.invalid', st: c.st, sheet: c.sheet }); await back.flushDone(); check('clears: signed back in as before, they go up', ids(c.sheet), ['s1']);
+
+  // not signed in yet: the clear waits as "unknown" for this Sheet, then is taken up at sign-in
+  c = mk({ me: null, mcp: null }); await c.markDone({ id: 'u1', subject: 'S' }, 'cleared');
+  check('clears: not signed in: it waits as unknown, says it syncs once you sign in, never "back online"', [/^unknown:/.test(c.q()[0].scope), /once you sign in to your office/.test(c.toasts[0]), /back online/.test(c.toasts[0])], [true, true, false]);
+  check('clears: not signed in: the unknown clear shows as waiting, not as another sign-in', [/1 clear is saved on this device/.test(c.donePendingHtml()), /different sign-in/.test(c.donePendingHtml())], [true, false]);
+  c.S.office = { me: 'agent@example.invalid', emails: ['agent@example.invalid'] }; c.caps.mcp = {}; c.st['ranch.officeKey'] = 'k1'; await c.flushDone();
+  check('clears: at the next sign-in for the same Sheet it is taken up and sent', [ids(c.sheet), c.q().length], [['u1'], 0]);
+  c = mk({ me: null, mcp: null }); await c.markDone({ id: 'u2', subject: 'S' }, 'cleared');
+  const elsewhere = mk({ key: 'k1', st: c.st, sheetId: 'Q' }); await elsewhere.flushDone();   // same device, signed in to a different Sheet
+  check('clears: an unknown clear is taken up only for its own Sheet', [elsewhere.sheet.length, /^unknown:/.test(elsewhere.q()[0].scope)], [0, true]);
+
+  // the engine said locked (password changed elsewhere, or too many tries): say to sign in again
+  c = mk({ key: '' }); c.net.up = false; await c.markDone({ id: 'lk1', subject: 'S' }, 'cleared');
+  check('clears: locked out: says sign in again to sync', /Sign in again to sync/.test(c.toasts[0]), true);
+
+  // claude.ai: no connected accounts means reconnect or reopen in Claude, never "sign in to your office"
+  c = mk({ artifact: true, mcp: null }); await c.markDone({ id: 'ar1', subject: 'S' }, 'cleared');
+  check('clears: in Claude with no connected accounts: says to reconnect or reopen in Claude', [/reconnect them in Claude, or reopen this in Claude/.test(c.toasts[0]), /office/.test(c.toasts[0])], [true, false]);
+
+  // doneIds: built once per Sheet load or local change, and counts clears still waiting
+  c = mk({ key: 'k1' }); c.net.up = false; await c.markDone({ id: 'w1', subject: 'S' }, 'cleared');
+  c.st['ranch.done'] = '[]';   // even if this device's done list lost it, the waiting clear still counts
+  const d1 = c.doneIds(); check('clears: doneIds includes clears still waiting to sync', d1.has('w1'), true);
+  check('clears: doneIds is reused while nothing changed', c.doneIds() === d1, true);
+  c.S.sheet = { done: [['x', 'z9', 'cleared', '']] };
+  check('clears: doneIds is rebuilt when the Sheet reloads', [c.doneIds() !== d1, c.doneIds().has('z9')], [true, true]);
+  const d2 = c.doneIds(); c.st['ranch.done'] = '["n9"]'; check('clears: doneIds is rebuilt when this device clears something', [c.doneIds() !== d2, c.doneIds().has('n9')], [true, true]);
+
   c = mk({ key: 'k1' }); c.net.up = false; c.markStarted({ id: 'pvstart:1', subject: 'S' }, 'started'); await tick();
   check('clears: a failed job-start marker is not queued and shows no toast (another device can still start the job)', [c.q().length, c.toasts.length, JSON.parse(c.st['ranch.done'])], [0, 0, ['pvstart:1']]);
   check('clears: launch and fresh-post markers use markStarted', [/markStarted\(\{ id: 'pvstart:'/.test(html), /markStarted\(\{ id: 'socfresh:'/.test(html)], [true, true]);
-  check('clears: the Office reads every Hub done row (no 2000-row cap) and the op column', /done: "'Hub done'!A1:E"/.test(html), true);
+  check('clears: the Office reads every Hub done row (no 2000-row cap), A to D only', /done: "'Hub done'!A1:D"/.test(html), true);
+  { const start = html.slice(html.indexOf('/* ---------- start ---------- */')), at = start.indexOf('S.officeMode = !(window.claude && claude.use);');
+    check('clears: office mode is known before the first render, and set nowhere else', [at > -1 && at < start.indexOf('\nrender();'), (html.match(/S\.officeMode = /g) || []).length], [true, 1]); }
   // offer, offer-status and socnow records still write straight to Hub done (records of an action, not clears); R2 covers clears only
   check('clears: the old inline clear writes (lead handled, feedback in, markDone) are gone', (html.replace(grab('markStarted'), '').match(/append\('Hub done', \[\[nowStamp\(\), (?:m\.id|id), /g) || []).length, 0);
   check('clears: the Sheet load, coming online, coming back to the screen and Try now all flush', [/if \(out\.done\) flushDone\(\)/.test(html), /addEventListener\('online', \(\) => \{ if \(caps\.mcp\) flushDone\(\)/.test(html), /visible' && caps\.mcp\) flushDone\(\)/.test(html), /a === 'donesync'[^\n]*flushDone\(\)/.test(html)], [true, true, true, true]);

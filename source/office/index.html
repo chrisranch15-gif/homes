@@ -170,16 +170,29 @@ const toDate = v => { if (!v) return null; let x = String(v).replace(/^(\d{1,2})
   else { const m = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(x); if (m) x = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}T${m[4].padStart(2, '0')}:${m[5]}:${m[6] || '00'}`; }   // Safari needs the T and two-digit parts
   const t = new Date(x).getTime(); return isNaN(t) ? null : t; };
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), Math.max(2600, String(t).length * 70)); }
-function doneIds() { const ids = new Set(((S.sheet && S.sheet.done) || []).map(r => r[1])); try { JSON.parse(store('done') || '[]').forEach(i => ids.add(i)); } catch (e) { } return ids; }
-/* A clear shows at once on this device; the "Hub done" row is what every other device reads (SAVES.md R2).
+// Every cleared id: the Sheet's rows, this device's list, and clears still waiting to sync. Built once per Sheet load or local change.
+function doneIds() { const sheet = S.sheet && S.sheet.done, local = store('done') || '[]', q = store('doneq') || '', c = doneIds.c;
+  if (c && c.sheet === sheet && c.local === local && c.q === q && c.mem === doneMem.length) return c.ids;
+  const ids = new Set((sheet || []).map(r => r[1])); try { JSON.parse(local).forEach(i => ids.add(i)); } catch (e) { }
+  ((doneQueue() || [])).concat(doneMem).forEach(r => ids.add(r.id));
+  doneIds.c = { sheet, local, q: store('doneq') || '', mem: doneMem.length, ids }; return ids; }
+/* A clear shows at once on this device; the "Hub done" row is what every other device reads (save inventory R2, homes PR 24).
    Every clear is first written to a pending list on this device (doneq: operation id, item id, how, when, and which office it
    belongs to; no email subject), then sent. It leaves the list only when a read of the Sheet shows its operation id, so a reload
    mid-send, no signal or a Sheet that didn't answer all retry later (next load, back online, back on screen, Try now). The read
    before sending skips anything already there, so a retry never adds a second row. Nothing is ever dropped from the list without a
-   tap: a full list refuses new entries out loud, unreadable data is set aside, and clears from a different sign-in are kept, not sent. */
+   tap: a full list refuses new entries out loud, unreadable data is set aside, and clears from a different sign-in are kept, not sent.
+   "Hub done" has exactly four columns (When | Thread | How | Subject), so the operation id rides in How: "cleared · op:<id>".
+   Which office a clear belongs to comes from the engine's own answer (who it signs in as) and the Sheet, never the password:
+   a clear made before sign-in waits as "unknown" for this Sheet and is taken up at the next sign-in. */
 const DONEQ_MAX = 500, doneMem = [], doneSubj = {};
-function doneScope() { const s = SHEET + '|' + (S.officeMode ? 'office:' + (store('officeKey') || '') : 'claude.ai'); let h = 5381;
-  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }   // a short tag, never the key itself
+function doneHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
+function doneWho() { if (!S.officeMode) return 'claude.ai'; const o = S.office || {}; return String(o.me || (o.emails || [])[0] || '').toLowerCase(); }
+function doneUnknown() { return 'unknown:' + doneHash(SHEET); }
+function doneScope() { const who = doneWho(); return who ? doneHash(SHEET + '|' + (S.officeMode ? 'office:' + who : who)) : doneUnknown(); }   // a short tag, no password in it
+function doneAdopt() { const scope = doneScope(), u = doneUnknown(); if (scope === u) return 0; let n = 0;   // signed in now: clears made before sign-in on this Sheet are this office's
+  const q = doneQueue(); if (q) { q.forEach(r => { if (r.scope === u) { r.scope = scope; n++; } }); if (n) doneSave(q); }
+  doneMem.forEach(r => { if (r.scope === u) { r.scope = scope; n++; } }); return n; }
 function doneQueue() { const raw = store('doneq'); if (!raw) return [];
   try { const q = JSON.parse(raw); if (Array.isArray(q) && q.every(r => r && typeof r === 'object' && r.op && r.id)) return q; } catch (e) { }
   const prev = store('doneq.bad'), keep = prev && prev !== raw ? prev + '\n' + raw : raw;   // set aside, never thrown away
@@ -203,14 +216,18 @@ function doneWrite(row) {
   if (!kept) doneMem.push(rec);   // held for this visit only, and said so if the send fails
   return flushDone(rec.op, kept);
 }
-async function doneOps() { return new Set((await sheetRows("'Hub done'!E1:E")).map(r => String(r[0] || '')).filter(Boolean)); }
+// The How column, read whole. Anything but rows with the header on top (an error string, a refusal, an empty answer) throws, so a
+// failed read can never look like "not there yet" and send a second row.
+async function doneOps() { const p = await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Hub done'!C1:C" }), v = p && p.values;
+  if (!Array.isArray(v) || !Array.isArray(v[0]) || String(v[0][0]).trim() !== 'How') throw new Error('The Sheet didn’t return the Hub done column.');
+  const out = new Set(); v.forEach(r => { const m = /\bop:([a-z0-9]+)\s*$/.exec(String((r && r[0]) || '')); if (m) out.add(m[1]); }); return out; }
 async function flushDone(fresh, kept) {
   if (flushDone.busy) { flushDone.again = true; return false; }
-  const { mine } = donePending(); let ok = [];
-  if (mine.length && caps.mcp) {
+  doneAdopt(); const { mine } = donePending(), known = doneScope() !== doneUnknown(); let ok = [];
+  if (mine.length && caps.mcp && known) {
     flushDone.busy = true;
     try { let have = await doneOps(); const send = mine.filter(r => !have.has(r.op));
-      if (send.length) { await append('Hub done', send.map(r => [r.at, r.id, r.how, doneSubj[r.op] || '', r.op])); have = await doneOps(); }
+      if (send.length) { await append('Hub done', send.map(r => [r.at, r.id, r.how + ' · op:' + r.op, doneSubj[r.op] || ''])); have = await doneOps(); }
       ok = mine.filter(r => have.has(r.op)).map(r => r.op); }
     catch (e) { }
     finally { flushDone.busy = false; }
@@ -220,19 +237,25 @@ async function flushDone(fresh, kept) {
   if (freshLeft) {
     const q = doneQueue() || [], r = q.find(x => x.op === fresh); if (r) { r.waited = true; doneSave(q); } else doneMem.forEach(x => { if (x.op === fresh) x.waited = true; });
     const where = kept === false ? ' This device couldn’t keep it for a retry, so if it doesn’t sync, clear it again later.' : '';
-    if (!caps.mcp) toast('Cleared on this device. It syncs to your other devices once you’re signed in to your office here.' + where);
+    const wait = doneWait();
+    if (wait) toast('Cleared on this device. ' + wait + where);
     else if (navigator.onLine === false) toast('Cleared on this device. It syncs to your other devices once you’re back online.' + where);
     else toast('Cleared on this device. Your Sheet didn’t confirm it, so it tries again in a minute.' + where);
   } else if (earlier) toast(earlier === 1 ? 'Your clear from earlier is synced to your other devices.' : 'Your ' + earlier + ' clears from earlier are synced to your other devices.');
-  if (left.length && caps.mcp && navigator.onLine !== false) { clearTimeout(flushDone.t); flushDone.t = setTimeout(() => flushDone(), 60e3); }
+  if (left.length && caps.mcp && known && navigator.onLine !== false) { clearTimeout(flushDone.t); flushDone.t = setTimeout(() => flushDone(), 60e3); }
   if (flushDone.again) { flushDone.again = false; setTimeout(() => flushDone(), 0); }
   if (typeof render === 'function' && (ok.length || freshLeft)) render();
   return !freshLeft;
 }
+// Why clears can't go up right now, in words that say what to do; '' when nothing on this side is in the way.
+function doneWait() {
+  if (!S.officeMode) return caps.mcp ? '' : 'It syncs to your other devices once your accounts are connected: reconnect them in Claude, or reopen this in Claude.';
+  if (!store('officeKey') && S.office) return 'Sign in again to sync it to your other devices.';   // the engine said locked, or the password changed
+  return caps.mcp && doneScope() !== doneUnknown() ? '' : 'It syncs to your other devices once you sign in to your office here.'; }
 function donePendingHtml() {
   const { mine, other } = donePending(), full = (doneQueue() || []).length >= DONEQ_MAX, lines = [];
   if (mine.length) lines.push(`${mine.length === 1 ? '1 clear is' : mine.length + ' clears are'} saved on this device and waiting to sync to your other devices${full ? ' (the list is full, so new clears stay on this device only until these go)' : ''}. <button class="linkbtn" data-act="donesync">Try now</button>`);
-  if (other.length) lines.push(`${other.length === 1 ? '1 clear' : other.length + ' clears'} from a different sign-in ${other.length === 1 ? 'stays' : 'stay'} on this device and won’t be sent. <button class="linkbtn" data-act="donediscard">Remove ${other.length === 1 ? 'it' : 'them'}</button>`);
+  if (other.length && S.ready && doneScope() !== doneUnknown()) lines.push(`${other.length === 1 ? '1 clear' : other.length + ' clears'} from a different sign-in ${other.length === 1 ? 'stays' : 'stay'} on this device and won’t be sent. <button class="linkbtn" data-act="donediscard">Remove ${other.length === 1 ? 'it' : 'them'}</button>`);
   if (S.doneStuck) lines.push('This device’s list of clears waiting to sync couldn’t be read or set aside, so new clears aren’t kept for a retry here.');
   else if (S.doneBad || store('doneq.bad')) lines.push('Some clears saved earlier on this device couldn’t be read. They’re set aside, not sent. <button class="linkbtn" data-act="donebad">Remove them</button>');
   return lines.length ? `<p class="s" data-donepending style="color:var(--warn,#a4441f);margin:0 0 8px">${lines.join('<br>')}</p>` : '';
@@ -305,7 +328,7 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:E", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
@@ -2313,7 +2336,7 @@ document.addEventListener('click', async e => {
       catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
     else { try { await navigator.clipboard.writeText(o.body); toast('Details copied. Paste into Rainier’s form.'); } catch (e) { } window.open(RAINIER.order, '_blank', 'noopener'); shootLog(o.d, 'site'); }
   }
-  else if (a === 'donesync') { if (!caps.mcp) toast('Sign in to your office here first, then tap Try now.'); else flushDone().then(() => { if (donePending().mine.length) toast('Still waiting. Your Sheet didn’t confirm them yet.'); }); }
+  else if (a === 'donesync') { const wait = doneWait(); if (wait) toast(wait.replace(/^It syncs/, 'These sync')); else flushDone().then(() => { if (donePending().mine.length) toast('Still waiting. Your Sheet didn’t confirm them yet.'); }); }
   else if (a === 'donebad') { if (b.dataset.sure) { store('doneq.bad', ''); S.doneBad = false; render(); toast('Removed from this device. Nothing was sent.'); } else { b.dataset.sure = '1'; b.textContent = 'Tap again to remove'; } }
   else if (a === 'donediscard') { const { other } = donePending(); if (b.dataset.sure) { doneDrop(other.map(r => r.op)); render(); toast('Removed from this device. Nothing was sent.'); } else { b.dataset.sure = '1'; b.textContent = 'Tap again to remove ' + other.length; } }
   else if (a === 'mdone' && Date.now() - (S.inboxMoved || 0) < 700) toast('The list just updated. Check the email and tap ✕ again.');
@@ -2651,6 +2674,7 @@ function socSheet(key) { S.socKey = key; const set = SOCIAL.find(x => x.key === 
   const c = $('#sheet .card'); if (c) { c.style.maxWidth = '1180px'; c.style.width = 'calc(100vw - 32px)'; c.style.maxHeight = '92vh'; c.style.overflow = 'auto'; } }
 /* ---------- start ---------- */
 S.theme = store('theme') || 'daylight';
+S.officeMode = !(window.claude && claude.use);   // known before the first render, so nothing reads the wrong mode
 try { const c = JSON.parse(store('sheet') || 'null'); if (c && c.out && Date.now() - c.at < 7 * 864e5) { S.sheet = c.out; S.at = c.at; } } catch (e) { }
 render();
 async function quietRefresh() { if (!caps.mcp || S.busy.all || S.busy.quiet) return; S.busy.quiet = true; try { await loadSheet(); render(); if (!S.busy.inbox && Date.now() - (S.inboxAt || 0) > 5 * 60e3) loadInbox(); } finally { S.busy.quiet = false; } }
@@ -2663,7 +2687,6 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (
     const [m, s, d] = await Promise.all(['mcp', 'sample', 'db'].map(n => claude.use(n).catch(() => null)));
     caps.mcp = m; caps.sample = s; caps.db = d;
   } else {
-    S.officeMode = true;
     if (!store('officeKey')) { S.ready = true; render(); return unlockSheet(); }
     try { const p = await engine({ op: 'ping' }); caps.mcp = officeCaps.mcp; caps.sample = p.ai ? officeCaps.sample : null; S.office = p; if (!CALENDARS.length && p.emails) CALENDARS = p.emails; }
     catch (err) { S.ready = true; render(); return unlockSheet(err.message === 'locked' ? '' : 'Couldn’t reach your engine: ' + err.message); }

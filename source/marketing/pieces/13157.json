@@ -63,7 +63,7 @@
       "received": "2026-12-01",
       "approved": "2026-12-04",
       "approved_by": "Chris, Dec 4, 2026: \"Rich Hunt's approved flyer\"",
-      "find": "subject:(\"13157 175th Ave E Unit P-2\") filename:pdf"
+      "find": "from:(\"Rich Hunt\") subject:(\"13157 175th Ave E Unit P-2\") filename:pdf after:2026/11/30 before:2026/12/03"
     }
   ]
 }

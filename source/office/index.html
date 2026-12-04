@@ -1367,7 +1367,10 @@ function kitStage(a, city) {
   const raw = ((S.sheet && S.sheet.listings) || []).filter(r => r[0] && r[0] !== 'Address' && !/^removed$/i.test(r[3] || ''));
   const mine = raw.filter(same), row = mine[mine.length - 1], st = String((row && row[3]) || '');
   const others = raw.filter(r => homeKey(r[0]) === homeKey(a) && !same(r)).length;   // the same street address in another city: the Deals tab has no city, so it can't be trusted
-  const ds = others ? [] : deals().filter(x => homeKey(x.address) === homeKey(a)), d = ds[ds.length - 1], dst = String((d && d.status) || '');
+  // Deals: listing-side rows for this home only, newest last, never one from before this listing (an old purchase) and never a cancelled one
+  const listed = row ? toDate(row[8]) : null;
+  const ds = others ? [] : ((S.sheet && S.sheet.deals) || []).filter(r => r[1] && homeKey(r[1]) === homeKey(a) && /list|sell/i.test(String(r[2] || '')) && !/cancel|terminat|fail|withdr|expir/i.test(String(r[3] || ''))
+    && !(listed && toDate(r[7]) && toDate(r[7]) < listed)), d = ds[ds.length - 1], dst = String((d && d[3]) || '');
   if (!row) return { key: 'ready', why: 'No Listings row for this exact address' };
   if (/sold|closed/i.test(st) || /closed|sold/i.test(dst)) return { key: 'closed' };
   if (/pending|contract/i.test(st) || /pending|contract|mutual/i.test(dst)) return { key: 'contract' };

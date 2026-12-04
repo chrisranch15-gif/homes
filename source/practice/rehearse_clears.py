@@ -77,11 +77,13 @@ def main():
             check('tpaint' not in listed(lp), 'after a refresh the laptop shows it cleared')
             check(hubdone().count('tpaint') == 1, 'one Hub done row, not a duplicate')
 
-            print('\n5. Coming back to the screen also retries')
-            phone.set_offline(True)
-            ph.locator('[data-act="mdone"][data-id="tcoffee"]').evaluate('b => b.click()'); ph.wait_for_timeout(1200)
-            phone.set_offline(False)   # no online event fired by the page here: call the visible path the way a phone unlock does
-            ph.evaluate("() => { S.at = Date.now(); document.dispatchEvent(new Event('visibilitychange')); }"); ph.wait_for_timeout(2000)
+            print('\n5. Signal fine, the Sheet fails: coming back to the screen retries (no online event involved)')
+            ph.route('**/engine**', lambda r: r.fulfill(status=500, body='busy'))
+            ph.locator('[data-act="mdone"][data-id="tcoffee"]').evaluate('b => b.click()'); ph.wait_for_timeout(1500)
+            tt = toast(ph); check('didn’t answer' in tt and 'back online' not in tt, 'the phone names the real cause: ' + tt)
+            check([r[1] for r in ph.evaluate("() => doneQueue()")] == ['tcoffee'] and 'tcoffee' not in hubdone(), 'it waits in the phone queue, not in the Sheet')
+            ph.unroute('**/engine**')
+            ph.evaluate("() => { S.at = Date.now(); document.dispatchEvent(new Event('visibilitychange')); }"); ph.wait_for_timeout(2000)   # the phone unlocked
             check('tcoffee' in hubdone() and ph.evaluate("() => doneQueue().length") == 0, 'returning to the Office sends what was waiting')
             check(not perr and not lerr, 'no script errors in either session' + ('' if not (perr or lerr) else ': ' + (perr + lerr)[0][:200]))
             b.close()

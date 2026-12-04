@@ -172,6 +172,9 @@ const toDate = v => { if (!v) return null; let x = String(v).replace(/^(\d{1,2})
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), Math.max(2600, String(t).length * 70)); }
 function doneIds() { const ids = new Set(((S.sheet && S.sheet.done) || []).map(r => r[1])); try { JSON.parse(store('done') || '[]').forEach(i => ids.add(i)); } catch (e) { } return ids; }
 function markDone(m, how) { doneLocal(m.id); doneWrite([nowStamp(), m.id, how, m.subject]); }
+// "I started this job" markers (launch, fresh posts) are not queued: if the write fails, the job's own start most likely failed too,
+// and another device seeing no marker is what lets it start the job itself.
+function markStarted(m, how) { doneLocal(m.id); append('Hub done', [[nowStamp(), m.id, how, m.subject]]).catch(() => { }); }
 function doneLocal(id) { try { const l = JSON.parse(store('done') || '[]'); l.push(id); store('done', JSON.stringify(l.slice(-300))); } catch (e) { } }
 /* A clear shows at once on this device; the "Hub done" row is what every other device reads. If that write fails (no signal, engine
    asleep), the row waits in a local queue and goes up on the next load, when the connection returns, or when the Office comes back
@@ -181,7 +184,10 @@ function doneWrite(row) {
   return append('Hub done', [row]).then(() => true, () => {
     const q = doneQueue(); if (!q.some(r => r[1] === row[1] && r[2] === row[2])) q.push(row);
     try { store('doneq', JSON.stringify(q.slice(-200))); } catch (e) { }
-    toast('Cleared on this device. It syncs to your other devices once you’re back online.'); return false; }); }
+    if (!caps.mcp) toast('Cleared on this device. It syncs to your other devices once you’re signed in to your office here.');
+    else if (navigator.onLine === false) toast('Cleared on this device. It syncs to your other devices once you’re back online.');
+    else { toast('Cleared on this device. Your Sheet didn’t answer, so it tries again in a minute.'); clearTimeout(doneWrite.t); doneWrite.t = setTimeout(flushDone, 60e3); }
+    return false; }); }
 async function flushDone() {
   if (flushDone.busy) return; const q = doneQueue(); if (!q.length) return; flushDone.busy = true; let sent = 0;
   try { for (const row of q) { try { await append('Hub done', [row]); sent++;
@@ -853,7 +859,7 @@ function needs() {
     out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${r[1]}`, s: 'Their sneak-peek page and email are ready. Send it whenever you like; it’s in your drafts.',
       acts: `${r[3] ? `<a class="pill" href="${esc(r[3])}" target="_blank" rel="noopener">Open the email</a>` : ''}${r[4] ? `<a class="pill ghost" href="${esc(r[4])}" target="_blank" rel="noopener">See their page</a>` : ''}<button class="pill ghost" data-act="pvsent" data-k="${esc(k)}" data-t="${esc(r[1])}">I sent it</button>` }); });
   Object.values(shoots()).forEach(x => { const k = hk(x.address); const when = toDate(x.ready); if (!x.address || pv[k] || !/ready|deliver/i.test(x.status || '') || !when || Date.now() - when > 5 * 864e5) return;   // only fresh deliveries (last 5 days)
-    if (!ids.has('pvstart:' + k)) { markDone({ id: 'pvstart:' + k, subject: x.address }, 'started'); runLaunchNow(x.address, true); }   // start it the moment the Office sees the photos are in
+    if (!ids.has('pvstart:' + k)) { markStarted({ id: 'pvstart:' + k, subject: x.address }, 'started'); runLaunchNow(x.address, true); }   // start it the moment the Office sees the photos are in
     out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${x.address}`, s: 'Making the sellers’ sneak-peek page and email now. It shows up here in a few minutes.', acts: `<button class="pill ghost" data-act="pvgo" data-a="${esc(x.address)}">Start it again</button>` }); });
   return out;
 }
@@ -1008,7 +1014,7 @@ function lastPosted(address) { const n = (String(address).match(/^\d{3,6}/) || [
   ((S.sheet && S.sheet.social) || []).forEach(r => { if (n && String(r[1] || '').indexOf(n) === 0) { const t = toDate(r[3]); if (t > best) best = t; } }); return best; }
 function socialAsked(num) { return doneIds().has('socfresh:' + num + ':' + new Date().toLocaleDateString('en-CA')); }
 async function freshSocial(address, num) { queueJob('social', address, 'Fresh posts: make new drafts for this listing (three feed posts with different angles, a story and a Google update)');
-  markDone({ id: 'socfresh:' + num + ':' + new Date().toLocaleDateString('en-CA'), subject: address }, 'Fresh social posts asked'); }
+  markStarted({ id: 'socfresh:' + num + ':' + new Date().toLocaleDateString('en-CA'), subject: address }, 'Fresh social posts asked'); }
 function shootAppt(sh) { if (!sh || !sh.appt) return ''; const m = /([A-Za-z]+),\s+([A-Za-z]+)\s+(\d{1,2}),\s+\d{4}\s*@\s*(\d{1,2}:\d{2}\s*[ap]m)/i.exec(sh.appt); return m ? `${m[1].slice(0, 3)}, ${m[2].slice(0, 3)} ${m[3]} at ${m[4].replace(/\s+/, ' ')}` : sh.appt; }
 function shootDate(sh) { const m = sh && /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(sh.appt || ''); const t = m ? Date.parse(m[1]) : NaN; return isNaN(t) ? '' : new Date(t).toLocaleDateString('en-CA'); }
 async function photoTell(a) {

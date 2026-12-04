@@ -510,9 +510,10 @@ const clearTests = (async () => {
   const mk = () => { const st = {}, toasts = [], sheet = []; let up = true;
     const store = (k, v) => v === undefined ? st[k] : (st[k] = v);
     const append = (tab, rows) => up ? (sheet.push(...rows.map(r => [tab].concat(r))), Promise.resolve()) : Promise.reject(new Error('offline'));
-    const f = new Function('store', 'append', 'toast', 'nowStamp',
-      [grab('doneLocal'), grab('doneQueue'), grab('doneWrite'), 'async ' + grab('flushDone'), grab('markDone')].join('\n') + '; return { markDone, flushDone, doneQueue };')(store, append, t => toasts.push(t), () => '2026-12-04 10:00');
-    return Object.assign(f, { st, toasts, sheet, net: v => { up = v; } }); };
+    const caps = { mcp: {} }, nav = { onLine: true }, timers = [];
+    const f = new Function('store', 'append', 'toast', 'nowStamp', 'caps', 'navigator', 'setTimeout', 'clearTimeout',
+      [grab('doneLocal'), grab('doneQueue'), grab('doneWrite'), 'async ' + grab('flushDone'), grab('markDone'), grab('markStarted')].join('\n') + '; return { markDone, markStarted, flushDone, doneQueue };')(store, append, t => toasts.push(t), () => '2026-12-04 10:00', caps, nav, (fn, ms) => timers.push(ms), () => { });
+    return Object.assign(f, { st, toasts, sheet, caps, nav, timers, net: v => { up = v; nav.onLine = v; } }); };
   let c = mk();
   c.markDone({ id: 'm1', subject: 'Hi' }, 'cleared'); await Promise.resolve(); await Promise.resolve();
   check('clears: online clear writes one Hub done row and queues nothing', [c.sheet.length, c.doneQueue().length, c.toasts.length], [1, 0, 0]);
@@ -530,7 +531,15 @@ const clearTests = (async () => {
   check('clears: queue empties and the toast says synced only after the Sheet took them', [c.doneQueue().length, /2 clears from earlier are synced/.test(c.toasts.pop())], [0, true]);
   await c.flushDone(); check('clears: nothing left, nothing written again', c.sheet.length, 2);
   c = mk(); c.st.doneq = 'not json'; check('clears: a damaged queue reads as empty', c.doneQueue(), []);
-  check('clears: every Office clear goes through doneWrite', (html.match(/append\('Hub done', \[\[nowStamp\(\), (?:m\.id|id), /g) || []).length, 0);
+  c = mk(); c.net(false); c.nav.onLine = true; c.markDone({ id: 'm3', subject: 'S' }, 'cleared'); await new Promise(r => setTimeout(r));
+  check('clears: online but the Sheet failed: says so, not "back online", and retries in a minute', [/didn’t answer/.test(c.toasts[0]), c.timers], [true, [60000]]);
+  c = mk(); c.net(false); c.caps.mcp = null; c.markDone({ id: 'm4', subject: 'S' }, 'cleared'); await new Promise(r => setTimeout(r));
+  check('clears: not signed in: says it syncs once signed in, never "back online"', /signed in/.test(c.toasts[0]) && !/back online/.test(c.toasts[0]), true);
+  c = mk(); c.net(false); c.markStarted({ id: 'pvstart:1', subject: 'S' }, 'started'); await new Promise(r => setTimeout(r));
+  check('clears: a failed job-start marker is not queued and shows no toast (another device can still start the job)', [c.doneQueue().length, c.toasts.length, JSON.parse(c.st.done)], [0, 0, ['pvstart:1']]);
+  check('clears: launch and fresh-post markers use markStarted', [/markStarted\(\{ id: 'pvstart:'/.test(html), /markStarted\(\{ id: 'socfresh:'/.test(html)], [true, true]);
+  // offer, offer-status and socnow records still write straight to Hub done (records of an action, not clears); R2 covers clears only
+  check('clears: the old inline clear writes (lead handled, feedback in, markDone) are gone', (html.replace(grab('markStarted'), '').match(/append\('Hub done', \[\[nowStamp\(\), (?:m\.id|id), /g) || []).length, 0);
   check('clears: the Sheet load, coming online and coming back to the screen all flush', [/if \(out\.done\) flushDone\(\)/.test(html), /addEventListener\('online', \(\) => \{ if \(caps\.mcp\) flushDone\(\)/.test(html), /visible' && caps\.mcp\) flushDone\(\)/.test(html)], [true, true, true]);
 })();
 Promise.all([inboxTests, clearTests]).then(() => {

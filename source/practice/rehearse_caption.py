@@ -71,7 +71,7 @@ try:
             check('Copy copies the caption', pg.evaluate('() => navigator.clipboard.readText()') == body, '')
             check('still nothing about Gmail', 'Gmail' not in sheet(), sheet()[-200:])
             shot('2-caption.png')
-            check('after the write the question closes and the button reads Write it again', pg.locator('[data-ask]').count() == 0 and 'Write it again' in pg.locator('[data-act="writego"]').text_content(), pg.locator('[data-act="writego"]').text_content())
+            check('after the write the button reads Write it again, and the follow-up stays with Write without it and Clear answer', pg.locator('[data-ask]').count() == 1 and pg.locator('[data-act="writeskip"]').count() == 1 and pg.locator('[data-act="writeclear"]').count() == 1 and 'Write it again' in pg.locator('[data-act="writego"]').text_content(), pg.locator('[data-act="writego"]').text_content())
             check('the answer goes to the writer under a neutral label, not as a quote of the question', 'Answer from the agent (use it as given): white oak island, morning light' in pr and 'About the photo' not in pr, '')
             # 4. a writer answer that leaves a [blank] comes back as a question
             pg.fill('#wrn', 'short caption, stretch the blurb'); pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300)
@@ -96,7 +96,7 @@ try:
             if 'Tap again' in pg.locator('[data-act="writego"]').text_content(): pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300)
             check('a deck photo gets its own question, with no kitchen example', pg.locator('[data-ask]').count() == 1 and "I can't see the deck photo." in pg.locator('[data-ask]').text_content() and 'island' not in pg.locator('[data-ask]').text_content(), pg.locator('[data-ask]').text_content() if pg.locator('[data-ask]').count() else '')
             n0 = len(ai()); pg.locator('[data-act="writeskip"]').click()
-            pg.wait_for_function("() => !document.querySelector('[data-ask]') && !document.querySelector('[data-act=writego]').disabled", timeout=20000); pg.wait_for_timeout(500)
+            pg.wait_for_function("n => window.__wn === undefined && !document.querySelector('[data-act=writego]').disabled && document.querySelector('#wrb').value.length > 10", arg=0, timeout=20000); pg.wait_for_timeout(500)   # the follow-up now stays on screen (Dec 4), so wait on the draft
             check('Write without it makes one call, telling the writer not to describe the photo', len(ai()) == n0 + 1 and 'do not describe what a photo shows' in ai()[-1]['body'], len(ai()) - n0)
             shot('4-without-it.png')
             # 7. a slow writer (Codex, Dec 4): while Writing, the note and answer are locked, so nothing typed is overwritten when the answer lands
@@ -110,6 +110,35 @@ try:
             check('typing while Writing changes nothing', pg.input_value('#wrn') == 'caption for the porch photo' and pg.input_value('#wra') == 'wide cedar porch', (pg.input_value('#wrn'), pg.input_value('#wra')))
             pg.wait_for_function("() => !document.querySelector('[data-act=writego]').disabled", timeout=20000); pg.wait_for_timeout(400)
             check('after the slow answer lands: one call, the note as sent, the fields editable again', len(ai()) == n2 + 1 and pg.input_value('#wrn') == 'caption for the porch photo' and not pg.evaluate("() => document.querySelector('#wrn').readOnly || document.querySelector('#wrb').readOnly") and len(pg.input_value('#wrb')) > 10, (len(ai()) - n2, pg.input_value('#wrn')))
+            # 8. change course after the question, with a caption already there and no refresh (Chris, Dec 4):
+            #    Write without it stays on screen and writes from the facts without his answer; Clear answer makes no call.
+            u0 = pg.url
+            def idle(): pg.wait_for_function("() => !document.querySelector('[data-act=writego]').disabled", timeout=20000); pg.wait_for_timeout(300)
+            def tap(act):
+                pg.locator('[data-act="%s"]' % act).click(); pg.wait_for_timeout(300)
+                if 'Tap again' in pg.locator('[data-act="writego"]').text_content(): pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300)
+            pg.fill('#wrn', 'caption for the dining room photo'); tap('writego')
+            pg.fill('#wra', 'walnut table under the window'); n = len(ai()); tap('writego'); idle()
+            cap1 = pg.input_value('#wrb')
+            check('a caption written from his answer, and the follow-up stays on screen with both choices', len(ai()) == n + 1 and 'walnut table' in ai()[-1]['body'] and pg.locator('[data-ask]').count() == 1 and pg.locator('[data-act="writeskip"]').is_visible() and pg.locator('[data-act="writeclear"]').is_visible() and len(cap1) > 10, (len(ai()) - n, pg.locator('[data-ask]').count()))
+            n = len(ai()); pg.locator('[data-act="writeclear"]').click(); pg.wait_for_timeout(500)
+            check('Clear answer: no writing call; the answer is gone; his request and the caption stay', len(ai()) == n and pg.input_value('#wra') == '' and pg.input_value('#wrn') == 'caption for the dining room photo' and pg.input_value('#wrb') == cap1, (len(ai()) - n, pg.input_value('#wra'), pg.input_value('#wrb')[:60]))
+            check('after Clear answer, Write without it is still there and Clear answer is off', pg.locator('[data-act="writeskip"]').is_visible() and pg.locator('[data-act="writeclear"]').is_disabled())
+            pg.fill('#wra', 'blue tile backsplash'); n = len(ai()); tap('writeskip'); idle()
+            p8 = ai()[-1]['body'] if len(ai()) == n + 1 else ''
+            check('Write without it: one call, without the answer he typed, telling the writer not to ask', len(ai()) == n + 1 and 'blue tile' not in p8 and 'walnut' not in p8 and 'Do not ask a question' in p8, (len(ai()) - n, p8.split('FACTS:')[-1][-300:]))
+            check('Write without it: no question again, and his typed answer is kept but marked unused', pg.locator('[data-ask] [data-noans]').count() == 1 and pg.input_value('#wra') == 'blue tile backsplash' and len(pg.input_value('#wrb')) > 10)
+            n = len(ai()); tap('writego'); idle()
+            check('Write it again after that still leaves the answer out', len(ai()) == n + 1 and 'blue tile' not in ai()[-1]['body'], '')
+            pg.fill('#wrb', pg.input_value('#wrb') + ' My edit.'); pg.locator('#wrb').dispatch_event('input')
+            n = len(ai()); pg.locator('[data-act="writeskip"]').click(); pg.wait_for_timeout(300)
+            check('with his edits in the draft, Write without it asks for a second tap first', 'Tap again' in pg.locator('[data-act="writego"]').text_content() and len(ai()) == n)
+            pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300); idle()
+            check('and that second tap still writes without the answer', len(ai()) == n + 1 and 'blue tile' not in ai()[-1]['body'], '')
+            pg.fill('#wra', 'blue tile backsplash, white grout'); n = len(ai()); tap('writego'); idle()
+            check('changing the answer and tapping Write uses it again', len(ai()) == n + 1 and 'white grout' in ai()[-1]['body'] and pg.locator('[data-ask] [data-noans]').count() == 0, '')
+            check('all of step 8 without a page load', pg.url == u0 and pg.evaluate('() => performance.getEntriesByType("navigation").length') == 1)
+            shot('5-change-course.png')
             check('no page errors', not errs, errs)
             b.close()
     finally:

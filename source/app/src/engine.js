@@ -216,16 +216,39 @@ var LC = (function () {
 
   function rid(p) { return (p || '') + Math.random().toString(36).slice(2, 8).toUpperCase(); }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
-  // Dictate (Dec 4, 2026): where a dictated phrase goes in a field. Pure: the new text and caret. Never replaces what he typed:
-  // a selection is kept and the words go after it, with a space where one is needed. Same as dictateInsert in the Office.
-  function dictateInsert(text, selStart, selEnd, said) {
+  // Dictate (Dec 4, 2026): pure helpers, the same as in the Office. Where dictated words go (never over what he typed), and which
+  // recognizer results are new: a final sent again, Android re-sending the whole phrase, iPhone ending with no final.
+  function dictateInsert(text, selStart, selEnd, said) {   // pure: where dictated words go. A selection is kept; the words go after it.
     text = String(text == null ? '' : text); said = String(said == null ? '' : said).replace(/\s+/g, ' ').trim();
     var n = text.length, num = function (v) { return v === null || v === undefined || v === '' || isNaN(+v) ? null : Math.max(0, Math.min(+v, n)); };
     var s = num(selStart), e = num(selEnd); if (s === null) s = n; if (e === null || e < s) e = s;
-    if (!said) return { text: text, caret: e };
+    if (!said) return { text: text, caret: e, at: e, piece: '' };
     var before = text.slice(0, e), after = text.slice(e);
+    if (!before.trim() || /[.!?]["”)]?\s*$/.test(before)) said = said.charAt(0).toUpperCase() + said.slice(1);   // a new sentence starts with a capital
     var pre = before && !/[\s(\[“"]$/.test(before) ? ' ' : '', post = after && !/^[\s.,!?;:)\]”"]/.test(after) ? ' ' : '';
-    return { text: before + pre + said + post + after, caret: (before + pre + said).length };
+    return { text: before + pre + said + post + after, caret: (before + pre + said).length, at: e, piece: pre + said + post };
+  }
+  function dictateNew(last, t) {   // pure: the part of a finished phrase not already put in. Some phones (Android) re-send the whole phrase so far.
+    t = String(t == null ? '' : t).replace(/\s+/g, ' ').trim(); last = String(last == null ? '' : last).replace(/\s+/g, ' ').trim();
+    if (!t || !last) return t;
+    var k = function (s) { return s.toLowerCase().replace(/[.,!?;:"“”]/g, ''); }, tw = t.split(' '), lw = last.split(' ');
+    if (tw.length < lw.length) return t;
+    for (var i = 0; i < lw.length; i++) if (k(tw[i]) !== k(lw[i])) return t;
+    return tw.slice(lw.length).join(' ');   // only the new words; '' when it's the same phrase again
+  }
+  function dictateHeard(st, list) {   // pure: one batch of results [{t, final}] -> the phrases to add now, the words still in progress, and the new state
+    st = st || {}; var seen = {}, k, last = st.last || '', add = [], interim = '';
+    for (k in (st.seen || {})) seen[k] = st.seen[k];
+    for (var i = 0; i < (list || []).length; i++) {
+      var x = list[i] || {}, t = String(x.t == null ? '' : x.t).replace(/\s+/g, ' ').trim(); if (!t) continue;
+      if (!x.final) { interim += (interim ? ' ' : '') + t; continue; }
+      if (seen[i] === t) continue;   // the same finished phrase sent again
+      seen[i] = t; var nw = dictateNew(last, t); last = t; if (nw) add.push(nw);
+    }
+    return { add: add, interim: interim, st: { seen: seen, last: last } };
+  }
+  function dictateFinish(st, interim) {   // pure: a session that ended with words still in progress (iPhone, after a pause): what to keep
+    return dictateNew((st || {}).last || '', interim);
   }
   function money(n) { return '$' + Number(n).toLocaleString('en-US'); }
 
@@ -1068,6 +1091,6 @@ var LC = (function () {
   }
 
   return { TALKERS: TALKERS, POLICY_WORDS: POLICY_WORDS, ADJUSTABLE: ADJUSTABLE, LOCKED: LOCKED, KIND_WORDS: KIND_WORDS, TENANTS: TENANTS, MEDIA: MEDIA, STATES: STATES, SPINE: SPINE, SEED_FACTS: SEED_FACTS, BLOCKED_PHRASES: BLOCKED_PHRASES, SAVES: SAVES,
-    seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone, dictateInsert: dictateInsert };
+    seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone, dictateInsert: dictateInsert, dictateNew: dictateNew, dictateHeard: dictateHeard, dictateFinish: dictateFinish };
 })();
 if (typeof module !== 'undefined') module.exports = LC;

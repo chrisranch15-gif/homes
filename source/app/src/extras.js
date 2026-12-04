@@ -12,17 +12,19 @@ const NOTE_FIELDS = ['closingNote', 'homeBookNote'];
    It uses the device's own speech recognition: free, no new service, no keys. It only types into the field, at the cursor
    (LC.dictateInsert), never over what he typed. It never submits a form, runs the writer, saves a note or sends anything.
    Where the page can't listen (the claude.ai copy has no microphone), a short tip points to the keyboard's microphone. */
-const dictateInsert = LC.dictateInsert;
+const dictateInsert = LC.dictateInsert, dictateHeard = LC.dictateHeard, dictateFinish = LC.dictateFinish;
 const DICT_HERE = () => !!NOTE_SYNC;   // office.ranchpnw.com/desk listens (its adapter defines RANCH_NOTES); the claude.ai copy shows the keyboard tip
-const DICT = { rec: null, field: null, wrap: null, pending: '', done: 0, msg: '', off: false, timer: 0 };
+const DICT = { rec: null, field: null, wrap: null, st: null, pending: '', lost: [], msg: '', off: false, timer: 0 };
 const DICT_IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-const DICT_TIP = 'Tip: to dictate, tap the microphone on your keyboard (on a Mac, press Fn twice).';
+const DICT_TOUCH = DICT_IOS || (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)) || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+const DICT_TIP = 'Tip: tap the microphone on your keyboard to dictate (on a Mac, press Fn twice or your dictation shortcut).';
 function dictateSR() {   // the browser's own recognizer, only where this copy may use the microphone
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR || DICT.off || !DICT_HERE()) return null;
   try { const fp = document.featurePolicy || document.permissionsPolicy; if (fp && fp.allowsFeature && !fp.allowsFeature('microphone')) return null; } catch (e) { }
   return SR;
 }
+function dictateTip(w, text) { w.textContent = ''; const h = document.createElement('span'); h.className = 'dict-h'; h.textContent = text || DICT_TIP; w.appendChild(h); }
 function dictateWire(root) {   // adds the button (or the tip) once beside each data-dictate field; stops listening if its field was re-drawn away
   (root || document).querySelectorAll('[data-dictate]:not([data-dictated])').forEach(f => {
     f.setAttribute('data-dictated', '');
@@ -30,41 +32,50 @@ function dictateWire(root) {   // adds the button (or the tip) once beside each 
     ['keyup', 'pointerup', 'mouseup', 'select', 'input'].forEach(t => f.addEventListener(t, keep));
     const w = document.createElement('div'); w.className = 'dict';
     if (dictateSR()) {
-      w.innerHTML = '<button type="button" class="dict-b" aria-pressed="false">Dictate</button><span class="dict-s" role="status" aria-live="polite"></span>';
+      w.innerHTML = '<button type="button" class="dict-b">Dictate</button><span class="dict-s" role="status" aria-live="polite"></span><span class="dict-i" aria-hidden="true"></span>';
       w.querySelector('.dict-b').addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); if (DICT.field === f && DICT.rec) dictateStop(); else dictateStart(f, w); });
-    } else w.innerHTML = '<span class="dict-h">' + DICT_TIP + '</span>';
+    } else dictateTip(w);
     f.insertAdjacentElement('afterend', w);
   });
   if (DICT.field && !DICT.field.isConnected) dictateEnd();
 }
-function dictateShow() {
-  const w = DICT.wrap; if (!w) return; const b = w.querySelector('.dict-b'), s = w.querySelector('.dict-s'); if (!b || !s) return;
-  b.textContent = 'Stop'; b.setAttribute('aria-pressed', 'true'); b.setAttribute('aria-label', 'Stop dictating');
-  s.innerHTML = '<span class="dict-dot" aria-hidden="true"></span>Listening…'; if (DICT.pending) { const i = document.createElement('i'); i.className = 'dict-i'; i.textContent = ' “' + DICT.pending.trim() + '”'; s.appendChild(i); }
+function dictateShow() {   // the live region says only Listening; the words in progress show beside it, hidden from VoiceOver
+  const w = DICT.wrap; if (!w) return; const b = w.querySelector('.dict-b'), s = w.querySelector('.dict-s'), i = w.querySelector('.dict-i'); if (!b || !s) return;
+  b.textContent = 'Stop'; b.classList.add('on');
+  if (!s.querySelector('.dict-dot')) { s.textContent = ''; const d = document.createElement('span'); d.className = 'dict-dot'; d.setAttribute('aria-hidden', 'true'); s.appendChild(d); s.appendChild(document.createTextNode('Listening…')); }
+  if (i) i.textContent = DICT.pending ? '“' + DICT.pending + '”' : '';
 }
-function dictatePut(t) {   // one finished phrase into the field, at his cursor, never over his words
-  const f = DICT.field; DICT.pending = ''; t = String(t || '').trim();
-  if (!t || !f || !f.isConnected || f.readOnly || f.disabled) return;
+function dictatePut(t) {   // one finished phrase into the field, at his cursor, never over his words. false: it couldn't go in
+  const f = DICT.field; t = String(t || '').trim(); if (!t) return true;
+  if (!f || !f.isConnected || f.readOnly || f.disabled) return false;
   const live = document.activeElement === f, p = live ? [f.selectionStart, f.selectionEnd] : (f._dictPos || [f.value.length, f.value.length]);
   const out = dictateInsert(f.value, p[0], p[1], t);
-  if (f.maxLength > 0 && out.text.length > f.maxLength) { DICT.msg = 'That’s more than this field holds.'; return; }
-  f.value = out.text; f._dictPos = [out.caret, out.caret]; if (live) try { f.setSelectionRange(out.caret, out.caret); } catch (e) { }
-  f.dispatchEvent(new Event('input', { bubbles: true }));   // the page's own autosave and checks run; nothing is submitted, written, saved or sent
+  if (f.maxLength > 0 && out.text.length > f.maxLength) return false;
+  let done = false;
+  if (live) try { f.setSelectionRange(out.at, out.at); done = document.execCommand('insertText', false, out.piece) && f.value === out.text; } catch (e) { done = false; }   // keeps his undo
+  if (!done) { f.value = out.text; f.dispatchEvent(new Event('input', { bubbles: true })); }   // the page's own autosave and checks run; nothing is submitted, written, saved or sent
+  f._dictPos = [out.caret, out.caret]; if (live) try { f.setSelectionRange(out.caret, out.caret); } catch (e) { }
+  return true;
 }
+function dictateAdd(t) { if (t && !dictatePut(t)) DICT.lost.push(t); }
 function dictateStart(f, w) {
+  if (DICT.rec) {   // another field is listening: let it close first, then start here
+    const old = dictateEnd(); let went = false; const go = () => { if (went) return; went = true; dictateStart(f, w); };
+    if (old) old.onend = go; setTimeout(go, 150); return;
+  }
   dictateEnd();
   const say = m => { const s = w.querySelector('.dict-s'); if (s) s.textContent = m; };
   const SR = dictateSR(); if (!SR) return say(DICT_TIP);
   if (f.readOnly || f.disabled) return say('Wait for it to finish, then dictate.');
   let r; try { r = new SR(); } catch (e) { return say('Dictation isn’t available here. ' + DICT_TIP); }
-  r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = !DICT_IOS; r.maxAlternatives = 1;   // iPhone: one phrase per tap, it stops after a pause
-  Object.assign(DICT, { rec: r, field: f, wrap: w, pending: '', done: 0, msg: '' });
-  r.onresult = ev => { if (DICT.rec !== r) return; let interim = '';
-    for (let i = ev.resultIndex || 0; i < ev.results.length; i++) { const x = ev.results[i], t = x && x[0] ? x[0].transcript : '';
-      if (x.isFinal) { if (i >= DICT.done) { dictatePut(t); DICT.done = i + 1; } } else interim += t; }
-    DICT.pending = interim; dictateShow(); };
+  r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = !DICT_TOUCH; r.maxAlternatives = 1;   // phones: one phrase per tap; it stops after a pause
+  Object.assign(DICT, { rec: r, field: f, wrap: w, st: null, pending: '', lost: [], msg: '' });
+  r.onresult = ev => { if (DICT.rec !== r) return;
+    const list = []; for (let i = 0; i < ev.results.length; i++) { const x = ev.results[i]; list.push({ t: x && x[0] ? x[0].transcript : '', final: !!(x && x.isFinal) }); }
+    const h = dictateHeard(DICT.st, list); DICT.st = h.st; h.add.forEach(dictateAdd); DICT.pending = h.interim; dictateShow(); };
   r.onerror = ev => { if (DICT.rec !== r) return; const c = ev && ev.error;
-    if (c === 'not-allowed' || c === 'service-not-allowed') { DICT.off = true; DICT.msg = 'Microphone is off for this site. Allow it in your browser settings (iPhone: Settings › Safari › Microphone, and turn on Dictation under General › Keyboard), or tap the microphone on your keyboard.'; }
+    if (c === 'not-allowed') { DICT.off = true; DICT.msg = 'Microphone is off for this site. Allow it in Settings › Apps › Safari › Microphone (iPhone) or your browser’s site settings, or tap the microphone on your keyboard.'; }
+    else if (c === 'service-not-allowed') { DICT.off = true; DICT.msg = 'Dictation is off on this device. Turn it on in Settings › General › Keyboard › Enable Dictation, or type here.'; }
     else if (c === 'no-speech') DICT.msg = 'Didn’t catch anything. Tap Dictate and try again.';
     else if (c === 'audio-capture') DICT.msg = 'No microphone found. ' + DICT_TIP;
     else if (c && c !== 'aborted') DICT.msg = 'Dictation stopped (' + c + '). ' + DICT_TIP;
@@ -79,15 +90,20 @@ function dictateStop() {   // his Stop: let the last words land, then end
   try { r.stop(); } catch (e) { return dictateEnd(); }
   clearTimeout(DICT.timer); DICT.timer = setTimeout(() => { if (DICT.rec === r) dictateEnd(); }, 1500);
 }
-function dictateEnd() {   // tear down: keep what was heard, put the button back, say why if it stopped on its own
-  const r = DICT.rec, w = DICT.wrap, msg = DICT.msg; clearTimeout(DICT.timer);
-  if (DICT.pending) dictatePut(DICT.pending);
-  Object.assign(DICT, { rec: null, field: null, wrap: null, pending: '', done: 0, msg: '' });
+function dictateEnd() {   // tear down: keep what was heard, put the button back, say why if it stopped on its own. Returns the closed recognizer
+  const r = DICT.rec, w = DICT.wrap, f = DICT.field; clearTimeout(DICT.timer);
+  if (DICT.pending) dictateAdd(dictateFinish(DICT.st, DICT.pending));
+  const lost = DICT.lost.join(' '), msg = (lost ? 'Not added: “' + lost + '”. ' : '') + (DICT.msg || '');
+  Object.assign(DICT, { rec: null, field: null, wrap: null, st: null, pending: '', lost: [], msg: '' });
   if (r) { r.onresult = r.onerror = r.onend = null; try { r.abort(); } catch (e) { } }
-  if (!w) return; const b = w.querySelector('.dict-b'), s = w.querySelector('.dict-s');
-  if (b) { b.textContent = 'Dictate'; b.setAttribute('aria-pressed', 'false'); b.removeAttribute('aria-label'); }
-  if (s) s.textContent = msg || '';
-  if (DICT.off) w.innerHTML = '<span class="dict-h">' + (msg || DICT_TIP) + '</span>';
+  if (!w) return r;
+  if (!w.isConnected) { if (lost) toast('Not added: “' + lost + '”'); return r; }   // its field was re-drawn: show the words so he can retype them
+  const b = w.querySelector('.dict-b'), s = w.querySelector('.dict-s'), i = w.querySelector('.dict-i');
+  if (b) { b.textContent = 'Dictate'; b.classList.remove('on'); }
+  if (i) i.textContent = '';
+  if (s) s.textContent = r ? msg || 'Stopped.' : msg;
+  if (DICT.off) { const hadFocus = w.contains(document.activeElement); dictateTip(w, msg || DICT_TIP); if (hadFocus && f && f.isConnected) f.focus({ preventScroll: true }); }   // focus back to his field, never lost
+  return r;
 }
 if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
   new MutationObserver(() => dictateWire()).observe(document.documentElement, { childList: true, subtree: true });

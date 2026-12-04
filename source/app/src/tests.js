@@ -378,16 +378,29 @@ var LCTests = (function () {
   });
 
   test('Dictate', 'Dictated words go in at the cursor and never replace what Chris typed', function (LC) {
-    var f = LC.dictateInsert, eq = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
-    var ok = eq(f('', 0, 0, 'hello there'), { text: 'hello there', caret: 11 })
-      && eq(f('Roof replaced in 2023.', 22, 22, 'New water heater'), { text: 'Roof replaced in 2023. New water heater', caret: 39 })
+    var f = function (a, b, c, d) { var o = LC.dictateInsert(a, b, c, d); return { text: o.text, caret: o.caret }; }, eq = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
+    var ok = eq(f('', 0, 0, 'hello there'), { text: 'Hello there', caret: 11 })
+      && eq(f('Roof replaced in 2023.', 22, 22, 'new water heater'), { text: 'Roof replaced in 2023. New water heater', caret: 39 })
       && eq(f('Hi Pat. Talk soon', 7, 7, 'The appraisal is Monday.'), { text: 'Hi Pat. The appraisal is Monday. Talk soon', caret: 32 })
       && eq(f('Thanks for coming', 17, 17, 'by'), { text: 'Thanks for coming by', caret: 20 })
       && eq(f('keep this', 0, 4, 'and'), { text: 'keep and this', caret: 8 })
       && eq(f('Hi Pat,', null, null, 'thanks'), { text: 'Hi Pat, thanks', caret: 14 })
       && eq(f('typed words', 5, 5, '  '), { text: 'typed words', caret: 5 })
-      && eq(f('abc', 99, -4, 'd'), { text: 'abc d', caret: 5 });
-    return { pass: ok, detail: 'At the cursor or the end, spaced, a selection kept; nothing heard changes nothing' };
+      && eq(f('abc', 99, -4, 'd'), { text: 'abc d', caret: 5 })
+      && eq(f('Hi Pat,', 7, 7, 'thanks'), { text: 'Hi Pat, thanks', caret: 14 });
+    return { pass: ok, detail: 'At the cursor or the end, spaced, a selection kept; nothing heard changes nothing; a capital starts a sentence' };
+  });
+  test('Dictate', 'Only new words go in: repeated finals, Android re-sends, iPhone ending with no final', function (LC) {
+    var eq = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); }, F = function (t) { return { t: t, final: true }; }, I = function (t) { return { t: t, final: false }; };
+    var run = function (batches) { var st = null, out = []; batches.forEach(function (l) { var h = LC.dictateHeard(st, l); st = h.st; out = out.concat(h.add); }); return { out: out, st: st }; };
+    var r = run([[I('call the lender')]]), r2 = run([[F('call the lender')]]);
+    var ok = eq(run([[F('hello there')], [F('hello there')]]).out, ['hello there'])
+      && eq(run([[F('hello')], [F('hello'), F('world')]]).out, ['hello', 'world'])
+      && eq(run([[F('hello')], [F('hello'), F('hello world')], [F('hello'), F('hello world'), F('Hello world, see you')]]).out, ['hello', 'world', 'see you'])
+      && eq(run([[F('first part')], [F('second part')]]).out, ['first part', 'second part'])
+      && eq(r.out, []) && LC.dictateFinish(r.st, 'call the lender') === 'call the lender' && LC.dictateFinish(r2.st, 'call the lender') === ''
+      && LC.dictateHeard(null, [F('one'), I('two thr')]).interim === 'two thr';
+    return { pass: ok, detail: 'A final sent twice goes in once; cumulative finals add only new words; words heard before a silent end are kept' };
   });
 
   function run(LC) {

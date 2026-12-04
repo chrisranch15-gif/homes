@@ -528,10 +528,11 @@ sup.fn a{color:var(--accent);text-decoration:none;font-family:var(--sans);font-w
 .ntile .nt-t{font-size:16px;font-weight:600}.ntile .nt-s{font-size:13px;color:var(--muted)}
 
 /* Dictate (Dec 4, 2026) */
-.dict{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 2px}
+.dict{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 2px}
 .dict-b{min-height:44px;min-width:44px;padding:0 16px;border:1px solid var(--line);background:transparent;color:inherit;font-size:14px;cursor:pointer}
-.dict-b[aria-pressed=true]{border-color:var(--warn);color:var(--warn)}
+.dict-b.on{border-color:var(--warn);color:var(--warn)}
 .dict-s{font-size:13px;color:var(--muted)}
+.dict-i{font-size:13px;font-style:italic;color:var(--muted)}
 .dict-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#d93025;margin-right:7px;vertical-align:1px;animation:dictp 1.2s ease-in-out infinite}
 @keyframes dictp{50%{opacity:.25;transform:scale(.75)}}
 @media (prefers-reduced-motion: reduce){.dict-dot{animation:none}}

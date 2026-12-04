@@ -552,7 +552,7 @@ const clearTests = (async () => {
       const go = () => { if (!net.lose) sheet.push(...rs); };
       if (net.hold) return new Promise(res => net.hold.push(() => { go(); res(); }));
       go(); return Promise.resolve(); };
-    const tool = async (srv, name, a) => { calls.push([name, a.range]); if (!net.up) throw new Error('offline');
+    const tool = async (srv, name, a) => { calls.push([name, a.range]); if (net.toolHold) await new Promise(r => net.toolHold.push(r)); if (!net.up) throw new Error('offline');
       const m = /^'Hub done'!([A-Z]+)\d*:([A-Z]+)$/.exec(a.range || ''); if (!m) throw new Error('unexpected range ' + a.range);
       if (colN(m[2]) > COLS) throw new Error('exceeds grid limits');
       if (net.junk !== null && net.junk !== undefined) return net.junk;   // what a connector hands back when it fails: not { values }
@@ -561,10 +561,10 @@ const clearTests = (async () => {
     if (o.key !== undefined) st['ranch.officeKey'] = o.key; else if (st['ranch.officeKey'] === undefined && !o.artifact) st['ranch.officeKey'] = 'k1';
     const prefixed = (k, v) => store('ranch.' + k, v), del = k => { delete st['ranch.' + k]; }, keys = p => Object.keys(st).filter(k => k.indexOf('ranch.' + p) === 0).map(k => k.slice(6));
     const later = (fn, ms) => { timers.push(ms); if (!ms) setTimeout(fn, 0); return 0; };   // a follow-up run happens; a 60 s retry is only recorded
-    const f = new Function('store', 'storeDel', 'storeKeys', 'append', 'tool', 'toast', 'nowStamp', 'caps', 'navigator', 'setTimeout', 'clearTimeout', 'S', 'SHEET', 'window',
-      "const DONEQ_MAX = 500, doneMem = [], doneSubj = {}, DONE_TRIES = 2, DONEQ_P = 'doneq.op.'; let doneTick = 0;\nconst esc = s => String(s == null ? '' : s).replace(/[&<>\"']/g, ch => '&#' + ch.charCodeAt(0) + ';');\n" + ['doneHash', 'doneBump', 'donePaused', 'doneWho', 'doneScope', 'doneUnbound', 'doneOwnSheet', 'doneAside', 'doneRead', 'doneMigrate', 'doneEdit', 'doneIds', 'doneQueue', 'doneSave', 'doneDrop', 'donePending', 'doneBlocked', 'markDone', 'markStarted', 'doneLocalList', 'doneLocal', 'doneWrite', 'doneWait', 'donePendingHtml'].map(grab).join('\n')
-      + '\nasync ' + grab('doneOps') + '\nasync ' + grab('flushDone') + '; return { doneHash, markDone, markStarted, flushDone, doneBump, doneEdit, donePaused, doneQueue, donePending, donePendingHtml, doneSubj, doneIds, doneOps, doneScope, doneWho };')(
-      prefixed, del, keys, append, tool, t => toasts.push(t), () => '2026-12-04 10:00', caps, nav, later, () => { }, S, o.sheetId || 'P', undefined);
+    const f = new Function('store', 'storeDel', 'storeKeys', 'append', 'tool', 'toast', 'nowStamp', 'caps', 'navigator', 'setTimeout', 'clearTimeout', 'S', 'SHEET', 'window', 'render',
+      "const DONEQ_MAX = 500, doneMem = [], doneSubj = {}, DONE_TRIES = 2, DONEQ_P = 'doneq.op.'; let doneTick = 0;\nconst esc = s => String(s == null ? '' : s).replace(/[&<>\"']/g, ch => '&#' + ch.charCodeAt(0) + ';');\n" + ['doneHash', 'doneBump', 'donePaused', 'doneWho', 'doneScope', 'doneUnbound', 'doneOwnSheet', 'doneAside', 'doneRead', 'doneMigrate', 'doneEdit', 'doneIds', 'doneQueue', 'doneSave', 'doneDrop', 'donePending', 'doneBlocked', 'markDone', 'markStarted', 'doneLocalList', 'doneLocal', 'doneWrite', 'doneWait', 'donePendingHtml', 'doneRemoveTap'].map(grab).join('\n')
+      + '\nasync ' + grab('doneOps') + '\nasync ' + grab('flushDone') + '; return { doneRemoveTap, doneHash, markDone, markStarted, flushDone, doneBump, doneEdit, donePaused, doneQueue, donePending, donePendingHtml, doneSubj, doneIds, doneOps, doneScope, doneWho };')(
+      prefixed, del, keys, append, tool, t => toasts.push(t), () => '2026-12-04 10:00', caps, nav, later, () => { }, S, o.sheetId || 'P', undefined, () => { });
     const q = () => Object.keys(st).filter(k => k.indexOf('ranch.doneq.op.') === 0).map(k => { try { return JSON.parse(st[k]); } catch (e) { return { bad: st[k] }; } }).sort((a, b) => (a.t || 0) - (b.t || 0) || (a.op < b.op ? -1 : 1));
     return Object.assign(f, { st, sheet, net, toasts, timers, calls, caps, nav, S, q }); };
   const ids = sh => sh.map(r => r[1]), loc = c => JSON.parse(c.st['ranch.done.' + c.doneScope()] || '[]');
@@ -718,7 +718,7 @@ const clearTests = (async () => {
     u.st['ranch.officeKey'] = ''; check('clears: with nobody signed in, Send as is not offered', /donebind/.test(u.donePendingHtml()), false); u.st['ranch.officeKey'] = 'k1';
     u.st['ranch.doneq.op.uu2'] = JSON.stringify({ op: 'uu2', id: 'ub2', how: 'cleared', at: 'x', scope: 'unknown:' + u.doneHash('Q') });
     check('clears: an unbound clear from another Sheet is never offered for Send as here, only Remove', /2 clears on this device[\s\S]*1 of them can’t be matched to this Sheet[\s\S]*Send it as[\s\S]*Remove them/.test(u.donePendingHtml()), true);
-    check('clears: Send as binds only this Sheet’s clears, and the second tap acts on exactly what the first tap named', [/a === 'donebind'\) \{ const scope = doneScope\(\), who = doneWho\(\), mine = donePending\(\)\.unbound\.filter\(doneOwnSheet\)/.test(html), /b\.dataset\.who !== who \|\| b\.dataset\.scope !== scope \|\| ops\.some\(o => !mine\.includes\(o\)\)/.test(html), /a === 'doneunbound'\)[^\n]*JSON\.parse\(b\.dataset\.ops/.test(html), /a === 'donediscard'\)[^\n]*JSON\.parse\(b\.dataset\.ops/.test(html)], [true, true, true, true]);
+    check('clears: Send as binds only this Sheet’s clears, and the second tap acts on exactly what the first tap named', [/a === 'donebind'\) \{ const scope = doneScope\(\), who = doneWho\(\), mine = donePending\(\)\.unbound\.filter\(doneOwnSheet\)/.test(html), /b\.dataset\.who !== who \|\| b\.dataset\.scope !== scope \|\| ops\.some\(o => !mine\.includes\(o\)\)/.test(html), /a === 'doneunbound' \|\| a === 'donediscard'\) doneRemoveTap\(b, /.test(html), /function doneRemoveTap[^\n]*\n[^\n]*\n[^\n]*JSON\.parse\(b\.dataset\.ops/.test(html)], [true, true, true, true]);
     u.doneEdit('uu1', r => { r.scope = u.doneScope(); }); await u.flushDone();   // what the second tap of Send as does
     check('clears: after Send as, it goes up under the signed-in office; the other Sheet’s clear stays', [ids(u.sheet), u.q().map(r => r.op)], [['ub1'], ['uu2']]); }
 
@@ -735,11 +735,45 @@ const clearTests = (async () => {
     check('clears: signed out mid-send: says it is kept and syncs after signing in again, and keeps it', [o.toasts.some(t => /signed out before this clear synced\. It’s kept on this device and syncs after you sign in again/.test(t)), o.q().map(r => r.id)], [true, ['so1']]);
     o.st['ranch.officeKey'] = 'k1'; await o.flushDone(); check('clears: signed in again, the readback finds it, no second row', [ids(o.sheet), o.q().length], [['so1'], 0]); }
 
+  { // Remove (other sign-in / no sign-in): never while signed out, and the second tap only under the sign-in of the first
+    const btn = () => { const d = {}; return { dataset: d, textContent: '', removeAttribute: k => { delete d[k.replace(/^data-/, '')]; } }; };
+    const r = mk({ me: 'one@example.invalid' }); r.net.up = false; await r.markDone({ id: 'own1', subject: 'S' }, 'cleared');
+    r.st['ranch.doneq.op.oth1'] = JSON.stringify({ op: 'oth1', id: 'x', how: 'cleared', at: 'x', scope: 'someoneelse', t: 1 });
+    r.st['ranch.officeKey'] = '';   // a background call came back "locked"; the stale Remove line is still on screen
+    const b1 = btn(); r.doneRemoveTap(b1, 'other'); r.doneRemoveTap(b1, 'other');
+    check('clears: signed out, Remove (different sign-in) removes nothing, says to sign in, and is not armed', [r.q().map(x => x.id).sort(), /Sign in to your office first\. Nothing was removed\./.test(r.toasts.pop()), b1.dataset.sure], [['own1', 'x'], true, undefined]);
+    r.st['ranch.officeKey'] = 'k1'; const b2 = btn(); r.doneRemoveTap(b2, 'other'); r.S.office = { me: 'two@example.invalid' }; r.doneRemoveTap(b2, 'other');
+    check('clears: a sign-in change between the two taps removes nothing', [r.q().length, /sign-in changed/.test(r.toasts.pop())], [2, true]);
+    r.S.office = { me: 'one@example.invalid' }; const b3 = btn(); r.doneRemoveTap(b3, 'other'); r.doneRemoveTap(b3, 'other');
+    check('clears: signed in, the second tap removes exactly the other sign-in’s clear and keeps this office’s own', r.q().map(x => x.id), ['own1']);
+    const b4 = btn(); r.doneRemoveTap(b4, 'unbound');
+    check('clears: with nothing to remove it says so and does not ask for a second tap', [/Nothing left to remove/.test(r.toasts.pop()), b4.dataset.sure, b4.textContent], [true, undefined, '']);
+    check('clears: when the engine says locked, the screen redraws at once (stale lines and buttons go)', /if \(j\.reason === 'locked'\) \{ store\('officeKey', ''\); if \(typeof render === 'function'\) setTimeout\(render, 0\); \}/.test(html), true);
+    check('clears: Send as with nothing left says so', /else \{ render\(\); toast\('Nothing left to send\.'\); \} \}/.test(html), true); }
+
+  { // the sign-in goes away while a send waits, and the failure is an ordinary error (a locked engine): still said
+    const e1 = mk(); e1.net.toolHold = []; const go = e1.markDone({ id: 'lk1', subject: 'S' }, 'cleared'); await tick();
+    e1.st['ranch.officeKey'] = ''; e1.net.up = false; e1.net.toolHold.forEach(f => f()); e1.net.toolHold = null; await go;
+    check('clears: signed out with an error mid-send still says it is kept and syncs after sign-in', [e1.toasts.some(t => /signed out before this clear synced\. It’s kept on this device/.test(t)), e1.q().map(x => x.id)], [true, ['lk1']]);
+    const e2 = mk(); e2.net.quota = true; e2.net.toolHold = []; const go2 = e2.markDone({ id: 'lk2', subject: 'S' }, 'cleared'); await tick();
+    e2.st['ranch.officeKey'] = ''; e2.net.up = false; e2.net.toolHold.forEach(f => f()); e2.net.toolHold = null; await go2;
+    check('clears: a clear held only for this visit says so, never "kept on this device"', [e2.toasts.some(t => /held for this visit only/.test(t)), e2.toasts.some(t => /kept on this device and sync/.test(t))], [true, false]); }
+
+  { // the screens that clear after their own work say when the clear itself didn't save
+    check('clears: decline, bounce fix and follower notice say when the clear did not save', (html.match(/\(cleared \? '' : ' Done, but the clear didn’t save: sign in again to clear it\.'\)/g) || []).length, 3);
+    check('clears: a bounce leaves the list only when its clear saved', /if \(cleared\) S\.bounces = /.test(html), true);
+    check('clears: signed out, the photos-are-in card says it starts after sign-in (no "making it now")', /s: doneBlocked\(\) \? 'The sellers’ sneak-peek page and email start once you sign in to your office\.' :/.test(html), true); }
+
+  { let ok = true; try { new (require('vm').Script)((html.match(/<script>([\s\S]*?)<\/script>/) || [])[1] || ''); } catch (e) { ok = false; }
+    check('office: the whole page script parses (a function test can pass while the page itself is broken)', ok, true); }
+
   { // set-aside data is added once, and a stuck device does not keep rebuilding
     const m = mk(); m.st['ranch.doneq'] = '[{"x":1}]'; m.doneQueue(); m.st['ranch.doneq'] = '[{"x":1}]'; m.doneQueue();
     check('clears: the same unreadable entry is set aside once, not again on every read', m.st['ranch.doneq.bad'], '{"x":1}');
     const k = mk(); k.st['ranch.doneq'] = '{bad'; k.net.quota = true; const i1 = k.doneIds(); k.doneQueue();
-    check('clears: stuck (cannot set aside): nothing changes, so doneIds is reused', [k.doneIds() === i1, k.st['ranch.doneq'], k.st['ranch.doneq.bad']], [true, '{bad', undefined]); }
+    check('clears: stuck (cannot set aside): nothing changes, so doneIds is reused', [k.doneIds() === i1, k.st['ranch.doneq'], k.st['ranch.doneq.bad']], [true, '{bad', undefined]);
+    const v = mk(); v.st['ranch.doneq'] = JSON.stringify([{ op: 'mv1', id: 'm1', how: 'cleared', at: 'x', scope: v.doneScope() }]); v.net.quota = true; const j1 = v.doneIds(); v.doneQueue();
+    check('clears: storage full during the move to one key per record: the old list stays, nothing is lost, and doneIds is reused', [v.doneIds() === j1, JSON.parse(v.st['ranch.doneq']).length, v.st['ranch.doneq.op.mv1']], [true, 1, undefined]); }
 
   // doneIds: built once per Sheet load or local change, and counts clears still waiting
   c = mk(); c.net.up = false; await c.markDone({ id: 'w1', subject: 'S' }, 'cleared');

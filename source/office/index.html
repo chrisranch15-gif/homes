@@ -212,12 +212,12 @@ function doneMigrate() { const raw = store('doneq'); if (!raw) return;
   let q = null; try { q = JSON.parse(raw); } catch (e) { }
   if (!Array.isArray(q)) { if (doneAside(raw)) { storeDel('doneq'); S.doneBad = true; doneTick++; } else S.doneStuck = true; return; }
   let all = true; q.forEach(r => { if (!(r && typeof r === 'object' && r.op && r.id)) { if (doneAside(JSON.stringify(r))) S.doneBad = true; else all = false; return; }
-    if (store(DONEQ_P + r.op) == null && !doneSave(r)) all = false; });   // doneSave bumps doneTick only when it writes
+    if (store(DONEQ_P + r.op) == null && !doneSave(r)) all = false; });   // doneSave moves the change counter only when the write reads back
   if (all) { storeDel('doneq'); doneTick++; } else S.doneStuck = true; }
 function doneQueue() { doneMigrate(); const out = [];
   storeKeys(DONEQ_P).forEach(k => { const r = doneRead(k); if (r) out.push(r); });
   return out.sort((a, b) => (a.t || 0) - (b.t || 0) || (a.op < b.op ? -1 : 1)); }
-function doneSave(r) { const k = DONEQ_P + r.op, t = JSON.stringify(r); store(k, t); doneTick++; return store(k) === t; }   // store() swallows quota errors, so read it back
+function doneSave(r) { const k = DONEQ_P + r.op, t = JSON.stringify(r); store(k, t); const ok = store(k) === t; if (ok) doneTick++; return ok; }   // store() swallows quota errors, so read it back; the counter moves only on a real write
 function doneDrop(ops) { ops.forEach(o => { storeDel(DONEQ_P + o); delete doneSubj[o]; });
   const set = new Set(ops); for (let i = doneMem.length - 1; i >= 0; i--) if (set.has(doneMem[i].op)) doneMem.splice(i, 1); doneTick++; }
 // Changes one record in place: its own key only, read fresh, so another tab's records are never touched.
@@ -234,6 +234,15 @@ function donePending() { const scope = doneScope(), seen = new Set(), all = done
   const memo = new Set(doneMem.map(r => r.op));
   return { mine: all.filter(r => scope && r.scope === scope), held: all.filter(r => scope && r.scope === scope && memo.has(r.op)),
     unbound: all.filter(doneUnbound), other: all.filter(r => !doneUnbound(r) && r.scope !== scope) }; }
+// Remove (no sign-in on them, or a different sign-in): only while signed in, and the second tap removes exactly what the first named,
+// under the same sign-in. Signed out, "a different sign-in" would mean every saved clear, this office's own unsynced ones included.
+function doneRemoveTap(b, kind) { const scope = doneScope(); if (!scope) { b.removeAttribute('data-sure'); render(); return toast('Sign in to your office first. Nothing was removed.'); }
+  const now = donePending()[kind].map(r => r.op);
+  if (b.dataset.sure) { const ops = JSON.parse(b.dataset.ops || '[]'), go = ops.filter(o => now.includes(o));
+    if (b.dataset.scope !== scope) { render(); return toast('Your sign-in changed. Nothing was removed; check the list and tap again.'); }
+    doneDrop(go); render(); return toast(go.length ? 'Removed from this device. Nothing was sent.' : 'Nothing left to remove.'); }
+  if (!now.length) { render(); return toast('Nothing left to remove.'); }
+  b.dataset.sure = '1'; b.dataset.ops = JSON.stringify(now); b.dataset.scope = scope; b.textContent = 'Tap again to remove ' + now.length; }
 // '' when clears can be made here; otherwise why not, said plainly. Nothing is cleared on cached data with nobody signed in.
 function doneBlocked() { return doneScope() ? '' : S.officeMode ? 'Sign in to your office first. Nothing was cleared.' : 'Reconnect your accounts in Claude first. Nothing was cleared.'; }
 function markDone(m, how) { const no = doneBlocked(); if (no) { toast(no); return false; } doneLocal(m.id); return doneWrite([nowStamp(), m.id, how, m.subject]); }
@@ -272,7 +281,8 @@ async function flushDone(fresh, kept) {
         await append('Hub done', send.map(r => [r.at, r.id, r.how + ' · op:' + r.op, doneSubj[r.op] || ''])); if (!same()) throw 0;
         have = await doneOps(); if (!same()) throw 0; }
       ok = mine.filter(r => have.has(r.op)).map(r => r.op); }
-    catch (e) { ok = []; if (e === 0 && !doneScope()) toast('Your office signed out before ' + (mine.length === 1 ? 'this clear' : 'these clears') + ' synced. ' + (mine.length === 1 ? 'It’s' : 'They’re') + ' kept on this device and sync' + (mine.length === 1 ? 's' : '') + ' after you sign in again.'); }
+    catch (e) { ok = []; if (!doneScope()) { const one = mine.length === 1, held = mine.every(r => doneMem.includes(r));   // whatever the error: the sign-in went away (a locked engine throws its own error)
+      toast('Your office signed out before ' + (one ? 'this clear' : 'these clears') + ' synced. ' + (held ? (one ? 'It’s held for this visit only, so if it doesn’t sync before you leave, clear it again after you sign in.' : 'They’re held for this visit only, so if they don’t sync before you leave, clear them again after you sign in.') : (one ? 'It’s kept on this device and syncs after you sign in again.' : 'They’re kept on this device and sync after you sign in again.'))); } }
     finally { flushDone.busy = false; }
     if (ok.length) doneDrop(ok);
   }
@@ -977,7 +987,7 @@ function needs() {
       acts: `${r[3] ? `<a class="pill" href="${esc(r[3])}" target="_blank" rel="noopener">Open the email</a>` : ''}${r[4] ? `<a class="pill ghost" href="${esc(r[4])}" target="_blank" rel="noopener">See their page</a>` : ''}<button class="pill ghost" data-act="pvsent" data-k="${esc(k)}" data-t="${esc(r[1])}">I sent it</button>` }); });
   Object.values(shoots()).forEach(x => { const k = hk(x.address); const when = toDate(x.ready); if (!x.address || pv[k] || !/ready|deliver/i.test(x.status || '') || !when || Date.now() - when > 5 * 864e5) return;   // only fresh deliveries (last 5 days)
     if (!ids.has('pvstart:' + k) && !doneBlocked()) { markStarted({ id: 'pvstart:' + k, subject: x.address }, 'started'); runLaunchNow(x.address, true); }   // start it the moment the Office sees the photos are in
-    out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${x.address}`, s: 'Making the sellers’ sneak-peek page and email now. It shows up here in a few minutes.', acts: `<button class="pill ghost" data-act="pvgo" data-a="${esc(x.address)}">Start it again</button>` }); });
+    out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${x.address}`, s: doneBlocked() ? 'The sellers’ sneak-peek page and email start once you sign in to your office.' : 'Making the sellers’ sneak-peek page and email now. It shows up here in a few minutes.', acts: `<button class="pill ghost" data-act="pvgo" data-a="${esc(x.address)}">Start it again</button>` }); });
   return out;
 }
 
@@ -2435,9 +2445,9 @@ document.addEventListener('click', async e => {
   else if (a === 'donebind') { const scope = doneScope(), who = doneWho(), mine = donePending().unbound.filter(doneOwnSheet).map(r => r.op); if (!scope) toast(doneBlocked().replace(' Nothing was cleared.', ''));   // only on a tap, only while signed in
     else if (b.dataset.sure) { const ops = JSON.parse(b.dataset.ops || '[]'); if (b.dataset.who !== who || b.dataset.scope !== scope || ops.some(o => !mine.includes(o))) { render(); toast('That list changed. Nothing was sent; check it and tap again.'); }
       else { ops.forEach(o => doneEdit(o, x => { x.scope = scope; })); render(); flushDone(); toast('Sending ' + (ops.length === 1 ? 'it' : ops.length) + ' as ' + who + '.'); } }
-    else if (mine.length) { b.dataset.sure = '1'; b.dataset.ops = JSON.stringify(mine); b.dataset.who = who; b.dataset.scope = scope; b.textContent = 'Tap again to send ' + mine.length + ' as ' + who; } }
-  else if (a === 'doneunbound') { const now = donePending().unbound.map(r => r.op); if (b.dataset.sure) { const ops = JSON.parse(b.dataset.ops || '[]'), go = ops.filter(o => now.includes(o)); doneDrop(go); render(); toast(go.length ? 'Removed from this device. Nothing was sent.' : 'Nothing to remove.'); } else { b.dataset.sure = '1'; b.dataset.ops = JSON.stringify(now); b.textContent = 'Tap again to remove ' + now.length; } }
-  else if (a === 'donediscard') { const now = donePending().other.map(r => r.op); if (b.dataset.sure) { const ops = JSON.parse(b.dataset.ops || '[]'), go = ops.filter(o => now.includes(o)); doneDrop(go); render(); toast(go.length ? 'Removed from this device. Nothing was sent.' : 'Nothing to remove.'); } else { b.dataset.sure = '1'; b.dataset.ops = JSON.stringify(now); b.textContent = 'Tap again to remove ' + now.length; } }
+    else if (mine.length) { b.dataset.sure = '1'; b.dataset.ops = JSON.stringify(mine); b.dataset.who = who; b.dataset.scope = scope; b.textContent = 'Tap again to send ' + mine.length + ' as ' + who; }
+    else { render(); toast('Nothing left to send.'); } }
+  else if (a === 'doneunbound' || a === 'donediscard') doneRemoveTap(b, a === 'doneunbound' ? 'unbound' : 'other');
   else if (a === 'mdone' && Date.now() - (S.inboxMoved || 0) < 700) toast('The list just updated. Check the email and tap ✕ again.');
   else if (a === 'mdone') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m && markDone(m, 'cleared') !== false) { render(); toast('Cleared. It’s under “cleared” if you need it.'); } }
   else if (a === 'later') { S.showLater = true; render(); }
@@ -2465,8 +2475,8 @@ document.addEventListener('click', async e => {
     $('#declf').onsubmit = async e => { e.preventDefault(); const w = e.target.w.value.trim(), no = doneBlocked(); if (no) return toast(no);   // signed out: nothing redone, nothing declined
       if (w && soc) { const btn = e.target.querySelector('button'); btn.disabled = true;
         try { await socRedo(soc, w); } catch (err) { btn.disabled = false; return toast('Couldn’t start the redo, so nothing changed. Try again in a moment.'); } }
-      markDone({ id: k, subject: t }, 'declined'); if (w) append('Papercuts', [[nowStamp(), 'Chris', 'Office · ' + t, '', '', 'Declined: ' + w, '', 'New', '', 'from Chris']]).catch(() => { });
-      close(); render(); toast(w ? (soc ? 'Got it. I’m redoing them with your note; they come back here for your OK.' : 'Declined. Your note is in the weekly review.') : 'Declined.'); }; }
+      const cleared = markDone({ id: k, subject: t }, 'declined') !== false; if (w) append('Papercuts', [[nowStamp(), 'Chris', 'Office · ' + t, '', '', 'Declined: ' + w, '', 'New', '', 'from Chris']]).catch(() => { });
+      close(); render(); toast((w ? (soc ? 'Got it. I’m redoing them with your note; they come back here for your OK.' : 'Declined. Your note is in the weekly review.') : 'Declined.') + (cleared ? '' : ' Done, but the clear didn’t save: sign in again to clear it.')); }; }
   else if (a === 'pendposted') { append('Hub done', [[nowStamp(), 'pend:' + b.dataset.k, 'pending package posted', '']]).then(() => { toast('Nice. Marked posted.'); loadSheet().then(render); }).catch(() => toast('Not saved. Try again.')); }
   else if (a === 'mchgview') pageWordsSheet(+b.dataset.i);
   else if (a === 'mchg' && b.dataset.v === 'Redo') { const row = +b.dataset.row, r = ((S.sheet && S.sheet.mchanges) || [])[row - 2] || [];   // "Not quite" asks what to change, then the redo starts now (Chris, Dec 1, 2026: no means not yet)
@@ -2487,12 +2497,12 @@ document.addEventListener('click', async e => {
       if (adds.length) { await append('Deal contacts', adds); S.sheet.dcontacts = (S.sheet.dcontacts || []).concat(adds); n += adds.length / 2; }
       const sl = await getRaw('Sellers!A1:J400'); for (let i = 1; i < sl.length; i++) { const parts = String(sl[i][8] || '').split(/\s*[,;]\s*|\s+/).filter(Boolean); if (!parts.some(x => x.toLowerCase() === bad)) continue;
         await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Sellers!I' + (i + 1), values: [[parts.map(x => x.toLowerCase() === bad ? good : x).join(', ')]] }); n++; }
-      S.bounces = (S.bounces || []).filter(x => x.id !== id); markDone({ id: 'bounce:' + id, subject: bad }, 'cleared'); render();
-      toast(n ? `Fixed in ${n} place${n === 1 ? '' : 's'}. ${good} is used from now on.` : `Nothing on file used ${bad}. Use ${good} next time; the send check will catch it.`); } catch (e) { b.disabled = false; toast('Not fixed. ' + (e.message || 'Try again.')); } }
+      const cleared = markDone({ id: 'bounce:' + id, subject: bad }, 'cleared') !== false; if (cleared) S.bounces = (S.bounces || []).filter(x => x.id !== id); render();
+      toast((n ? `Fixed in ${n} place${n === 1 ? '' : 's'}. ${good} is used from now on.` : `Nothing on file used ${bad}. Use ${good} next time; the send check will catch it.`) + (cleared ? '' : ' Done, but the clear didn’t save: sign in again to clear it.')); } catch (e) { b.disabled = false; toast('Not fixed. ' + (e.message || 'Try again.')); } }
   else if (a === 'listwrite') listSheet(b.dataset.k, Number(b.dataset.n) || 0);
   else if (a === 'listgo') { const f = $('#lsf'), title = f.t.value.trim(), m = f.m.value.trim(); if (!title || !m) return toast('Add a subject and a message.'); if (doneBlocked()) return toast(doneBlocked().replace('Nothing was cleared.', 'Nothing was approved.')); b.disabled = true;
     const row = [nowStamp(), 'The Retreat at Glacier Pointe', title, m, '', 'Approved', '', b.dataset.k + ':' + Date.now().toString(36)].map(c => /^[=+\-@]/.test(String(c)) ? "'" + c : c);   // he wrote it and tapped Send: that's the approval
-    try { await append('Follower notices', [row]); (S.sheet.fnotices = S.sheet.fnotices || []).push(row); { const c = needs().find(x => /Clubhouse news list/.test(x.t)); if (c) markDone({ id: nkey(c), subject: c.t }, 'cleared'); } close(); render(); toast('Approved. It goes out within 15 minutes (or at 8 AM).'); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
+    try { await append('Follower notices', [row]); (S.sheet.fnotices = S.sheet.fnotices || []).push(row); let cleared = true; { const c = needs().find(x => /Clubhouse news list/.test(x.t)); if (c) cleared = markDone({ id: nkey(c), subject: c.t }, 'cleared') !== false; } close(); render(); toast('Approved. It goes out within 15 minutes (or at 8 AM).' + (cleared ? '' : ' Done, but the clear didn’t save: sign in again to clear it.')); } catch (e) { b.disabled = false; toast('Not saved. ' + (e.message || 'Try again.')); } }
   else if (a === 'fnopen') fnSheet(Number(b.dataset.i));
   else if (a === 'fngo' || a === 'fnskip') { const i = Number(b.dataset.i), r = S.sheet.fnotices[i], m = String(($('#fnm') || {}).value || '').trim(); if (!r) return; if (a === 'fngo' && !m) return toast('Add a message first.');
     b.disabled = true; const st = a === 'fngo' ? 'Approved' : 'Skipped', text = (a === 'fngo' ? m : String(r[3] || '')).replace(/^[=+\-@]/, "'$&");
@@ -2752,10 +2762,10 @@ async function runProposal(i, j, kind, btn) {
 
 /* ---------- office mode: outside Claude, the same Hub talks to Chris's own Google engine ---------- */
 const ENGINE = 'https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_TPJ3DIXYYRiLP7RiNlBvv5HfQMxfy82jS88ihRab7Duu/exec';
-async function engine(body) {
+async function engine(body) {   // a "locked" answer forgets the key and redraws at once, so stale sign-in lines and buttons go
   const key = store('officeKey'); if (!key) throw new Error('locked');
   const r = await fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'office', key }, body)) });
-  const j = await r.json(); if (!j.ok) { if (j.reason === 'locked') { store('officeKey', ''); } throw new Error(j.reason || 'Engine error'); } return j;
+  const j = await r.json(); if (!j.ok) { if (j.reason === 'locked') { store('officeKey', ''); if (typeof render === 'function') setTimeout(render, 0); } throw new Error(j.reason || 'Engine error'); } return j;
 }
 const officeCaps = {
   mcp: { callTool: async (server, name, input) => { if (/Metricool/.test(server)) throw new Error('Metricool opens from its own app.'); return (await engine({ op: 'tool', server, name, input })).result; } },

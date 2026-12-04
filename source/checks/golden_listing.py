@@ -31,9 +31,17 @@ def photos(t, key, n=6):
         idx.append({'slug': slug, 'title': f'Room {i}', 'w': 1600, 'h': 1066})
     json.dump({'listing': key, 'credit': '', 'photos': idx}, open(os.path.join(d, 'index.json'), 'w'))
 
-def build(t, L):
+def run_build(t, L):
     json.dump(L, open(os.path.join(t, 'source', 'listings', L['key'] + '.json'), 'w'))
-    r = subprocess.run([sys.executable, os.path.join(t, 'source', 'public-site', 'listing.py'), L['key']], capture_output=True, text=True, cwd=t)
+    out = os.path.join(t, L['key'] + '.html')
+    if os.path.exists(out): os.remove(out)
+    return subprocess.run([sys.executable, os.path.join(t, 'source', 'public-site', 'listing.py'), L['key']], capture_output=True, text=True, cwd=t)
+
+def refuses(t, L, why):   # the build must stop, and leave no page behind
+    r = run_build(t, L); check(r.returncode != 0 and not os.path.exists(os.path.join(t, L['key'] + '.html')), why)
+
+def build(t, L):
+    r = run_build(t, L)
     out = os.path.join(t, L['key'] + '.html')
     check(r.returncode == 0 and os.path.exists(out), 'the page builds' + ('' if r.returncode == 0 else ': ' + (r.stderr or r.stdout)[-300:]))
     return open(out).read() if os.path.exists(out) else ''
@@ -91,7 +99,13 @@ def main():
         r = subprocess.run([sys.executable, os.path.join(R, 'source', 'checks', 'copy_check.py'), '--kind', 'print', txt], capture_output=True, text=True)
         check(r.returncode == 0, 'the copy rules pass on the page words' + ('' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-400:]))
         browser(os.path.join(t, L['key'] + '.html'), t)
-        L2 = dict(L, mls='9999999', status='Active'); h2 = build(t, L2)
+        # the public page needs an MLS number, a real price and a recorded go-ahead (Codex, PR 13)
+        h0 = build(t, dict(L, price=None)); check('Price coming soon' in visible(h0) and 'noindex' in robots(h0), 'no price and no MLS number builds a noindex Coming soon preview')
+        refuses(t, dict(L, price=None, mls='9999999', status='Active', release='2026-12-04 Chris'), 'an MLS number with no price refuses to build')
+        refuses(t, dict(L, price=0, mls='9999999', status='Active', release='2026-12-04 Chris'), 'a zero price refuses to build')
+        refuses(t, dict(L, price='725000', mls='9999999', status='Active', release='2026-12-04 Chris'), 'a price written as text refuses to build')
+        refuses(t, dict(L, mls='9999999', status='Active'), 'an MLS number with no release refuses to build')
+        L2 = dict(L, mls='9999999', status='Active', release='2026-12-04 Chris'); h2 = build(t, L2)
         check('noindex' not in robots(h2), 'with an MLS number the page can be indexed')
         check('9999999' in visible(h2), 'the MLS number shows once it exists')
         browser(os.path.join(t, L2['key'] + '.html'), t)   # the active page gets the same phone and desktop checks

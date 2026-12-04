@@ -14,8 +14,14 @@ def build(key):
     ph = lambda s, w='': f'photos/{key}/{s}{"-800" if w else ""}.webp'
     title_of = lambda s: P[s]['title'] if s in P else s
     A = AGENT; addr = L['address']; place = f"{L['city']}, {L['state']}"
-    priced = L.get('price') is not None  # a Coming soon page can go up before the price is set (shows 'Price coming soon')
-    price = '${:,.0f}'.format(L['price']) if priced else 'Price coming soon'; land = L.get('kind') == 'land'
+    pr = L.get('price'); priced = isinstance(pr, (int, float)) and not isinstance(pr, bool) and pr > 0
+    if pr is not None and not priced: raise SystemExit(f'{key}: price must be a positive number, not {pr!r}')
+    # Only a Coming soon preview (no MLS number, noindex) may go up without a price ('Price coming soon').
+    # The public, indexable page needs an MLS number, a real price and a recorded go-ahead ('release': who and when),
+    # so adding an MLS number alone never publishes a page (Codex review of PR 13, Dec 3, 2026).
+    if L.get('mls') and not priced: raise SystemExit(f'{key}: has an MLS number but no price; the public page needs both')
+    if L.get('mls') and not str(L.get('release') or '').strip(): raise SystemExit(f'{key}: has an MLS number but no release (who approved going public, and when)')
+    price = '${:,.0f}'.format(pr) if priced else 'Price coming soon'; land = L.get('kind') == 'land'
     soon = not L.get('mls')  # not on NWMLS yet: private preview, noindex, no MLS number
     sq = L.get('sqft') if not L.get('sqft_note') else None  # sqft_note = sources disagree; stays hidden until confirmed
     facts = [f"{L['acres']} acres", L.get('parcels_note', '')] if land else [f"{L['beds']} bed", f"{L['baths']} bath", '{:,} sq ft'.format(sq) if sq else '']

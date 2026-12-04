@@ -245,7 +245,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   let shown = '';
   stubs.sheet = h => { shown = h; };
   const names = Object.keys(stubs);
-  const src = KIT_SRC + '\n' + ['deskView', 'row2', 'deskSocial', 'moreTools'].map(grab).join('\n');
+  const src = KIT_SRC + '\n' + grabConst('WRITE_KINDS') + '\n' + ['deskView', 'row2', 'deskSocial', 'moreTools'].map(grab).join('\n');
   new Function(...names, src + '; return deskView;')(...names.map(n => stubs[n]))(HOME);
   const acts = new Set([...shown.matchAll(/data-(act|imp)="([^"]+)"/g)].map(m => (m[1] === 'imp' ? 'imp:' : '') + m[2]));
   // every action the old screen had (offers, questions, prep, market, files, launch/shoot/phototell/title before launch, feedback/portals live, socopen/socfresh, rmask, close)
@@ -271,6 +271,76 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('desk view: no portal code, no New portal code button', pre.has('newcode'), false);
   // 19917 still falls back to its full Desk
   check('desk view: 19917 Desk fallback', /const desk = l\.desk \|\| \(\/19917\/\.test\(a\) \? DESK_19917 : ''\);/.test(grab('deskView')), true);
+}
+
+// 7. Write with me (Chris, Dec 4, 2026): seller update, TC reply, agent email, marketing copy from the listing screen.
+//    The draft only knows what its audience may see, every draft is checked for the other side's details and the copy rules,
+//    and the writing helper runs only when Chris taps Write (never on open or load).
+{
+  const SIG = { name: 'Chris Ranch', team: 'The Ranch Real Estate Group', brokerage: 'Keller Williams Realty Puget Sound' };
+  const W = new Function('COPY_RULES', 'VOICE', 'SIG', grabConst('WRITE_KINDS') + '\n' + grabConst('NOT_NAMES') + '\nlet COPY_BROKEN = "";\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'draftTo', 'writePrompt'].map(grab).join('\n') + '\n' + html.match(/const sameName = [^\n]*\n/)[0] + '; return { draftContext, draftPrivacy, copyFindings, draftTo, writePrompt };')(
+    JSON.parse(fs.readFileSync(path.join(__dirname, 'copy_rules.json'), 'utf8')), '- Warm, direct, specific, human.', SIG);
+  const D = { l: { address: '4242 Practice Ln E', city: 'Practice', price: 650000, sellers: 'Sam and Alex Sample' }, stage: 'Under contract',
+    dates: [{ t: 'Inspection ends · Tue, Dec 8', seller: false }, { t: 'Movers come · Fri, Dec 11', seller: true }],
+    timeline: ['2026-12-01 · Mutual acceptance'], marketing: ['2026-12-02 · Just listed posts'],
+    offers: [{ buyers: 'Pat Buyer', agent: 'Riley Agent', price: '$640,000', financing: 'Conventional', status: 'Accepted' }, { buyers: 'Jo Other', agent: 'Kim Rival', price: '$655,000', financing: 'Cash', status: 'Received' }],
+    contacts: [["Buyer's agent", 'Riley Agent', 'riley@agents.example', '555-0101', 'Example Realty'], ['Lender', 'Lee Lender', 'lee@loans.example', '555-0102', ''], ['TC', 'Tess Coordinator', 'tess@tc.example', '', ''], ['Selling broker', 'Bo Broker', 'bo@brokers.example', '', '']],
+    mail: ['Dec 3 · Sam Sample <sam@home.example> · 4242 move date · We move out the 11th'], facts: ['Campaign files built in the editorial look'], sellerEmails: ['sam@home.example'] };
+  const D1 = Object.assign({}, D, { contacts: D.contacts.filter(c => c[0] !== 'Selling broker') });   // one confirmed buyer's agent
+  const ctx = k => W.writePrompt('4242 Practice Ln E', k, '', k === 'agent' ? D1 : D);
+  const sc = ctx('seller'), ac = ctx('agent'), tc = ctx('tc'), mc = ctx('marketing');
+  check('write: a seller update never carries the buyer side', ['Pat Buyer', 'Riley', 'Lee Lender', 'riley@', '555-0101', 'Kim Rival', 'Bo Broker'].filter(x => sc.includes(x)), []);
+  check('write: a seller update knows the offers’ terms and the dates', [sc.includes('$640,000'), sc.includes('Inspection ends'), sc.includes('Movers come')], [true, true, true]);
+  check('write: an agent email never carries the sellers, their dates or their email', ['Sam', 'Alex', 'Mutual acceptance', 'Movers come', 'move out', 'sam@'].filter(x => ac.includes(x)), []);
+  check('write: an agent email shows only that agent’s own offer', [ac.includes('$640,000'), ac.includes('$655,000'), ac.includes('Kim Rival'), ac.includes('Jo Other')], [true, false, false, false]);
+  check('write: an agent email is written for the one confirmed buyer’s agent (name only, no address)', W.draftTo('agent', D1), { name: 'Riley Agent' });
+  check('write: two people who could be the agent → written for nobody, no offer shown', [W.draftTo('agent', D), W.writePrompt('4242 Practice Ln E', 'agent', '', D).includes('$640,000')], [null, false]);
+  check('write: a similar name isn’t the same agent', W.writePrompt('4242 Practice Ln E', 'agent', '', Object.assign({}, D1, { offers: [Object.assign({}, D.offers[0], { agent: 'Riley Agentson' })] })).includes('$640,000'), false);
+  check('write: two offers from the same agent → neither is shown', W.writePrompt('4242 Practice Ln E', 'agent', '', Object.assign({}, D1, { offers: [D.offers[0], Object.assign({}, D.offers[0], { price: '$600,000' })] })).includes('Their offer'), false);
+  check('write: a TC reply knows the deal contacts and recent email', [tc.includes('Tess Coordinator'), tc.includes('move out')], [true, true]);
+  check('write: marketing never carries contacts, mail, offers or sellers', ['Riley', 'Tess', 'move out', '$640,000', '$655,000', 'Sam'].filter(x => mc.includes(x)), []);
+  check('write: privacy catches the buyer’s agent in a seller update', W.draftPrivacy('seller', 'Riley Agent said the inspection went well.', D), ['Riley Agent is the buyer’s agent']);
+  check('write: privacy catches a first name alone', W.draftPrivacy('seller', 'Riley said it went well.', D), ['Riley is the buyer’s agent']);
+  check('write: privacy catches any non-seller-side role', W.draftPrivacy('seller', 'Bo called today.', D), ['Bo is on the buyer’s side']);
+  check('write: privacy catches the lender’s phone in a seller update', W.draftPrivacy('seller', 'Call (555) 0102 with questions.', D).length > 0 || W.draftPrivacy('seller', 'Call 555-0102 with questions.', D).length > 0, true);
+  check('write: privacy catches each seller name in an agent email', [W.draftPrivacy('agent', 'Alex was thrilled.', D), W.draftPrivacy('agent', 'The Samples say hi.', D)], [['Alex is one of the sellers'], []]);
+  check('write: privacy catches the sellers’ email', W.draftPrivacy('agent', 'Reach them at sam@home.example', D).includes('the sellers’ email'), true);
+  check('write: an unconfirmed buyer-side contact is still caught in a seller update', W.draftPrivacy('seller', 'Jordan’s buyers loved it.', Object.assign({}, D, { contacts: [], block: { offers: [], contacts: [["Buyer's agent", 'Jordan Smith', '', '', '']] } })), ['Jordan is the buyer’s agent'.replace('the buyer’s agent', 'on the buyer’s side')]);
+  check('write: an offer filed without the unit is still caught', W.draftPrivacy('seller', 'Quinn called.', Object.assign({}, D, { offers: [], block: { offers: [{ buyers: 'Quinn Plantedbuyer', agent: '' }], contacts: [] } })), ['Quinn is on the buyer’s side']);
+  check('write: whole words only ("same" is not Sam)', W.draftPrivacy('agent', 'Same time next week works.', D), []);
+  check('write: a clean seller update passes', W.draftPrivacy('seller', 'Your inspection period ends Tuesday, December 8. I’ll let you know as soon as we hear back.', D), []);
+  check('write: copy rules flag AI credit in a seller update', W.copyFindings('seller', 'Good news: the system booked a new showing.').some(x => x.level === 'error'), true);
+  check('write: copy rules allow Chris’s direct line', W.copyFindings('seller', 'Call me at (253) 335-5630.').filter(x => x.level === 'error'), []);
+  check('write: a [blank] left by the writer blocks saving, every kind', ['seller', 'tc', 'agent', 'marketing'].map(k => W.copyFindings(k, 'The appraisal is on [appraisal date].').some(x => x.level === 'error' && /blank/.test(x.why))), [true, true, true, true]);
+  check('write: the prompt carries the voice guide and only that audience’s facts', [sc.includes('Warm, direct, specific, human'), sc.includes('Riley')], [true, false]);
+  const ws = grab('writeSheet'), wg = grab('writeGo'), wo = grab('writeOut'), dv = grab('deskView');
+  {
+    const HOME = '13157 175th Ave E #P2', st = { sheet: { offers: [['', HOME, 'Pat Buyer', 'Riley Agent', '', 465000, 'FHA', '', '', 'Received'], ['', '13157 175th Ave E #P3', 'Jo Other', 'Kim Rival', '', 470000, 'Cash', '', '', 'Received']] },
+      inbox: [{ deal: HOME, subject: 'Re: 13157 175th inspection', from: 'tc@example.invalid', snippet: 'ours' }, { deal: '13157 Other Rd', subject: '13157 Other Rd docs', snippet: 'same number, other street' },
+        { deal: '', subject: 'Invoice 13157 for your account', snippet: 'digits only' }, { deal: HOME, homes: [HOME, '13157 175th Ave E #P3'], subject: 'P2 and P3', snippet: 'two homes' }] };
+    const contacts = [Object.assign([HOME, "Buyer's agent", 'Riley Agent', 'riley@example.invalid', '', ''], { ok: true }), Object.assign([HOME, 'Lender', 'Unconfirmed Lender', 'l@example.invalid', '', ''], { ok: false }), Object.assign(['13157 175th Ave E #P3', 'TC', 'Other Unit TC', 'o@example.invalid', '', ''], { ok: true })];
+    const DF = new Function('S', 'listings', 'stageOf', 'shadowRows', 'ohList', 'offersFor', 'money', 'dealContacts', 'filesFor', 'day', 'dueAt', 'sameHome', grabConst('ROADS') + '\n' + ['homeKey', 'cityKey', 'draftFacts'].map(grab).join('\n') + '; return draftFacts;')(
+      st, () => [{ address: HOME, city: 'Bonney Lake' }], () => ({ key: 'live', label: 'Live' }), () => [], () => [], () => st.sheet.offers, n => '$' + n, () => contacts, () => null, () => '', () => 0, () => true);
+    const f = DF(HOME);
+    check('facts: only this unit’s offers', f.offers.map(o => o.agent), ['Riley Agent']);
+    check('facts: only contacts you confirmed on this unit', f.contacts.map(c => c[1]), ['Riley Agent']);
+    check('facts: no inbox email reaches a draft, even one the inbox sort tied to this home (a guess, not a link)', f.mail, []);
+    { // Codex @ 971f168: a thread that names a different unit, when only one unit is loaded, still never reaches the prompt
+      const st2 = { sheet: { offers: [] }, inbox: [{ deal: HOME, subject: 'Re: 13157 175th Ave E #P5 docs', from: 'tc@example.invalid', snippet: 'Unit P5 closing papers' }] };
+      const f2 = new Function('S', 'listings', 'stageOf', 'shadowRows', 'ohList', 'offersFor', 'money', 'dealContacts', 'filesFor', 'day', 'dueAt', 'sameHome', grabConst('ROADS') + '\n' + ['homeKey', 'cityKey', 'draftFacts'].map(grab).join('\n') + '; return draftFacts;')(
+        st2, () => [{ address: HOME, city: 'Bonney Lake' }], () => ({ key: 'live', label: 'Live' }), () => [], () => [], () => [], n => '$' + n, () => [], () => null, () => '', () => 0, () => true)(HOME);
+      check('facts: email about another unit, sorted to the only loaded unit, stays out', [f2.mail, JSON.stringify(f2).includes('P5')], [[], false]); }
+  }
+  check('write: To is blank on every saved draft', /mail\('draft', \{ to: \[\], subject/.test(wo) && !/to\.email/.test(wo + ws), true);
+  check('write: unsaved edits say they’re on this device only, and the note follows each edit', /Kept on this device only<\/b> until you tap Save to Gmail drafts/.test(ws) && /kept\.innerHTML = \(dup \?/.test(ws), true);
+  check('write: drawing the sheet makes no AI call', /caps\.sample\.json|engine\(/.test(ws + dv + grab('draftFacts')), false);
+  check('write: one Write at a time (a double tap is one call)', /if \(WRITING\[key\]\) return;/.test(wg) && /WRITING\[key\] = 1;/.test(wg), true);
+  check('write: Write again never throws away edits on one tap', /edited && \(!writeGo\.sure/.test(wg), true);
+  check('write: an answer that arrives after Chris moved on is kept, not drawn over his screen', /if \(here\(\)\) writeSheet\(a, kind\); else toast/.test(wg), true);
+  check('write: a saved draft is not saved twice', /already in your Gmail drafts/.test(wo), true);
+  check('write: the AI call is only in Write it', /caps\.sample\.json\(writePrompt/.test(wg), true);
+  check('write: nothing sends; it saves a Gmail draft or copies', [/mail\('send'|send_message/.test(wo), /mail\('draft'/.test(wo)], [false, true]);
+  check('write: saving re-checks privacy first', /draftPrivacy\(kind, subject/.test(wo), true);
 }
 if (/function listingSheet\(|data-act="listingold"|a === 'listingold'/.test(html)) fails.push('the retired listingSheet or its "All tools" link is still in the Office');
 if (!/else if \(a === 'socfresh'\)[^\n]*deskView\(x\)/.test(html)) fails.push('Create social posts no longer re-draws the listing screen');

@@ -1,0 +1,60 @@
+// Desk notes on every signed-in device (engine side): node source/apps-script/test_desk_notes.js
+// Runs the real Code.gs in the practice simulator, on a fictional listing. Nothing here touches Google.
+'use strict';
+const { loadEngine, Book } = require('../practice/gas_sim'), F = require('../practice/fixture');
+const KEY = 'practice-office-key-0123456789abcdef', HOME = '4242 Practice Ln E', DESK = 'L-4242';
+let n = 0; const fails = [];
+const check = (what, got, want) => { n++; const a = JSON.stringify(got), b = JSON.stringify(want); if (a !== b) fails.push(what + ': got ' + a + ', want ' + b); };
+function fresh(extra) {
+  const data = F.data(); if (extra) extra(data);
+  const book = new Book('P', data);
+  const E = loadEngine({ books: { P: book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
+  const call = b => E.post(Object.assign({ type: 'office', key: KEY, op: 'deskNote', desk: DESK, address: HOME }, b));
+  return { E, book, call, tab: name => (book.sheets && book.sheets[name]) ? book.sheets[name].rows : (book.getSheetByName(name) ? book.getSheetByName(name).getDataRange().getValues() : null) };
+}
+let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
+
+{ // the basics: empty, save, read back, next save, a retry lands once, an old base never overwrites
+  const { call, tab } = fresh();
+  check('nothing saved yet', call({ action: 'get' }).notes, {});
+  const s1 = call({ action: 'save', note: 'homeBookNote', text: 'First practice note', base: 0, opId: 'op-a-00000001' });
+  check('first save', [s1.ok, s1.rev, s1.notes.homeBookNote.text], [true, 1, 'First practice note']);
+  check('second device reads it', call({ action: 'get' }).notes.homeBookNote.text, 'First practice note');
+  check('retry of the same save lands once', [call({ action: 'save', note: 'homeBookNote', text: 'First practice note', base: 0, opId: 'op-a-00000001' }).same, tab('Desk notes').length], [true, 2]);
+  const s2 = call({ action: 'save', note: 'homeBookNote', text: 'Second, line one\nline two', base: 1, opId: 'op-a-00000002' });
+  check('next save keeps its line breaks', [s2.ok, s2.rev, s2.notes.homeBookNote.text], [true, 2, 'Second, line one\nline two']);
+  const stale = call({ action: 'save', note: 'homeBookNote', text: 'Edited from version 1 elsewhere', base: 1, opId: 'op-b-00000001' });
+  check('a save from an older version is a conflict, nothing written', [stale.ok, stale.conflict, stale.current.text, stale.current.rev, call({ action: 'get' }).notes.homeBookNote.text], [false, true, 'Second, line one\nline two', 2, 'Second, line one\nline two']);
+  check('every change keeps the version it replaced', tab('Desk notes history').slice(1).map(r => [r[4], r[5]]), [['First practice note', 1]]);
+  check('the two notes are separate', call({ action: 'save', note: 'closingNote', text: 'Closing', base: 0, opId: id() }).notes.closingNote.rev, 1);
+  check('a formula-looking note is stored as text and read back as typed', call({ action: 'save', note: 'closingNote', text: '=HYPERLINK("x")', base: 1, opId: id() }).notes.closingNote.text, '=HYPERLINK("x")');
+  check('the note row records the account the engine runs as', tab('Desk notes')[1][6], 'agent@practice.invalid');
+}
+{ // every save is bound server-side: password, Desk, home, note, version and save id are all required
+  const { E, call, tab } = fresh();
+  check('wrong office password', E.post({ type: 'office', key: 'nope', op: 'deskNote', action: 'get', desk: DESK, address: HOME }).reason, 'locked');
+  const held = b => { const r = call(b); return [r.ok, !!r.hold]; };
+  check('no Desk named (a legacy or hand-made request)', held({ action: 'save', desk: undefined, note: 'homeBookNote', text: 'x', base: 0, opId: id() }), [false, true]);
+  check('no home named', held({ action: 'save', address: '', note: 'homeBookNote', text: 'x', base: 0, opId: id() }), [false, true]);
+  check('a home not on Listings', held({ action: 'save', address: '1 Nowhere Rd', note: 'homeBookNote', text: 'x', base: 0, opId: id() }), [false, true]);
+  check('no version (base) given', held({ action: 'save', note: 'homeBookNote', text: 'x', opId: id() }), [false, true]);
+  check('a version written as text', held({ action: 'save', note: 'homeBookNote', text: 'x', base: '0', opId: id() }), [false, true]);
+  check('no save id', held({ action: 'save', note: 'homeBookNote', text: 'x', base: 0 }), [false, true]);
+  check('a field that isn’t a Desk note', held({ action: 'save', note: 'price', text: '1', base: 0, opId: id() }), [false, true]);
+  check('nothing was written by any refused save', tab('Desk notes') ? tab('Desk notes').length : 1, 1);
+  call({ action: 'save', note: 'homeBookNote', text: 'Bound to 4242', base: 0, opId: id() });
+}
+{ // a Desk stays bound to the home it first saved for
+  const { call, tab } = fresh(d => d.Listings.push(['5151 Other Practice Way', 'Practice', 1, 'Active', '', '', '', '', '']));
+  call({ action: 'save', note: 'homeBookNote', text: 'Bound to 4242', base: 0, opId: id() });
+  const r = call({ action: 'save', address: '5151 Other Practice Way', note: 'homeBookNote', text: 'Wrong home', base: 1, opId: id() });
+  check('the same Desk can’t write to another home', [r.ok, !!r.hold, tab('Desk notes')[1][3]], [false, true, 'Bound to 4242']);
+  check('or read another home’s notes under its id', [call({ action: 'get', address: '5151 Other Practice Way' }).ok], [false]);
+}
+{ // two Listings rows for one home, a removed row, and the off switch
+  check('two Listings rows for the home: held', (() => { const { call } = fresh(d => d.Listings.push([HOME, 'Practice', 1, 'Active', '', '', '', '', ''])); return call({ action: 'get' }).hold; })(), true);
+  const { E, call } = fresh(); E.props.DESK_NOTES_OFF = '1';
+  check('DESK_NOTES_OFF: held, the Desk keeps notes on the device', [call({ action: 'get' }).ok, call({ action: 'get' }).hold], [false, true]);
+}
+if (fails.length) { console.log('Desk notes (engine): ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
+console.log('Desk notes (engine): all ' + n + ' passed');

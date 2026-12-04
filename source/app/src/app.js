@@ -133,6 +133,7 @@ function loadLocal() { try { const s = localStorage.getItem('lc.state'); return 
 async function connect() {
   const got = await Promise.all(['user', 'sample', 'downloads', 'db', 'mcp'].map(n => claude.use(n).catch(() => null)));
   caps.user = got[0]; caps.sample = got[1]; caps.downloads = got[2]; caps.db = got[3]; caps.mcp = got[4];
+  if (!caps.db && NOTE_SYNC) { notesPull(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') notesPull(); }); }   // web Desk: notes from your other devices
   if (caps.db) {
     const timer = setTimeout(() => {}, 10000);
     remoteUnsub = caps.db.doc('concierge/state').onSnapshot(snap => {
@@ -758,7 +759,7 @@ function deskShell(tab, body) {
   const l = L();
   const dom = l.history.filter(h => h.to === 'active')[0];
   const tabs = [['desk', 'Overview'], ['desk-facts', 'Facts'], ['desk-activity', 'Everything handled'], ['desk-kit', 'Print & present'], ['setup', 'Setup']];   // the builder tabs (how it runs, the scenario, system and tests) stay reachable from Setup, out of Chris's way
-  return `<div class="private desk">${DB.clockOffset ? `<div class="banner" style="text-align:center">Simulated time: <b>${when(E.now())}</b> · <button class="btn text small" data-act="clock-reset">Back to now</button></div>` : ''}${caps.db ? '' : `<div class="banner noprint" data-here-only style="text-align:center">${esc(DESK_HERE_ONLY)}</div>`}<div class="wrap"><div class="top"><span class="mark">THE DESK</span><span class="small">${greeting()}, ${esc(T().agent.name.split(' ')[0])}</span></div>
+  return `<div class="private desk">${DB.clockOffset ? `<div class="banner" style="text-align:center">Simulated time: <b>${when(E.now())}</b> · <button class="btn text small" data-act="clock-reset">Back to now</button></div>` : ''}${caps.db ? '' : `<div class="banner noprint" data-here-only style="text-align:center">${esc(NOTE_SYNC ? DESK_NOTES_SYNC : DESK_HERE_ONLY)}</div>`}<div class="wrap"><div class="top"><span class="mark">THE DESK</span><span class="small">${greeting()}, ${esc(T().agent.name.split(' ')[0])}</span></div>
   <div class="dhero">${img('front-dusk', '')}<div class="scrim"></div><div class="c"><div><div class="eyebrow">The Desk · ${esc(realStage() || (ui.listRows ? (dom ? 'Day ' + Math.max(1, Math.ceil((E.now() - dom.at) / 864e5)) + ' on market' : LC.STATES[l.state]) : 'Checking status…'))}</div><h1>${esc(street())}</h1></div>
     <div class="small" style="display:flex;gap:8px;align-items:center"><span class="dot" style="color:#B8D4B2"></span>Concierge is running · ${esc(realStage() || (ui.listRows ? LC.STATES[l.state] : 'checking status…'))}</div></div></div>
   <nav class="tabs" aria-label="Desk">${tabs.map(([h, n]) => `<a href="#${h}" ${tab === h ? 'aria-current="page"' : ''}>${n}</a>`).join('')}</nav>

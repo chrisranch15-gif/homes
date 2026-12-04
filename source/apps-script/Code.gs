@@ -1385,8 +1385,55 @@ function officePost_(d) {
       for (let i = 1; i < rows.length; i++) if (String(rows[i][0]).toUpperCase() === code) { sh.getRange(i + 1, 7).setValue(d.date ? new Date(d.date + 'T12:00:00') : ''); return { ok: true }; }
       return { ok: false, reason: 'No seller with that code' };
     }
+    if (d.op === 'deskNote') return deskNote_(d);            // Desk notes on every signed-in device (office.ranchpnw.com/desk)
     return { ok: false, reason: 'unknown' };
   } catch (err) { return { ok: false, reason: String(err && err.message || err).slice(0, 300) }; }
+}
+/* ---------- Desk notes: the web Desk's two notes, kept in the Sheet so every signed-in device shows the same one (Dec 4, 2026) ----------
+   Notes only; everything else in the web Desk stays on the device. Every save is checked here, not trusted from the page:
+   - it arrives on the office route, so the office password was checked (officePost_), and it's recorded under the account the engine runs as;
+   - it names its Desk and home, the home must be exactly one live row on Listings, and a Desk stays bound to the home it first saved for;
+   - it names one of the two notes, the version it was edited from (base) and its own save id (opId). Anything missing is refused
+     with hold: true, and the Desk keeps the note on the device. A retried save (same opId) lands once; a save from an older version
+     never overwrites a newer one: it comes back as a conflict with the saved text, for Chris to choose.
+   Every change copies the version it replaces to "Desk notes history", so any earlier note can be put back.
+   Turn it off with the Script property DESK_NOTES_OFF=1: the Desk then keeps notes on the device, as before. */
+const DESK_NOTE_HEADERS = ['Desk', 'Address', 'Note', 'Text', 'Version', 'Saved', 'By', 'Save id'];
+const DESK_NOTE_HISTORY = ['Replaced', 'Desk', 'Address', 'Note', 'Text', 'Version', 'Saved', 'By', 'Save id'];
+const DESK_NOTE_FIELDS = { closingNote: 'Closing note', homeBookNote: 'Home book note' };
+function deskNoteText_(t) { t = String(t == null ? '' : t).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, 4000); return /^[=+@-]/.test(t) ? "'" + t : t; }   // never a formula
+function deskNoteRead_(t) { t = String(t == null ? '' : t); return /^'[=+@-]/.test(t) ? t.slice(1) : t; }
+function deskNote_(d) {
+  const hold = reason => ({ ok: false, hold: true, reason: reason });
+  if (PropertiesService.getScriptProperties().getProperty('DESK_NOTES_OFF')) return hold('Desk notes are kept on each device for now.');
+  const desk = String(d.desk || ''), home = homeKey_(d.address);
+  if (!/^L-[A-Za-z0-9-]{1,40}$/.test(desk) || !home) return hold('This save doesn\u2019t say which Desk and home it\u2019s for.');
+  const listed = tab_('Listings', ['Address']).getDataRange().getDisplayValues().slice(1)
+    .filter(r => r[0] && homeKey_(r[0]) === home && !/^removed$/i.test(String(r[3] || '').trim()));
+  if (listed.length !== 1) return hold(listed.length ? 'This home is on more than one Listings row.' : 'This home isn\u2019t on the Listings tab.');
+  const me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase(), sh = tab_('Desk notes', DESK_NOTE_HEADERS);
+  const rows = () => sh.getDataRange().getValues().slice(1).map((r, i) => ({ r: r, at: i + 2 })).filter(x => x.r[0] === desk);
+  const view = list => { const o = {}; list.forEach(x => { o[x.r[2]] = { text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, saved: x.r[5] ? new Date(x.r[5]).getTime() : 0 }; }); return o; };
+  const bound = list => { const b = list.find(x => homeKey_(x.r[1]) !== home); if (b) return 'This Desk\u2019s notes belong to another home.';
+    const o = list.find(x => x.r[6] && String(x.r[6]).toLowerCase() !== me); return o ? 'These notes were saved under another account.' : ''; };
+  let list = rows(), wrong = bound(list); if (wrong) return hold(wrong);
+  if (d.action === 'get') return { ok: true, notes: view(list) };
+  if (d.action !== 'save') return hold('Unknown note action.');
+  const note = String(d.note || ''), base = d.base, op = String(d.opId || '');
+  if (!Object.prototype.hasOwnProperty.call(DESK_NOTE_FIELDS, note)) return hold('That isn\u2019t one of the Desk notes.');
+  if (typeof base !== 'number' || !Number.isInteger(base) || base < 0) return hold('This save doesn\u2019t say which version it was edited from.');
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(op)) return hold('This save has no save id.');
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, hold: true, retry: true, reason: 'Busy for a moment.' };
+  try {
+    list = rows(); wrong = bound(list); if (wrong) return hold(wrong);
+    const cur = list.find(x => x.r[2] === note), rev = cur ? Number(cur.r[4]) || 0 : 0;
+    if (cur && String(cur.r[7]) === op) return { ok: true, rev: rev, same: true, notes: view(list) };   // a retry of a save that already landed
+    if (base !== rev) return { ok: false, conflict: true, current: view(list)[note] || { text: '', rev: 0, saved: 0 }, notes: view(list) };
+    const row = [desk, listed[0][0], note, deskNoteText_(d.text), rev + 1, new Date(), me, op];
+    if (cur) { tab_('Desk notes history', DESK_NOTE_HISTORY).appendRow([new Date()].concat(cur.r.slice(0, 8))); sh.getRange(cur.at, 1, 1, 8).setValues([row]); }
+    else sh.appendRow(row);
+    return { ok: true, rev: rev + 1, notes: view(rows()) };
+  } finally { lock.releaseLock(); }
 }
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 

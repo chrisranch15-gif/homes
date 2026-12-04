@@ -6,6 +6,10 @@
 3. Vacant, occupied or staged recorded on the Listings row.
 4. Page words stay "draft" (photos and facts only) until the sellers' story is in and Chris approves.
 5. Build page, pieces, portal and the listed social set; look at every piece like a senior designer; ship.
+   The seller portal is set up at every launch without asking (Chris, Dec 4, 2026: "I don't want it to send anything
+   to her directly. I just want all that stuff set up as soon as we take a listing."): give the seller a Sellers tab row
+   with a code, put the code and page on the Listings row, open the portal with that code to check it shows only their
+   home, and note the code for Chris in the Office. Nothing is ever sent to the seller; Chris shares the code himself.
 6. Nothing public or indexed until it has an MLS number and Chris's OK. Never send or post.
 
 Read `source/marketing/brain/brain.md` first. Also follow `locked-rules.md` and `improve.md`, and CLAUDE.md

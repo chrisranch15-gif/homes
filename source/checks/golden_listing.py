@@ -37,7 +37,7 @@ def run_build(t, L):
     if os.path.exists(out): os.remove(out)
     return subprocess.run([sys.executable, os.path.join(t, 'source', 'public-site', 'listing.py'), L['key']], capture_output=True, text=True, cwd=t)
 
-def refuses(t, L, why):   # the build must stop, and leave no page behind
+def refuses(t, L, why):   # the build must stop and write no page (an older page already there is the publish gate's job, below)
     r = run_build(t, L); check(r.returncode != 0 and not os.path.exists(os.path.join(t, L['key'] + '.html')), why)
 
 def build(t, L):
@@ -101,14 +101,34 @@ def main():
         browser(os.path.join(t, L['key'] + '.html'), t)
         # the public page needs an MLS number, a real price and a recorded go-ahead (Codex, PR 13)
         h0 = build(t, dict(L, price=None)); check('Price coming soon' in visible(h0) and 'noindex' in robots(h0), 'no price and no MLS number builds a noindex Coming soon preview')
-        refuses(t, dict(L, price=None, mls='9999999', status='Active', release='2026-12-04 Chris'), 'an MLS number with no price refuses to build')
-        refuses(t, dict(L, price=0, mls='9999999', status='Active', release='2026-12-04 Chris'), 'a zero price refuses to build')
-        refuses(t, dict(L, price='725000', mls='9999999', status='Active', release='2026-12-04 Chris'), 'a price written as text refuses to build')
-        refuses(t, dict(L, mls='9999999', status='Active'), 'an MLS number with no release refuses to build')
-        L2 = dict(L, mls='9999999', status='Active', release='2026-12-04 Chris'); h2 = build(t, L2)
+        REL = {'by': 'Golden Test Broker', 'on': '2026-12-04', 'mls': '9999999'}
+        refuses(t, dict(L, price=None, mls='9999999', status='Active', release=REL), 'an MLS number with no price refuses to build')
+        refuses(t, dict(L, price=0, mls='9999999', status='Active', release=REL), 'a zero price refuses to build')
+        refuses(t, dict(L, price='725000', mls='9999999', status='Active', release=REL), 'a price written as text refuses to build')
+        refuses(t, dict(L, mls='9999999', status='Active'), 'an MLS number with no release record refuses to build')
+        for bad, what in [(True, 'true'), ('2026-12-04 Chris', 'free text'), ({'by': '', 'on': '2026-12-04', 'mls': '9999999'}, 'no one named'),
+                          ({'by': 'Golden Test Broker', 'on': 'today', 'mls': '9999999'}, 'no real date'), ({'by': 'Golden Test Broker', 'on': '2026-12-04', 'mls': '1111111'}, 'another MLS number')]:
+            refuses(t, dict(L, mls='9999999', status='Active', release=bad), 'a release marker that is ' + what + ' is not a recorded go-ahead: refuses to build')
+        refuses(t, dict(L, mls='9999999', status='Coming soon', release=REL), 'an MLS number on a Coming soon listing (conflicting stage) refuses to build')
+        refuses(t, dict(L, mls='9999999', status='Preparing', release=REL), 'an MLS number on a Preparing listing refuses to build')
+        refuses(t, dict(L, status='Active'), 'Active with no MLS number (conflicting stage) refuses to build')
+        refuses(t, dict(L, mls='99-99', status='Active', release=dict(REL, mls='99-99')), 'a malformed MLS number refuses to build')
+        refuses(t, dict(L, mls=True, status='Active', release=REL), 'an MLS number that is not text refuses to build')
+        L2 = dict(L, mls='9999999', status='Active', release=REL); h2 = build(t, L2)
         check('noindex' not in robots(h2), 'with an MLS number the page can be indexed')
         check('9999999' in visible(h2), 'the MLS number shows once it exists')
         browser(os.path.join(t, L2['key'] + '.html'), t)   # the active page gets the same phone and desktop checks
+        # an old indexable page left behind when its listing stops passing can never be promoted: the publish gate blocks it
+        gate = lambda: subprocess.run([sys.executable, os.path.join(t, 'source', 'checks', 'publish_gate.py'), t], capture_output=True, text=True)
+        g = gate(); check(g.returncode == 0, 'the publish gate passes the valid indexable page' + ('' if g.returncode == 0 else ': ' + g.stdout[-300:]))
+        json.dump(dict(L2, release=None), open(os.path.join(t, 'source', 'listings', L2['key'] + '.json'), 'w'))
+        r = subprocess.run([sys.executable, os.path.join(t, 'source', 'public-site', 'listing.py'), L2['key']], capture_output=True, text=True, cwd=t)
+        old = os.path.join(t, L2['key'] + '.html')
+        check(r.returncode != 0 and os.path.exists(old) and 'noindex' not in robots(open(old).read()), 'setup: the failed build left the earlier indexable page in place (nothing is deleted)')
+        g = gate(); check(g.returncode != 0 and L2['key'] + '.html' in g.stdout, 'the publish gate blocks that stale indexable page')
+        json.dump(L2, open(os.path.join(t, 'source', 'listings', L2['key'] + '.json'), 'w'))
+        open(old, 'a').write('<!-- edited by hand -->')
+        g = gate(); check(g.returncode != 0 and 'stale or edited' in g.stdout, 'and blocks an indexable page that differs from what the builder makes now')
     finally:
         shutil.rmtree(t, ignore_errors=True)
     print(('FAILED: ' + str(len(fails))) if fails else 'PASS: the golden listing builds, reads right and opens on phone and desktop')

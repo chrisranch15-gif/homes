@@ -7,7 +7,7 @@
  "beds": 2,
  "baths": "1.5",
  "sqft": 1132,
- "release": "Public before Dec 4, 2026 (already live on homes.ranchpnw.com; Chris approved at launch)",
+ "release": {"by": "Chris Ranch", "on": "2026-12-04", "mls": "2583514", "note": "Recorded Dec 4, 2026 for a page already live on homes.ranchpnw.com before this record existed (Chris approved at launch)."},
  "mls": "2583514",
  "status": "Active",
  "credit": "",

@@ -1,26 +1,48 @@
 """Builds a listing page for any home from source/listings/<key>.json and its photos in photos/<key>/.
    python3 source/public-site/listing.py 11532   ->  <key>.html at the site root (homes.ranchpnw.com/<key>)
    Agent details come from AGENT, never from the page, so other agents can reuse it."""
-import html, json, os, sys
+import datetime, html, json, os, re, sys
 R = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 API = 'https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_TPJ3DIXYYRiLP7RiNlBvv5HfQMxfy82jS88ihRab7Duu/exec'
 AGENT = {'name': 'Chris Ranch', 'team': 'The Ranch Real Estate Group', 'phone': '(253) 335-5630', 'tel': '2533355630',
          'brokerage': 'Keller Williams Realty Puget Sound', 'photo': 'photos/chris-ranch-800.webp', 'origin': 'https://homes.ranchpnw.com'}
 E = html.escape
 
-def build(key):
+LISTED = ('Active', 'Pending', 'Sold')   # stages that can be on NWMLS; Coming soon / Preparing never carry an MLS number
+
+def refusal(L):
+    """Why this listing may not build, or None. Only a Coming soon preview (no MLS number, noindex) may go up without a price.
+    The indexable page needs a well-formed MLS number, a real price, a listed status, and a structured release record for this
+    MLS number: {"by": who gave the go-ahead, "on": "YYYY-MM-DD", "mls": the same number}. The record is what the broker's
+    go-ahead is written into at publication; a builder comment, a boolean or free text never counts (Codex review of PR 13, Dec 4, 2026)."""
+    pr = L.get('price'); priced = isinstance(pr, (int, float)) and not isinstance(pr, bool) and pr > 0
+    if pr is not None and not priced: return f'price must be a positive number, not {pr!r}'
+    mls, status = L.get('mls'), str(L.get('status') or '').strip()
+    if not mls:
+        if status in LISTED: return f'status is {status} but there is no MLS number; a preview must not claim a listed stage'
+        return None
+    if not isinstance(mls, str) or not re.fullmatch(r'\d{6,10}', mls): return f'MLS number must be 6 to 10 digits, not {mls!r}'
+    if not priced: return 'has an MLS number but no price; the public page needs both'
+    if status not in LISTED: return f'has an MLS number but status is {status or "empty"!r}; Coming soon and Preparing stay previews'
+    rel = L.get('release')
+    if not isinstance(rel, dict): return 'has an MLS number but no release record ({"by", "on", "mls"}: who approved going public, and when)'
+    if not isinstance(rel.get('by'), str) or not rel['by'].strip(): return 'release record has no "by" (who gave the go-ahead)'
+    try: datetime.date.fromisoformat(str(rel.get('on')))
+    except ValueError: return f'release record "on" must be a date (YYYY-MM-DD), not {rel.get("on")!r}'
+    if rel.get('mls') != mls: return f'release record is for MLS {rel.get("mls")!r}, not this listing\'s {mls}'
+    return None
+
+def indexable(page): return '<meta name="robots" content="noindex' not in page
+
+def build(key, out=None):
     L = json.load(open(os.path.join(R, 'source/listings', key + '.json')))
     P = {p['slug']: p for p in json.load(open(os.path.join(R, 'photos', key, 'index.json')))['photos']}
     ph = lambda s, w='': f'photos/{key}/{s}{"-800" if w else ""}.webp'
     title_of = lambda s: P[s]['title'] if s in P else s
     A = AGENT; addr = L['address']; place = f"{L['city']}, {L['state']}"
+    why = refusal(L)
+    if why: raise SystemExit(f'{key}: {why}')
     pr = L.get('price'); priced = isinstance(pr, (int, float)) and not isinstance(pr, bool) and pr > 0
-    if pr is not None and not priced: raise SystemExit(f'{key}: price must be a positive number, not {pr!r}')
-    # Only a Coming soon preview (no MLS number, noindex) may go up without a price ('Price coming soon').
-    # The public, indexable page needs an MLS number, a real price and a recorded go-ahead ('release': who and when),
-    # so adding an MLS number alone never publishes a page (Codex review of PR 13, Dec 3, 2026).
-    if L.get('mls') and not priced: raise SystemExit(f'{key}: has an MLS number but no price; the public page needs both')
-    if L.get('mls') and not str(L.get('release') or '').strip(): raise SystemExit(f'{key}: has an MLS number but no release (who approved going public, and when)')
     price = '${:,.0f}'.format(pr) if priced else 'Price coming soon'; land = L.get('kind') == 'land'
     soon = not L.get('mls')  # not on NWMLS yet: private preview, noindex, no MLS number
     sq = L.get('sqft') if not L.get('sqft_note') else None  # sqft_note = sources disagree; stays hidden until confirmed
@@ -150,8 +172,8 @@ $('#lf').onsubmit=async e=>{{e.preventDefault();const f=e.target,v=n=>(f.element
   if(!r.ok)throw new Error(r.reason||'');f.style.display='none';$('#ok').textContent=OK[T];$('#ok').style.display='block';$('#ok').focus()}}
  catch(x){{b.disabled=false;b.textContent=LABEL[T];$('#er').textContent=(x.message||"That didn't go through.")+' You can also text {E(A['phone'])}.'}}}};
 </script></body></html>'''
-    open(os.path.join(R, key + '.html'), 'w').write(page)
-    return key + '.html'
+    dest = os.path.join(out or R, key + '.html'); open(dest, 'w').write(page)   # out: a staging folder (publish_gate.py)
+    return dest if out else key + '.html'
 
 if __name__ == '__main__':
     for k in sys.argv[1:]: print('built', build(k))

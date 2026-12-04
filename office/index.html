@@ -283,45 +283,69 @@ function plainSort(t, ls, AUTO) {
   if (t.replied && out.kind !== 'auto') Object.assign(out, { urgency: 'fyi', why: 'You replied last' + (out.why ? ' · ' + out.why : '') });
   return out;
 }
+// The inbox shows from Gmail's summaries first, in one wait (the two inbox searches and the sent search, side by side), and
+// reads whole threads only where the summary can't settle the sort: a back-and-forth whose newest message is an automated
+// notice, one the sent search marks answered though someone else wrote last, and threads that look like deals (to see every
+// home they name). Those rows say "Checking the thread" until that read lands; a thread the summary may have misread (newest
+// message automated, or answered-or-not unclear) is never folded under FYI until it is read.
+// The full conversation itself loads when Read is tapped (readSheet). (Chris, Dec 3, 2026: summaries first, the whole thread on Read.)
+let INBOX_LOAD = 0;   // each load gets its own number: a slow check from an older load never lands on a newer list
+const INBOX_AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;   // automated senders: their message is never the one a reply goes to
+function sortInbox(th, AUTO) {   // plain rules, no AI (Chris, Dec 2, 2026: opening or refreshing the inbox makes zero model calls; AI help is a button he taps)
+  const list = th.slice(0, 60), triage = list.map((t, i) => Object.assign({ i }, plainSort(t, listings(), AUTO)));
+  const rank = { now: 0, today: 1, fyi: 2, later: 3, skip: 4 }, krank = { deal: 0, lead: 1, person: 2, auto: 3 };
+  return list.map((t, i) => Object.assign(t, triage[i]))
+    .filter(t => t.urgency !== 'skip').sort((a, b) => (rank[a.urgency] - rank[b.urgency]) || ((krank[a.kind] ?? 2) - (krank[b.kind] ?? 2)) || ((Date.parse(b.date) || 0) - (Date.parse(a.date) || 0)));
+}
 async function loadInbox() {
+  const me = ++INBOX_LOAD, mine = () => me === INBOX_LOAD;
   S.busy.inbox = true; render();
   try {
     const nums = listings().map(l => (String(l.address).match(/^\d{3,6}/) || [])[0]).filter(Boolean);
     const q1 = `in:inbox newer_than:6d -category:promotions -category:social -from:me`;
     const q2 = `in:inbox newer_than:14d -from:me (${DEAL_WORDS}${nums.length ? ' OR ' + nums.join(' OR ') : ''})`;
-    const [p1, p2] = await Promise.all([q1, q2].map(q => tool('Gmail', 'search_threads', { query: q, pageSize: 50, view: 'THREAD_VIEW_SUMMARY' }).catch(() => null)));
+    const [p1, p2, sp] = await Promise.all([q1, q2, 'in:sent newer_than:14d'].map(q => tool('Gmail', 'search_threads', { query: q, pageSize: 50, view: 'THREAD_VIEW_SUMMARY' }).catch(() => null)));
+    if (!mine()) return;
+    if (!p1 && !p2) throw new Error('Gmail didn’t answer. Tap Refresh to try again.');   // never "caught up" when the inbox wasn't read
+    // a search that failed is said out loud: the list is what loaded, not the whole inbox (Codex, Dec 4)
+    S.partial = [!p1 ? 'your last 6 days of email' : '', !p2 ? 'the deal search' : ''].filter(Boolean); S.noSent = !sp;
+    S.err.inbox = '';
     const seen = {}, th = [];
     [p2, p1].forEach(p => ((p && p.threads) || []).forEach(t => { if (seen[t.id]) return; seen[t.id] = 1;
       const m = (t.messages || []).slice(-1)[0] || {}; if (!m.id) return;
-      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 1, url: t.viewUrl || m.viewUrl, replied: ME.test(m.sender || '') }); }));
+      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 0, url: t.viewUrl || m.viewUrl, replied: ME.test(m.sender || '') }); }));
     // threads Chris has answered since their last incoming message
-    try {
-      const sp = await tool('Gmail', 'search_threads', { query: 'in:sent newer_than:14d', pageSize: 50, view: 'THREAD_VIEW_SUMMARY' });
-      const sent = {}; ((sp && sp.threads) || []).forEach(t => { const ds = (t.messages || []).map(m => Date.parse(m.date)).filter(n => !isNaN(n)); sent[t.id] = ds.length ? Math.max(...ds) : Infinity; });
-      th.forEach(t => { if (t.id in sent) { const got = Date.parse(t.date); if (isNaN(got) || sent[t.id] >= got) t.replied = true; } });
-    } catch (e) { }
+    const sent = {}; ((sp && sp.threads) || []).forEach(t => { const ds = (t.messages || []).map(m => Date.parse(m.date)).filter(n => !isNaN(n)); sent[t.id] = ds.length ? Math.max(...ds) : Infinity; });
+    th.forEach(t => { if (t.id in sent) { const got = Date.parse(t.date); if (isNaN(got) || sent[t.id] >= got) t.answered = true; } });
     th.sort((x, y) => (Date.parse(y.date) || 0) - (Date.parse(x.date) || 0));
     // in a back-and-forth, the last word that counts is the last one a person wrote (auto-replies and archive notices don't count)
-    const AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;
-    await Promise.all(th.filter(t => t.count > 1 || AUTO.test(t.from)).slice(0, 15).map(async t => { try {
+    const AUTO = INBOX_AUTO;
+    const DEALISH = new RegExp(DEAL_WORDS.replace(/[()"]/g, '').split(' OR ').join('|') + (nums.length ? '|' + nums.join('|') : ''), 'i');
+    const recheck = th.filter(t => t.count !== 1 && (AUTO.test(t.from) || (t.answered && !t.replied))).slice(0, 15), early = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
+    // first screen: the summary's own answer, never hiding a thread that is still being checked (an unconfirmed "answered" stays open)
+    // the sent search only says Chris wrote in the thread at some point: that alone never marks it replied. Not checked (over the
+    // 15-thread cap, or a one-message summary) stays open as "may need a reply" until a read confirms it.
+    th.forEach(t => { if (t.answered && !t.replied && recheck.indexOf(t) < 0) t.unsure = true; t.checking = recheck.indexOf(t) >= 0 && (t.count > 1 || t.answered) ? 'recheck' : recheck.indexOf(t) >= 0 || early.indexOf(t) >= 0 ? 'read' : ''; });   // with no message count, an automated notice is checked but stays folded
+    S.inbox = sortInbox(th, AUTO); S.inboxAt = Date.now(); S.busy.inbox = false; render();
+    // then, behind the list: read only what the summary couldn't settle
+    await Promise.all(recheck.map(async t => { if (!mine()) return; try {
       const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'MINIMAL' });
       const ms = ((g && g.messages) || []).filter(m => !AUTO.test(m.sender || ''));
-      const last = ms[ms.length - 1]; if (last) { t.replied = ME.test(last.sender || ''); if (!t.replied) { t.from = last.sender || t.from; t.snippet = last.snippet || t.snippet; t.date = last.date || t.date; } }
-    } catch (e) { } }));
-    // read the back-and-forth on threads that look like deals, so the sort knows where each one stands
-    const dealish = th.filter(t => new RegExp(DEAL_WORDS.replace(/[()"]/g, '').split(' OR ').join('|') + (nums.length ? '|' + nums.join('|') : ''), 'i').test(t.subject + ' ' + t.snippet)).slice(0, 6);
-    await Promise.all(dealish.map(async t => { try { const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'PLAIN_TEXT' });
+      const last = ms[ms.length - 1]; if (last) { t.replied = ME.test(last.sender || ''); delete t.unsure; if (!t.replied) { t.msgId = last.id || t.msgId; t.from = last.sender || t.from; t.snippet = last.snippet || t.snippet; t.date = last.date || t.date; t.target = 1; } }   // the row and the reply point at the same message
+      else if (t.answered) t.unsure = true;   // only automated messages came back: not settled
+    } catch (e) { if (t.answered) t.unsure = true; } }));   // the read failed: say so, never assume (an automated notice he never wrote in stays where it was)
+    if (!mine()) return;
+    // read the back-and-forth on threads that look like deals, so the sort knows where each one stands and every home they name
+    const dealish = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
+    await Promise.all(dealish.map(async t => { if (!mine()) return; try { const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'PLAIN_TEXT' });
       t.convo = ((g && g.messages) || []).slice(-4).map(m => `${ME.test(m.sender || '') ? 'CHRIS' : m.sender}: ${String(m.plaintextBody || m.snippet || '').replace(/\n>.*$/gs, '').replace(/\s+/g, ' ').slice(0, 500)}`).join('\n'); } catch (e) { } }));
-    const list = th.slice(0, 60);
-    // Sorted by plain rules, no AI (Chris, Dec 2, 2026: opening or refreshing the inbox makes zero model calls; AI help is a button he taps)
-    const triage = list.map((t, i) => Object.assign({ i }, plainSort(t, listings(), AUTO)));
-    const rank = { now: 0, today: 1, fyi: 2, later: 3, skip: 4 }, krank = { deal: 0, lead: 1, person: 2, auto: 3 };
-    S.inbox = list.map((t, i) => Object.assign(t, triage[i]))
-      .filter(t => t.urgency !== 'skip').sort((a, b) => (rank[a.urgency] - rank[b.urgency]) || ((krank[a.kind] ?? 2) - (krank[b.kind] ?? 2)) || ((Date.parse(b.date) || 0) - (Date.parse(a.date) || 0)));
-    S.inboxAt = Date.now();
-    store('inbox', JSON.stringify({ at: S.inboxAt, items: S.inbox }));
-  } catch (e) { S.err.inbox = e.message || String(e); }
-  S.busy.inbox = false; render();
+    if (!mine()) return;
+    th.forEach(t => { delete t.checking; delete t.answered; });   // t.unsure stays until a later load settles it
+    const was = (S.inbox || []).map(t => t.id).join();
+    S.inbox = sortInbox(th, AUTO); S.inboxAt = Date.now(); if (S.inbox.map(t => t.id).join() !== was) S.inboxMoved = Date.now();   // rows moved: a ✕ aimed at the old spot waits (see 'mdone')
+    if (!(S.partial || []).length && !S.noSent) store('inbox', JSON.stringify({ at: S.inboxAt, items: S.inbox }));   // a partial load is never cached: reopening reads Gmail again
+  } catch (e) { if (mine()) { S.err.inbox = e.message || String(e); (S.inbox || []).forEach(t => { delete t.checking; }); } }
+  if (mine()) { S.busy.inbox = false; render(); }
 }
 /* ---------- emails that didn't go through (Chris, Nov 30, 2026: "smart enough to know who I'm actually trying to get a hold of") ---------- */
 async function loadBounces() {   // capped and cached: a few new bounces per load, each worked out once
@@ -348,7 +372,7 @@ async function loadAll() {
   await Promise.all([loadPosts(), loadCalendar()]);
   S.busy.all = false; render(); loadBounces();
   const cached = JSON.parse(store('inbox') || 'null');
-  if (cached && Date.now() - cached.at < 4 * 60e3) { S.inbox = cached.items; S.inboxAt = cached.at; render(); } else loadInbox();
+  if (cached && Date.now() - cached.at < 4 * 60e3) { S.inbox = cached.items; S.inboxAt = cached.at; S.partial = []; S.noSent = false; render(); } else loadInbox();   // only complete loads are cached
 }
 
 /* ---------- derived ---------- */
@@ -812,13 +836,15 @@ function needs() {
 /* ---------- views ---------- */
 function mailRow(m, faded) {
   const who = (m.from.replace(/<.*>/, '').replace(/"/g, '').trim().match(/\b\w/g) || ['·']).slice(0, 2).join('').toUpperCase();
-  return `<div class="row${faded ? ' faded' : ''}"><span class="who" aria-hidden="true">${esc(who)}</span><div class="body"><div class="t">${faded ? `<span class="tag">${m.replied ? 'Replied' : 'Cleared'}</span>` : m.urgency === 'now' ? `<span class="tag now">${m.kind === 'deal' ? 'Deal · reply now' : m.kind === 'lead' ? 'New lead' : 'Reply today'}</span>` : m.urgency === 'today' ? '<span class="tag">Reply this week</span>' : m.urgency === 'fyi' ? '<span class="tag">No reply needed</span>' : ''}${esc(m.subject)}</div><div class="s">${esc(m.from.replace(/<.*>/, '').trim())}${m.why ? ' · ' + esc(m.why) : ''}${m.deal ? ' · ' + esc(m.deal) : ''}</div></div><div class="acts">${faded ? '' : `<button class="pill ghost" data-act="readmail" data-id="${esc(m.id)}">Read</button>`}${!faded && m.kind !== 'auto' ? `<button class="pill ghost" data-act="reply" data-id="${esc(m.id)}">Reply</button>` : ''}${m.kind === 'deal' && /offer|counter/i.test(m.subject + ' ' + m.snippet) && !offerLogged(m) ? `<button class="pill ghost" data-act="logoffer" data-id="${esc(m.id)}">Log offer</button>` : ''}${m.url ? `<a class="pill ghost" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}${faded ? '' : `<button class="xbtn" data-act="mdone" data-id="${esc(m.id)}" aria-label="Done with ${esc(m.subject)}" title="Done — clear it">✕</button>`}</div></div>`;
+  return `<div class="row${faded ? ' faded' : ''}"><span class="who" aria-hidden="true">${esc(who)}</span><div class="body"><div class="t">${faded ? `<span class="tag">${m.replied ? 'Replied' : 'Cleared'}</span>` : m.urgency === 'now' ? `<span class="tag now">${m.kind === 'deal' ? 'Deal · reply now' : m.kind === 'lead' ? 'New lead' : 'Reply today'}</span>` : m.urgency === 'today' ? '<span class="tag">Reply this week</span>' : m.urgency === 'fyi' ? '<span class="tag">No reply needed</span>' : ''}${esc(m.subject)}</div><div class="s">${esc(m.from.replace(/<.*>/, '').trim())}${m.why ? ' · ' + esc(m.why) : ''}${m.deal ? ' · ' + esc(m.deal) : ''}${m.checking && !faded ? ' · Checking the thread…' : m.unsure && !faded ? ' · Not sure you replied: couldn’t check the thread' : ''}</div></div><div class="acts">${faded ? '' : `<button class="pill ghost" data-act="readmail" data-id="${esc(m.id)}">Read</button>`}${!faded && m.kind !== 'auto' ? `<button class="pill ghost" data-act="reply" data-id="${esc(m.id)}">Reply</button>` : ''}${m.kind === 'deal' && /offer|counter/i.test(m.subject + ' ' + m.snippet) && !offerLogged(m) ? `<button class="pill ghost" data-act="logoffer" data-id="${esc(m.id)}">Log offer</button>` : ''}${m.url ? `<a class="pill ghost" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}${faded ? '' : `<button class="xbtn" data-act="mdone" data-id="${esc(m.id)}" aria-label="Done with ${esc(m.subject)}" title="Done — clear it">✕</button>`}</div></div>`;
 }
 function inboxHtml() {
   if (S.inbox == null) return `<div class="group"><div class="empty">${S.busy.inbox ? 'Loading your inbox…' : esc(S.err.inbox || 'Not loaded yet.')}</div></div>`;
-  const v = inboxView(), main = v.open.filter(m => m.urgency === 'now' || m.urgency === 'today'), later = v.open.filter(m => m.urgency !== 'now' && m.urgency !== 'today'), past = v.replied.concat(v.cleared);
+  const v = inboxView(), up = m => m.urgency === 'now' || m.urgency === 'today' || m.checking === 'recheck' || m.unsure, main = v.open.filter(up), later = v.open.filter(m => !up(m)), past = v.replied.concat(v.cleared);
   const showLater = S.showLater || !main.length, rows = main.concat(showLater ? later : []);
-  return `<div class="group">${rows.length ? rows.map(m => mailRow(m)).join('') : '<div class="empty">You’re caught up. Nothing needs a reply.</div>'}</div>
+  const warn = S.err.inbox ? 'Couldn’t refresh: ' + S.err.inbox + ' This is the list from ' + (S.inboxAt ? new Date(S.inboxAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'before') + '.'
+    : [(S.partial || []).length ? 'Part of your inbox didn’t load (' + S.partial.join(' and ') + '). Tap Refresh to try again.' : '', S.noSent ? 'Couldn’t check your sent mail, so emails you already answered may still show here.' : ''].filter(Boolean).join(' ');
+  return `${warn ? `<p class="s" data-inboxwarn style="color:var(--warn,#a4441f);margin:0 0 8px">${esc(warn)}</p>` : ''}<div class="group">${rows.length ? rows.map(m => mailRow(m)).join('') : ((S.partial || []).length ? '<div class="empty">Nothing in what loaded needs a reply, but part of your inbox didn’t load.</div>' : '<div class="empty">You’re caught up. Nothing needs a reply.</div>')}</div>
     <div class="moreline">${!showLater && later.length ? `<button class="linkbtn" data-act="later">${later.length} FYI or can wait · show</button>` : ''}${past.length ? `<button class="linkbtn" data-act="past">${S.showPast ? 'Hide' : 'Show'} ${v.replied.length ? v.replied.length + ' replied' : ''}${v.replied.length && v.cleared.length ? ' · ' : ''}${v.cleared.length ? v.cleared.length + ' cleared' : ''}</button>` : ''}</div>
     ${S.showPast && past.length ? `<div class="group">${past.map(m => mailRow(m, true)).join('')}</div>` : ''}`;
 }
@@ -1076,32 +1102,29 @@ function readSheet(m) {
   }).catch(e => mine() && sheet(head + `<div class="s">Couldn’t open it here (${esc(e.message || 'try again')}).${m.url ? ` <a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>` : ''}</div>`));
 }
 function replySheet(m) {
-  sheet(`<p class="date">Reply</p><h3>${esc(m.subject)}</h3><p class="s" style="margin:-4px 0 14px">${esc(m.from)}</p>
+  // Reply saves a Gmail draft in the same thread; sending happens in Gmail, where he sees every field (Chris, Dec 4: Save to drafts + send in Gmail)
+  const snap = { msgId: m.msgId, from: m.from };   // what this composer shows; a later background read never changes it (Codex, Dec 4)
+  sheet(`<p class="date">Reply</p><h3>${esc(m.subject)}</h3><p class="s" id="rfrom" style="margin:-4px 0 14px">${esc(snap.from)}</p>
   <form id="replyf"><div class="field"><label for="rb">Your reply</label><textarea id="rb" name="body">${esc(m.reply || '')}</textarea></div>
-  <p class="s" id="rto" style="margin:0 0 10px"></p>
-  <div class="acts"><button type="button" class="pill" id="rsend">Send</button><button type="submit" class="pill ghost">Save to drafts</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
-  let pend = null;   // the reply draft Gmail addressed, shown before it goes: {id, who}
-  const who2 = d => ['To ' + (d.toRecipients || []).join(', '), (d.ccRecipients || []).length ? 'CC ' + d.ccRecipients.join(', ') : ''].filter(Boolean).join(' · ');
-  const reset = () => { if (pend) { tool('Gmail', 'delete_draft', { draftId: pend.id }).catch(() => { }); pend = null; } const s2 = $('#rsend'); if (s2) s2.textContent = 'Send'; };
-  const go = async how => { const f = $('#replyf'); if (!f) return; const body = f.body.value.trim();
+  <p class="s" style="margin:0 0 10px">Saves to your Gmail drafts in this thread. You send it from Gmail.</p>
+  <div class="acts"><button type="submit" class="pill">Save to drafts</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
+  const addr = v => (String(v || '').match(/<([^>]+)>/) || [, String(v || '')])[1].trim().toLowerCase(), nm = v => String(v || '').replace(/<.*>/, '').replace(/"/g, '').trim() || addr(v);
+  const go = async () => { const f = $('#replyf'); if (!f) return; const body = f.body.value.trim();
     if (!body) return toast('Write the reply first.');
     if (/\[\s*chris\b/i.test(body)) return toast('Fill in the [Chris …] spot first.');
-    const bs = [...f.querySelectorAll('button')], b = how === 'send' ? $('#rsend') : f.querySelector('[type=submit]'), back = () => { bs.forEach(z => { z.disabled = false; }); };
-    bs.forEach(z => { z.disabled = true; });
+    const b = f.querySelector('[type=submit]'); b.disabled = true; b.textContent = 'Saving…';
     try {
-      if (how === 'send' && pend) { b.textContent = 'Sending…'; await tool('Gmail', 'send_message', { draftId: pend.id }); pend = null; markDone(m, 'replied'); render(); close(); return toast('Sent.'); }   // second tap: exactly the draft he saw addressed
-      b.textContent = how === 'send' ? 'Getting it ready…' : 'Saving…';
-      const r = await mail('draft', { replyToMessageId: m.msgId, body: f.body.value, orig: f.body.defaultValue, kind: 'reply', aud: '', home: m.subject || '' });
-      if (how === 'send' && r && r.id) {   // Gmail chose the recipients from the thread: read them back and show them before anything goes
-        const d = await tool('Gmail', 'get_draft', { draftId: r.id, messageFormat: 'MINIMAL' });
-        if (!d || !(d.toRecipients || []).length) throw new Error('Gmail didn’t address the reply. It’s in your drafts');
-        pend = { id: r.id }; back(); b.textContent = 'Tap again to send · ' + who2(d); const l = $('#rto'); if (l) l.textContent = who2(d); return; }
+      // every time: the newest message a person wrote must still be the one this composer shows, or nothing is drafted
+      const g = await tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'MINIMAL' }), hs = ((g && g.messages) || []).filter(x => !INBOX_AUTO.test(x.sender || '') && !ME.test(x.sender || ''));
+      const last = hs[hs.length - 1]; if (!last || !last.id) throw new Error('there’s no message from a person to reply to here. Open it in Gmail');
+      if (last.id !== snap.msgId) { const was = addr(snap.from), now = last.sender || snap.from; snap.msgId = last.id; snap.from = now; m.msgId = last.id; m.from = now; m.target = 1;
+        const h = $('#rfrom'); if (h) h.textContent = now;
+        throw new Error((addr(now) !== was ? 'the last person who wrote is now ' : 'there’s a newer message from ') + nm(now) + '. Read it and tap again'); }
+      const r = await mail('draft', { replyToMessageId: snap.msgId, body: f.body.value, orig: f.body.defaultValue, kind: 'reply', aud: '', home: m.subject || '' });
       markDone(m, 'drafted'); render(); const u = (r && r.viewUrl) || 'https://mail.google.com/mail/u/0/#drafts';
-      sheet(`<p class="date">Saved to your Gmail drafts</p><h3>${how === 'send' ? 'Send it from Gmail' : 'Saved for later'}</h3><p class="s" style="margin:-4px 0 16px">Your reply is in Gmail, in the same thread.</p><div class="acts"><a class="pill" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a><button type="button" class="pill ghost" data-act="close">Done</button></div>`); }
-    catch (err) { back(); const s2 = $('#rsend'), sv = f.querySelector('[type=submit]'); if (s2) s2.textContent = pend ? s2.textContent : 'Send'; if (sv) sv.textContent = 'Save to drafts'; toast((how === 'send' ? 'Not sent — ' : 'Not saved — ') + (err.message || 'try again')); } };
-  $('#rsend').onclick = () => go('send');
-  $('#rb').oninput = reset;   // changed after it was addressed: start over, so what goes is what he saw
-  $('#replyf').onsubmit = e => { e.preventDefault(); go('draft'); };
+      sheet(`<p class="date">Saved to your Gmail drafts</p><h3>Send it from Gmail</h3><p class="s" style="margin:-4px 0 16px">Your reply to ${esc(nm(snap.from))} is in Gmail, in the same thread. Check who it goes to there, then send.</p><div class="acts"><a class="pill" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a><button type="button" class="pill ghost" data-act="close">Done</button></div>`); }
+    catch (err) { b.disabled = false; b.textContent = 'Save to drafts'; toast('Not saved — ' + (err.message || 'try again')); } };
+  $('#replyf').onsubmit = e => { e.preventDefault(); go(); };
 }
 const SOC_OFFERED = 2.5; // buyer brokerage compensation the listing offers (Specific Term 17a); per listing later
 function socCheck(r) { const pct = v => { const n = parseFloat(String(v || '').replace(/[^\d.]/g, '')); return isNaN(n) ? null : n; }, a = pct(r[15]), b = pct(r[16]), price = +String(r[5]).replace(/[^\d.]/g, '') || 0, base = a == null ? SOC_OFFERED : a;
@@ -1756,6 +1779,7 @@ document.addEventListener('click', async e => {
       catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
     else { try { await navigator.clipboard.writeText(o.body); toast('Details copied. Paste into Rainier’s form.'); } catch (e) { } window.open(RAINIER.order, '_blank', 'noopener'); shootLog(o.d, 'site'); }
   }
+  else if (a === 'mdone' && Date.now() - (S.inboxMoved || 0) < 700) toast('The list just updated. Check the email and tap ✕ again.');
   else if (a === 'mdone') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) { markDone(m, 'cleared'); render(); toast('Cleared. It’s under “cleared” if you need it.'); } }
   else if (a === 'later') { S.showLater = true; render(); }
   else if (a === 'past') { S.showPast = !S.showPast; render(); }

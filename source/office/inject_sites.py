@@ -1,4 +1,4 @@
-import json, sys
+import json, re, sys
 # fills const SITES = __SITES__ in the Office from sites.json (built by source/marketing/build_assets.py)
 s = open(sys.argv[1]).read().replace('__SITES__', json.dumps(json.load(open(sys.argv[2]))), 1)
 import os
@@ -12,8 +12,11 @@ s = s.replace('__SOCIAL__', json.dumps(json.load(open(sj)) if os.path.exists(sj)
 # Facts come from the listing file (source/listings/<key>.json), marketing/<key>/pieces.json and the built folders. Nothing is written.
 # Sharing rule (Chris, Dec 4, 2026): an approved photo gallery may open without a sign-in, and sellers may forward it. So the gallery's
 # unlisted file name goes into this (public) build only once the listing file records Chris's OK ("preview": {"approved": "<date>"}).
-WAITS_LIVE = {'agent-email': 'Says “Just listed”, so it waits for go-live', 'carousel-1': 'Says “Just listed”, so it waits for go-live',
-              'postcard-listed': 'Says “Just listed”, so it waits for go-live'}
+# A piece that announces a moment waits for that stage; the Office works out the stage from the Sheet when it opens (rule 23).
+MOMENT = {'carousel-1': 'listed', 'agent-email': 'listed', 'postcard-listed': 'listed', 'just-listed': 'listed',
+          'postcard-contract': 'contract', 'contract-post': 'contract', 'contract-square': 'contract', 'contract-story': 'contract',
+          'postcard-sold': 'sold', 'sold-post': 'sold', 'sold-square': 'sold', 'sold-story': 'sold'}
+SET_MOMENT = {'social-listed': 'listed', 'social-pending': 'contract', 'social-contract': 'contract', 'social-sold': 'sold'}
 NEEDS_PRICE = {'agent-email', 'flyer'}
 NEEDS_PITCH = {'flyer', 'postcard-listed', 'preview-invite'}
 NAMES = {'postcard-listed': 'Just Listed postcard', 'postcard-contract': 'Under contract postcard', 'postcard-sold': 'Just sold postcard',
@@ -21,19 +24,20 @@ NAMES = {'postcard-listed': 'Just Listed postcard', 'postcard-contract': 'Under 
          'shoes': 'Remove your shoes sign', 'bootie-card': 'Shoe covers card', 'sign-rider': 'QR sign rider', 'window-cling': 'Front window QR',
          'thanks-card': 'Thanks for touring card', 'showing-sheet': 'Showing instructions (agents)', 'offer-sheet': 'Offer instructions (agents)',
          'upgrades': 'Upgrades sheet', 'costs': 'Cost of ownership', 'rules': 'Home rules signs', 'flyer': 'Take-one flyer',
-         'house-cards': 'House business cards', 'guide': 'Neighborhood guide booklet', 'agent-email': 'Agent email'}
+         'house-cards': 'House business cards', 'guide': 'Neighborhood guide booklet', 'agent-email': 'Agent email',
+         'contract-post': 'Under contract post', 'contract-square': 'Under contract square', 'contract-story': 'Under contract story'}
 def piece_name(stem):
     if stem.startswith('carousel-'): return 'Instagram carousel · slide ' + stem.split('-', 1)[1]
     return NAMES.get(stem, stem.replace('-', ' ').capitalize())
-def piece_state(stem, d, live):
-    """ready / waits / draft, with the plain reason. d is the listing file; live is True once the listing is Active."""
-    if not d: return 'draft', 'No listing file to check its facts against'
-    if stem in WAITS_LIVE and not live: return 'waits', WAITS_LIVE[stem]
-    if stem in NEEDS_PRICE and d.get('price') in (None, '', 0): return 'draft', 'No price yet, so the price line is blank'
-    if stem in NEEDS_PITCH and not str(d.get('lede') or '').strip(): return 'draft', 'No pitch line yet, so that space is blank'
-    return 'ready', ''
+def piece_facts(stem, f):
+    """What the piece is missing from its facts (f: the listing file, else the launch-piece facts). None: nothing to check against."""
+    if not f: return 'No listing facts on file to check this against'
+    if stem in NEEDS_PRICE and f.get('price') in (None, '', 0): return 'No price yet, so the price line is blank'
+    if stem in NEEDS_PITCH and not str(f.get('lede') or f.get('pitch') or '').strip(): return 'No pitch line yet, so that space is blank'
+    return ''
+APPROVED = re.compile(r'^\d{4}-\d{2}-\d{2}\b')   # Chris's OK is a date ("2026-12-04 Chris"); "no", "false" or anything else is not an OK
 def listing_files(root):
-    import glob, re
+    import glob
     keys, out = {}, {}
     for f in glob.glob(os.path.join(root, 'source', 'listings', '*.json')):
         try: d = json.load(open(f))
@@ -60,33 +64,35 @@ def listing_files(root):
             return [f for f in fs if f.endswith(('.pdf', '.jpg', '.png', '.mp4', '.html'))]
         looks = [lk for lk in ('editorial', 'arch', 'heritage') if pieces_in(lk)]
         look = pieces.get('look') or (looks[0] if looks else '')   # no pieces.json: the look that has pieces (editorial is pieces.py's default)
-        status = str(d.get('status') or pieces.get('status') or '')
-        live = status.lower() in ('active', 'pending', 'sold', 'closed')   # Preparing / Coming soon: not live yet
         files = pieces_in(look)
+        pf = os.path.join(root, 'source', 'marketing', 'pieces', k + '.json'); facts = dict(d)
+        if os.path.exists(pf):
+            try: facts = dict(json.load(open(pf)), **{x: y for x, y in d.items() if y not in (None, '')})
+            except Exception: pass
+        RANK = {'html': 0, 'pdf': 1, 'mp4': 2, 'jpg': 3, 'png': 3}
         stems = {}
-        for f in files:   # one entry per piece: the agent email's .html is the piece, its .jpg the preview
+        for f in files:   # one entry per piece: the file to open is the best type (email page, PDF, video), any image is its preview
             stem = re.sub(r'\.\w+$', '', f.split('/')[-1]); grp = f.split('/')[0] if '/' in f else ''
-            e = stems.setdefault((grp, stem), {'stem': stem, 'set': grp})
-            ext = f.rsplit('.', 1)[-1]
-            if ext == 'html' or 'file' not in e or (ext == 'pdf'): e['file'] = f
-            if ext in ('jpg', 'png'): e['img'] = f
+            e = stems.setdefault((grp, stem), {'stem': stem, 'set': grp}); ext = f.rsplit('.', 1)[-1].lower()
+            if 'file' not in e or RANK.get(ext, 9) < RANK.get(e['file'].rsplit('.', 1)[-1].lower(), 9): e['file'] = f
+            if ext in ('jpg', 'png') and 'img' not in e: e['img'] = f
         lst = []
         for (grp, stem), e in stems.items():
             if stem.endswith('-thumb'): continue
-            st, why = piece_state(stem, d, live)
             thumb = 'marketing/thumbs/%s-%s-%s.jpg' % (k, look, stem)
-            kind = 'print' if e['file'].endswith('.pdf') else 'email' if e['file'].endswith('.html') else 'social'
+            fe = e['file'].rsplit('.', 1)[-1].lower()
+            kind = 'print' if fe == 'pdf' else 'email' if fe == 'html' else 'social'
             lst.append({'id': (grp + '/' if grp else '') + stem, 'name': piece_name(stem) + (' · ' + grp.replace('social-', '').replace('-', ' ') if grp else ''),
                         'kind': kind, 'file': e['file'], 'img': e.get('img') or (thumb if os.path.exists(os.path.join(root, thumb)) else ''),
-                        'state': st, 'why': why})
+                        'moment': SET_MOMENT.get(grp, '') or MOMENT.get(stem, ''), 'gap': piece_facts(stem, facts)})
         everywhere = set()
-        for lk in looks: everywhere |= {re.sub(r'\.\w+$', '', f.split('/')[-1]) for f in pieces_in(lk) if '/' not in f}
+        for lk in looks: everywhere |= {re.sub(r'\.\w+$', '', f.split('/')[-1]) for f in pieces_in(lk) if '/' not in f and not re.sub(r'\.\w+$', '', f).endswith('-thumb')}
         have = {x['id'] for x in lst}
         missing = sorted(piece_name(s) for s in everywhere - have)   # built in another look, not in the picked one
         pv = d.get('preview') if isinstance(d.get('preview'), dict) else {}
         tok = str(d.get('preview_token') or '')
         published = bool(tok) and os.path.exists(os.path.join(root, 'preview', k + '-' + tok + '.html'))
-        approved = str(pv.get('approved') or '')
+        approved = str(pv.get('approved') or '').strip(); approved = approved if APPROVED.match(approved) else ''
         gal = 'approved' if published and approved else 'unapproved' if published else 'saved' if tok else 'none'
         pg = os.path.join(root, k + '.html'); soon = False
         if os.path.exists(pg):

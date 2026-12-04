@@ -59,17 +59,17 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
 // 5. The listing kit on the main listing screen (Chris, Dec 3-4, 2026): property page, shareable gallery, private seller portal and
 //    every campaign file, each with an honest state. Only "ready" counts; prepared, unconfirmed and missing never do. Writes nothing.
 function grabConst(name) { const m = html.match(new RegExp('const ' + name + ' = ([\\s\\S]*?\\});')); if (!m) throw new Error('missing const ' + name); return 'const ' + name + ' = ' + m[1] + ';'; }
-const KIT_SRC = [grabConst('ROADS'), grabConst('KIT_STATE'), grabConst('PIECE_STATE')].join('\n') + '\n' + ['homeKey', 'cityKey', 'filesFor', 'listingKit', 'kitUrl', 'kitFiles', 'kitBlock'].map(grab).join('\n');
-const PIECES = [{ id: 'carousel-1', name: 'Instagram carousel · slide 1', kind: 'social', file: 'carousel-1.jpg', img: 'carousel-1.jpg', state: 'waits', why: 'Says “Just listed”, so it waits for go-live' },
-  { id: 'carousel-2', name: 'Instagram carousel · slide 2', kind: 'social', file: 'carousel-2.jpg', img: 'carousel-2.jpg', state: 'ready', why: '' },
-  { id: 'agent-email', name: 'Agent email', kind: 'email', file: 'agent-email.html', img: 'agent-email.jpg', state: 'waits', why: '' },
-  { id: 'flyer', name: 'Take-one flyer', kind: 'print', file: 'flyer.pdf', img: 'marketing/thumbs/4242-editorial-flyer.jpg', state: 'draft', why: 'No price yet, so the price line is blank' },
-  { id: 'lookbook', name: 'Lookbook', kind: 'print', file: 'lookbook.pdf', img: 'marketing/thumbs/4242-editorial-lookbook.jpg', state: 'ready', why: '' }];
+const KIT_SRC = [grabConst('ROADS'), grabConst('KIT_STATE'), grabConst('PIECE_STATE')].join('\n') + '\n' + html.match(/const STAGE_AT = [^\n]*\n/)[0] + ['pieceState', 'homeKey', 'cityKey', 'filesFor', 'listingKit', 'kitUrl', 'kitFiles', 'kitBlock'].map(grab).join('\n');
+const PIECES = [{ id: 'carousel-1', name: 'Instagram carousel · slide 1', kind: 'social', file: 'carousel-1.jpg', img: 'carousel-1.jpg', moment: 'listed', gap: '' },
+  { id: 'carousel-2', name: 'Instagram carousel · slide 2', kind: 'social', file: 'carousel-2.jpg', img: 'carousel-2.jpg', moment: '', gap: '' },
+  { id: 'agent-email', name: 'Agent email', kind: 'email', file: 'agent-email.html', img: 'agent-email.jpg', moment: 'listed', gap: '' },
+  { id: 'flyer', name: 'Take-one flyer', kind: 'print', file: 'flyer.pdf', img: 'marketing/thumbs/4242-editorial-flyer.jpg', moment: '', gap: 'No price yet, so the price line is blank' },
+  { id: 'lookbook', name: 'Lookbook', kind: 'print', file: 'lookbook.pdf', img: 'marketing/thumbs/4242-editorial-lookbook.jpg', moment: '', gap: '' }];
 const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', page: true, soon: false, gallery: 'approved', approved: '2026-12-04', preview: '4242-0123456789.html', look: 'editorial', looks: ['editorial'], pieces: PIECES, missing: ['Upgrades sheet'] };
 {
-  const K = new Function('LISTING_FILES', 'ASSET_BASE', 'S', 'esc', 'LAUNCH_LOOKS', KIT_SRC + '; return { listingKit, filesFor, homeKey, kitBlock, kitFiles };');
+  const K = new Function('LISTING_FILES', 'ASSET_BASE', 'S', 'esc', 'LAUNCH_LOOKS', KIT_SRC + '; return { listingKit, filesFor, homeKey, kitBlock, kitFiles, pieceState };');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const { listingKit, homeKey } = K({}, '', {}, esc, []);
+  const { listingKit: kit4, homeKey, pieceState } = K({}, '', {}, esc, []), listingKit = (l, k, looks, stage) => kit4(l, k, looks, stage || 'ready');
   const looks = { editorial: 'Estate Editorial' };
   const st = (l, k) => listingKit(l, k, looks).map(x => x.id + ':' + x.state);
   const all = listingKit({ address: '4242 Practice Ln E', page: 'https://homes.ranchpnw.com/4242', code: 'PRAC-0001', sellers: 'Practice sellers' }, FULL, looks);
@@ -79,6 +79,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('kit: files reason counts each state', all[3].why, 'Estate Editorial look · 2 ready · 2 wait for go-live · 1 draft · 1 missing');
   check('kit: the portal reason never repeats the code', all[2].why.indexOf('PRAC-0001'), -1);
   check('kit: a code alone is not access', all[2].why, 'Code saved on the listing · Practice sellers. Whether the sellers’ access is on isn’t checked from this screen.');
+  check('kit: the Sheet page link wins over the built one', listingKit({ page: 'https://homes.ranchpnw.com/4242-x' }, FULL, looks)[0].href, 'https://homes.ranchpnw.com/4242-x');
   check('kit: built page with no Listings link is not ready', st({}, FULL)[0], 'page:prepared');
   check('kit: coming soon page says so', listingKit({ page: 'https://homes.ranchpnw.com/4242' }, Object.assign({}, FULL, { soon: true }), looks)[0].why, 'homes.ranchpnw.com/4242 · Coming soon version, hidden from search');
   check('kit: no portal code says why', listingKit({}, FULL, looks)[2].why, 'No portal code yet. It’s made when you launch.');
@@ -88,7 +89,16 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('kit: gallery without your OK is not shared and has no link', [listingKit({}, una, looks)[1].state, listingKit({}, una, looks)[1].href || ''], ['prepared', '']);
   check('kit: token saved but page not published', listingKit({}, Object.assign({}, FULL, { gallery: 'saved', preview: '' }), looks)[1].why, 'A gallery link is saved but the page isn’t published yet');
   check('kit: no gallery', listingKit({}, Object.assign({}, FULL, { gallery: 'none', preview: '' }), looks)[1].state, 'missing');
-  check('kit: only drafts and waits is not ready', listingKit({}, Object.assign({}, FULL, { pieces: PIECES.filter(p => p.state !== 'ready') }), looks)[3].state, 'prepared');
+  // a piece that announces a moment waits for that stage, read from the Sheet (stageOf), not from build time (rule 23)
+  check('piece: just-listed waits before go-live', pieceState({ moment: 'listed' }, 'ready').state, 'waits');
+  check('piece: just-listed is ready once live', pieceState({ moment: 'listed' }, 'live').state, 'ready');
+  check('piece: under-contract waits while live', pieceState({ moment: 'contract' }, 'live').state, 'waits');
+  check('piece: under-contract ready under contract', pieceState({ moment: 'contract' }, 'contract').state, 'ready');
+  check('piece: sold waits until closed', [pieceState({ moment: 'sold' }, 'contract').state, pieceState({ moment: 'sold' }, 'closed').state], ['waits', 'ready']);
+  check('piece: a missing fact makes a draft', pieceState({ gap: 'No price yet, so the price line is blank' }, 'live'), { state: 'draft', why: 'No price yet, so the price line is blank' });
+  check('piece: unknown stage counts as not live', pieceState({ moment: 'listed' }, undefined).state, 'waits');
+  check('kit: going live in the Sheet turns the just-listed pieces ready', listingKit({}, FULL, looks, 'live')[3].why, 'Estate Editorial look · 4 ready · 1 draft · 1 missing');
+  check('kit: only drafts and waits is not ready', listingKit({}, Object.assign({}, FULL, { pieces: PIECES.filter(p => p.moment || p.gap) }), looks)[3].state, 'prepared');
   check('kit: look picked, nothing built', listingKit({}, Object.assign({}, FULL, { pieces: [], missing: [] }), looks)[3].why, 'Estate Editorial look picked, nothing built yet');
   check('kit: two matches show nothing', st({ code: 'X' }, { ambiguous: true, pieces: [] }), ['page:missing', 'gallery:check', 'portal:check', 'files:check']);
   // the same home written different ways matches; a different unit, direction or city never does (Codex P0, PR #14)
@@ -117,7 +127,9 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('files: no address on file never matches by number', ff('900 Oak Ave'), null);
   // the files list: one tile per file, each with its state; links stay inside this listing's folder
   const kb = K({ '4242': FULL }, '', {}, esc, [['editorial', 'Estate Editorial']]);
-  const tiles = kb.kitFiles(listingKit({}, FULL, looks)[3]);
+  const tiles = kb.kitFiles(kb.listingKit({}, FULL, looks, 'ready')[3]);
+  check('files list: a tile carries its state to the preview', /data-s="waits" data-w="Says “Just listed”/.test(tiles), true);
+  check('files list: an unknown state still draws', kb.kitFiles({ key: '4242', look: 'editorial', missing: [], pieces: [Object.assign({}, PIECES[1], { state: 'odd', why: '' })] }).includes('Draft'), true);
   check('files list: one tile per file', (tiles.match(/data-act="kitview"/g) || []).length, 5);
   check('files list: every tile is this listing', [...tiles.matchAll(/data-k="([^"]+)"/g)].every(m => m[1] === '4242'), true);
   check('files list: previews point at this listing', [...tiles.matchAll(/src="([^"]+)"/g)].map(m => m[1]), ['https://homes.ranchpnw.com/marketing/4242/editorial/carousel-1.jpg', 'https://homes.ranchpnw.com/marketing/4242/editorial/carousel-2.jpg', 'https://homes.ranchpnw.com/marketing/4242/editorial/agent-email.jpg', 'https://homes.ranchpnw.com/marketing/thumbs/4242-editorial-flyer.jpg', 'https://homes.ranchpnw.com/marketing/thumbs/4242-editorial-lookbook.jpg']);
@@ -159,6 +171,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     check('desk view has ' + a, acts.has(a), true);
   check('desk view: no "All tools" link left', /listingold/.test(shown), false);
   check('desk view: kit block shown', (shown.match(/data-kit="/g) || []).length, 4);
+  check('desk view: newcode finds the exact listing first', /l = listings\(\)\.find\(x => x\.address === ad\) \|\| listings\(\)\.find\(x => homeKey\(x\.address\) === homeKey\(ad\)\)/.test(html), true);
   check('desk view: kit counts only what is ready (portal access is never assumed)', /Listing kit · 3 of 4 ready/.test(shown), true);
   check('desk view: files list with every piece', (shown.match(/data-act="kitview"/g) || []).length, 5);
   check('desk view: same seller portal link', shown.includes('href="https://homes.ranchpnw.com/sellers#code=PRAC-0001"'), true);

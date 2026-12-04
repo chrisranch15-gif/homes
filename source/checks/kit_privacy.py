@@ -3,6 +3,7 @@
      ("preview": {"approved": ...} in source/listings/<key>.json) never has its unlisted name in a built Office copy.
   2. A published gallery never shows a held-back photo ("preview": {"skip": [...]}).
   3. A built Office copy never carries a seller portal code (codes load from the Sheet at run time, for Chris only).
+A token that also shows up elsewhere in the build (say, in Sites data) fails too: on purpose, the safe side.
 Usage: python3 source/checks/kit_privacy.py [built office html ...]   (no files: checks the galleries only)"""
 import glob, json, os, re, sys
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
@@ -26,7 +27,7 @@ for out in sys.argv[1:]:
     if '__LISTING_FILES__' in s: fails.append(out + ': LISTING_FILES was never filled')
     for k, d in listings.items():
         tok = str(d.get('preview_token') or '')
-        ok = bool((d.get('preview') or {}).get('approved')) if isinstance(d.get('preview'), dict) else False
+        ok = bool(re.match(r'\d{4}-\d{2}-\d{2}\b', str((d.get('preview') or {}).get('approved') or '').strip())) if isinstance(d.get('preview'), dict) else False   # a dated OK only
         if tok and not ok and tok in s: fails.append('%s: %s gallery link is in the build without Chris’s OK to share it' % (out, k))
     if re.search(r'sellers#code=[A-Z0-9]', s): fails.append(out + ': a seller portal code is written into the build')
 if fails:

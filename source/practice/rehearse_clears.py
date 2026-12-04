@@ -12,6 +12,7 @@ def check(ok, what):
 MAIL = [
     {'id': 'tperson', 'messages': [{'from': 'Carmen Example <carmen@example.invalid>', 'to': ME, 'subject': 'Monday meeting', 'body': 'Are we still on for Monday at 10?', 'daysAgo': 0.3}]},
     {'id': 'tpaint', 'messages': [{'from': 'Alex Example <alex@example.invalid>', 'to': ME, 'subject': 'Paint colors', 'body': 'Which paint color did the sellers pick?', 'daysAgo': 0.4}]},
+    {'id': 'tperson2', 'messages': [{'from': 'Jamie Example <jamie@example.invalid>', 'to': ME, 'subject': 'Gutter quote', 'body': 'Did the gutter quote come in?', 'daysAgo': 0.5}]},
     {'id': 'tcoffee', 'messages': [{'from': 'Dana Example <dana@example.invalid>', 'to': ME, 'subject': 'Coffee Tuesday', 'body': 'Coffee Tuesday morning?', 'daysAgo': 0.9}]},
 ]
 
@@ -22,14 +23,15 @@ def main():
     subprocess.run([sys.executable, os.path.join(R, 'source/office/inject_sites.py'), os.path.join(R, 'source/office/index.html'), os.path.join(R, 'source/office/sites.json'), os.path.join(t, 'office/index.html')], check=True, capture_output=True)
     h = open(os.path.join(t, 'office/index.html')).read().replace('__MY_EMAILS__', '[]'); open(os.path.join(t, 'office/index.html'), 'w').write(h)
     d = json.loads(subprocess.run(['node', '-e', "const F=require('%s/fixture.js');console.log(JSON.stringify(F.data()))" % HERE], capture_output=True, text=True, check=True).stdout)
-    d['Hub done'] = [['When', 'ID', 'How', 'Subject']]   # the live Sheet has this tab; the shared fixture doesn't
+    # the live Sheet has this tab; the shared fixture doesn't. 2,100 older rows prove a clear past row 2,000 still reaches the laptop
+    d['Hub done'] = [['When', 'ID', 'How', 'Subject', 'Op']] + [['2026-11-01 09:00', 'old-%d' % i, 'cleared', '', ''] for i in range(2100)]
     json.dump(d, open(state, 'w')); json.dump(MAIL, open(mail, 'w'))
     json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY}, open(state + '.props', 'w'))
     srv = subprocess.Popen(['node', os.path.join(HERE, 'server.js'), '--root', t, '--state', state, '--port', str(PORT), '--mail', mail, '--me', ME], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for _ in range(50):
         try: urllib.request.urlopen('http://localhost:%d/__practice/log' % PORT, timeout=10).read(); break
         except Exception: time.sleep(0.1)
-    hubdone = lambda: [r[1] for r in json.load(open(state)).get('Hub done', [])[1:]]
+    hubdone = lambda: [r[1] for r in json.load(open(state)).get('Hub done', [])[1:] if not str(r[1]).startswith('old-')]
     try:
         with sync_playwright() as p:
             chrome = shutil.which('google-chrome') or shutil.which('chromium')
@@ -60,10 +62,12 @@ def main():
             ph.locator('[data-act="mdone"][data-id="tpaint"]').evaluate('b => b.click()'); ph.wait_for_timeout(1500)
             check('tpaint' not in listed(ph), 'the phone shows it cleared at once')
             check('tpaint' not in hubdone(), 'the shared Sheet does not have it yet (the write failed)')
-            check([r[1] for r in ph.evaluate("() => doneQueue()")] == ['tpaint'], 'it waits in the phone queue')
+            check([r[1] for r in ph.evaluate("() => doneQueue().map(r => [0, r.id])")] == ['tpaint'], 'it waits in the phone queue')
             tt = toast(ph); check('this device' in tt and 'synced to' not in tt, 'the phone says plainly it has not synced: ' + tt)
+            check('1 clear is saved on this device and waiting to sync' in ph.inner_text('#inbox') and ph.locator('[data-act="donesync"]').count() == 1, 'the inbox shows a lasting pending line with Try now')
+            check('Which paint color' not in (ph.evaluate("() => localStorage.getItem('ranch.doneq')") or '') and 'Paint colors' not in (ph.evaluate("() => localStorage.getItem('ranch.doneq')") or ''), 'the pending list on the phone holds no email subject')
             ph.evaluate('() => loadSheet().then(render)'); ph.wait_for_timeout(2500)   # a page can't reload with no signal; this is the Office's own refresh
-            check('tpaint' not in listed(ph) and [r[1] for r in ph.evaluate("() => doneQueue()")] == ['tpaint'], 'after a refresh with no signal it is still cleared and still queued')
+            check('tpaint' not in listed(ph) and [r[1] for r in ph.evaluate("() => doneQueue().map(r => [0, r.id])")] == ['tpaint'], 'after a refresh with no signal it is still cleared and still queued')
             lp.reload(); lp.wait_for_timeout(3500)
             check('tpaint' in listed(lp), 'the laptop still shows it open (honest: the save has not reached the shared record)')
             check('tperson' not in listed(lp), 'the laptop shows the online clear from step 2')
@@ -76,15 +80,34 @@ def main():
             lp.reload(); lp.wait_for_timeout(3500)
             check('tpaint' not in listed(lp), 'after a refresh the laptop shows it cleared')
             check(hubdone().count('tpaint') == 1, 'one Hub done row, not a duplicate')
+            check(len(json.load(open(state))['Hub done']) > 2001, 'the clear landed past row 2,000 and the laptop still read it')
+            check(ph.locator('[data-donepending]').count() == 0, 'the pending line is gone on the phone once synced')
 
             print('\n5. Signal fine, the Sheet fails: coming back to the screen retries (no online event involved)')
             ph.route('**/engine**', lambda r: r.fulfill(status=500, body='busy'))
             ph.locator('[data-act="mdone"][data-id="tcoffee"]').evaluate('b => b.click()'); ph.wait_for_timeout(1500)
-            tt = toast(ph); check('didn’t answer' in tt and 'back online' not in tt, 'the phone names the real cause: ' + tt)
-            check([r[1] for r in ph.evaluate("() => doneQueue()")] == ['tcoffee'] and 'tcoffee' not in hubdone(), 'it waits in the phone queue, not in the Sheet')
+            tt = toast(ph); check('didn’t confirm' in tt and 'back online' not in tt, 'the phone names the real cause: ' + tt)
+            check([r[1] for r in ph.evaluate("() => doneQueue().map(r => [0, r.id])")] == ['tcoffee'] and 'tcoffee' not in hubdone(), 'it waits in the phone queue, not in the Sheet')
             ph.unroute('**/engine**')
             ph.evaluate("() => { S.at = Date.now(); document.dispatchEvent(new Event('visibilitychange')); }"); ph.wait_for_timeout(2000)   # the phone unlocked
             check('tcoffee' in hubdone() and ph.evaluate("() => doneQueue().length") == 0, 'returning to the Office sends what was waiting')
+
+            print('\n6. The phone reloads while a clear is still being sent')
+            hold = []
+            def slow(route):
+                body = route.request.post_data or ''
+                if 'append_values' in body: hold.append(route)   # never answered: the page goes away first
+                else: route.continue_()
+            ph.route('**/engine**', slow)
+            ph.locator('[data-act="mdone"][data-id="tperson2"]').evaluate('b => b.click()'); ph.wait_for_timeout(1500)
+            check(len(hold) == 1 and [r[1] for r in ph.evaluate("() => doneQueue().map(r => [0, r.id])")] == ['tperson2'], 'the clear was on the phone list before its send finished')
+            ph.unroute('**/engine**'); ph.reload(); ph.wait_for_timeout(4000)
+            check('tperson2' in hubdone() and ph.evaluate("() => doneQueue().length") == 0, 'after the reload the phone sent it on its own and the list is empty')
+            for r in hold:
+                try: r.abort()
+                except Exception: pass
+            lp.reload(); lp.wait_for_timeout(3500)
+            check('tperson2' not in listed(lp), 'the laptop shows it cleared')
             check(not perr and not lerr, 'no script errors in either session' + ('' if not (perr or lerr) else ': ' + (perr + lerr)[0][:200]))
             b.close()
     finally:

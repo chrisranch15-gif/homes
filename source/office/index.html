@@ -171,29 +171,72 @@ const toDate = v => { if (!v) return null; let x = String(v).replace(/^(\d{1,2})
   const t = new Date(x).getTime(); return isNaN(t) ? null : t; };
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), Math.max(2600, String(t).length * 70)); }
 function doneIds() { const ids = new Set(((S.sheet && S.sheet.done) || []).map(r => r[1])); try { JSON.parse(store('done') || '[]').forEach(i => ids.add(i)); } catch (e) { } return ids; }
-function markDone(m, how) { doneLocal(m.id); doneWrite([nowStamp(), m.id, how, m.subject]); }
+/* A clear shows at once on this device; the "Hub done" row is what every other device reads (SAVES.md R2).
+   Every clear is first written to a pending list on this device (doneq: operation id, item id, how, when, and which office it
+   belongs to; no email subject), then sent. It leaves the list only when a read of the Sheet shows its operation id, so a reload
+   mid-send, no signal or a Sheet that didn't answer all retry later (next load, back online, back on screen, Try now). The read
+   before sending skips anything already there, so a retry never adds a second row. Nothing is ever dropped from the list without a
+   tap: a full list refuses new entries out loud, unreadable data is set aside, and clears from a different sign-in are kept, not sent. */
+const DONEQ_MAX = 500, doneMem = [], doneSubj = {};
+function doneScope() { const s = SHEET + '|' + (S.officeMode ? 'office:' + (store('officeKey') || '') : 'claude.ai'); let h = 5381;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }   // a short tag, never the key itself
+function doneQueue() { const raw = store('doneq'); if (!raw) return [];
+  try { const q = JSON.parse(raw); if (Array.isArray(q) && q.every(r => r && typeof r === 'object' && r.op && r.id)) return q; } catch (e) { }
+  const prev = store('doneq.bad'), keep = prev && prev !== raw ? prev + '\n' + raw : raw;   // set aside, never thrown away
+  if (store('doneq.bad', keep), store('doneq.bad') === keep && doneSave([])) { S.doneBad = true; return []; }
+  S.doneStuck = true; return null; }   // null: left exactly as it was, and nothing may write over it
+function doneSave(q) { const t = JSON.stringify(q); store('doneq', t); return store('doneq') === t; }   // store() swallows quota errors, so read it back
+function doneDrop(ops) { const set = new Set(ops), q = doneQueue(); if (q) doneSave(q.filter(r => !set.has(r.op)));
+  for (let i = doneMem.length - 1; i >= 0; i--) if (set.has(doneMem[i].op)) doneMem.splice(i, 1); ops.forEach(o => delete doneSubj[o]); }
+function donePending() { const scope = doneScope(), seen = new Set(), all = (doneQueue() || []).concat(doneMem).filter(r => !seen.has(r.op) && seen.add(r.op));
+  return { mine: all.filter(r => r.scope === scope), other: all.filter(r => r.scope !== scope) }; }
+function markDone(m, how) { doneLocal(m.id); return doneWrite([nowStamp(), m.id, how, m.subject]); }
 // "I started this job" markers (launch, fresh posts) are not queued: if the write fails, the job's own start most likely failed too,
 // and another device seeing no marker is what lets it start the job itself.
 function markStarted(m, how) { doneLocal(m.id); append('Hub done', [[nowStamp(), m.id, how, m.subject]]).catch(() => { }); }
 function doneLocal(id) { try { const l = JSON.parse(store('done') || '[]'); l.push(id); store('done', JSON.stringify(l.slice(-300))); } catch (e) { } }
-/* A clear shows at once on this device; the "Hub done" row is what every other device reads. If that write fails (no signal, engine
-   asleep), the row waits in a local queue and goes up on the next load, when the connection returns, or when the Office comes back
-   to the screen. A row that lands twice is harmless: doneIds is a set. */
-function doneQueue() { try { const q = JSON.parse(store('doneq') || '[]'); return Array.isArray(q) ? q.filter(r => Array.isArray(r) && r[1]) : []; } catch (e) { return []; } }
 function doneWrite(row) {
-  return append('Hub done', [row]).then(() => true, () => {
-    const q = doneQueue(); if (!q.some(r => r[1] === row[1] && r[2] === row[2])) q.push(row);
-    try { store('doneq', JSON.stringify(q.slice(-200))); } catch (e) { }
-    if (!caps.mcp) toast('Cleared on this device. It syncs to your other devices once you’re signed in to your office here.');
-    else if (navigator.onLine === false) toast('Cleared on this device. It syncs to your other devices once you’re back online.');
-    else { toast('Cleared on this device. Your Sheet didn’t answer, so it tries again in a minute.'); clearTimeout(doneWrite.t); doneWrite.t = setTimeout(flushDone, 60e3); }
-    return false; }); }
-async function flushDone() {
-  if (flushDone.busy) return; const q = doneQueue(); if (!q.length) return; flushDone.busy = true; let sent = 0;
-  try { for (const row of q) { try { await append('Hub done', [row]); sent++;
-        const left = doneQueue().filter(r => !(r[1] === row[1] && r[2] === row[2])); store('doneq', JSON.stringify(left)); } catch (e) { break; } } }
-  finally { flushDone.busy = false; }
-  if (sent) toast(sent === 1 ? 'Your clear from earlier is synced to your other devices.' : 'Your ' + sent + ' clears from earlier are synced to your other devices.'); }
+  const rec = { op: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), id: String(row[1]), how: row[2], at: row[0], scope: doneScope() };
+  doneSubj[rec.op] = row[3] || '';   // the subject goes to the Sheet on the first send only; it is never kept on the device
+  const q = doneQueue(); let kept = false;
+  if (q && q.length < DONEQ_MAX) { q.push(rec); kept = doneSave(q); }
+  if (!kept) doneMem.push(rec);   // held for this visit only, and said so if the send fails
+  return flushDone(rec.op, kept);
+}
+async function doneOps() { return new Set((await sheetRows("'Hub done'!E1:E")).map(r => String(r[0] || '')).filter(Boolean)); }
+async function flushDone(fresh, kept) {
+  if (flushDone.busy) { flushDone.again = true; return false; }
+  const { mine } = donePending(); let ok = [];
+  if (mine.length && caps.mcp) {
+    flushDone.busy = true;
+    try { let have = await doneOps(); const send = mine.filter(r => !have.has(r.op));
+      if (send.length) { await append('Hub done', send.map(r => [r.at, r.id, r.how, doneSubj[r.op] || '', r.op])); have = await doneOps(); }
+      ok = mine.filter(r => have.has(r.op)).map(r => r.op); }
+    catch (e) { }
+    finally { flushDone.busy = false; }
+    if (ok.length) doneDrop(ok);
+  }
+  const left = donePending().mine, earlier = mine.filter(r => ok.includes(r.op) && r.waited).length, freshLeft = fresh && left.some(r => r.op === fresh);
+  if (freshLeft) {
+    const q = doneQueue() || [], r = q.find(x => x.op === fresh); if (r) { r.waited = true; doneSave(q); } else doneMem.forEach(x => { if (x.op === fresh) x.waited = true; });
+    const where = kept === false ? ' This device couldn’t keep it for a retry, so if it doesn’t sync, clear it again later.' : '';
+    if (!caps.mcp) toast('Cleared on this device. It syncs to your other devices once you’re signed in to your office here.' + where);
+    else if (navigator.onLine === false) toast('Cleared on this device. It syncs to your other devices once you’re back online.' + where);
+    else toast('Cleared on this device. Your Sheet didn’t confirm it, so it tries again in a minute.' + where);
+  } else if (earlier) toast(earlier === 1 ? 'Your clear from earlier is synced to your other devices.' : 'Your ' + earlier + ' clears from earlier are synced to your other devices.');
+  if (left.length && caps.mcp && navigator.onLine !== false) { clearTimeout(flushDone.t); flushDone.t = setTimeout(() => flushDone(), 60e3); }
+  if (flushDone.again) { flushDone.again = false; setTimeout(() => flushDone(), 0); }
+  if (typeof render === 'function' && (ok.length || freshLeft)) render();
+  return !freshLeft;
+}
+function donePendingHtml() {
+  const { mine, other } = donePending(), full = (doneQueue() || []).length >= DONEQ_MAX, lines = [];
+  if (mine.length) lines.push(`${mine.length === 1 ? '1 clear is' : mine.length + ' clears are'} saved on this device and waiting to sync to your other devices${full ? ' (the list is full, so new clears stay on this device only until these go)' : ''}. <button class="linkbtn" data-act="donesync">Try now</button>`);
+  if (other.length) lines.push(`${other.length === 1 ? '1 clear' : other.length + ' clears'} from a different sign-in ${other.length === 1 ? 'stays' : 'stay'} on this device and won’t be sent. <button class="linkbtn" data-act="donediscard">Remove ${other.length === 1 ? 'it' : 'them'}</button>`);
+  if (S.doneStuck) lines.push('This device’s list of clears waiting to sync couldn’t be read or set aside, so new clears aren’t kept for a retry here.');
+  else if (S.doneBad || store('doneq.bad')) lines.push('Some clears saved earlier on this device couldn’t be read. They’re set aside, not sent. <button class="linkbtn" data-act="donebad">Remove them</button>');
+  return lines.length ? `<p class="s" data-donepending style="color:var(--warn,#a4441f);margin:0 0 8px">${lines.join('<br>')}</p>` : '';
+}
 function inboxView() { const done = doneIds(), all = S.inbox || [];
   return { open: all.filter(m => !done.has(m.id) && !m.replied), replied: all.filter(m => !done.has(m.id) && m.replied), cleared: all.filter(m => done.has(m.id)) }; }
 function store(k, v) { try { if (v === undefined) return localStorage.getItem('ranch.' + k); localStorage.setItem('ranch.' + k, v); } catch (e) { return null; } }
@@ -262,7 +305,7 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D2000", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:E", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
@@ -969,7 +1012,7 @@ function render() {
       : `<div class="row"><div class="ico">${I.cal}</div><div class="body"><div class="t">Connect Google Calendar</div><div class="s">Your day appears here, and “Tell Ranch” can add showings and open houses. Connect it in claude.ai → Settings → Connectors.</div></div></div>`}</div></section>
 
   <section aria-label="Inbox" data-tone="mail" id="inbox"><div class="h2row"><h2>Inbox, sorted</h2><button class="linkbtn" data-act="inbox" ${S.busy.inbox ? 'disabled' : ''}>${S.busy.inbox ? 'Loading…' : 'Refresh'}</button></div>
-    ${inboxHtml()}
+    ${donePendingHtml()}${inboxHtml()}
     <p class="note">Sorted by plain rules: deal emails and new leads first, then people waiting on you. Read and reply here; replies go out from your Gmail when you press Send, or wait in your drafts. Tap ✕ when one is handled.</p></section>
 
   <section aria-label="Running for you" data-tone="run"><div class="h2row"><h2>Running for you</h2></div>
@@ -2270,6 +2313,9 @@ document.addEventListener('click', async e => {
       catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
     else { try { await navigator.clipboard.writeText(o.body); toast('Details copied. Paste into Rainier’s form.'); } catch (e) { } window.open(RAINIER.order, '_blank', 'noopener'); shootLog(o.d, 'site'); }
   }
+  else if (a === 'donesync') { if (!caps.mcp) toast('Sign in to your office here first, then tap Try now.'); else flushDone().then(() => { if (donePending().mine.length) toast('Still waiting. Your Sheet didn’t confirm them yet.'); }); }
+  else if (a === 'donebad') { if (b.dataset.sure) { store('doneq.bad', ''); S.doneBad = false; render(); toast('Removed from this device. Nothing was sent.'); } else { b.dataset.sure = '1'; b.textContent = 'Tap again to remove'; } }
+  else if (a === 'donediscard') { const { other } = donePending(); if (b.dataset.sure) { doneDrop(other.map(r => r.op)); render(); toast('Removed from this device. Nothing was sent.'); } else { b.dataset.sure = '1'; b.textContent = 'Tap again to remove ' + other.length; } }
   else if (a === 'mdone' && Date.now() - (S.inboxMoved || 0) < 700) toast('The list just updated. Check the email and tap ✕ again.');
   else if (a === 'mdone') { const m = (S.inbox || []).find(t => t.id === b.dataset.id); if (m) { markDone(m, 'cleared'); render(); toast('Cleared. It’s under “cleared” if you need it.'); } }
   else if (a === 'later') { S.showLater = true; render(); }

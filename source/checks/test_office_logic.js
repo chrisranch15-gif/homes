@@ -529,12 +529,12 @@ const clearTests = (async () => {
     if (o.key !== undefined) st['ranch.officeKey'] = o.key;
     const prefixed = (k, v) => store('ranch.' + k, v);
     const f = new Function('store', 'append', 'tool', 'toast', 'nowStamp', 'caps', 'navigator', 'setTimeout', 'clearTimeout', 'S', 'SHEET',
-      'const DONEQ_MAX = 500, doneMem = [], doneSubj = {};\n' + ['doneHash', 'doneWho', 'doneUnknown', 'doneScope', 'doneAdopt', 'doneIds', 'doneQueue', 'doneSave', 'doneDrop', 'donePending', 'markDone', 'markStarted', 'doneLocal', 'doneWrite', 'doneWait', 'donePendingHtml'].map(grab).join('\n')
-      + '\nasync ' + grab('doneOps') + '\nasync ' + grab('flushDone') + '; return { markDone, markStarted, flushDone, doneQueue, donePending, donePendingHtml, doneSubj, doneIds, doneOps, doneScope, doneAdopt };')(
+      'const DONEQ_MAX = 500, doneMem = [], doneSubj = {}, DONE_TRIES = 2;\n' + ['doneHash', 'doneBump', 'donePaused', 'doneWho', 'doneUnknown', 'doneScope', 'doneAdopt', 'doneIds', 'doneQueue', 'doneSave', 'doneDrop', 'donePending', 'markDone', 'markStarted', 'doneLocal', 'doneWrite', 'doneWait', 'donePendingHtml'].map(grab).join('\n')
+      + '\nasync ' + grab('doneOps') + '\nasync ' + grab('flushDone') + '; return { markDone, markStarted, flushDone, doneBump, donePaused, doneQueue, donePending, donePendingHtml, doneSubj, doneIds, doneOps, doneScope, doneAdopt };')(
       prefixed, append, tool, t => toasts.push(t), () => '2026-12-04 10:00', caps, nav, (fn, ms) => { timers.push(ms); return 0; }, () => { }, S, o.sheetId || 'P');
     return Object.assign(f, { st, sheet, net, toasts, timers, calls, caps, nav, S, q: () => JSON.parse(st['ranch.doneq'] || '[]') }); };
   const ids = sh => sh.map(r => r[1]);
-  if (!/DONEQ_MAX = 500, doneMem = \[\], doneSubj = \{\}/.test(html)) fails.push('clears: the harness constants no longer match the Office');
+  if (!/DONEQ_MAX = 500, doneMem = \[\], doneSubj = \{\}/.test(html) || !/const DONE_TRIES = 2;/.test(html)) fails.push('clears: the harness constants no longer match the Office');
 
   let c = mk({ key: 'k1' });
   await c.markDone({ id: 'm1', subject: 'Hi there' }, 'cleared');
@@ -656,6 +656,15 @@ const clearTests = (async () => {
   c.S.sheet = { done: [['x', 'z9', 'cleared', '']] };
   check('clears: doneIds is rebuilt when the Sheet reloads', [c.doneIds() !== d1, c.doneIds().has('z9')], [true, true]);
   const d2 = c.doneIds(); c.st['ranch.done'] = '["n9"]'; check('clears: doneIds is rebuilt when this device clears something', [c.doneIds() !== d2, c.doneIds().has('n9')], [true, true]);
+
+  { // the Sheet takes the row but never shows it back: two sends, then it pauses instead of stacking a copy every minute
+    const p = mk({ key: 'k1' }); p.net.lose = true; const appends = () => p.calls.filter(x => x[0] === 'append').length;
+    await p.markDone({ id: 'p1', subject: 'S' }, 'cleared'); await p.flushDone(); const t2 = p.timers.length; await p.flushDone(); await p.flushDone();
+    check('clears: an unconfirmed clear is sent twice, then paused, with no more retries scheduled', [appends(), p.timers.length === t2, p.q()[0].tries], [2, true, 2]);
+    check('clears: the pending line says it is paused and still offers Try now', /paused to avoid copies[\s\S]*data-act="donesync"/.test(p.donePendingHtml()), true);
+    p.net.lose = false; p.doneBump(p.donePending().mine.filter(p.donePaused).map(r => r.op), 1); await p.flushDone();
+    check('clears: Try now sends a paused clear once more, and it goes up', [appends(), ids(p.sheet), p.q().length], [3, ['p1'], 0]);
+    check('clears: Try now un-pauses before it flushes', /a === 'donesync'[^\n]*doneBump\(donePending\(\)\.mine\.filter\(donePaused\)\.map\(r => r\.op\), DONE_TRIES - 1\); flushDone\(\)/.test(html), true); }
 
   c = mk({ key: 'k1' }); c.net.up = false; c.markStarted({ id: 'pvstart:1', subject: 'S' }, 'started'); await tick();
   check('clears: a failed job-start marker is not queued and shows no toast (another device can still start the job)', [c.q().length, c.toasts.length, JSON.parse(c.st['ranch.done'])], [0, 0, ['pvstart:1']]);

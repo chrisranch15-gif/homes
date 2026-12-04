@@ -201,6 +201,12 @@ function doneQueue() { const raw = store('doneq'); if (!raw) return [];
 function doneSave(q) { const t = JSON.stringify(q); store('doneq', t); return store('doneq') === t; }   // store() swallows quota errors, so read it back
 function doneDrop(ops) { const set = new Set(ops), q = doneQueue(); if (q) doneSave(q.filter(r => !set.has(r.op)));
   for (let i = doneMem.length - 1; i >= 0; i--) if (set.has(doneMem[i].op)) doneMem.splice(i, 1); ops.forEach(o => delete doneSubj[o]); }
+// Sends a record gets before it pauses: if the Sheet keeps taking the row but never shows it back (a cut-off answer, a filter),
+// sending again every minute would only stack up copies. Try now gives a paused record one more send.
+const DONE_TRIES = 2;
+function doneBump(ops, to) { const set = new Set(ops), f = r => { if (set.has(r.op)) r.tries = to == null ? (r.tries || 0) + 1 : to; };
+  const q = doneQueue(); if (q) { q.forEach(f); doneSave(q); } doneMem.forEach(f); }
+function donePaused(r) { return (r.tries || 0) >= DONE_TRIES; }
 function donePending() { const scope = doneScope(), seen = new Set(), all = (doneQueue() || []).concat(doneMem).filter(r => !seen.has(r.op) && seen.add(r.op));
   return { mine: all.filter(r => r.scope === scope), other: all.filter(r => r.scope !== scope) }; }
 function markDone(m, how) { doneLocal(m.id); return doneWrite([nowStamp(), m.id, how, m.subject]); }
@@ -226,8 +232,9 @@ async function flushDone(fresh, kept) {
   doneAdopt(); const { mine } = donePending(), known = doneScope() !== doneUnknown(); let ok = [];
   if (mine.length && caps.mcp && known) {
     flushDone.busy = true;
-    try { let have = await doneOps(); const send = mine.filter(r => !have.has(r.op));
-      if (send.length) { await append('Hub done', send.map(r => [r.at, r.id, r.how + ' · op:' + r.op, doneSubj[r.op] || ''])); have = await doneOps(); }
+    try { let have = await doneOps(); const send = mine.filter(r => !have.has(r.op) && !donePaused(r));
+      if (send.length) { doneBump(send.map(r => r.op));   // counted before the send, so a send cut off midway still counts
+ await append('Hub done', send.map(r => [r.at, r.id, r.how + ' · op:' + r.op, doneSubj[r.op] || ''])); have = await doneOps(); }
       ok = mine.filter(r => have.has(r.op)).map(r => r.op); }
     catch (e) { }
     finally { flushDone.busy = false; }
@@ -240,9 +247,10 @@ async function flushDone(fresh, kept) {
     const wait = doneWait();
     if (wait) toast('Cleared on this device. ' + wait + where);
     else if (navigator.onLine === false) toast('Cleared on this device. It syncs to your other devices once you’re back online.' + where);
+    else if (left.some(r => r.op === fresh && donePaused(r))) toast('Cleared on this device. Your Sheet didn’t confirm it, so it’s paused to avoid copies. Tap Try now to send it again.' + where);
     else toast('Cleared on this device. Your Sheet didn’t confirm it, so it tries again in a minute.' + where);
   } else if (earlier) toast(earlier === 1 ? 'Your clear from earlier is synced to your other devices.' : 'Your ' + earlier + ' clears from earlier are synced to your other devices.');
-  if (left.length && caps.mcp && known && navigator.onLine !== false) { clearTimeout(flushDone.t); flushDone.t = setTimeout(() => flushDone(), 60e3); }
+  if (left.some(r => !donePaused(r)) && caps.mcp && known && navigator.onLine !== false) { clearTimeout(flushDone.t); flushDone.t = setTimeout(() => flushDone(), 60e3); }
   if (flushDone.again) { flushDone.again = false; setTimeout(() => flushDone(), 0); }
   if (typeof render === 'function' && (ok.length || freshLeft)) render();
   return !freshLeft;
@@ -254,7 +262,8 @@ function doneWait() {
   return caps.mcp && doneScope() !== doneUnknown() ? '' : 'It syncs to your other devices once you sign in to your office here.'; }
 function donePendingHtml() {
   const { mine, other } = donePending(), full = (doneQueue() || []).length >= DONEQ_MAX, lines = [];
-  if (mine.length) lines.push(`${mine.length === 1 ? '1 clear is' : mine.length + ' clears are'} saved on this device and waiting to sync to your other devices${full ? ' (the list is full, so new clears stay on this device only until these go)' : ''}. <button class="linkbtn" data-act="donesync">Try now</button>`);
+  const paused = mine.filter(donePaused).length;
+  if (mine.length) lines.push(`${mine.length === 1 ? '1 clear is' : mine.length + ' clears are'} saved on this device and waiting to sync to your other devices${full ? ' (the list is full, so new clears stay on this device only until these go)' : ''}.${paused ? ` Your Sheet didn’t confirm ${paused === mine.length ? (paused === 1 ? 'it' : 'them') : paused + ' of them'} after two tries, so ${paused === 1 ? 'it’s' : 'they’re'} paused to avoid copies.` : ''} <button class="linkbtn" data-act="donesync">Try now</button>`);
   if (other.length && S.ready && doneScope() !== doneUnknown()) lines.push(`${other.length === 1 ? '1 clear' : other.length + ' clears'} from a different sign-in ${other.length === 1 ? 'stays' : 'stay'} on this device and won’t be sent. <button class="linkbtn" data-act="donediscard">Remove ${other.length === 1 ? 'it' : 'them'}</button>`);
   if (S.doneStuck) lines.push('This device’s list of clears waiting to sync couldn’t be read or set aside, so new clears aren’t kept for a retry here.');
   else if (S.doneBad || store('doneq.bad')) lines.push('Some clears saved earlier on this device couldn’t be read. They’re set aside, not sent. <button class="linkbtn" data-act="donebad">Remove them</button>');
@@ -2336,7 +2345,7 @@ document.addEventListener('click', async e => {
       catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
     else { try { await navigator.clipboard.writeText(o.body); toast('Details copied. Paste into Rainier’s form.'); } catch (e) { } window.open(RAINIER.order, '_blank', 'noopener'); shootLog(o.d, 'site'); }
   }
-  else if (a === 'donesync') { const wait = doneWait(); if (wait) toast(wait.replace(/^It syncs/, 'These sync')); else flushDone().then(() => { if (donePending().mine.length) toast('Still waiting. Your Sheet didn’t confirm them yet.'); }); }
+  else if (a === 'donesync') { const wait = doneWait(); if (wait) toast(wait.replace(/^It syncs/, 'These sync')); else { doneBump(donePending().mine.filter(donePaused).map(r => r.op), DONE_TRIES - 1); flushDone().then(() => { if (donePending().mine.length) toast('Still waiting. Your Sheet didn’t confirm them yet.'); }); } }
   else if (a === 'donebad') { if (b.dataset.sure) { store('doneq.bad', ''); S.doneBad = false; render(); toast('Removed from this device. Nothing was sent.'); } else { b.dataset.sure = '1'; b.textContent = 'Tap again to remove'; } }
   else if (a === 'donediscard') { const { other } = donePending(); if (b.dataset.sure) { doneDrop(other.map(r => r.op)); render(); toast('Removed from this device. Nothing was sent.'); } else { b.dataset.sure = '1'; b.textContent = 'Tap again to remove ' + other.length; } }
   else if (a === 'mdone' && Date.now() - (S.inboxMoved || 0) < 700) toast('The list just updated. Check the email and tap ✕ again.');

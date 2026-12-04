@@ -1459,15 +1459,25 @@ function deskNote_(d) {
   try {
     sh = tab_('Desk notes', DESK_NOTE_HEADERS); list = rows(); wrong = bound(list); if (wrong) return hold(wrong);
     const cur = list.find(x => x.r[2] === note), rev = cur ? Number(cur.r[4]) || 0 : 0;
-    if (!cur && DESK_TASK_KEY.test(note)) { const ts = list.filter(x => DESK_TASK_KEY.test(String(x.r[2])));
-      if (ts.length >= DESK_TASK_ROWS || ts.filter(x => !/^\[-\] /.test(deskNoteRead_(x.r[3]))).length >= DESK_TASK_MAX) return hold('This checklist is full.'); }
+    // A refusal that waiting won't fix says why (code + reason) and is not a hold, so the Desk never promises it "will sync".
+    const refuse = (code, reason) => ({ ok: false, refused: true, code: code, reason: reason });
+    const removed = t => /^\[-\] /.test(t);
+    if (DESK_TASK_KEY.test(note)) { const ts = list.filter(x => DESK_TASK_KEY.test(String(x.r[2]))), text = deskNoteClean_(d.text);
+      if (!cur && ts.length >= DESK_TASK_ROWS) return refuse('rows', 'This checklist has kept ' + DESK_TASK_ROWS + ' items, removed ones included, so it can\u2019t take a new one.');
+      // the 80 open-or-done limit counts a new item AND a removed item brought back, never the one being changed
+      if (!removed(text) && (!cur || removed(deskNoteRead_(cur.r[3]))) && ts.filter(x => x !== cur && !removed(deskNoteRead_(x.r[3]))).length >= DESK_TASK_MAX)
+        return refuse('full', 'Your checklist already holds ' + DESK_TASK_MAX + ' items. Remove one first.'); }
     // a retry of a save that already landed: same save id AND same words (a reused id with different words is a new edit, checked below)
-    if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, notes: view(list) };
+    const rec = x => x && { note: String(x.r[2]), text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, op: String(x.r[7]) };   // the record as the Sheet holds it
+    if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, record: rec(cur), notes: view(list) };
     if (base !== rev) return { ok: false, conflict: true, current: view(list)[note] || { text: '', rev: 0, saved: 0 }, notes: view(list) };
     const row = [key, listed[0][0], note, deskNoteText_(d.text), rev + 1, new Date(), me, op];
     if (cur) { tab_('Desk notes history', DESK_NOTE_HISTORY).appendRow([new Date(), cur.r[0], cur.r[1], cur.r[2], deskNoteText_(deskNoteRead_(cur.r[3])), cur.r[4], cur.r[5], cur.r[6], cur.r[7]]); sh.getRange(cur.at, 1, 1, 8).setValues([row]); }
     else sh.appendRow(row);
-    return { ok: true, rev: rev + 1, notes: view(rows()) };
+    // read the row back: "saved" only when the Sheet holds this exact note, version, save id and words
+    SpreadsheetApp.flush(); const after = rows(), got = rec(after.find(x => x.r[2] === note));
+    if (!got || got.rev !== rev + 1 || got.op !== op || got.text !== deskNoteClean_(d.text)) return { ok: false, hold: true, reason: 'The Sheet didn\u2019t show this save back.', notes: view(after) };
+    return { ok: true, rev: rev + 1, record: got, notes: view(after) };
   } finally { lock.releaseLock(); }
 }
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }

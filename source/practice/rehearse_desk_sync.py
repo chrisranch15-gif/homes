@@ -98,6 +98,53 @@ try:
         check(synced(pa) and 'will sync' not in W(pa), 'and only then the phone says “Saved across devices”')
         desk(pb); check(n2 in W(pb) and ticked(pb, t2), 'the laptop sees both after a refresh')
 
+        print('4b. A save that is still out when the page goes away, quick edits, a browser that won’t keep it, an offline removal, a refusal')
+        is_save = lambda r: '"action":"save"' in (r.request.post_data or '')
+        hold = lambda r: None if is_save(r) else r.continue_()   # saves never answered; reads go through
+        local_note = lambda pg: [l.get('dealNote', '') for t in json.loads(pg.evaluate("() => localStorage.getItem('lc.state')"))['tenants'].values() for k, l in t['listings'].items() if k == 'L-19917'][0]
+        def save_fast(pg, text):
+            pg.locator('#dealwork [data-act=edit][data-v="deal-note"]').click(); pg.fill('#dealwork form[data-form="book-note"] textarea', text)
+            pg.locator('#dealwork form[data-form="book-note"] button:has-text("Save note")').click()
+        A.route('**/engine', hold); n6 = 'Practice note saved while its request was still out.'
+        save_fast(pa, n6); pa.wait_for_timeout(60); pa.reload(); pa.wait_for_timeout(3500)
+        check(n6 in W(pa) and local_note(pa) == n6 and pa.locator('#dealwork [data-note-held]').count() > 0 and pa.locator('#dealwork [data-note-synced]').count() == 0, 'reloaded 60 ms after Save with the request still out: the note is on the phone, marked “will sync” (%s / %s)' % (local_note(pa)[:40], W(pa)[:200].replace('\n', ' | ')))
+        check(note('dealNote')[3] == n2, 'and nothing was claimed or written while it was out')
+        A.unroute('**/engine', hold); pa.evaluate("() => window.dispatchEvent(new Event('online'))"); pa.wait_for_timeout(3000)
+        check(note('dealNote')[3] == n6 and synced(pa), 'once requests go through, it is sent and only then reads “Saved across devices”')
+        n7, n8 = 'Practice quick edit one.', 'Practice quick edit two, right after.'
+        save_fast(pa, n7); pa.wait_for_timeout(150); save_fast(pa, n8); pa.wait_for_timeout(60); pa.reload(); pa.wait_for_timeout(4500)
+        check(local_note(pa) == n8 and note('dealNote')[3] == n8 and n8 in W(pa) and synced(pa), 'two quick edits then an instant reload: the second one is what the phone and the Sheet hold (Sheet v%s)' % note('dealNote')[4])
+        A.set_offline(True); pa.evaluate("() => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (k === 'lc.state') throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }")
+        n9 = 'Practice note this browser refuses to keep.'; save_fast(pa, n9); pa.wait_for_timeout(1500)
+        un = pa.locator('#dealwork [data-note-unsaved="dealNote"]')
+        check(un.count() > 0 and 'Not saved on this phone' in un.inner_text() and un.locator('[data-act="note-copy"]').count() > 0 and pa.locator('#dealwork [data-note-held]').count() == 0 and n9 in W(pa),
+              'a browser that won’t keep it: “Not saved on this phone” with Copy, never “will sync”, and the words stay on screen')
+        pa.evaluate("() => { Storage.prototype.setItem = window.__keep; }"); A.set_offline(False); pa.wait_for_timeout(2500)   # coming back online sends it on its own
+        if un.count(): un.locator('[data-act="note-retry"]').click(); pa.wait_for_timeout(3000)
+        check(note('dealNote')[3] == n9 and synced(pa) and local_note(pa) == n9, 'storage back and connected: it is kept here and sent')
+        t5 = 'Practice item removed offline'; add(pa, t5); k5 = item(t5)[2]
+        A.route('**/engine', lambda r: r.abort() if is_save(r) else r.continue_())
+        row(pa, t5).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(1500)
+        r5 = row(pa, t5)
+        check(r5.count() > 0 and 'removed on this phone, will sync' in r5.inner_text() and r5.locator('[data-act="task-undo"]').count() > 0 and pa.locator('#dealwork [data-tasks-synced]').count() == 0 and pa.locator('#dealwork [data-tasks-held] [data-act="notes-retry"]').count() > 0,
+              'a removal that couldn’t be sent stays on the list, struck through, “will sync”, with Undo and Try now; the list never reads synced')
+        pa.reload(); pa.wait_for_timeout(3500)
+        check(row(pa, t5).count() > 0 and 'removed on this phone' in row(pa, t5).inner_text() and pa.locator('#dealwork [data-tasks-synced]').count() == 0, 'it is still there, still waiting, after a reload')
+        desk(pb); check(row(pb, t5).count() > 0 and not ticked(pb, t5) and item(t5)[3] == '[ ] ' + t5, 'before it is confirmed, the laptop still shows the item (the Sheet has it open)')
+        A.unroute('**/engine'); pa.locator('#dealwork [data-act="notes-retry"]').click(); pa.wait_for_timeout(3000)
+        check(item(t5)[3] == '[-] ' + t5 and row(pa, t5).count() == 0 and synced(pa), 'Try now sends the removal; once confirmed it leaves the phone’s list')
+        desk(pb); check(row(pb, t5).count() == 0, 'and after that the laptop no longer shows it')
+        full = json.dumps({'ok': False, 'refused': True, 'code': 'full', 'reason': 'Your checklist already holds 80 items. Remove one first.'})
+        A.route('**/engine', lambda r: r.fulfill(status=200, content_type='application/json', body=full) if is_save(r) else r.continue_())
+        t6 = 'Practice item the full list turns away'; add(pa, t6)
+        rf = row(pa, t6).locator('[data-note-refused]')
+        check(rf.count() > 0 and '80 items' in rf.inner_text() and all(rf.locator('[data-act="%s"]' % a).count() for a in ('note-retry', 'note-copy', 'note-discard')) and 'will sync' not in row(pa, t6).inner_text() and pa.locator('#dealwork [data-tasks-stuck]').count() > 0,
+              'a refusal shows its reason with Try again, Copy and Discard, and never “will sync”')
+        pa.reload(); pa.wait_for_timeout(3500)
+        check(row(pa, t6).locator('[data-note-refused]').count() > 0 and item(t6) is None, 'after a reload it still shows the refusal and nothing was sent again on its own')
+        A.unroute('**/engine'); row(pa, t6).locator('[data-act="note-discard"]').click(); pa.wait_for_timeout(800)
+        check(row(pa, t6).count() == 0 and item(t6) is None and synced(pa), 'Discard takes it off this phone; the Sheet never had it')
+
         print('5. Both edit at once: nothing is lost, a choice is shown')
         desk(pa); desk(pb)   # both at the same versions
         n3 = 'Practice note from the phone, saved first.'; n4 = 'Practice note from the laptop, started from the same version.'

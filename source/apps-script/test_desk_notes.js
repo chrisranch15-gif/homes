@@ -150,12 +150,31 @@ let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
   check('a formula-looking item is plain text', call({ action: 'save', note: 'task-fff999', text: '[ ] =HYPERLINK("x")', base: 0, opId: id() }).notes['task-fff999'].text, '[ ] =HYPERLINK("x")');
   check('nothing was written by a refused item', tab('Desk notes').filter(r => r[2] === 'task-def456').length, 0);
   for (let i = 0; i < 79; i++) call({ action: 'save', note: 'task-cap' + String(i).padStart(4, '0'), text: '[ ] Practice item ' + i, base: 0, opId: id() });
-  check('a checklist holds at most 80 open or done items; the removed one doesn’t count', [held({ note: 'task-overcap1', text: '[ ] One too many' }), call({ action: 'save', note: 'task-cap0001', text: '[x] Practice item 1', base: 1, opId: id() }).ok], [[false, true], true]);
+  const over = call({ action: 'save', note: 'task-overcap1', text: '[ ] One too many', base: 0, opId: id() });
+  check('a full checklist refuses with a reason, not a hold that promises a retry', [over.ok, !!over.hold, over.refused, over.code, /80 items/.test(over.reason)], [false, false, true, 'full', true]);
+  { const back = call({ action: 'save', note: 'task-abc123', text: '[ ] Order the practice appraisal', base: 3, opId: id() });
+    check('bringing back a removed item past 80 is refused too, and nothing changes', [back.ok, back.code, call({ action: 'get' }).notes['task-abc123'].text], [false, 'full', '[-] Order the practice appraisal']); }
+  check('a checklist holds at most 80 open or done items; the removed one doesn’t count', [[over.ok, !!over.refused], call({ action: 'save', note: 'task-cap0001', text: '[x] Practice item 1', base: 1, opId: id() }).ok], [[false, true], true]);
   call({ action: 'save', note: 'task-cap0002', text: '[-] Practice item 2', base: 1, opId: id() });
+  { const s = fresh(); for (let i = 0; i < 80; i++) s.call({ action: 'save', note: 'task-sw' + String(i).padStart(4, '0'), text: '[ ] Item ' + i, base: 0, opId: id() });
+    s.call({ action: 'save', note: 'task-sw0000', text: '[-] Item 0', base: 1, opId: id() });
+    const a = s.call({ action: 'save', note: 'task-racea1', text: '[ ] Device A adds', base: 0, opId: id() }), b = s.call({ action: 'save', note: 'task-raceb1', text: '[ ] Device B adds', base: 0, opId: id() });
+    check('two devices race for the last place: one lands, the other is refused as full', [a.ok, b.ok, b.code], [true, false, 'full']);
+    const r = s.call({ action: 'save', note: 'task-sw0000', text: '[ ] Item 0', base: 2, opId: id() });
+    check('restoring a removed item when the list is full is refused', [r.ok, r.code], [false, 'full']);
+    s.call({ action: 'save', note: 'task-sw0001', text: '[-] Item 1', base: 1, opId: id() });
+    check('once there is room, the removed item comes back', s.call({ action: 'save', note: 'task-sw0000', text: '[ ] Item 0', base: 2, opId: id() }).ok, true);
+    check('ticking an item on a full list is still fine (it isn’t a new place)', s.call({ action: 'save', note: 'task-sw0002', text: '[x] Item 2', base: 1, opId: id() }).ok, true); }
   check('removing one makes room for a new one', call({ action: 'save', note: 'task-overcap2', text: '[ ] Room again', base: 0, opId: id() }).ok, true);
   { const c = fresh(); for (let i = 0; i < 400; i++) c.call({ action: 'save', note: 'task-row' + String(i).padStart(4, '0'), text: '[-] Removed practice item ' + i, base: 0, opId: id() });
     const r = c.call({ action: 'save', note: 'task-row9999', text: '[ ] Past the ceiling', base: 0, opId: id() });
-    check('at most 400 item records in all, removed ones included', [r.ok, !!r.hold, c.tab('Desk notes').length - 1], [false, true, 400]); }
+    check('at most 400 item records in all, removed ones included: refused with its reason', [r.ok, !!r.hold, r.code, c.tab('Desk notes').length - 1], [false, false, 'rows', 400]); }
+  { const s = fresh(), w = s.call({ action: 'save', note: 'dealNote', text: 'Read back', base: 0, opId: 'op-readback-01' });
+    check('a save returns the record as the Sheet holds it', w.record, { note: 'dealNote', text: 'Read back', rev: 1, op: 'op-readback-01' });
+    check('a retry returns the stored record too', s.call({ action: 'save', note: 'dealNote', text: 'Read back', base: 0, opId: 'op-readback-01' }).record, { note: 'dealNote', text: 'Read back', rev: 1, op: 'op-readback-01' });
+    const sh = s.book.getSheetByName('Desk notes'), ap = sh.appendRow; sh.appendRow = function () { };   // the Sheet takes the write but doesn't keep it
+    const lost = s.call({ action: 'save', note: 'closingNote', text: 'Never kept', base: 0, opId: 'op-readback-02' }); sh.appendRow = ap;
+    check('a save the Sheet doesn’t show back is held, never reported saved', [lost.ok, !!lost.hold, !!lost.record], [false, true, false]); }
   const other = '5151 Other Practice Way';
   const o = fresh(d => d.Listings.push([other, 'Practice', 1, 'Active', '', '', deskUrl('OtherDeskLink0002'), '', '', '']));
   const wrong = o.call({ action: 'save', address: other, note: 'task-abc123', text: '[x] Wrong listing', base: 0, opId: id() });

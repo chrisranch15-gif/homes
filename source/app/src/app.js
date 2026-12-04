@@ -129,6 +129,8 @@ async function save() {
   if (dirty) scheduleSave();
   syncDrafts();
 }
+// Kept on this device right now, not after the 700 ms batch: written and read back. false when the browser won't keep it (full, private mode).
+function saveLocalNow() { try { const body = JSON.stringify(trim(DB)); localStorage.setItem('lc.state', body); return localStorage.getItem('lc.state') === body; } catch (e) { return false; } }
 function loadLocal() { try { const s = localStorage.getItem('lc.state'); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
 async function connect() {
   const got = await Promise.all(['user', 'sample', 'downloads', 'db', 'mcp'].map(n => claude.use(n).catch(() => null)));

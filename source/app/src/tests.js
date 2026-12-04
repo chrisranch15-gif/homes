@@ -436,6 +436,19 @@ var LCTests = (function () {
       && s({ rev: 3 }, 'offline') === 'hold' && s({}) === '' && s(null) === '' && s({ rev: 3, pending: true }, 'offline') === 'pending';
     return { pass: ok, detail: 'Waiting or offline reads “will sync”; two versions read “pick one”; nothing reads saved until confirmed' };
   });
+  test('Desk sync', 'A refused or unkept change never reads “will sync”', function (LC) {
+    var s = LC.syncState;
+    var ok = s({ rev: 3, pending: true, refused: { reason: 'full' } }) === 'refused' && s({ rev: 3, pending: true, unsaved: true }) === 'unsaved'
+      && s({ rev: 3, pending: true, unsaved: true }, 'offline') === 'unsaved' && s({ rev: 3, refused: { reason: 'x' } }, 'offline') === 'refused'
+      && LC.syncStep({ text: 'theirs', rev: 9 }, { rev: 2, text: 'old', pending: true, refused: { reason: 'full' } }, 'mine').act === 'none';   // not retried on its own, not overwritten
+    return { pass: ok, detail: 'A full checklist shows its reason with Try again, Copy and Discard; a browser that won’t keep it says so' };
+  });
+  test('Desk sync', 'Saved only when the engine gives back the record it holds', function (LC) {
+    var c = LC.syncConfirmed, r = function (o) { return { ok: true, rev: 4, record: Object.assign({ note: 'dealNote', text: 'Hi', rev: 4, op: 'n-1' }, o) }; };
+    var ok = c(r({}), 'dealNote', 'Hi', 'n-1') && !c(r({ text: 'Other' }), 'dealNote', 'Hi', 'n-1') && !c(r({ op: 'n-2' }), 'dealNote', 'Hi', 'n-1')
+      && !c(r({ note: 'closingNote' }), 'dealNote', 'Hi', 'n-1') && !c(r({ rev: 3 }), 'dealNote', 'Hi', 'n-1') && !c({ ok: true, rev: 4 }, 'dealNote', 'Hi', 'n-1') && !c(null, 'dealNote', 'Hi', 'n-1');
+    return { pass: ok, detail: 'A bare “ok”, or a record with other words, another save id or version, stays “will sync”' };
+  });
 
   function run(LC) {
     return T.map(function (t) {

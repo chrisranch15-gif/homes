@@ -53,6 +53,8 @@ ul.rep{list-style:none;padding:0;margin:20px 0 0;display:grid;gap:14px}ul.rep li
 .btn{display:inline-block;background:var(--gold);color:var(--night);text-decoration:none;font-weight:600;border-radius:999px;padding:13px 22px;font-size:16px}
 .btn.line{background:transparent;color:var(--ink);border:1px solid var(--ink)}
 .rt{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:16px}.rt th{text-align:left;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--brass);font-weight:600;padding:8px 0;border-bottom:1px solid var(--line)}.rt td{padding:12px 0;border-bottom:1px solid var(--line)}.rt td+td,.rt th+th{text-align:right}
+.own{background:var(--night);color:#F7F5F1;padding:clamp(48px,7vw,80px) 0}.own p{color:#D9D3C8}.ownb{display:flex;flex-wrap:wrap;gap:12px;margin:22px 0 0}.btn.ghost{background:transparent;color:#F7F5F1;border:1px solid rgba(255,255,255,.55)}button.btn{border:0;cursor:pointer;font:inherit;font-weight:600}.ownc{margin:18px 0 0;font-size:15px}.ownc a{color:var(--sand)}
+dialog#od{border:0;border-radius:14px;padding:0;width:min(460px,92vw);background:var(--night);color:#fff}dialog#od::backdrop{background:rgba(10,12,13,.7)}#of{position:relative;display:grid;gap:12px;padding:28px 24px 22px}#of h3{font-size:26px;padding-right:34px;margin:0}#of label{display:grid;gap:4px;font-size:14px;color:#CFC8BD}#of input,#of textarea{font:inherit;font-size:16px;padding:11px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.06);color:#fff}#of .fs{margin:0;font-size:14px;color:#CFC8BD}#of .fer{margin:0;font-size:14px;color:#F2B8A8}#od .fx{position:absolute;top:14px;right:14px;width:40px;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;font-size:22px;cursor:pointer}#od .fok{display:none;margin:0;padding:34px 24px;font-size:18px;line-height:1.5}
 details{background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px 20px;margin:12px 0 0}summary{cursor:pointer;font-weight:600}details p{margin:10px 0 0}
 .note{background:var(--stone);border-radius:10px;padding:20px 22px;font-size:15px;color:var(--muted);margin:0}
 .foot{background:var(--night);color:#CFC8BD;padding:40px 0;font-size:14px}.foot b{color:#fff;font-family:var(--serif);font-weight:400;font-size:20px;display:block}
@@ -129,10 +131,37 @@ details{background:#fff;border:1px solid var(--line);border-radius:10px;padding:
 <details><summary>Can a buyer refinance later?</summary><p>That's where we're heading. Once Fannie Mae approves Discovery Park, conventional financing is available here again, and FHA financing can follow with HUD's approval. Owners can then refinance into those loans, subject to rates and their own qualification at the time.</p></details>
 </div></section>
 
+<section class="own"><div class="wrap narrow">
+<p class="eb" style="color:var(--sand)">Own a home in Discovery Park?</p>
+<h2>What does all this mean for you?</h2>
+<p>Whether you're thinking about selling or just want to understand where your home stands, I'm happy to talk it through. I live this as a homeowner and board member too, so you'll get a straight answer, with no pressure.</p>
+<div class="ownb"><button type="button" class="btn" data-own="sell">I'm thinking about selling</button><button type="button" class="btn ghost" data-own="ask">What does this mean for me?</button></div>
+<p class="ownc">Or call or text me at <a href="tel:+12533355630">(253) 335-5630</a></p>
+</div></section>
+<dialog id="od" aria-labelledby="odh"><form id="of" novalidate><h3 id="odh"></h3><p class="fs" id="ods"></p>
+<label>Name<input name="name" autocomplete="name" required></label><label>Mobile<input name="phone" type="tel" autocomplete="tel" required></label><label>Email<input name="email" type="email" autocomplete="email" required></label>
+<label id="oal">Your Discovery Park address<input name="address" autocomplete="street-address" placeholder="Street address and unit"></label>
+<label id="oql">Anything you'd like me to know? (optional)<textarea name="question" rows="3"></textarea></label>
+<input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+<button class="btn" id="ogo">Send</button><p class="fer" id="oer" role="alert"></p><p class="fs">Your info goes only to Chris Ranch. No automated texts, never shared or sold.</p>
+<button type="button" class="fx" aria-label="Close">&#215;</button></form><p class="fok" id="ook" tabindex="-1"></p></dialog>
 <section class="s" style="border-bottom:0"><div class="wrap narrow">
 <p class="note">Prepared by Chris Ranch, a Discovery Park homeowner, HOA board member and real estate broker with The Ranch Real Estate Group at Keller Williams Puget Sound. This is my own summary, not an official HOA communication. Repair scope, schedule and lender eligibility may change, and nothing here guarantees agency approval, future refinancing or home values. Buyers should review the HOA resale certificate and association documents and confirm financing with their lender.</p>
 <p style="margin-top:22px"><a class="btn line" href="https://gotehaleh.com">Explore the Tehaleh guide</a></p>
 </div></section>
 
 <footer class="foot"><div class="wrap"><b>Chris Ranch</b>The Ranch Real Estate Group · Keller Williams Puget Sound · <a href="tel:+12533355630" style="color:#E7D7BF">(253) 335-5630</a></div></footer>
+<script>
+(()=>{const $=q=>document.querySelector(q),od=$('#od'),of=$('#of');let mode='sell';
+const M={sell:['Thinking about selling?',"Tell me how to reach you and I'll put together what your home could sell for today, and how buyers are financing in Discovery Park.",'valuation'],ask:['What this means for you',"Tell me how to reach you and what's on your mind. I'll reach out personally.",'question']};
+document.querySelectorAll('[data-own]').forEach(b=>b.onclick=()=>{mode=b.dataset.own;$('#odh').textContent=M[mode][0];$('#ods').textContent=M[mode][1];$('#oal').style.display=mode==='sell'?'grid':'none';od.showModal();of.elements.name.focus()});
+od.querySelector('.fx').onclick=()=>od.close();od.addEventListener('click',e=>{if(e.target===od)od.close()});
+of.onsubmit=async e=>{e.preventDefault();const v=n=>(of.elements[n]?of.elements[n].value.trim():''),b=$('#ogo');
+ if(!v('name')||v('phone').replace(/\D/g,'').length<10||!/^\S+@\S+\.\S+$/.test(v('email'))||(mode==='sell'&&!v('address'))){$('#oer').textContent=mode==='sell'?'Please add your name, a mobile number, an email and your address.':'Please add your name, a mobile number and an email.';return}
+ b.disabled=true;b.textContent='Sending\u2026';$('#oer').textContent='';
+ const q=(mode==='sell'?'Discovery Park owner thinking about selling. ':'Discovery Park owner asking what the update means for them. ')+(v('question')||'');
+ try{const r=await fetch('https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_TPJ3DIXYYRiLP7RiNlBvv5HfQMxfy82jS88ihRab7Duu/exec',{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({type:M[mode][2],listing:'Discovery Park at Tehaleh',page:'discovery-park',source:(new URLSearchParams(location.search).get('src')||'direct'),name:v('name'),phone:v('phone'),email:v('email'),address:v('address'),question:q.trim(),website:v('website')})}).then(r=>r.json());
+  if(!r.ok)throw new Error(r.reason||'');of.style.display='none';$('#ook').textContent="Thank you. I'll reach out personally soon.";$('#ook').style.display='block';$('#ook').focus()}
+ catch(x){b.disabled=false;b.textContent='Send';$('#oer').textContent=(x.message||"That didn't go through.")+' You can also text (253) 335-5630.'}};})();
+</script>
 </body></html>

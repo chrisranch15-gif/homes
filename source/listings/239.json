@@ -4,13 +4,14 @@
  "city": "Federal Way",
  "state": "WA",
  "zip": "98003",
- "status": "Preparing",
+ "status": "Active",
  "photo_day": "2026-12-01",
- "mls": "",
+ "price": 464900,
+ "mls": "2607975",
  "credit": "Anthony Jones / Rainier Real Estate Photography",
- "words": "draft",
+ "words": "final",
  "hero": "29-239-s-301st-st-029",
- "source": "Listings tab and Rainier photo shoot (order 3258441), 2026-12-02; public record not pulled yet",
+ "source": "Facts and words: NWMLS 2607975 (Chris's listing, Active Dec 4, 2026, $464,900). Photos: Rainier order 3258441.",
  "preview": {
   "hero": "29-239-s-301st-st-029",
   "trio": [
@@ -82,5 +83,137 @@
    ]
   ]
  },
- "preview_token": "24df63c16d"
+ "preview_token": "24df63c16d",
+ "beds": 4,
+ "baths": "1",
+ "sqft": 1320,
+ "lot_sqft": 9099,
+ "year_built": 1962,
+ "type": "SingleFamilyResidence",
+ "school_district": "Federal Way",
+ "heat": "Forced air",
+ "parcel": "692860-0070",
+ "features": [
+  [
+   "The front",
+   "29-239-s-301st-st-029"
+  ],
+  [
+   "Living room",
+   "17-239-s-301st-st-017"
+  ],
+  [
+   "The kitchen",
+   "13-239-s-301st-st-013"
+  ],
+  [
+   "The back deck and yard",
+   "22-239-s-301st-st-022"
+  ]
+ ],
+ "groups": [
+  [
+   "Outside",
+   [
+    "29-239-s-301st-st-029",
+    "28-239-s-301st-st-028",
+    "27-239-s-301st-st-027",
+    "22-239-s-301st-st-022",
+    "23-239-s-301st-st-023",
+    "24-239-s-301st-st-024",
+    "25-239-s-301st-st-025",
+    "26-239-s-301st-st-026"
+   ]
+  ],
+  [
+   "Living and dining",
+   [
+    "17-239-s-301st-st-017",
+    "18-239-s-301st-st-018",
+    "16-239-s-301st-st-016",
+    "15-239-s-301st-st-015"
+   ]
+  ],
+  [
+   "Kitchen",
+   [
+    "13-239-s-301st-st-013",
+    "14-239-s-301st-st-014"
+   ]
+  ],
+  [
+   "Down the hall",
+   [
+    "09-239-s-301st-st-009",
+    "10-239-s-301st-st-010",
+    "12-239-s-301st-st-012"
+   ]
+  ],
+  [
+   "Back of the house",
+   [
+    "19-239-s-301st-st-019",
+    "21-239-s-301st-st-021",
+    "20-239-s-301st-st-020"
+   ]
+  ],
+  [
+   "From above",
+   [
+    "01-239-s-301st-st-001",
+    "02-239-s-301st-st-002",
+    "07-239-s-301st-st-007",
+    "04-239-s-301st-st-004",
+    "05-239-s-301st-st-005",
+    "06-239-s-301st-st-006",
+    "08-239-s-301st-st-008"
+   ]
+  ]
+ ],
+ "details": [
+  [
+   "Year built",
+   "1962"
+  ],
+  [
+   "Style",
+   "One story rambler"
+  ],
+  [
+   "Lot",
+   "9,099 sq ft (0.21 acre), level, fully fenced"
+  ],
+  [
+   "Heating",
+   "Forced air, gas fireplace"
+  ],
+  [
+   "Parking",
+   "Driveway with RV parking"
+  ],
+  [
+   "Outbuildings",
+   "Two storage sheds"
+  ],
+  [
+   "Water and sewer",
+   "Lakehaven water, septic"
+  ],
+  [
+   "Schools",
+   "Federal Way School District"
+  ]
+ ],
+ "release": {
+  "by": "Chris Ranch",
+  "on": "2026-12-04",
+  "mls": "2607975"
+ },
+ "subdivision": "Buenna",
+ "lede": "Tucked at the end of a quiet cul-de-sac in the Redondo area of Federal Way, this 4-bedroom rambler puts you minutes from the water and minutes from I-5.",
+ "story": [
+  "Spend Saturday mornings strolling the Redondo boardwalk and fishing pier, then be on the freeway in no time come Monday. The beach and trails at Dash Point State Park are a short drive away too. The home sits on a big, level 0.21-acre lot with room to spread out, and everything lives on one level.",
+  "The living room centers on a gas fireplace framed by built-in shelves, with a wide front window that fills the space with light, and opens to a dining area made for everyday dinners. The kitchen stays bright with white cabinets, a window over the sink looking out to the trees and room for a small table. Hardwood floors run through much of the home. 4 bedrooms but could easily live as a 3 bedroom with additional living space, there is room for everyone! A utility room handles laundry, with shelves for pantry overflow.",
+  "Out back, an entertainer sized deck overlooks a huge fenced yard ringed by tall evergreens, with two storage sheds, open lawn for play, gardening or the dog, and room along the side for your RV, boat, or trailer. Bring your ideas and make it your own. Single-family homes with this much yard this close to the Sound are hard to find, and this one is ready for its next chapter. Close to schools, parks and shopping too. Come see it in person!"
+ ]
 }

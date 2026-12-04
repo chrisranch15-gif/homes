@@ -1,0 +1,13 @@
+{
+  "_about": "Every .html file at the site root that is not built from source/listings/<name>.json, and what it is. source/checks/publish_gate.py blocks any root page that is in neither place, and any page here that looks like a built listing page. A hand-built listing page is pinned by its md5: a change to it is a deliberate edit to this file.",
+  "pages": {
+    "index.html": {"kind": "site page"},
+    "buyers.html": {"kind": "site page"},
+    "reviews.html": {"kind": "site page"},
+    "sell.html": {"kind": "site page"},
+    "sellers.html": {"kind": "site page"},
+    "unlisted.html": {"kind": "site page"},
+    "welcome.html": {"kind": "site page"},
+    "19917.html": {"kind": "hand-built listing", "md5": "b5d827ee89fb02a9c7a8577fce8b27d5", "note": "Built before listing.py existed (Pending listing)."}
+  }
+}

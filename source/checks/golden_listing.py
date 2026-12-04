@@ -129,6 +129,13 @@ def main():
         json.dump(L2, open(os.path.join(t, 'source', 'listings', L2['key'] + '.json'), 'w'))
         open(old, 'a').write('<!-- edited by hand -->')
         g = gate(); check(g.returncode != 0 and 'stale or edited' in g.stdout, 'and blocks an indexable page that differs from what the builder makes now')
+        build(t, L2); g = gate(); check(g.returncode == 0, 'rebuilt from its listing, the page passes again')
+        os.rename(os.path.join(t, 'source', 'listings', L2['key'] + '.json'), os.path.join(t, 'source', 'listings', L2['key'] + '-renamed.json'))
+        g = gate(); check(g.returncode != 0 and 'no listing file' in g.stdout, 'a built listing page whose listing file was renamed is blocked')
+        os.remove(os.path.join(t, 'source', 'listings', L2['key'] + '-renamed.json'))
+        g = gate(); check(g.returncode != 0 and 'no listing file' in g.stdout, 'and so is one whose listing file was removed')
+        open(os.path.join(t, 'stray.html'), 'w').write('<!doctype html><title>Stray</title>')
+        g = gate(); check(g.returncode != 0 and 'stray.html' in g.stdout, 'an unexplained extra page at the site root is blocked')
     finally:
         shutil.rmtree(t, ignore_errors=True)
     print(('FAILED: ' + str(len(fails))) if fails else 'PASS: the golden listing builds, reads right and opens on phone and desktop')

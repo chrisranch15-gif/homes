@@ -35,6 +35,7 @@ python3 "$HOMES/source/checks/test_print_pieces.py" || { echo "NOT SHIPPING: a p
 python3 "$HOMES/source/checks/test_ship_order.py" || { echo "NOT SHIPPING: ship.sh would change the repos before its checks"; exit 1; }
 python3 "$HOMES/source/checks/test_social_made.py" >/dev/null || { echo "NOT SHIPPING: social set times test failed"; exit 1; }
 python3 "$HOMES/source/checks/golden_listing.py" >/dev/null 2>&1 || { echo "NOT SHIPPING: Golden Listing Test failed (python3 source/checks/golden_listing.py)"; exit 1; }
+python3 "$HOMES/source/checks/publish_gate.py" "$HOMES" || { echo "NOT SHIPPING: the publication gate blocked a listing page at the site root (python3 source/checks/publish_gate.py)"; exit 1; }
 python3 "$HOMES/source/marketing/build_assets.py"
 SRC=$(mktemp); python3 "$HOMES/source/office/inject_sites.py" "$HOMES/source/office/index.html" "$HOMES/source/office/sites.json" "$SRC"
 # Every page is built into a staging folder first; nothing shipped is touched until every check below passes

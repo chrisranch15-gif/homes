@@ -1241,13 +1241,13 @@ function checkRecipients_(list) {   // same check as the Office and the Desk: a 
     if (hard) throw new Error('Wrong address: ' + e + ' isn\u2019t in your email, but ' + hard + ' is. Use ' + hard + '.');
     if (soft && !cache.get('addrok:' + e)) { cache.put('addrok:' + e, '1', 600); throw new Error('Check the address: did you mean ' + soft + '? If ' + e + ' is right, tap again and it goes.'); } });
 }
-// the agent's own addresses (account + Gmail aliases, +tags ignored), looked up once per run
+// the agent's own addresses: the one list ownAddrs_ keeps (account, Gmail aliases, OWN_EMAILS; +tags folded). If Gmail can't
+// list the aliases just now, the account address alone stands in for this run, so a search never fails over it.
 let mine_ = null;
 function isMine_(from) {
   const bare = e => String(e || '').toLowerCase().replace(/\+[^@]*@/, '@');
-  if (!mine_) { mine_ = {}; [Session.getEffectiveUser().getEmail()].concat(GmailApp.getAliases()).forEach(x => { mine_[bare(x)] = 1; }); }
-  const e = (String(from || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/i) || [''])[0];
-  return !!e && !!mine_[bare(e)];
+  if (!mine_) { try { mine_ = ownAddrs_(); } catch (e) { mine_ = {}; mine_[bare(AGENT_EMAIL)] = 1; } }
+  return (String(from || '').match(/[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi) || []).some(e => !!mine_[bare(e)]);
 }
 // mineAt / theirsAt: when the agent last wrote in the thread, and when anyone else last did (drafts don't count). The Office
 // calls a thread answered only when mineAt is at or after theirsAt (Dec 3, 2026: "in:sent" alone marked threads answered

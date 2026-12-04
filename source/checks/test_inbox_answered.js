@@ -78,8 +78,22 @@ check('claude.ai: incoming messages in a sent thread are not his reply', mcp[0].
 check('claude.ai: his later reply counts', mcp[1].replied, true);
 check('claude.ai: no readable date for his message -> stays visible', mcp[2].replied || false, false);
 
+// 3b. one list of "me" in the engine (ownAddrs_: account, aliases, OWN_EMAILS), and a failed alias lookup never breaks the search
+{ const OTHER = 'desk@otherdomain.invalid';
+  const box2 = makeMailbox({ me: ME, aliases: [OTHER], threads: [
+    { id: 'town', messages: [them('Kai', 'Docs', 'Docs ready?', 1), mine('Docs', 'Sent them.', 0.5, OTHER)] }] });
+  box2.GmailApp.getAliases = () => [];   // Gmail doesn't list it as an alias: only the OWN_EMAILS setting says it's his
+  const E2 = loadEngine({ gmail: box2.GmailApp, me: ME, props: { OWN_EMAILS: OTHER } });
+  const t2 = E2.call('officeCall_', 'Gmail', 'search_threads', { query: 'in:inbox' }).threads[0];
+  check('engine: an address in OWN_EMAILS counts as the agent', !!t2.mineAt && Date.parse(t2.mineAt) > Date.parse(t2.theirsAt), true);
+  const box3 = makeMailbox({ me: ME, threads: [{ id: 'tx', messages: [them('Kai', 'Docs', 'Docs ready?', 1), mine('Docs', 'Sent them.', 0.5)] }] });
+  box3.GmailApp.getAliases = () => { throw new Error('Service invoked too many times'); };
+  const E3 = loadEngine({ gmail: box3.GmailApp, me: ME });
+  let t3 = null; try { t3 = E3.call('officeCall_', 'Gmail', 'search_threads', { query: 'in:inbox' }).threads[0]; } catch (e) { }
+  check('engine: alias lookup failing -> search still answers, account address still counts', !!(t3 && t3.mineAt), true); }
+
 // 4. loadInbox still uses the helper (a helper nobody calls fixes nothing)
-if (!/markAnswered\(th, \(sp && sp\.threads\) \|\| \[\], ME\.test\)/.test(html)) fails.push('loadInbox no longer calls markAnswered');
+if (!/markAnswered\([^;\n]*\(sp && sp\.threads\) \|\| \[\], ME\.test\)/.test(html)) fails.push('loadInbox no longer calls markAnswered');
 if (/sent\[t\.id\] >= got/.test(html)) fails.push('the old any-sent-message check is back in loadInbox');
 
 if (fails.length) { console.log('Inbox answered: ' + fails.length + ' of ' + n + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }

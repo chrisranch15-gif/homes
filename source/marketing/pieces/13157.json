@@ -54,5 +54,16 @@
       ""
     ]
   ],
-  "_upgrades_note": "From the sellers' Home facts (portal, 12/1/2026). Paver year left off: sellers typed 2002, but the home was built in 2021; waiting on Chris to confirm."
+  "_upgrades_note": "From the sellers' Home facts (portal, 12/1/2026). Paver year left off: sellers typed 2002, but the home was built in 2021; waiting on Chris to confirm.",
+  "partner_files": [
+    {
+      "id": "rich-hunt-loans",
+      "name": "Loan comparison flyer from Rich Hunt (Home Trust Financial)",
+      "from": "Rich Hunt",
+      "received": "2026-12-01",
+      "approved": "2026-12-04",
+      "approved_by": "Chris, Dec 4, 2026: \"Rich Hunt's approved flyer\"",
+      "find": "subject:(\"13157 175th Ave E Unit P-2\") filename:pdf"
+    }
+  ]
 }

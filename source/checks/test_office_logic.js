@@ -14,8 +14,8 @@ function grab(name) {
   return html.slice(i, j + 1);
 }
 
-const fails = [];
-function check(name, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) fails.push(name + ': got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); }
+const fails = []; let checks = 0;
+function check(name, got, want) { checks++; if (JSON.stringify(got) !== JSON.stringify(want)) fails.push(name + ': got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); }
 
 // 1. Publishing the sellers' dates queues a social job only when that moment's posts don't exist yet (papercut 2026-12-01 11:30:
 //    it queued "pending" for 19917 though 19917-pending.json was built days earlier, waking a run for nothing).
@@ -61,6 +61,220 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
   if (shown < 0 || read < 0 || shown > read) fails.push('the inbox waits on whole-thread reads before showing the list');
   if ((li.slice(0, shown).match(/await /g) || []).length !== 1) fails.push('the first inbox screen waits on more than one round of Gmail requests');
   if (!/up = m => m\.urgency === 'now' \|\| m\.urgency === 'today' \|\| m\.checking === 'recheck' \|\| m\.unsure,/.test(html)) fails.push('rows still being checked can be folded under FYI'); }
+
+// 5. The listing kit on the main listing screen (Chris, Dec 3-4, 2026): property page, shareable gallery, private seller portal and
+//    every campaign file, each with an honest state. Only "ready" counts; prepared, unconfirmed and missing never do. Writes nothing.
+function grabConst(name) { const m = html.match(new RegExp('const ' + name + ' = ([\\s\\S]*?\\});')); if (!m) throw new Error('missing const ' + name); return 'const ' + name + ' = ' + m[1] + ';'; }
+const ST_SRC = html.match(/const ST_LIVE = [^;]*;/)[0] + '\n';
+const KIT_SRC = [grabConst('ROADS'), grabConst('KIT_STATE'), grabConst('PIECE_STATE')].join('\n') + '\n' + ST_SRC + html.match(/const STAGE_AT = [^\n]*\n/)[0] + html.match(/const MOMENT_HOLD = [^\n]*\n/)[0] + ['pieceState', 'homeKey', 'cityKey', 'filesFor', 'listingKit', 'kitUrl', 'kitFiles', 'gmailFind', 'partnerFiles', 'kitStage', 'kitBlock'].map(grab).join('\n');
+const PIECES = [{ id: 'carousel-1', name: 'Instagram carousel · slide 1', kind: 'social', file: 'carousel-1.jpg', img: 'carousel-1.jpg', moment: 'listed', gap: '' },
+  { id: 'carousel-2', name: 'Instagram carousel · slide 2', kind: 'social', file: 'carousel-2.jpg', img: 'carousel-2.jpg', moment: '', gap: '' },
+  { id: 'agent-email', name: 'Agent email', kind: 'email', file: 'agent-email.html', img: 'agent-email.jpg', moment: 'listed', gap: '' },
+  { id: 'flyer', name: 'Take-one flyer', kind: 'print', file: 'flyer.pdf', img: 'marketing/thumbs/4242-editorial-flyer.jpg', moment: '', gap: 'No price yet, so the price line is blank' },
+  { id: 'lookbook', name: 'Lookbook', kind: 'print', file: 'lookbook.pdf', img: 'marketing/thumbs/4242-editorial-lookbook.jpg', moment: '', gap: '' }];
+const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', page: true, soon: false, gallery: 'approved', approved: '2026-12-04', preview: '4242-0123456789.html', look: 'editorial', looks: ['editorial'], pieces: PIECES, missing: ['Upgrades sheet'] };
+{
+  const K = new Function('LISTING_FILES', 'ASSET_BASE', 'S', 'esc', 'LAUNCH_LOOKS', KIT_SRC + '; return { listingKit, filesFor, homeKey, kitBlock, kitFiles, pieceState };');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const { listingKit: kit4, homeKey, pieceState } = K({}, '', {}, esc, []), listingKit = (l, k, looks, stage) => kit4(l, k, looks, stage || 'ready');
+  const looks = { editorial: 'Estate Editorial' };
+  const st = (l, k) => listingKit(l, k, looks).map(x => x.id + ':' + x.state);
+  const all = listingKit({ address: '4242 Practice Ln E', page: 'https://homes.ranchpnw.com/4242', code: 'PRAC-0001', sellers: 'Practice sellers' }, FULL, looks);
+  check('kit: everything there, but the portal is never claimed', st({ page: 'https://homes.ranchpnw.com/4242', code: 'X' }, FULL), ['page:ready', 'gallery:ready', 'portal:check', 'files:ready']);
+  check('kit: only ready counts', all.filter(x => x.ready).length, 3);
+  check('kit: links', all.map(x => x.href || ''), ['https://homes.ranchpnw.com/4242', 'https://homes.ranchpnw.com/preview/4242-0123456789.html', 'https://homes.ranchpnw.com/sellers#code=PRAC-0001', '']);
+  check('kit: files reason counts each state', all[3].why, 'Estate Editorial look · 2 ready · 2 wait for go-live · 1 draft · 1 missing');
+  check('kit: the portal reason never repeats the code', all[2].why.indexOf('PRAC-0001'), -1);
+  check('kit: a code alone is not access', all[2].why, 'Code saved on the listing · Practice sellers. Whether the sellers’ access is on isn’t checked from this screen.');
+  check('kit: a saved link that isn’t this listing’s page stays openable but says Check', [listingKit({ page: 'https://homes.ranchpnw.com/4242-x' }, FULL, looks)[0].href, listingKit({ page: 'https://homes.ranchpnw.com/4242-x' }, FULL, looks)[0].state], ['https://homes.ranchpnw.com/4242-x', 'check']);
+  check('kit: a saved link with no page in the site files is Check', listingKit({ page: 'https://homes.ranchpnw.com/4242' }, null, looks)[0].state, 'check');
+  check('kit: built page with no Listings link is not ready', st({}, FULL)[0], 'page:prepared');
+  check('kit: coming soon page says so', listingKit({ page: 'https://homes.ranchpnw.com/4242' }, Object.assign({}, FULL, { soon: true }), looks)[0].why, 'homes.ranchpnw.com/4242 · Coming soon version, hidden from search');
+  check('kit: no portal code says why', listingKit({}, FULL, looks)[2].why, 'No portal code yet. It’s made when you launch.');
+  check('kit: no files at all', st({}, null), ['page:missing', 'gallery:missing', 'portal:missing', 'files:missing']);
+  check('kit: no files, plain reasons', listingKit({}, null, looks).map(x => x.why), ['Not built yet. It goes up when you approve the launch.', 'Not made yet. It’s made once the photos are in.', 'No portal code yet. It’s made when you launch.', 'Not made yet. Built at launch from the listing’s facts.']);
+  const una = Object.assign({}, FULL, { gallery: 'unapproved', preview: '', approved: '' });
+  check('kit: gallery without your OK for this version says approval unverified, no link', [listingKit({}, una, looks)[1].state, listingKit({}, una, looks)[1].href || ''], ['unverified', '']);
+  check('kit: unverified gallery names the version to approve', listingKit({}, Object.assign({}, una, { version: 'ab12cd34', shown: 37, held: 2 }), looks)[1].why, 'Made at an unlisted link. No OK from you is on record for this exact version (version ab12cd34 · 37 photos, 2 held back), so it isn’t linked here.');
+  check('kit: unverified gallery doesn’t count as ready', listingKit({}, una, looks).filter(x => x.ready).map(x => x.id).indexOf('gallery'), -1);
+  check('kit: token saved but page not published', listingKit({}, Object.assign({}, FULL, { gallery: 'saved', preview: '' }), looks)[1].why, 'A gallery link is saved but the page isn’t published yet');
+  check('kit: no gallery', listingKit({}, Object.assign({}, FULL, { gallery: 'none', preview: '' }), looks)[1].state, 'missing');
+  // a piece that announces a moment waits for that stage, read from the Sheet (stageOf), not from build time (rule 23)
+  check('piece: just-listed waits before go-live', pieceState({ moment: 'listed' }, 'ready').state, 'waits');
+  check('piece: just-listed is ready once live', pieceState({ moment: 'listed' }, 'live').state, 'ready');
+  check('piece: under-contract waits while live', pieceState({ moment: 'contract' }, 'live').state, 'waits');
+  // Codex @ 69ed3be: status words can't prove mutual acceptance or a closing, so these always wait in this release
+  check('piece: under-contract still waits when the Sheet says contract', pieceState({ moment: 'contract' }, 'contract'), { state: 'waits', why: 'Announces the contract. It waits for you: the Office can’t confirm mutual acceptance yet' });
+  check('piece: sold waits, even when the Sheet says closed', [pieceState({ moment: 'sold' }, 'contract').state, pieceState({ moment: 'sold' }, 'closed').state], ['waits', 'waits']);
+  check('piece: just-listed and everyday files are unaffected', [pieceState({ moment: 'listed' }, 'contract').state, pieceState({}, 'closed').state], ['ready', 'ready']);
+  check('piece: a missing fact makes a draft', pieceState({ gap: 'No price yet, so the price line is blank' }, 'live'), { state: 'draft', why: 'No price yet, so the price line is blank' });
+  check('piece: unknown stage counts as not live', pieceState({ moment: 'listed' }, undefined).state, 'waits');
+  // the stage the files go by: this exact home's Listings/Deals rows only (Codex, Dec 4)
+  {
+    const toDate = v => { const t = Date.parse(v); return isNaN(t) ? null : t; };
+    const KS = (rows, ds) => new Function('S', 'toDate', grabConst('ROADS') + '\n' + ST_SRC + ['homeKey', 'cityKey', 'kitStage'].map(grab).join('\n') + '; return kitStage;')({ sheet: { listings: [['Address']].concat(rows), deals: (ds || []).map((x, i) => [x.updated !== undefined ? x.updated : '2026-11-' + String(10 + i).padStart(2, '0') + 'T12:00:00', x.address, x.side || 'Listing', x.status, '', '', '', x.contract === undefined ? '2026-12-01' : x.contract]) } }, toDate);
+    check('stage: Coming soon is not live, even with a page', KS([['13157 175th Ave E #P2', 'Bonney Lake', 465000, 'Coming soon', '', 'https://homes.ranchpnw.com/13157']])('13157 175th Ave E #P2', 'Bonney Lake').key, 'ready');
+    check('stage: Active is live', KS([['13157 175th Ave E #P2', 'Bonney Lake (Tehaleh)', 465000, 'Active']])('13157 175th Ave E #P2', 'Bonney Lake').key, 'live');
+    check('stage: an accepted offer alone doesn’t make it under contract', KS([['4242 Practice Ln E', 'Practice', 1, 'Active']])('4242 Practice Ln E', 'Practice').key, 'live');
+    check('stage: Deals says mutual while Listings says Active → Check', KS([['4242 Practice Ln E', 'Practice', 1, 'Active', '', '', '', '', '2026-11-20']], [{ address: '4242 Practice Ln E', status: 'Mutual acceptance' }])('4242 Practice Ln E', 'Practice').key, 'check');
+    check('stage: Listings Pending and Deals mutual → under contract', KS([['4242 Practice Ln E', 'Practice', 1, 'Pending', '', '', '', '', '2026-11-20']], [{ address: '4242 Practice Ln E', status: 'Mutual acceptance' }])('4242 Practice Ln E', 'Practice').key, 'contract');
+    { const U = KS([['100 Main St #53', 'Tacoma', 1, 'Pending'], ['100 Main St #54', 'Tacoma', 1, 'Active']], [{ address: '100 Main St #53', status: 'Pending' }]); check('stage: two units at different stages stay apart', [U('100 Main St #54', 'Tacoma').key, U('100 Main St #53', 'Tacoma').key], ['live', 'contract']); }
+    check('stage: another unit’s sale doesn’t unlock sold pieces', KS([['100 Main St #54', 'Tacoma', 1, 'Active']], [{ address: '100 Main St #53', status: 'Closed' }])('100 Main St #54', 'Tacoma').key, 'live');
+    check('stage: the same street in another city never lends its deal (Check, not sold)', KS([['9 Oak Ave', 'Tacoma', 1, 'Active'], ['9 Oak Ave', 'Puyallup', 1, 'Sold']], [{ address: '9 Oak Ave', status: 'Closed' }])('9 Oak Ave', 'Tacoma').key, 'check');
+    check('stage: an old buy-side deal on the same home doesn’t make it sold', KS([['9 Oak Ave', 'Tacoma', 1, 'Active']], [{ address: '9 Oak Ave', side: 'Buyer', status: 'Closed' }])('9 Oak Ave', 'Tacoma').key, 'live');
+    check('stage: a terminated contract isn’t under contract', KS([['9 Oak Ave', 'Tacoma', 1, 'Active']], [{ address: '9 Oak Ave', status: 'Contract terminated' }])('9 Oak Ave', 'Tacoma').key, 'live');
+    check('stage: a deal dated before this listing doesn’t count', KS([['9 Oak Ave', 'Tacoma', 1, 'Active', '', '', '', '', '2026-11-20']], [{ address: '9 Oak Ave', status: 'Closed', contract: '2021-05-01' }])('9 Oak Ave', 'Tacoma').key, 'live');
+    check('stage: no Listings row unlocks nothing', KS([])('9 Oak Ave', 'Tacoma').key, 'ready');
+    check('stage: a blank status is not live', KS([['9 Oak Ave', 'Tacoma', 1, '']])('9 Oak Ave', 'Tacoma').key, 'ready');
+    check('stage: the kit uses it, not stageOf', /const stg = kitStage\(a, l\.city\), parts = listingKit\(l, filesFor\(a, l\.city\), Object\.fromEntries\(LAUNCH_LOOKS\), stg\.key\)/.test(grab('kitBlock')), true);
+    // Codex P1 @ 4f57d98: newest deal decides, exact words only, unsure is Check
+    const A = [['9 Oak Ave', 'Tacoma', 1, 'Active']], ok = (ds, rows) => KS(rows || A, ds)('9 Oak Ave', 'Tacoma').key;
+    check('stage: pending then terminated is not under contract', ok([{ address: '9 Oak Ave', status: 'Pending' }, { address: '9 Oak Ave', status: 'Terminated' }]), 'live');
+    check('stage: Listings still Pending after a termination is Check', ok([{ address: '9 Oak Ave', status: 'Pending' }, { address: '9 Oak Ave', status: 'Terminated' }], [['9 Oak Ave', 'Tacoma', 1, 'Pending']]), 'check');
+    check('stage: pending a hold is not under contract', ok([{ address: '9 Oak Ave', status: 'Pending' }, { address: '9 Oak Ave', status: 'On hold' }]), 'live');
+    check('stage: “mutual acceptance not confirmed” unlocks nothing', ok([{ address: '9 Oak Ave', status: 'Mutual acceptance not confirmed' }]), 'live');
+    check('stage: “pending mutual confirmation” is Check, not contract', ok([{ address: '9 Oak Ave', status: 'Pending mutual confirmation' }]), 'check');
+    check('stage: “no mutual acceptance” unlocks nothing', ok([{ address: '9 Oak Ave', status: 'No mutual acceptance' }]), 'live');
+    check('stage: Pending with no contract date is Check', ok([{ address: '9 Oak Ave', status: 'Pending', contract: '' }]), 'check');
+    check('stage: Under contract with a date, Listings still Active, is Check', ok([{ address: '9 Oak Ave', status: 'Under contract' }], [['9 Oak Ave', 'Tacoma', 1, 'Active', '', '', '', '', '2026-11-20']]), 'check');
+    check('stage: Under contract with a date is contract', ok([{ address: '9 Oak Ave', status: 'Under contract' }], [['9 Oak Ave', 'Tacoma', 1, 'Under contract', '', '', '', '', '2026-11-20']]), 'contract');
+    check('stage: a stale deal from before this listing is ignored', ok([{ address: '9 Oak Ave', status: 'Pending', contract: '2020-01-01' }], [['9 Oak Ave', 'Tacoma', 1, 'Active', '', '', '', '', '2026-11-20']]), 'live');
+    check('stage: two Listings rows for one home is Check', ok([], [['9 Oak Ave', 'Tacoma', 1, 'Active'], ['9 Oak Ave', 'Tacoma', 1, 'Pending']]), 'check');
+    check('stage: a Listings row with no city is Check', ok([], [['9 Oak Ave', '', 1, 'Active']]), 'check');
+    check('stage: no city asked for is Check', KS(A)('9 Oak Ave', '').key, 'check');
+    check('stage: a status word it doesn’t know is Check', ok([], [['9 Oak Ave', 'Tacoma', 1, 'Activ']]), 'check');
+    check('stage: real Sheet shapes (19917 Pending + dated deal; 11532 Active + Active deal)', [KS([['19917 145th St E', 'Bonney Lake (Tehaleh)', 1, 'Pending']], [{ address: '19917 145th St E', status: 'Pending', contract: '2026-11-24' }])('19917 145th St E', 'Bonney Lake (Tehaleh)').key, KS([['11532 SE 173rd St #53', 'Renton', 1, 'Active']], [{ address: '11532 SE 173rd St #53', status: 'Active', contract: '' }])('11532 SE 173rd St #53', 'Renton').key], ['contract', 'live']);
+    // independent review of 91f51f0: Listings and the newest deal must agree
+    const L = (st, ds, listed) => ok(ds, [['9 Oak Ave', 'Tacoma', 1, st, '', '', '', '', listed === undefined ? '2026-11-20' : listed]]);
+    check('stage: Listings Pending with no deal is Check', L('Pending', []), 'check');
+    check('stage: Listings Sold with no deal is Check', L('Sold', []), 'check');
+    check('stage: Listings Pending, newest deal back to Active, is Check', L('Pending', [{ address: '9 Oak Ave', status: 'Pending' }, { address: '9 Oak Ave', status: 'Active', contract: '' }]), 'check');
+    check('stage: Listings Sold, deal Active, is Check', L('Sold', [{ address: '9 Oak Ave', status: 'Active', contract: '' }]), 'check');
+    check('stage: Listings Sold, deal still Pending, is Check', L('Sold', [{ address: '9 Oak Ave', status: 'Pending' }]), 'check');
+    check('stage: Listings Pending, deal Closed, is Check (they disagree)', L('Pending', [{ address: '9 Oak Ave', status: 'Closed' }]), 'check');
+    check('stage: Listings Pending and a dated Pending deal is contract', L('Pending', [{ address: '9 Oak Ave', status: 'Pending' }]), 'contract');
+    check('stage: Listings Sold and a dated Closed deal is closed', L('Sold', [{ address: '9 Oak Ave', status: 'Closed' }]), 'closed');
+    check('stage: Preparing with a Closed deal is Check, never sold', L('Preparing', [{ address: '9 Oak Ave', status: 'Closed' }]), 'check');
+    check('stage: Coming soon with a Pending deal is Check', L('Coming soon', [{ address: '9 Oak Ave', status: 'Pending' }]), 'check');
+    check('stage: Active with a Closed deal is Check (two steps)', L('Active', [{ address: '9 Oak Ave', status: 'Closed' }]), 'check');
+    // Codex @ b30c058: a newer Pending deal can't overrule Listings Active; when they disagree it's Check and announcements wait
+    check('stage: Active with a dated, newer Pending deal is Check', L('Active', [{ address: '9 Oak Ave', status: 'Pending', updated: '2026-12-04T09:00:00' }]), 'check');
+    check('stage: no Listed date, an old Closed deal is Check, not sold', L('Active', [{ address: '9 Oak Ave', status: 'Closed', contract: '2019-03-01' }], ''), 'check');
+    check('stage: no Listed date, a Pending deal can’t move an Active home', L('Active', [{ address: '9 Oak Ave', status: 'Pending' }], ''), 'check');
+    // Codex @ 7b53ef1: the Updated time orders the rows, not their place in the tab
+    check('stage: reversed rows (withdrawal updated later, listed first) is not contract', L('Active', [{ address: '9 Oak Ave', status: 'Withdrawn', updated: '2026-11-20T12:00:00' }, { address: '9 Oak Ave', status: 'Pending', updated: '2026-11-12T12:00:00' }]), 'live');
+    check('stage: same rows in the other order give the same answer', L('Active', [{ address: '9 Oak Ave', status: 'Pending', updated: '2026-11-12T12:00:00' }, { address: '9 Oak Ave', status: 'Withdrawn', updated: '2026-11-20T12:00:00' }]), 'live');
+    check('stage: disagreeing rows with no Updated time are Check', L('Active', [{ address: '9 Oak Ave', status: 'Pending', updated: '' }, { address: '9 Oak Ave', status: 'Withdrawn', updated: '' }]), 'check');
+    check('stage: disagreeing rows with the same Updated time are Check', L('Active', [{ address: '9 Oak Ave', status: 'Pending', updated: '2026-11-12T12:00:00' }, { address: '9 Oak Ave', status: 'Withdrawn', updated: '2026-11-12T12:00:00' }]), 'check');
+    check('stage: the real Updated format (M/D/YYYY H:MM:SS) orders rows', L('Active', [{ address: '9 Oak Ave', status: 'Terminated', updated: '11/25/2026 14:40:00' }, { address: '9 Oak Ave', status: 'Pending', updated: '11/20/2026 9:00:00' }]), 'live');
+    check('stage: 239 as it is today (Preparing) is before launch', KS([['239 S 301st St, Federal Way, WA 98003', 'Federal Way', '', 'Preparing']])('239 S 301st St, Federal Way, WA 98003', 'Federal Way').key, 'ready');
+  }
+  // a partner's file (Rich Hunt's loan flyer) opens from Gmail; it's never copied to the public site
+  {
+    const PF = new Function('CALENDARS', 'esc', ['gmailFind', 'partnerFiles'].map(grab).join('\n') + '; return partnerFiles;');
+    const rich = [{ id: 'rich-hunt-loans', name: 'Loan comparison flyer from Rich Hunt (Home Trust Financial)', received: '2026-12-01', approved: '2026-12-04', find: 'subject:("13157 175th Ave E Unit P-2") filename:pdf' }];
+    const h = PF([], esc)(rich), h2 = PF(['me@example.invalid'], esc)(rich), h3 = PF([], esc)([Object.assign({}, rich[0], { approved: '' })]);
+    check('partner: approved flyer shows its approval date', /Approved by you 2026-12-04 · sent 2026-12-01 · in your Gmail/.test(h), true);
+    check('partner: opens a Gmail search, no address in the public copy', [/mail\.google\.com\/mail\/u\/0\/#search\/subject%3A/.test(h), /authuser/.test(h)], [true, false]);
+    check('partner: the private copy opens the right account', /authuser=me%40example\.invalid#search/.test(h2), true);
+    check('partner: no approval on record says so', /Approval unverified/.test(h3), true);
+  }
+  check('kit: going live in the Sheet turns the just-listed pieces ready', listingKit({}, FULL, looks, 'live')[3].why, 'Estate Editorial look · 4 ready · 1 draft · 1 missing');
+  check('kit: only drafts and waits is not ready', listingKit({}, Object.assign({}, FULL, { pieces: PIECES.filter(p => p.moment || p.gap) }), looks)[3].state, 'prepared');
+  check('kit: look picked, nothing built', listingKit({}, Object.assign({}, FULL, { pieces: [], missing: [] }), looks)[3].why, 'Estate Editorial look picked, nothing built yet');
+  check('kit: two matches show nothing', st({ code: 'X' }, { ambiguous: true, pieces: [] }), ['page:missing', 'gallery:check', 'portal:check', 'files:check']);
+  // the same home written different ways matches; a different unit, direction or city never does (Codex P0, PR #14)
+  check('address: same home, other spelling', homeKey('13157 175th Avenue East, Unit P2'), homeKey('13157 175th Ave E #P2'));
+  check('address: another unit is another home', homeKey('11532 SE 173rd St #53') === homeKey('11532 SE 173rd St #54'), false);
+  check('address: unit vs no unit', homeKey('11532 SE 173rd St #53') === homeKey('11532 SE 173rd St'), false);
+  check('address: direction matters', homeKey('239 S 301st St') === homeKey('239 N 301st St'), false);
+  const LF = { a: { key: 'a', address: '239 S 301st St', city: 'Federal Way', pieces: [] }, b: { key: 'b', address: '11532 SE 173rd St #53', city: 'Renton', pieces: [] },
+    c: { key: 'c', address: '11532 SE 173rd St #54', city: 'Renton', pieces: [] }, d: { key: 'd', address: '500 Main St', city: 'Kent', pieces: [] }, e: { key: 'e', address: '500 Main St', city: 'Auburn', pieces: [] },
+    f: { key: 'f', address: '777 Elm St', pieces: [] }, g: { key: 'g', address: '777 Elm Street', pieces: [] }, n: { key: '900', address: '', page: true } };
+  const ff = K(LF, '', {}, esc, []).filesFor;
+  check('files: same address finds its files', (ff('239 S 301st St', 'Federal Way') || {}).key, 'a');
+  check('files: same address, no city given', (ff('239 S 301st St') || {}).key, 'a');
+  check('files: another home with the same number gets nothing', ff('239 Main St'), null);
+  check('files: the right unit', (ff('11532 SE 173rd St #54', 'Renton') || {}).key, 'c');
+  check('files: a unit with no files gets nothing', ff('11532 SE 173rd St #55', 'Renton'), null);
+  check('files: the building without a unit gets nothing', ff('11532 SE 173rd St', 'Renton'), null);
+  check('files: unit after a comma is not a city', (ff('11532 SE 173rd St, Unit 54') || {}).key, 'c');
+  check('files: city after a comma', ff('239 S 301st St, Seattle'), null);
+  check('files: city with a community in brackets', (ff('239 S 301st St', 'Federal Way (Twin Lakes)') || {}).key, 'a');
+  check('files: city with state and zip', (ff('239 S 301st St', 'Federal Way, WA 98003') || {}).key, 'a');
+  check('files: other city', ff('239 S 301st St', 'Seattle'), null);
+  check('files: same street, the right city', (ff('500 Main St', 'Auburn') || {}).key, 'e');
+  check('files: same street, two cities, none given: nothing', !!(ff('500 Main St') || {}).ambiguous, true);
+  check('files: two files for one home: nothing', !!(ff('777 Elm St') || {}).ambiguous, true);
+  check('files: no address on file never matches by number', ff('900 Oak Ave'), null);
+  // the files list: one tile per file, each with its state; links stay inside this listing's folder
+  const kb = K({ '4242': FULL }, '', {}, esc, [['editorial', 'Estate Editorial']]);
+  const tiles = kb.kitFiles(kb.listingKit({}, FULL, looks, 'ready')[3]);
+  check('files list: a tile carries its state to the preview', /data-s="waits" data-w="Says “Just listed”/.test(tiles), true);
+  check('files list: an unknown state still draws', kb.kitFiles({ key: '4242', look: 'editorial', missing: [], pieces: [Object.assign({}, PIECES[1], { state: 'odd', why: '' })] }).includes('Draft'), true);
+  check('files list: one tile per file', (tiles.match(/data-act="kitview"/g) || []).length, 5);
+  check('files list: every tile is this listing', [...tiles.matchAll(/data-k="([^"]+)"/g)].every(m => m[1] === '4242'), true);
+  check('files list: previews point at this listing', [...tiles.matchAll(/src="([^"]+)"/g)].map(m => m[1]), ['https://homes.ranchpnw.com/marketing/4242/editorial/carousel-1.jpg', 'https://homes.ranchpnw.com/marketing/4242/editorial/carousel-2.jpg', 'https://homes.ranchpnw.com/marketing/4242/editorial/agent-email.jpg', 'https://homes.ranchpnw.com/marketing/thumbs/4242-editorial-flyer.jpg', 'https://homes.ranchpnw.com/marketing/thumbs/4242-editorial-lookbook.jpg']);
+  check('files list: states shown', ['Ready', 'Waits for go-live', 'Draft'].every(t => tiles.includes(t)), true);
+  check('files list: missing named', tiles.includes('Missing in this look: Upgrades sheet'), true);
+}
+// 6. The old "All tools" screen (listingSheet) is retired: each of its actions has a home on the main listing screen (deskView).
+//    The screen is rendered here with practice data and every action is looked for in what it draws.
+{
+  const moreTools = new Function(grab('moreTools') + '; return moreTools;')();
+  check('more: always prep, market, files', moreTools({}).map(x => x.act || x.imp), ['prep', 'market', 'files']);
+  check('more: before launch keeps launch, order photos, open title', moreTools({ stage: 'ready' }).map(x => x.act), ['launch', 'shoot', 'title', 'prep', 'market', 'files']);
+  check('more: live keeps Zillow & Redfin numbers after the first entry', moreTools({ stage: 'live' }).map(x => x.act), ['prep', 'portals', 'market', 'files']);
+  check('more: offers and seller questions when there are some', moreTools({ offers: 2, offerSub: '2 offers · best $1', questions: 1, question: 'When is the open house?', docs: 3 }).map(x => [x.act || x.imp, x.t]),
+    [['offers', 'Compare offers'], ['questions', 'Seller question: 1'], ['prep', 'Seller checklist & home facts'], ['market', 'Market stats for the sellers'], ['files', 'Deal documents']]);
+  check('more: accepted offer', moreTools({ offers: 1, accepted: true }).map(x => x.t)[0], 'Accepted offer');
+
+  // render deskView with stand-ins for the Office's state (practice listing, nothing live)
+  const HOME = '4242 Practice Ln E';
+  const L = { address: HOME, city: 'Practice', price: 650000, status: 'Active', sellers: 'Practice sellers', page: 'https://homes.ranchpnw.com/4242', code: 'PRAC-0001', listed: Date.now() - 3 * 864e5 };
+  const stubs = {
+    listings: () => [L], stageOf: () => ({ key: 'live', label: 'Live' }), shootFor: () => null, S: { sheet: { marketing: [], docs: [], listings: [[HOME, 'Practice', 650000, 'Active']] }, codeSure: null }, deals: () => [], CALENDARS: [], toDate: v => { const t = Date.parse(v); return isNaN(t) ? null : t; },
+    hk: new Function(grab('hk') + '; return hk;')(), offersFor: () => [['', HOME, 'Buyer', '', '', 640000]], offerAccepted: () => false, offerWho: () => 'Buyer',
+    SocialUI: undefined, setsFor: () => [], lastPosted: () => 0, shortDay: () => '', esc: s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+    doneIds: () => new Set(), shootAppt: () => '', shootDate: () => '', socialAsked: () => false, money: n => '$' + n, STAGES: [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Under contract'], ['closed', 'Closed']],
+    shadowRows: () => [], dueAt: () => 0, upNext: () => [], upCard: () => '', SIGN_SETS: {}, DESK_19917: 'https://office.ranchpnw.com/desk/#desk', dcSection: () => '',
+    ohList: () => [], whatChanged: () => '', socLabel: () => '', ASSET_BASE: '', whereFrom: () => ({ missing: [] }), I: { chev: '' }, $: () => null,
+    ImproveUI: { questionsFor: () => [{ r: ['', '', '', '', 'When is the open house?', '', '', '', 'For Chris'] }] },
+    LISTING_FILES: { '4242': FULL },
+    LAUNCH_LOOKS: [['editorial', 'Estate Editorial']] };
+  let shown = '';
+  stubs.sheet = h => { shown = h; };
+  const names = Object.keys(stubs);
+  const src = KIT_SRC + '\n' + ['deskView', 'row2', 'deskSocial', 'moreTools'].map(grab).join('\n');
+  new Function(...names, src + '; return deskView;')(...names.map(n => stubs[n]))(HOME);
+  const acts = new Set([...shown.matchAll(/data-(act|imp)="([^"]+)"/g)].map(m => (m[1] === 'imp' ? 'imp:' : '') + m[2]));
+  // every action the old screen had (offers, questions, prep, market, files, launch/shoot/phototell/title before launch, feedback/portals live, socopen/socfresh, rmask, close)
+  for (const a of ['offers', 'imp:questions', 'prep', 'market', 'files', 'feedback', 'portals', 'socfresh', 'rmask', 'close', 'newcode'])
+    check('desk view has ' + a, acts.has(a), true);
+  check('desk view: no "All tools" link left', /listingold/.test(shown), false);
+  check('desk view: kit block shown', (shown.match(/data-kit="/g) || []).length, 4);
+  check('desk view: newcode finds the exact listing first', /l = listings\(\)\.find\(x => x\.address === ad\) \|\| listings\(\)\.find\(x => homeKey\(x\.address\) === homeKey\(ad\)\)/.test(html), true);
+  check('desk view: kit counts only what is ready (portal access is never assumed)', /Listing kit · 3 of 4 ready/.test(shown), true);
+  check('desk view: files list with every piece', (shown.match(/data-act="kitview"/g) || []).length, 5);
+  check('desk view: same seller portal link', shown.includes('href="https://homes.ranchpnw.com/sellers#code=PRAC-0001"'), true);
+  check('desk view: same public page link', shown.includes('href="https://homes.ranchpnw.com/4242"'), true);
+  check('desk view: gallery link', shown.includes('href="https://homes.ranchpnw.com/preview/4242-0123456789.html"'), true);
+  // once the Zillow numbers are in (checklist ✓, its button gone), the More list still has them
+  stubs.S.sheet.portals = [['', HOME]];
+  new Function(...names, src + '; return deskView;')(...names.map(n => stubs[n]))(HOME);
+  check('desk view: Zillow & Redfin numbers after the first entry', /data-act="portals"/.test(shown), true);
+  // before launch: the old screen's launch, order photos and open title
+  stubs.stageOf = () => ({ key: 'ready', label: 'Getting ready' }); L.code = ''; L.page = '';
+  new Function(...names, src + '; return deskView;')(...names.map(n => stubs[n]))(HOME);
+  const pre = new Set([...shown.matchAll(/data-act="([^"]+)"/g)].map(m => m[1]));
+  for (const a of ['launch', 'shoot', 'title', 'prep']) check('desk view before launch has ' + a, pre.has(a), true);
+  check('desk view: no portal code, no New portal code button', pre.has('newcode'), false);
+  // 19917 still falls back to its full Desk
+  check('desk view: 19917 Desk fallback', /const desk = l\.desk \|\| \(\/19917\/\.test\(a\) \? DESK_19917 : ''\);/.test(grab('deskView')), true);
+}
+if (/function listingSheet\(|data-act="listingold"|a === 'listingold'/.test(html)) fails.push('the retired listingSheet or its "All tools" link is still in the Office');
+if (!/else if \(a === 'socfresh'\)[^\n]*deskView\(x\)/.test(html)) fails.push('Create social posts no longer re-draws the listing screen');
+if (!html.includes("const DESK_19917 = (window.claude && window.claude.use) ? 'https://claude.ai/artifact/E6iKnuAbJ77ML5sArMqhEq#desk' : 'https://office.ranchpnw.com/desk/#desk';")) fails.push('the 19917 Desk fallback changed');
 
 // 6. Codex, Dec 4: never "replied" from the sent search alone; failed searches and reads are said out loud; the reply goes to the
 //    person the row shows. loadInbox runs here against a pretend Gmail.
@@ -135,5 +349,5 @@ const inboxTests = (async () => {
 })();
 inboxTests.then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
-console.log('Office logic: all passed');
+console.log('Office logic: all ' + checks + ' passed');
 });

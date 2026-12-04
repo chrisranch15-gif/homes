@@ -278,7 +278,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
 //    and the writing helper runs only when Chris taps Write (never on open or load).
 {
   const SIG = { name: 'Chris Ranch', team: 'The Ranch Real Estate Group', brokerage: 'Keller Williams Realty Puget Sound' };
-  const W = new Function('COPY_RULES', 'VOICE', 'SIG', grabConst('WRITE_KINDS') + '\n' + grabConst('ASKS') + '\n' + grabConst('NOT_NAMES') + '\nlet COPY_BROKEN = "";\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'draftTo', 'writePrompt', 'photoQuestion', 'keptLine'].map(grab).join('\n') + '\n' + html.match(/const sameName = [^\n]*\n/)[0] + '; return { draftContext, draftPrivacy, copyFindings, draftTo, writePrompt, photoQuestion, keptLine };')(
+  const W = new Function('COPY_RULES', 'VOICE', 'SIG', grabConst('WRITE_KINDS') + '\n' + grabConst('ASKS') + '\n' + html.match(/const PIC = [^\n]*\n/)[0] + grabConst('NOT_NAMES') + '\nlet COPY_BROKEN = "";\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'draftTo', 'writePrompt', 'askedFor', 'photoQuestion', 'scrubMk', 'keptLine'].map(grab).join('\n') + '\n' + html.match(/const sameName = [^\n]*\n/)[0] + '; return { draftContext, draftPrivacy, copyFindings, draftTo, writePrompt, askedFor, photoQuestion, scrubMk, keptLine };')(
     JSON.parse(fs.readFileSync(path.join(__dirname, 'copy_rules.json'), 'utf8')), '- Warm, direct, specific, human.', SIG);
   const D = { l: { address: '4242 Practice Ln E', city: 'Practice', price: 650000, sellers: 'Sam and Alex Sample' }, stage: 'Under contract',
     dates: [{ t: 'Inspection ends · Tue, Dec 8', seller: false }, { t: 'Movers come · Fri, Dec 11', seller: true }],
@@ -326,7 +326,15 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     check('caption: no link when not asked, even when the page is known', W.writePrompt('4242 Practice Ln E', 'marketing', 'short caption', Object.assign({}, D, { facts: [], l: Object.assign({}, D.l, { page: 'https://homes.ranchpnw.com/4242' }) })).includes('homes.ranchpnw.com'), false);
     check('caption: never a [blank]; a question instead', [/never leave a \[bracketed blank\]/.test(m0), /"question"/.test(m0)], [true, true]);
     check('caption: emails still allow a [blank] and get every fact', [/leave a short \[bracketed blank\]/.test(sc), sc.includes('$650,000'), sc.includes('4242 Practice Ln E')], [true, true, true]);
-    check('caption: Chris’s answer about the photo reaches the writer', W.writePrompt('4242 Practice Ln E', 'marketing', 'caption for the kitchen photo', Object.assign({}, DM, { photo: 'white oak island, morning light' })).includes('About the photo (from Chris): white oak island, morning light'), true);
+    check('caption: the answer reaches the writer under a neutral label', (p => [p.includes('Answer from the agent (use it as given): white oak island, morning light'), /About the photo|from Chris/.test(p)])(W.writePrompt('4242 Practice Ln E', 'marketing', 'caption for the kitchen photo', Object.assign({}, DM, { answer: 'white oak island, morning light', ask: 'I can’t see the kitchen photo.' }))), [true, false]);
+    check('caption: asked only in whole words, and "no price" is not asking', ['short caption for LinkedIn', 'caption, no price', 'caption, priceless views', 'don’t include the address', "don't include the address", 'caption about the quiet street', 'on-site parking at the open house', 'caption without a link', 'skip the price'].filter(n => ['price', 'address', 'link'].some(k => W.askedFor(k, n))), []);
+    check('caption: other ways of asking count', [W.askedFor('address', 'mention the location'), W.askedFor('address', "say where it's located"), W.askedFor('price', 'the asking amount'), W.askedFor('price', 'list it at $650k'), W.askedFor('link', 'add the property page'), W.askedFor('link', 'with a link')], [true, true, true, true, true, true]);
+    const DX = Object.assign({}, DM, { marketing: ['2026-12-02 · Just listed post · 4242 Practice Ln E · $650,000'], dates: [{ t: 'Price improvement to $640,000 · Dec 9', seller: false }], ohs: ['Sat Dec 12 · 4242 Practice Ln E · 1–3'] });
+    check('caption: price and street stay out of every line unless asked', ['$650,000', '$640,000', '4242 Practice Ln E'].filter(x => W.writePrompt('4242 Practice Ln E', 'marketing', 'short caption', DX).split('FACTS:')[1].includes(x)), []);
+    check('caption: those lines keep them when asked', ['$650,000', '4242 Practice Ln E'].map(x => W.writePrompt('4242 Practice Ln E', 'marketing', 'caption with the price and address', DX).includes(x)), [true, true]);
+    check('caption: emails keep those lines as they were', W.writePrompt('4242 Practice Ln E', 'seller', '', DX).includes('Price improvement to $640,000'), true);
+    check('caption: no agent’s name is written into the writer’s instructions (it comes from the profile)', [grab('writePrompt'), grabConst('WRITE_KINDS'), grab('draftContext'), grab('photoQuestion')].filter(x => /Chris/.test(x.replace(/\/\/[^\n]*/g, ''))).length, 0);
+    check('caption: write without it tells the writer not to describe the photo', W.writePrompt('4242 Practice Ln E', 'marketing', 'caption for the kitchen photo', Object.assign({}, DM, { skipped: true })).includes('do not describe what a photo shows'), true);
     check('photo question: asks about the kitchen photo before drafting', /kitchen photo/.test(W.photoQuestion('Write a short caption for the kitchen photo', '')), true);
     check('photo question: names just the room', /^I can't see the kitchen photo\./.test(W.photoQuestion('Write a short caption for the kitchen photo', '')), true);
     check('photo question: "a caption about our primary bath picture"', /^I can't see the primary bath photo\./.test(W.photoQuestion('a caption about our primary bath picture', '')), true);
@@ -334,6 +342,10 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     check('photo question: no photo in the note → none', W.photoQuestion('short caption for just listed', ''), '');
     check('photo question: a photo with no room named still asks', W.photoQuestion('caption for this photo', '') !== '', true);
     check('photo question: "photos of the deck"', /deck photo/.test(W.photoQuestion('caption for photos of the deck', '')), true);
+    check('photo question: "a photo of the deck"', /^I can't see the deck photo\./.test(W.photoQuestion('Write a caption for a photo of the deck', '')), true);
+    check('photo question: two rooms read as photos', /^I can't see the kitchen and primary bath photos\./.test(W.photoQuestion('caption for the kitchen and primary bath photos', '')), true);
+    check('photo question: no room-specific example for a deck', /island/.test(W.photoQuestion('caption for the deck photo', '')), false);
+    check('photo question: photos mentioned in passing ask nothing', ['caption saying new photos are up', 'caption for the photo shoot on Tuesday', 'give it your best shot', 'caption: the photos are live', 'thank the photographer'].map(n => W.photoQuestion(n, '')), ['', '', '', '', '']);
     check('Marketing copy never mentions Gmail drafts', [W.keptLine('marketing', false, true), W.keptLine('marketing', false, false)].some(x => /Gmail/.test(x)), false);
     check('emails still offer the Gmail draft', /Gmail/.test(W.keptLine('seller', false, true)), true);
   }

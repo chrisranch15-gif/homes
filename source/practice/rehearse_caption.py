@@ -71,12 +71,14 @@ try:
             check('Copy copies the caption', pg.evaluate('() => navigator.clipboard.readText()') == body, '')
             check('still nothing about Gmail', 'Gmail' not in sheet(), sheet()[-200:])
             shot('2-caption.png')
+            check('after the write the question closes and the button reads Write it again', pg.locator('[data-ask]').count() == 0 and 'Write it again' in pg.locator('[data-act="writego"]').text_content(), pg.locator('[data-act="writego"]').text_content())
+            check('the answer goes to the writer under a neutral label, not as a quote of the question', 'Answer from the agent (use it as given): white oak island, morning light' in pr and 'About the photo' not in pr, '')
             # 4. a writer answer that leaves a [blank] comes back as a question
             pg.fill('#wrn', 'short caption, stretch the blurb'); pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300)
             if 'Tap again' in pg.locator('[data-act="writego"]').text_content(): pg.locator('[data-act="writego"]').click()
             pg.wait_for_function("() => document.querySelector('[data-ask]') || (document.querySelector('#wrb') && document.querySelector('#wrb').value.includes('['))", timeout=8000)
             pg.wait_for_timeout(300)
-            check('a new note drops the old photo answer', 'white oak' not in (ai()[-1]['body'] if len(ai()) == 2 else ''), '')
+            check('a new note drops the old photo answer', len(ai()) == 2 and 'white oak' not in ai()[1]['body'], len(ai()))
             check('a [blank] from the writer becomes a question, not a draft', pg.locator('[data-ask]').count() == 1 and '[' not in pg.input_value('#wrb'), (pg.locator('[data-ask]').count(), pg.input_value('#wrb')))
             check('two writing calls so far', len(ai()) == 2, len(ai()))
             shot('3-blank-question.png')
@@ -86,6 +88,17 @@ try:
             pg.wait_for_function("n => window.__n === undefined && document.querySelector('#wrb') && !document.querySelector('[data-act=writego]').disabled", arg=0, timeout=20000); pg.wait_for_timeout(800)
             pr3 = ai()[-1]['body'] if len(ai()) == 3 else ''
             check('asking for the price and the link puts them in the prompt', '650,000' in pr3 and 'homes.ranchpnw.com/4242' in pr3, pr3.split('FACTS:')[-1][:300])
+            # Return in the note field neither reloads the page nor writes
+            n1 = len(ai()); u0 = pg.url; pg.fill('#wrn', 'caption for the yard'); pg.locator('#wrn').press('Enter'); pg.wait_for_timeout(800)
+            check('Return in the note field keeps the page and makes no call', pg.url == u0 and '?' not in pg.url and len(ai()) == n1 and pg.locator('#wrn').count() == 1, pg.url)
+            # 6. "Write without it": the question can be skipped, and the writer is told not to describe the photo
+            pg.fill('#wrn', 'caption for the deck photo'); pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300)
+            if 'Tap again' in pg.locator('[data-act="writego"]').text_content(): pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300)
+            check('a deck photo gets its own question, with no kitchen example', pg.locator('[data-ask]').count() == 1 and "I can't see the deck photo." in pg.locator('[data-ask]').text_content() and 'island' not in pg.locator('[data-ask]').text_content(), pg.locator('[data-ask]').text_content() if pg.locator('[data-ask]').count() else '')
+            n0 = len(ai()); pg.locator('[data-act="writeskip"]').click()
+            pg.wait_for_function("() => !document.querySelector('[data-ask]') && !document.querySelector('[data-act=writego]').disabled", timeout=20000); pg.wait_for_timeout(500)
+            check('Write without it makes one call, telling the writer not to describe the photo', len(ai()) == n0 + 1 and 'do not describe what a photo shows' in ai()[-1]['body'], len(ai()) - n0)
+            shot('4-without-it.png')
             check('no page errors', not errs, errs)
             b.close()
     finally:

@@ -348,6 +348,29 @@ if (!html.includes("const DESK_19917 = (window.claude && window.claude.use) ? 'h
 
 // 6. Codex, Dec 4: never "replied" from the sent search alone; failed searches and reads are said out loud; the reply goes to the
 //    person the row shows. loadInbox runs here against a pretend Gmail.
+// Dictate (Chris, Dec 4, 2026): dictated words go in at the cursor and never replace what he typed; dictation never submits,
+// writes, saves or sends. The browser run is python3 source/practice/rehearse_dictate.py (iPhone-sized, pretend microphone).
+{
+  const ins = new Function(grab('dictateInsert') + '; return dictateInsert;')();
+  check('dictate: empty field', ins('', 0, 0, 'hello there'), { text: 'hello there', caret: 11 });
+  check('dictate: at the end, adds a space', ins('First weekend went well', 23, 23, 'three showings'), { text: 'First weekend went well three showings', caret: 38 });
+  check('dictate: no cursor known goes at the end', ins('Hi Pat,', null, null, 'thanks'), { text: 'Hi Pat, thanks', caret: 14 });
+  check('dictate: in the middle keeps both sides', ins('Hi Pat. Talk soon', 7, 7, 'The appraisal is Monday.'), { text: 'Hi Pat. The appraisal is Monday. Talk soon', caret: 32 });
+  check('dictate: before punctuation, no extra space', ins('Thanks for coming', 17, 17, 'by'), { text: 'Thanks for coming by', caret: 20 });
+  check('dictate: a selection is kept, words go after it', ins('keep this', 0, 4, 'and'), { text: 'keep and this', caret: 8 });
+  check('dictate: after a space or newline, no doubled space', ins('Line one\n', 9, 9, 'line two'), { text: 'Line one\nline two', caret: 17 });
+  check('dictate: nothing heard changes nothing', ins('typed words', 5, 5, '   '), { text: 'typed words', caret: 5 });
+  check('dictate: out-of-range cursor is clamped', ins('abc', 99, -4, 'd'), { text: 'abc d', caret: 5 });
+  check('dictate: never loses a typed character', ['abc def', 'x', ''].every(v => [0, 1, v.length].every(c => { const o = ins(v, c, c, 'word').text; return o.replace(/ ?word ?/, '') === v || o.replace('word', '').replace(/\s+/g, ' ').trim() === v.replace(/\s+/g, ' ').trim(); })), true);
+  const at = html.indexOf('/* ---------- Dictate'), code = html.slice(at, html.indexOf("if (typeof document !== 'undefined' && typeof MutationObserver", at));
+  check('dictate: helper is in the Office', at > 0 && code.length > 500, true);
+  check('dictate: never submits, clicks or presses keys', /submit|\.click\(|KeyboardEvent|keydown|engine\(|tool\(|mail\(|store\(/.test(code.replace(/never submits a form[^\n]*/g, '').replace(/nothing is submitted, written, saved or sent/g, '')), false);
+  check('dictate: its button is type=button', /<button type="button" class="dict-b"/.test(code), true);
+  check('dictate: tells the page the text changed (input event), nothing more', (code.match(/dispatchEvent\(/g) || []).length === 1 && /dispatchEvent\(new Event\('input', \{ bubbles: true \}\)\)/.test(code), true);
+  check('dictate: only the web Office listens; claude.ai gets the keyboard tip', /const DICT_HERE = \(\) => !!S\.officeMode;/.test(html), true);
+  check('dictate: Write with me, reply and TC drafts have it', ['<input id="wrn" name="note" data-dictate', '<textarea id="wrb" class="cgin" data-dictate', '<textarea id="rb" name="body" data-dictate', 'textarea name="body" data-dictate rows="16"', 'textarea name="body" data-dictate rows="10"'].map(x => html.includes(x)), [true, true, true, true, true]);
+}
+
 const inboxTests = (async () => {
   const me = 'chris@practice.invalid', ME = { test: a => String(a || '').toLowerCase().indexOf(me) >= 0 };
   const mk = (id, from, at, n) => ({ id, messageCount: n, viewUrl: '', messages: [{ id: id + '-m' + n, sender: from, subject: 'Subject ' + id, snippet: 'hi', date: new Date(Date.UTC(2026, 11, 4, 12) - at * 36e5).toISOString() }] });

@@ -377,6 +377,19 @@ var LCTests = (function () {
     return { pass: cards.length >= 10 && !/water view|shiplap|beneath the deck/.test(txt) && bad.ok === false && good.ok && /24×22/.test(deck.body) && deck.sources.length === 2, detail: cards.length + ' cards, each traced to its fact sources; “water view” card refused' };
   });
 
+  test('Dictate', 'Dictated words go in at the cursor and never replace what Chris typed', function (LC) {
+    var f = LC.dictateInsert, eq = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
+    var ok = eq(f('', 0, 0, 'hello there'), { text: 'hello there', caret: 11 })
+      && eq(f('Roof replaced in 2023.', 22, 22, 'New water heater'), { text: 'Roof replaced in 2023. New water heater', caret: 39 })
+      && eq(f('Hi Pat. Talk soon', 7, 7, 'The appraisal is Monday.'), { text: 'Hi Pat. The appraisal is Monday. Talk soon', caret: 32 })
+      && eq(f('Thanks for coming', 17, 17, 'by'), { text: 'Thanks for coming by', caret: 20 })
+      && eq(f('keep this', 0, 4, 'and'), { text: 'keep and this', caret: 8 })
+      && eq(f('Hi Pat,', null, null, 'thanks'), { text: 'Hi Pat, thanks', caret: 14 })
+      && eq(f('typed words', 5, 5, '  '), { text: 'typed words', caret: 5 })
+      && eq(f('abc', 99, -4, 'd'), { text: 'abc d', caret: 5 });
+    return { pass: ok, detail: 'At the cursor or the end, spaced, a selection kept; nothing heard changes nothing' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

@@ -216,6 +216,17 @@ var LC = (function () {
 
   function rid(p) { return (p || '') + Math.random().toString(36).slice(2, 8).toUpperCase(); }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  // Dictate (Dec 4, 2026): where a dictated phrase goes in a field. Pure: the new text and caret. Never replaces what he typed:
+  // a selection is kept and the words go after it, with a space where one is needed. Same as dictateInsert in the Office.
+  function dictateInsert(text, selStart, selEnd, said) {
+    text = String(text == null ? '' : text); said = String(said == null ? '' : said).replace(/\s+/g, ' ').trim();
+    var n = text.length, num = function (v) { return v === null || v === undefined || v === '' || isNaN(+v) ? null : Math.max(0, Math.min(+v, n)); };
+    var s = num(selStart), e = num(selEnd); if (s === null) s = n; if (e === null || e < s) e = s;
+    if (!said) return { text: text, caret: e };
+    var before = text.slice(0, e), after = text.slice(e);
+    var pre = before && !/[\s(\[“"]$/.test(before) ? ' ' : '', post = after && !/^[\s.,!?;:)\]”"]/.test(after) ? ' ' : '';
+    return { text: before + pre + said + post + after, caret: (before + pre + said).length };
+  }
   function money(n) { return '$' + Number(n).toLocaleString('en-US'); }
 
   /* ---------- Seed ---------- */
@@ -1057,6 +1068,6 @@ var LC = (function () {
   }
 
   return { TALKERS: TALKERS, POLICY_WORDS: POLICY_WORDS, ADJUSTABLE: ADJUSTABLE, LOCKED: LOCKED, KIND_WORDS: KIND_WORDS, TENANTS: TENANTS, MEDIA: MEDIA, STATES: STATES, SPINE: SPINE, SEED_FACTS: SEED_FACTS, BLOCKED_PHRASES: BLOCKED_PHRASES, SAVES: SAVES,
-    seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone };
+    seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone, dictateInsert: dictateInsert };
 })();
 if (typeof module !== 'undefined') module.exports = LC;

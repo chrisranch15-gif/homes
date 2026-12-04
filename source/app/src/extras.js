@@ -7,6 +7,93 @@ const DESK_HERE_ONLY = 'This copy of the Desk saves changes on this phone or com
 // tried again when the Desk opens or comes back to the front; a save from an older version comes back for Chris to choose.
 const NOTE_SYNC = typeof window !== 'undefined' && typeof window.RANCH_NOTES === 'function' ? window.RANCH_NOTES : null;
 const NOTE_FIELDS = ['closingNote', 'homeBookNote'];
+/* ---------- Dictate (Chris, Dec 4, 2026) ----------
+   An optional Dictate button beside the fields where Chris writes in his own words (any field marked data-dictate). Same as the Office.
+   It uses the device's own speech recognition: free, no new service, no keys. It only types into the field, at the cursor
+   (LC.dictateInsert), never over what he typed. It never submits a form, runs the writer, saves a note or sends anything.
+   Where the page can't listen (the claude.ai copy has no microphone), a short tip points to the keyboard's microphone. */
+const dictateInsert = LC.dictateInsert;
+const DICT_HERE = () => !!NOTE_SYNC;   // office.ranchpnw.com/desk listens (its adapter defines RANCH_NOTES); the claude.ai copy shows the keyboard tip
+const DICT = { rec: null, field: null, wrap: null, pending: '', done: 0, msg: '', off: false, timer: 0 };
+const DICT_IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+const DICT_TIP = 'Tip: to dictate, tap the microphone on your keyboard (on a Mac, press Fn twice).';
+function dictateSR() {   // the browser's own recognizer, only where this copy may use the microphone
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR || DICT.off || !DICT_HERE()) return null;
+  try { const fp = document.featurePolicy || document.permissionsPolicy; if (fp && fp.allowsFeature && !fp.allowsFeature('microphone')) return null; } catch (e) { }
+  return SR;
+}
+function dictateWire(root) {   // adds the button (or the tip) once beside each data-dictate field; stops listening if its field was re-drawn away
+  (root || document).querySelectorAll('[data-dictate]:not([data-dictated])').forEach(f => {
+    f.setAttribute('data-dictated', '');
+    const keep = ev => { if (ev && ev.isTrusted === false) return; try { f._dictPos = [f.selectionStart, f.selectionEnd]; } catch (e) { } };   // where his cursor was last
+    ['keyup', 'pointerup', 'mouseup', 'select', 'input'].forEach(t => f.addEventListener(t, keep));
+    const w = document.createElement('div'); w.className = 'dict';
+    if (dictateSR()) {
+      w.innerHTML = '<button type="button" class="dict-b" aria-pressed="false">Dictate</button><span class="dict-s" role="status" aria-live="polite"></span>';
+      w.querySelector('.dict-b').addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); if (DICT.field === f && DICT.rec) dictateStop(); else dictateStart(f, w); });
+    } else w.innerHTML = '<span class="dict-h">' + DICT_TIP + '</span>';
+    f.insertAdjacentElement('afterend', w);
+  });
+  if (DICT.field && !DICT.field.isConnected) dictateEnd();
+}
+function dictateShow() {
+  const w = DICT.wrap; if (!w) return; const b = w.querySelector('.dict-b'), s = w.querySelector('.dict-s'); if (!b || !s) return;
+  b.textContent = 'Stop'; b.setAttribute('aria-pressed', 'true'); b.setAttribute('aria-label', 'Stop dictating');
+  s.innerHTML = '<span class="dict-dot" aria-hidden="true"></span>Listening…'; if (DICT.pending) { const i = document.createElement('i'); i.className = 'dict-i'; i.textContent = ' “' + DICT.pending.trim() + '”'; s.appendChild(i); }
+}
+function dictatePut(t) {   // one finished phrase into the field, at his cursor, never over his words
+  const f = DICT.field; DICT.pending = ''; t = String(t || '').trim();
+  if (!t || !f || !f.isConnected || f.readOnly || f.disabled) return;
+  const live = document.activeElement === f, p = live ? [f.selectionStart, f.selectionEnd] : (f._dictPos || [f.value.length, f.value.length]);
+  const out = dictateInsert(f.value, p[0], p[1], t);
+  if (f.maxLength > 0 && out.text.length > f.maxLength) { DICT.msg = 'That’s more than this field holds.'; return; }
+  f.value = out.text; f._dictPos = [out.caret, out.caret]; if (live) try { f.setSelectionRange(out.caret, out.caret); } catch (e) { }
+  f.dispatchEvent(new Event('input', { bubbles: true }));   // the page's own autosave and checks run; nothing is submitted, written, saved or sent
+}
+function dictateStart(f, w) {
+  dictateEnd();
+  const say = m => { const s = w.querySelector('.dict-s'); if (s) s.textContent = m; };
+  const SR = dictateSR(); if (!SR) return say(DICT_TIP);
+  if (f.readOnly || f.disabled) return say('Wait for it to finish, then dictate.');
+  let r; try { r = new SR(); } catch (e) { return say('Dictation isn’t available here. ' + DICT_TIP); }
+  r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = !DICT_IOS; r.maxAlternatives = 1;   // iPhone: one phrase per tap, it stops after a pause
+  Object.assign(DICT, { rec: r, field: f, wrap: w, pending: '', done: 0, msg: '' });
+  r.onresult = ev => { if (DICT.rec !== r) return; let interim = '';
+    for (let i = ev.resultIndex || 0; i < ev.results.length; i++) { const x = ev.results[i], t = x && x[0] ? x[0].transcript : '';
+      if (x.isFinal) { if (i >= DICT.done) { dictatePut(t); DICT.done = i + 1; } } else interim += t; }
+    DICT.pending = interim; dictateShow(); };
+  r.onerror = ev => { if (DICT.rec !== r) return; const c = ev && ev.error;
+    if (c === 'not-allowed' || c === 'service-not-allowed') { DICT.off = true; DICT.msg = 'Microphone is off for this site. Allow it in your browser settings (iPhone: Settings › Safari › Microphone, and turn on Dictation under General › Keyboard), or tap the microphone on your keyboard.'; }
+    else if (c === 'no-speech') DICT.msg = 'Didn’t catch anything. Tap Dictate and try again.';
+    else if (c === 'audio-capture') DICT.msg = 'No microphone found. ' + DICT_TIP;
+    else if (c && c !== 'aborted') DICT.msg = 'Dictation stopped (' + c + '). ' + DICT_TIP;
+    dictateEnd(); };
+  r.onend = () => { if (DICT.rec === r) dictateEnd(); };
+  try { r.start(); } catch (e) { DICT.msg = 'Couldn’t start dictation. ' + DICT_TIP; return dictateEnd(); }
+  dictateShow();
+}
+function dictateStop() {   // his Stop: let the last words land, then end
+  const r = DICT.rec; if (!r) return dictateEnd();
+  const b = DICT.wrap && DICT.wrap.querySelector('.dict-b'); if (b) b.textContent = 'Stopping…';
+  try { r.stop(); } catch (e) { return dictateEnd(); }
+  clearTimeout(DICT.timer); DICT.timer = setTimeout(() => { if (DICT.rec === r) dictateEnd(); }, 1500);
+}
+function dictateEnd() {   // tear down: keep what was heard, put the button back, say why if it stopped on its own
+  const r = DICT.rec, w = DICT.wrap, msg = DICT.msg; clearTimeout(DICT.timer);
+  if (DICT.pending) dictatePut(DICT.pending);
+  Object.assign(DICT, { rec: null, field: null, wrap: null, pending: '', done: 0, msg: '' });
+  if (r) { r.onresult = r.onerror = r.onend = null; try { r.abort(); } catch (e) { } }
+  if (!w) return; const b = w.querySelector('.dict-b'), s = w.querySelector('.dict-s');
+  if (b) { b.textContent = 'Dictate'; b.setAttribute('aria-pressed', 'false'); b.removeAttribute('aria-label'); }
+  if (s) s.textContent = msg || '';
+  if (DICT.off) w.innerHTML = '<span class="dict-h">' + (msg || DICT_TIP) + '</span>';
+}
+if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+  new MutationObserver(() => dictateWire()).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && DICT.rec) dictateStop(); });
+  window.addEventListener('pagehide', () => { if (DICT.rec) dictateEnd(); });
+}
 const DESK_NOTES_SYNC = 'This copy of the Desk saves changes on this phone or computer only, except the closing note and the home book note, which reach your other signed-in devices.';
 const noteMeta = () => (DB.noteSync = DB.noteSync || {});
 const noteOp = () => 'n-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
@@ -143,7 +230,7 @@ function closingBook() {
   return bookShell('CLOSING BOOK', `${preview ? `<div class="banner noprint" style="text-align:center">Preview — your seller sees this once the home is under contract. It fills in as the sale unfolds.</div>` : ''}
   <section class="bcover">${img('front-dusk', '', 'loading="eager"')}<div class="scrim"></div><div class="c"><div class="eyebrow" style="color:#D9C2A0">The story of a sale</div><h1>${esc(street())}</h1><p>${esc(V('community'))} · Bonney Lake, Washington${closed ? ' · ' + fmtDay(closed.at) : ''}</p></div></section>
   <section class="bsec narrow"><div class="eyebrow">A note from ${esc(T().agent.name.split(' ')[0])}</div>
-    ${staff && ui.editing === 'closing-note' ? `<form data-form="book-note" data-k="closingNote" class="noprint"><div class="field"><textarea name="text" rows="5">${esc(note)}</textarea></div><button class="btn">Save note</button>${noteLabel('closingNote')}</form>`
+    ${staff && ui.editing === 'closing-note' ? `<form data-form="book-note" data-k="closingNote" class="noprint"><div class="field"><textarea name="text" data-dictate rows="5">${esc(note)}</textarea></div><button class="btn">Save note</button>${noteLabel('closingNote')}</form>`
     : `<p class="serif bnote">${esc(note)}</p><p class="small muted">— ${esc(T().agent.name)}</p>${staff ? '<button class="btn text small noprint" data-act="edit" data-v="closing-note">Edit note</button>' + noteLabel('closingNote', 'noprint') : ''}`}</section>
   <section class="bsec narrow"><div class="eyebrow">By the numbers</div><div class="bnums">${nums.map(([v, k]) => `<div><div class="v">${Number(v).toLocaleString()}</div><div class="k">${k}</div></div>`).join('')}${dom ? `<div><div class="v">${dom}</div><div class="k">days from launch to contract</div></div>` : ''}</div>
     <p class="small muted">Counted by your own listing’s site and signs. Zillow and Redfin views aren’t included — there’s no legitimate feed, so we never estimate them.</p></section>
@@ -169,7 +256,7 @@ function homeBook() {
   return bookShell('HOME BOOK', `${preview && staff ? `<div class="banner noprint" style="text-align:center">Preview — the new owners get this at closing with a private link${l.homeBook ? ' (' + esc(l.homeBook.code) + ')' : ''}, after you approve it.</div>` : ''}
   <section class="bcover">${img('great-room', '', 'loading="eager"')}<div class="scrim"></div><div class="c"><div class="eyebrow" style="color:#D9C2A0">Your home book</div><h1>Welcome to ${esc(street())}</h1><p>${esc(V('community'))} · Bonney Lake, Washington</p></div></section>
   <section class="bsec narrow"><div class="eyebrow">From ${esc(T().agent.name.split(' ')[0])}</div>
-    ${staff && ui.editing === 'home-note' ? `<form data-form="book-note" data-k="homeBookNote" class="noprint"><div class="field"><textarea name="text" rows="5">${esc(note)}</textarea></div><button class="btn">Save note</button>${noteLabel('homeBookNote')}</form>`
+    ${staff && ui.editing === 'home-note' ? `<form data-form="book-note" data-k="homeBookNote" class="noprint"><div class="field"><textarea name="text" data-dictate rows="5">${esc(note)}</textarea></div><button class="btn">Save note</button>${noteLabel('homeBookNote')}</form>`
     : `<p class="serif bnote">${esc(note)}</p>${staff ? '<button class="btn text small noprint" data-act="edit" data-v="home-note">Edit note</button>' + noteLabel('homeBookNote', 'noprint') : ''}`}</section>
   <section class="bsec narrow"><div class="eyebrow">Your home at a glance</div><div class="bfacts">${facts.map(f => `<div><div class="k">${esc(f.label)}</div><div>${esc(f.value)}</div></div>`).join('')}</div>
     <p class="small muted">From the verified listing record. Confirm details against your inspection report and disclosures.</p></section>
@@ -699,7 +786,7 @@ function tcBlock() {
         <div class="field"><label>To</label><input name="to" value="${esc(ed.to)}" placeholder="Add the email address"></div>
         <div class="field"><label>CC</label><input name="cc" value="${esc(ed.cc)}" placeholder="Optional"></div>
         <div class="field"><label>Subject</label><input name="subject" value="${esc(ed.subject)}"></div>
-        <div class="field"><label>Message</label><textarea name="body" rows="10" style="min-height:220px">${esc(ed.body)}</textarea></div>
+        <div class="field"><label>Message</label><textarea name="body" data-dictate rows="10" style="min-height:220px">${esc(ed.body)}</textarea></div>
         <p class="small muted" style="margin:0 0 8px">Your Gmail signature is added when it sends.</p>
         <div class="chips">${tcCiLater(r) ? `<span class="chip" style="cursor:default">Goes out ${esc(tcCiLater(r))}</span>` : `<button class="chip" type="button" data-act="tc-ci-send" data-k="${esc(k)}">${ui.tcSure === k ? 'Tap again to send to ' + esc(tcEmails(ed.to).join(', ')) : 'Approve & send'}</button>`}${dec ? `<button class="chip" type="button" data-act="tc-decdraft" data-k="${esc(k)}">Save to Gmail drafts</button>` : ''}<button class="chip" type="button" data-act="tc-skip" data-k="${esc(k)}">Skip</button><button class="chip" type="button" data-act="tc-fix" data-k="${esc(k)}">Change it</button></div></form>${fix(k)}</div>`; };
   const card = r => { if (tcIsCheckin(r)) return ciCard(r);
@@ -714,7 +801,7 @@ function tcBlock() {
     else if (ui.tcEdit === k) { const f = tcFilesOf(d);
       inner = `<form data-form="tc-edit" data-k="${esc(k)}" style="margin-top:8px"><p class="small muted" style="margin:0 0 8px">To: ${esc((d.toRecipients || []).join(', '))}${f.length ? ' · keeps ' + esc(f.map(x => x.filename).join(', ')) : ''}</p>
         <div class="field"><label>Subject</label><input name="subject" value="${esc(d.subject || '')}"></div>
-        <div class="field"><label>Message</label><textarea name="body" rows="16" style="min-height:320px">${esc(tcBodyOf(d))}</textarea></div>${tcExtra(d) ? `<p class="small muted" style="margin:0 0 8px">Plus ${esc(tcExtra(d))}, kept as they are.</p>` : ''}
+        <div class="field"><label>Message</label><textarea name="body" data-dictate rows="16" style="min-height:320px">${esc(tcBodyOf(d))}</textarea></div>${tcExtra(d) ? `<p class="small muted" style="margin:0 0 8px">Plus ${esc(tcExtra(d))}, kept as they are.</p>` : ''}
         <div class="chips"><button class="btn" type="button" data-act="tc-savesend" data-k="${esc(k)}">Send to ${esc((d.toRecipients || []).concat((d.ccRecipients || []).map(c => 'CC ' + c)).join(', '))}</button><button class="chip" type="submit">Save to the draft</button><button class="chip" type="button" data-act="tc-editx">Cancel</button></div>
         <p class="small muted" style="margin-top:8px">Send goes out with your edits, your signature${f.length ? ' and the attachment' : ''}, in one tap. Save keeps it as a Gmail draft for later. Your TC learns from what you change.</p></form>`; }
     else { const f = tcFilesOf(d), to = (d.toRecipients || []).join(', '), blank = /\[\s*chris\b/i.test((d.subject || '') + ' ' + tcBodyOf(d));

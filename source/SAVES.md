@@ -131,13 +131,21 @@ Builder-only reads and sign-ins (seller login, follower login, home book login: 
 Each release stands alone, can be checked in practice, and is rolled back by reverting its commit (and re-shipping per
 rule 19). Releases touching the engine, Sheet writes or drafts get the rule 24 review.
 
+**Order after review (Codex, Dec 4).** R1 shipped (PR 23). R2 runs in parallel (PR 26). Next come the safety boundaries, ahead of
+the copy-only releases: **R6** (offer, status, recipient, seller-facing and approval writes get record identity and a server-side
+version check) and **R7** (no write on open). Then R4, R3, R5, R8, R9. R10 waits for decision A. The numbers below keep their
+original labels so earlier comments still match.
+
 1. **R1 · Write with me opens on deal homes.** Define the missing date formatter in `draftFacts`
    (office/index.html:1726; for example a local `day = t => new Date(t).toLocaleDateString('en-US', { weekday: 'short',
    month: 'short', day: 'numeric' })`). Verify: practice with a dated "TC shadow" row for the home, so `writeSheet(home,
    'seller')` opens and the facts list the date; add a case to the Office checks. Rollback: revert. No data change.
-2. **R2 · Needs-you clears that actually land.** `markDone` keeps the id in a `ranch.done.pending` list until the "Hub done"
-   append succeeds, retries on load and on `visibilitychange`, and the item shows "Cleared here; saving…" while it is pending.
-   No new storage. Verify: the offline scenario in this inventory's practice check (phone offline → clear → back online →
+2. **R2 · Needs-you clears that actually land (PR 26).** An incremental offline-clear patch on the existing tab, not the
+   durable architecture (see D). Requirements from review: the pending record is stored before the write is sent, so a reload
+   mid-save still retries; nothing unsynced is ever evicted silently; a visible, lasting pending state is shown, not only a
+   toast; the queue is bound to the signed-in office and is never replayed under another one; "synced" is claimed only after a
+   readback finds the row; the queue stores minimal text; the Hub done read covers the whole tab. Job-start markers (launch,
+   fresh posts) are not queued as clears. No new storage. Verify: the offline scenario in this inventory's practice check (phone offline → clear → back online →
    refresh) ends with the Hub done row present and the second session cleared. Rollback: revert; pending ids stay harmless in
    localStorage.
 3. **R3 · Honest Desk toasts.** When `!caps.db` (web Desk), engine-state actions (D2-D10) say "Saved on this device only".
@@ -151,12 +159,17 @@ rule 19). Releases touching the engine, Sheet writes or drafts get the rule 24 r
 5. **R5 · One answer for the two Desk notes.** Until decision B, change the claude.ai Desk label (currently none,
    `noteLabel` returns '' when `caps.db`) and `NOTE_HERE_ONLY` so neither surface implies the other sees its note. Verify:
    labels in both builds. Rollback: revert.
-6. **R6 · Row-number writes re-check the row first.** Before `update_values` by row (Offers!J in O12/D15, Marketing changes
-   O29/D14, Buyers!E O33, Open house feedback O25, Improvement review / Seller questions O39), re-read that row and require
-   its key columns to match what was shown, as Follower notices already do (`fngo`, office/index.html:2310). Otherwise refuse
-   with "This changed since you opened it. Refresh." Verify: practice, insert a row above between load and tap, and expect a
-   refusal and no write. Rollback: revert.
-7. **R7 · Photo day written on a tap, not on open.** Move the `photoDay` write in `photoTell` (office/index.html:1007) to the
+6. **R6 · Writes that matter get record identity and a server check.** Re-reading a row before writing by row number
+   (as Follower notices do, `fngo`) narrows the window but is **not a concurrency guarantee**: a row can be inserted or changed
+   between the read and the write. For offer and status writes (Offers!J in O12/D15), recipient changes, seller-facing writes
+   and approvals (Marketing changes O29/D14, Improvement review / Seller questions O39), the write goes through one engine op
+   that finds the record by a stable id (not a row number), checks a version the screen read, writes under the script lock,
+   and returns the record as written. A mismatch refuses: "This changed since you opened it. Refresh." Lower-risk row writes
+   (Buyers!E O33, Open house feedback O25) can use re-read-and-match first. Marking an offer accepted never implies mutual
+   acceptance; that stays Chris's separate confirmation. Verify in practice: insert a row and change the record between the
+   load and the tap. Expect a refusal and no write. Rollback: revert, then redeploy the previous engine.
+7. **R7 · Photo day written on a tap, not on open.** Opening a draft must never write or publish anything seller-facing; the
+   date is set only by an explicit, confirmed tap. Move the `photoDay` write in `photoTell` (office/index.html:1007) to the
    Send / Save to drafts handler, or give it its own "Set photo day" button. Verify: opening the sheet leaves Sellers!G
    unchanged in practice. Rollback: revert.
 8. **R8 · Web Desk Approve points to Claude.** In `social.js`, treat the web Desk like the web Office (`RANCH_ENGINE_CHECKS`
@@ -170,7 +183,10 @@ rule 19). Releases touching the engine, Sheet writes or drafts get the rule 24 r
 ## Storage decisions needed
 
 **A. Web Desk engine state (facts, seller setup, contract dates, favorites, talkers).** Today it's `lc.state` per device.
-1. *Engine op per record, deskNote-style* (recommended): facts to a "Desk facts" tab (or the existing "Home facts" keyed by
+1. *Engine op per record, deskNote-style* (recommended, with limits): agreed as the direction for internal notes and checklist
+   records Chris is authorized to keep (PR 27 does exactly that). It is **not** a blanket migration: status, dates and
+   seller-facing facts each need their own reviewed release, and every record type reuses the authoritative server path
+   (home binding, idempotent save ids, version conflicts, recovery), never a client-side Sheets shortcut. Candidate homes: facts to a "Desk facts" tab (or the existing "Home facts" keyed by
    home); seller setup to Sellers; contract dates to "Seller timeline" (the tab the real portal already reads). Small, checked
    server-side, reuses the notes pilot's version and hold logic. It costs one op and one tab per record type.
 2. *One versioned JSON blob per Desk in a Sheet cell*, compare-and-set on a version. It is the quickest, but the trimmed state
@@ -179,9 +195,9 @@ rule 19). Releases touching the engine, Sheet writes or drafts get the rule 24 r
    timeline, Seller updates, Showings). No storage; less to keep in sync.
 
 **B. Desk notes across surfaces** (the claude.ai blob vs the "Desk notes" tab).
-1. The claude.ai Desk reads and writes the "Desk notes" tab with the Sheets connector, using the same version and save-id
-   columns. It's shared everywhere, but loses the engine's server-side checks (binding, account) unless they're duplicated
-   client-side.
+1. ~~The claude.ai Desk writes the "Desk notes" tab with the Sheets connector.~~ **Rejected as written** (review, Dec 4): it
+   drops the engine's server-side checks, and duplicating them in the client is not trust. Prefer the same authenticated engine
+   op from both surfaces. Otherwise, a truthful read-only view with a link, or an explicit "separate copy" label.
 2. Make office.ranchpnw.com/desk the home for notes. The claude.ai Desk shows them read-only (read from the tab) with an
    "Edit on your phone's Desk" link.
 3. Keep them separate and label each one "this copy only". No work, but it doesn't meet "one system" (rule 23).
@@ -198,7 +214,10 @@ drafts into Sheets).
 4. *Artifact db on claude.ai only*: syncs between claude.ai sessions, not to the web Office or Desk (the same split as B).
 
 **D. Needs-you clears ("Hub done").** 1. Keep the Sheet tab, add a pending queue with retry and an honest label (R2, no new
-storage). 2. A new engine op `done` with an idempotent id and a server timestamp: cleaner dedupe, but one more op to review.
+storage). This is an incremental patch, not the definitive design. 2. A new engine op `done` with an idempotent operation id,
+server timestamp, scope check and returned record: the durable design, with server-side dedupe. It is one more op to review,
+and the recommended follow-up once R2 is in. Either way, local draft or queue recovery is labeled device-only and cleared when
+the account changes.
 
 **E. Office layout preferences (Arrange, theme).** 1. Leave device-only (P3, honest). 2. A per-agent "Settings" row in the
 Sheet (fits rule 18's agent profile when the Office is licensed).
@@ -207,8 +226,12 @@ Sheet (fits rule 18's agent profile when the Office is licensed).
 
 - `source/practice/rehearse_phone_saves.py` (existing): 14/14. That covers the deal-contact correction on both sessions, the
   Desk seller update in the Sheet, and the Desk home note on a second session via `deskNote`.
-- An inventory spot-check (practice only, script kept outside the repo): 17/17 expectations held. Covered: Write with me
+- An inventory spot-check (practice only, synthetic data; **builder-reported, not independently run**; the script was kept outside the
+  repo, and a reproducible fixture is to be added alongside R6): 17/17 expectations held. Covered: Write with me
   device-only plus the `day` ReferenceError on a home with a dated TC row; Hub done clear synced online and stuck device-only
   when made offline; TC check-in edit gone after a refresh; deal saved and visible on a second session; web Desk seller setup
   in `lc.state` only, not on the second session, not in the Sheet. The seller checklist step couldn't run because the
-  practice site doesn't serve `prep.json`, so it stays "by code reading".
+  practice site doesn't serve `prep.json`, so it stays **unverified** (code reading only).
+- Not claimed here: an "offer accepted" marker or a drafted message is never evidence of verified mutual acceptance. The
+  outbound-confirmation and TC document rules still govern. The contract-date calculator stays advisory until it is checked
+  against the broker form worksheet.

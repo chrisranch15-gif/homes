@@ -1689,7 +1689,7 @@ function draftContext(a, kind, d) {
   if (mk) (d.facts || []).filter(x => want('link') || !/https?:|Property page/i.test(x)).forEach(x => lines.push('Fact: ' + sc(x)));
   if (mk && want('link') && L.page && !(d.facts || []).some(x => /Property page/i.test(x))) lines.push('Fact: Property page: ' + L.page);
   if (mk && String(d.answer || '').trim()) lines.push((d.ask ? 'Asked first: ' + String(d.ask).trim() + '\n' : '') + 'Answer from the agent (use it as given): ' + String(d.answer).trim());
-  if (mk && d.skipped) lines.push('The agent chose to write without more detail: write from the facts above and do not describe what a photo shows. Do not ask a question.');
+  if (mk && d.skipped) lines.push('The agent chose to write without more detail: write from the facts above; do not describe what a photo shows or guess at any missing detail. Do not ask a question.');
   return lines.join('\n');
 }
 // Names and details a draft for this audience must not carry: the buyer side for sellers and the public, the sellers for agents.
@@ -1747,24 +1747,25 @@ function writePrompt(a, kind, note, d) {
   const K = WRITE_KINDS[kind];
   return `You write for ${SIG.name}, ${SIG.team} (${SIG.brokerage}). Write as ${SIG.name.split(' ')[0]} ("I", or "we" for the team).
 Job: ${K.ask}
-${note ? 'What they want it to say: ' + note + '\n' : ''}Rules: use only the facts below; ${kind === 'marketing' ? 'never leave a [bracketed blank]: if you need a detail you don’t have (for example what a photo shows), reply {"question": "one short, clear question for ' + SIG.name.split(' ')[0] + '"} instead of a draft' : 'if something asked for isn\'t in them, leave a short [bracketed blank] instead of guessing'}. Never mention AI, a system or automation. Never invent prices, dates or features. Sellers never see the buyer side's names or contact details; agents never see the sellers' or other offers.
+${note ? 'What they want it to say: ' + note + '\n' : ''}Rules: use only the facts below; ${kind === 'marketing' && d && d.skipped ? 'never leave a [bracketed blank] and never ask a question: write it from the facts you have' : kind === 'marketing' ? 'never leave a [bracketed blank]: if you need a detail you don’t have (for example what a photo shows), reply {"question": "one short, clear question for ' + SIG.name.split(' ')[0] + '"} instead of a draft' : 'if something asked for isn\'t in them, leave a short [bracketed blank] instead of guessing'}. Never mention AI, a system or automation. Never invent prices, dates or features. Sellers never see the buyer side's names or contact details; agents never see the sellers' or other offers.
 HOW ${SIG.name.split(' ')[0].toUpperCase()} WRITES:
 ${VOICE}
 FACTS:
 ${draftContext(a, kind, Object.assign({}, d, { to: draftTo(kind, d), note }))}
-Reply as JSON: {"subject": "email subject, or empty for marketing copy", "body": "the draft"}${kind === 'marketing' ? ', or {"question": "…"} if you need one detail first' : ''}`;
+Reply as JSON: {"subject": "email subject, or empty for marketing copy", "body": "the draft"}${kind === 'marketing' && !(d && d.skipped) ? ', or {"question": "…"} if you need one detail first' : ''}`;
 }
 const WRITING = {};   // one Write at a time per home and kind
 function draftKey(a, kind) { const l = listings().find(x => x.address === a) || {}; return 'draft.' + homeKey(a) + '.' + cityKey(l.city) + '.' + kind; }
 function writeSheet(a, kind, st) {
   st = st || {}; const K = WRITE_KINDS[kind] || WRITE_KINDS.seller, d = draftFacts(a), to = draftTo(kind, d), key = draftKey(a, kind), busy = !!WRITING[key];
+  if (!st.sure && writeGo.sure && writeGo.sure.key === key) writeGo.sure = null;   // the "Tap again" warning is only armed while it's on screen
   let saved = {}; try { saved = JSON.parse(store(key) || '{}') || {}; } catch (e) { saved = {}; }
   const body = st.body != null ? st.body : saved.body || '', subject = st.subject != null ? st.subject : saved.subject || '', note = st.note != null ? st.note : saved.note || '';
   const edited = !!(saved.body && saved.orig != null && saved.body !== saved.orig), sure = st.sure, mk = kind === 'marketing';
   const ask = mk && saved.ask && saved.askNote === note ? saved.ask : '', answer = mk && saved.askNote === note ? saved.answer || '' : '';   // a question belongs to the note it was asked about
   // The follow-up stays on screen for this note, even after a caption is written, so he can change course (Chris, Dec 4):
   // Write without it (no answer, no repeat of the question) or Clear answer (keeps his request and the caption, no writing call).
-  const fq = mk && saved.askNote === note ? (saved.ask || saved.asked || '') : '', noAns = mk && saved.askNote === note && saved.skipped === note && !!answer;
+  const fq = mk && saved.askNote === note ? (saved.ask || saved.asked || '') : '', noAns = mk && followUp(saved, note, answer).unused;
   sheet(`<p class="date" data-write="${esc(key)}">Write with me · ${esc(a)}</p><h3>${esc(K.t)}</h3>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px">${Object.entries(WRITE_KINDS).map(([k, x]) => `<button type="button" class="pill${k === kind ? '' : ' ghost'}" data-act="write" data-a="${esc(a)}" data-v="${k}">${esc(x.t)}</button>`).join('')}</div>
     <form id="wrf" class="form" autocomplete="off"><label class="s" for="wrn">What should it say? (optional)</label><input id="wrn" name="note" data-dictate value="${esc(note)}" ${busy ? 'readonly' : ''} placeholder="${kind === 'seller' ? 'e.g. first weekend of showings went well' : kind === 'tc' ? 'e.g. confirm the appraisal date' : kind === 'agent' ? 'e.g. thank them and ask for feedback' : 'e.g. caption for the kitchen photo'}">
@@ -1787,15 +1788,24 @@ function writeSheet(a, kind, st) {
     document.querySelectorAll('[data-act="writesave"]').forEach(b => { b.disabled = busy || !!bad || !$('#wrb').value.trim() || !!dup; });
     document.querySelectorAll('[data-act="writecopy"]').forEach(b => { b.disabled = busy || !!bad || !$('#wrb').value.trim(); }); };
   if ($('#wrf')) $('#wrf').onsubmit = e => e.preventDefault();   // Return in "What should it say?" never reloads the page or writes on its own
-  $('#wrb').oninput = recheck; if ($('#wrs')) $('#wrs').oninput = recheck; if ($('#wrn')) $('#wrn').oninput = () => { recheck(); const q = $('#sheet [data-ask]'); if (q && $('#wrn').value !== saved.askNote) { q.remove(); let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign(cur, { ask: '', asked: '', askNote: '', answer: '', skipped: '' }))); } catch (e) { } } }; recheck();   // a new note drops the old question and answer
-  if ($('#wra')) $('#wra').oninput = () => { let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign(cur, { answer: $('#wra').value, skipped: '' }))); } catch (e) { }   // a changed answer is used again
-    const n = $('#sheet [data-noans]'); if (n) n.remove(); document.querySelectorAll('[data-act="writeclear"]').forEach(b => { b.disabled = busy || !$('#wra').value.trim(); }); };
+  $('#wrb').oninput = recheck; if ($('#wrs')) $('#wrs').oninput = recheck; if ($('#wrn')) $('#wrn').oninput = () => { recheck(); const q = $('#sheet [data-ask]'); if (q && $('#wrn').value !== saved.askNote) { q.remove(); let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign(cur, { ask: '', asked: '', askNote: '', answer: '', skipped: false, skipAnswer: '' }))); } catch (e) { } } }; recheck();   // a new note drops the old question and answer
+  if ($('#wra')) $('#wra').oninput = () => { let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { } try { store(key, JSON.stringify(Object.assign(cur, { answer: $('#wra').value }))); } catch (e) { }   // a new answer is used again; an empty box keeps Write without it
+    writeGo.sure = null; const n = $('#sheet [data-noans]'); if (n && !followUp(cur, note, $('#wra').value).unused) n.remove(); document.querySelectorAll('[data-act="writeclear"]').forEach(b => { b.disabled = busy || !$('#wra').value.trim(); }); };
+}
+// The follow-up rule, in one place. "Write without it" is a flag tied to the note it was chosen for (an empty note counts too),
+// and stays until he gives a new answer: an empty box or the same unused answer keeps it; Clear answer keeps it.
+function followUp(cur, note, box, skip) {
+  cur = cur || {}; const mine = cur.askNote === note, b = String(box == null ? (mine ? cur.answer || '' : '') : box).trim();
+  const held = mine && cur.skipped === true && (!b || b === String(cur.skipAnswer || '').trim());
+  const skipped = !!skip || held;
+  return { mine, skipped, answer: mine && !skipped ? b : '', unused: held && !!b };
 }
 function writeClear(a, kind) {   // Clear answer: takes out his follow-up answer only. No writing call; the request, the question and any caption stay.
   const key = draftKey(a, kind); if (WRITING[key]) return;
   let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
   const w = $('#wra'), b = $('#wrb'), n = $('#wrn');
-  try { store(key, JSON.stringify(Object.assign({}, cur, { answer: '', skipped: '' }, b ? { body: b.value } : {}, n ? { note: n.value } : {}))); } catch (e) { }
+  writeGo.sure = null;   // never leave a hidden "Tap again: replaces your edits" armed
+  try { store(key, JSON.stringify(Object.assign({}, cur, { answer: '' }, b ? { body: b.value } : {}, n ? { note: n.value } : {}))); } catch (e) { }   // Write without it, if chosen, still holds
   writeSheet(a, kind); const f = $('#wra'); if (f) f.focus();
 }
 // The line under the draft: Marketing copy is only ever copied; the emails can also be saved as a Gmail draft he sends himself.
@@ -1811,11 +1821,11 @@ async function writeGo(a, kind, skip) {
   if (edited && (!writeGo.sure || writeGo.sure.key !== key || Date.now() - writeGo.sure.t > 15000)) { writeGo.sure = { key, t: Date.now(), skip: !!skip }; return writeSheet(a, kind, { sure: true }); }   // never throw away his edits on one tap
   skip = !!skip || !!(writeGo.sure && writeGo.sure.skip); writeGo.sure = null;   // "Tap again" after Write without it still writes without it
   const note = ($('#wrn') || {}).value || cur.note || '', d = draftFacts(a), mk = kind === 'marketing';
-  const mine = mk && cur.askNote === note, skipped = mk && (skip || (mine && cur.skipped === note) ? note : '');   // "Write without it": no question for this note again
-  const answer = mine && !skipped ? (($('#wra') || {}).value || cur.answer || '').trim() : '';   // an answer belongs to the note it answered, and is never used once he chose to write without it
+  const fu = mk ? followUp(cur, note, $('#wra') ? $('#wra').value : null, skip) : { mine: false, skipped: false, answer: '' };   // an answer belongs to the note it answered, and is never used after Write without it
+  const mine = fu.mine, skipped = fu.skipped, answer = fu.answer;
   if (mk) {   // a photo the writer can't see: ask first, and make no writing call until it's answered or skipped
     const q = skipped ? '' : mine && cur.ask && !answer ? cur.ask : photoQuestion(note, answer);
-    if (q) { try { store(key, JSON.stringify(Object.assign({}, cur, { note, ask: q, askNote: note, answer: '', skipped: '' }))); } catch (e) { } writeSheet(a, kind); const w = $('#wra'); if (w) w.focus(); return; }
+    if (q) { try { store(key, JSON.stringify(Object.assign({}, cur, { note, ask: q, askNote: note, answer: '', skipped: false, skipAnswer: '' }))); } catch (e) { } writeSheet(a, kind); const w = $('#wra'); if (w) w.focus(); return; }
     if (answer) { d.answer = answer; d.ask = mine ? cur.ask || cur.asked || '' : ''; }
     if (skipped) d.skipped = true;
   }
@@ -1824,9 +1834,9 @@ async function writeGo(a, kind, skip) {
   try { const r = await caps.sample.json(writePrompt(a, kind, note, d)) || {}, body = String(r.body || '').trim(), subject = String(r.subject || '').trim();
     const blank = mk && body.match(/\[([^\]\n]{1,80})\]/), q = mk ? String(r.question || '').trim() || (blank ? 'One detail is missing (' + blank[1] + '). What should it say?' : '') : '';
     if (q && skipped) { delete WRITING[key]; if (here()) writeSheet(a, kind); toast('That one needed a detail I don’t have. Add one to your note, or tap Write without it again.'); return; }   // never ask the same question again after Write without it
-    if (q) { try { store(key, JSON.stringify(Object.assign({}, cur, { note, ask: q.slice(0, 200), askNote: note, answer: '', skipped: '' }))); } catch (e) { } delete WRITING[key]; if (here()) { writeSheet(a, kind); const w = $('#wra'); if (w) w.focus(); } else toast('One question before the caption on ' + a.split(',')[0] + '.'); return; }
+    if (q) { try { store(key, JSON.stringify(Object.assign({}, cur, { note, ask: q.slice(0, 200), askNote: note, answer: '', skipped: false, skipAnswer: '' }))); } catch (e) { } delete WRITING[key]; if (here()) { writeSheet(a, kind); const w = $('#wra'); if (w) w.focus(); } else toast('One question before the caption on ' + a.split(',')[0] + '.'); return; }
     if (!body) throw new Error('No draft came back. Try again.');
-    try { store(key, JSON.stringify(mk ? { subject, body, note, orig: body, at: Date.now(), ask: '', asked: d.ask || (mine ? cur.ask || cur.asked || '' : ''), askNote: note, answer: skipped ? (mine ? cur.answer || '' : '') : answer, skipped } : { subject, body, note, orig: body, at: Date.now() })); } catch (e) { }   // a used question closes; its answer stays with the note
+    try { store(key, JSON.stringify(mk ? { subject, body, note, orig: body, at: Date.now(), ask: '', asked: d.ask || (mine ? cur.ask || cur.asked || '' : ''), askNote: note, answer: skipped ? (mine ? (($('#wra') || {}).value != null ? $('#wra').value : cur.answer || '') : '') : answer, skipped: !!skipped, skipAnswer: skipped ? (mine ? String((($('#wra') || {}).value != null ? $('#wra').value : cur.answer) || '').trim() : '') : '' } : { subject, body, note, orig: body, at: Date.now() })); } catch (e) { }   // a used question closes; its answer stays with the note
     delete WRITING[key]; if (here()) writeSheet(a, kind); else toast('Your ' + WRITE_KINDS[kind].t.toLowerCase() + ' draft is ready on ' + a.split(',')[0] + '.');
   } catch (e) { delete WRITING[key]; if (here()) writeSheet(a, kind); toast(/locked/.test(e.message || '') ? 'Please sign in to your office again.' : 'That didn’t work: ' + (e.message || e)); }
 }

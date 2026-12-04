@@ -278,7 +278,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
 //    and the writing helper runs only when Chris taps Write (never on open or load).
 {
   const SIG = { name: 'Chris Ranch', team: 'The Ranch Real Estate Group', brokerage: 'Keller Williams Realty Puget Sound' };
-  const W = new Function('COPY_RULES', 'VOICE', 'SIG', grabConst('WRITE_KINDS') + '\n' + grabConst('ASKS') + '\n' + html.match(/const PIC = [^\n]*\n/)[0] + grabConst('NOT_NAMES') + '\nlet COPY_BROKEN = "";\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'draftTo', 'writePrompt', 'askedFor', 'photoQuestion', 'scrubMk', 'keptLine'].map(grab).join('\n') + '\n' + html.match(/const sameName = [^\n]*\n/)[0] + '; return { draftContext, draftPrivacy, copyFindings, draftTo, writePrompt, askedFor, photoQuestion, scrubMk, keptLine };')(
+  const W = new Function('COPY_RULES', 'VOICE', 'SIG', grabConst('WRITE_KINDS') + '\n' + grabConst('ASKS') + '\n' + html.match(/const PIC = [^\n]*\n/)[0] + grabConst('NOT_NAMES') + '\nlet COPY_BROKEN = "";\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'draftTo', 'writePrompt', 'askedFor', 'photoQuestion', 'scrubMk', 'keptLine', 'followUp'].map(grab).join('\n') + '\n' + html.match(/const sameName = [^\n]*\n/)[0] + '; return { draftContext, draftPrivacy, copyFindings, draftTo, writePrompt, askedFor, photoQuestion, scrubMk, keptLine, followUp };')(
     JSON.parse(fs.readFileSync(path.join(__dirname, 'copy_rules.json'), 'utf8')), '- Warm, direct, specific, human.', SIG);
   const D = { l: { address: '4242 Practice Ln E', city: 'Practice', price: 650000, sellers: 'Sam and Alex Sample' }, stage: 'Under contract',
     dates: [{ t: 'Inspection ends · Tue, Dec 8', seller: false }, { t: 'Movers come · Fri, Dec 11', seller: true }],
@@ -342,6 +342,15 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     check('photo question: no photo in the note → none', W.photoQuestion('short caption for just listed', ''), '');
     check('photo question: a photo with no room named still asks', W.photoQuestion('caption for this photo', '') !== '', true);
     check('photo question: "photos of the deck"', /deck photo/.test(W.photoQuestion('caption for photos of the deck', '')), true);
+    { const F = W.followUp, A = (o, n, b, k) => (r => [r.skipped, r.answer, r.unused])(F(o, n, b, k));   // Write without it / Clear answer (Chris, Dec 4)
+      check('follow-up: an answer for this note is used', A({ askNote: 'n', answer: 'oak' }, 'n', null), [false, 'oak', false]);
+      check('follow-up: Write without it never uses the typed answer', A({ askNote: 'n', answer: 'oak' }, 'n', 'oak', true), [true, '', false]);
+      check('follow-up: an empty note still counts as skipped (no answer leaks)', [A({ askNote: '', answer: 'SECRET' }, '', 'SECRET', true), A({ askNote: '', answer: 'SECRET', skipped: true, skipAnswer: 'SECRET' }, '', 'SECRET')], [[true, '', false], [true, '', true]]);
+      check('follow-up: after Write without it, the same unused answer or an empty box keeps it', [A({ askNote: 'n', answer: 'oak', skipped: true, skipAnswer: 'oak' }, 'n', 'oak'), A({ askNote: 'n', skipped: true, skipAnswer: 'oak' }, 'n', '')], [[true, '', true], [true, '', false]]);
+      check('follow-up: a new answer after Write without it is used', A({ askNote: 'n', skipped: true, skipAnswer: 'oak' }, 'n', 'walnut'), [false, 'walnut', false]);
+      check('follow-up: an old string skip from an earlier version never counts as a skip with an empty note', A({ askNote: '', answer: 'x', skipped: '' }, '', 'x'), [false, 'x', false]);
+      check('follow-up: another note’s answer is never used', A({ askNote: 'other', answer: 'oak' }, 'n', null), [false, '', false]); }
+    check('caption: Write without it drops the question option from the instructions', (p => [/reply \{"question"/.test(p), /\{"question": "…"\}/.test(p), /never ask a question/.test(p)])(W.writePrompt('4242 Practice Ln E', 'marketing', 'caption for the kitchen photo', Object.assign({}, D, { skipped: true }))), [false, false, true]);
     check('photo question: "a photo of the deck"', /^I can't see the deck photo\./.test(W.photoQuestion('Write a caption for a photo of the deck', '')), true);
     check('photo question: two rooms read as photos', /^I can't see the kitchen and primary bath photos\./.test(W.photoQuestion('caption for the kitchen and primary bath photos', '')), true);
     check('photo question: no room-specific example for a deck', /island/.test(W.photoQuestion('caption for the deck photo', '')), false);

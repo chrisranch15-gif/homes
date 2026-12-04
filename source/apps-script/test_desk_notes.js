@@ -30,6 +30,29 @@ let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
   check('a formula-looking note is stored as text and read back as typed', call({ action: 'save', note: 'closingNote', text: '=HYPERLINK("x")', base: 1, opId: id() }).notes.closingNote.text, '=HYPERLINK("x")');
   check('the note row records the account the engine runs as', tab('Desk notes')[1][6], 'agent@practice.invalid');
 }
+{ // what is actually written to the Sheet (before Sheets drops the leading apostrophe): every note and history cell is plain text
+  const { book, call, tab } = fresh(), raw = [];
+  const sp = book.getSheetByName('Listings').constructor.prototype, rp = book.getSheetByName('Listings').getRange(1, 1).constructor.prototype;
+  const ap = sp.appendRow, sv = rp.setValues;
+  sp.appendRow = function (v) { raw.push([this.name].concat(v)); return ap.call(this, v); };
+  rp.setValues = function (v) { v.forEach(r => raw.push([this.sheet.name].concat(r))); return sv.call(this, v); };
+  try {
+    call({ action: 'save', note: 'closingNote', text: '=IMPORTXML("http://x.invalid","//a")', base: 0, opId: id() });
+    call({ action: 'save', note: 'closingNote', text: 'Later edit', base: 1, opId: id() });
+    call({ action: 'save', note: 'homeBookNote', text: '12/5', base: 0, opId: id() });
+  } finally { sp.appendRow = ap; rp.setValues = sv; }
+  const texts = raw.filter(r => /^Desk notes/.test(r[0]) && r.length > 5).map(r => [r[0], r[0] === 'Desk notes' ? r[4] : r[5]]).filter(t => t[1] !== 'Text');   // not the header rows
+  check('a formula-looking note is never written as a formula, in the note tab or its history', texts.every(t => String(t[1]).startsWith("'")), true);
+  check('the history copy of a formula-looking note is that note, as text', texts.filter(t => t[0] === 'Desk notes history').map(t => t[1]), ["'=IMPORTXML(\"http://x.invalid\",\"//a\")"]);
+  check('a date-looking note reads back as typed', call({ action: 'get' }).notes.homeBookNote.text, '12/5');
+}
+{ // a save id reused with different words is a new edit, not a retry (an older Desk changed the note while a save was unanswered)
+  const { call } = fresh();
+  call({ action: 'save', note: 'homeBookNote', text: 'Sent, reply lost', base: 0, opId: 'op-lost-0001' });
+  const r = call({ action: 'save', note: 'homeBookNote', text: 'Changed in the older Desk', base: 0, opId: 'op-lost-0001' });
+  check('same save id, different words: a conflict, never reported as saved', [r.ok, !!r.same, !!r.conflict, r.current && r.current.text], [false, false, true, 'Sent, reply lost']);
+  check('same save id, same words: still a retry', call({ action: 'save', note: 'homeBookNote', text: 'Sent, reply lost', base: 0, opId: 'op-lost-0001' }).same, true);
+}
 { // every save is bound server-side: password, Desk, home, note, version and save id are all required
   const { E, call, tab } = fresh();
   check('wrong office password', E.post({ type: 'office', key: 'nope', op: 'deskNote', action: 'get', desk: DESK, address: HOME }).reason, 'locked');

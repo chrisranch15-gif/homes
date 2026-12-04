@@ -1397,12 +1397,17 @@ function officePost_(d) {
      with hold: true, and the Desk keeps the note on the device. A retried save (same opId) lands once; a save from an older version
      never overwrites a newer one: it comes back as a conflict with the saved text, for Chris to choose.
    Every change copies the version it replaces to "Desk notes history", so any earlier note can be put back.
-   Turn it off with the Script property DESK_NOTES_OFF=1: the Desk then keeps notes on the device, as before. */
+   Turn it off with the Script property DESK_NOTES_OFF=1: the Desk then keeps notes on the device, as before.
+   Who: the web app runs as its owner, so the sign-in that matters is the office password (officeOk_). The "By" column records the
+   owner account and refuses rows saved under a different one (say, after the Sheet is copied to another agent's script).
+   A note typed straight into the "Desk notes" tab reaches devices only if its Version number is raised too. */
 const DESK_NOTE_HEADERS = ['Desk', 'Address', 'Note', 'Text', 'Version', 'Saved', 'By', 'Save id'];
 const DESK_NOTE_HISTORY = ['Replaced', 'Desk', 'Address', 'Note', 'Text', 'Version', 'Saved', 'By', 'Save id'];
 const DESK_NOTE_FIELDS = { closingNote: 'Closing note', homeBookNote: 'Home book note' };
-function deskNoteText_(t) { t = String(t == null ? '' : t).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, 4000); return /^[=+@-]/.test(t) ? "'" + t : t; }   // never a formula
-function deskNoteRead_(t) { t = String(t == null ? '' : t); return /^'[=+@-]/.test(t) ? t.slice(1) : t; }
+function deskNoteClean_(t) { return String(t == null ? '' : t).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, 4000); }
+// Always written with a leading apostrophe: Sheets keeps it as plain text (never a formula, date or number) and drops the apostrophe on read.
+function deskNoteText_(t) { return "'" + deskNoteClean_(t); }
+function deskNoteRead_(t) { return t instanceof Date ? t.toISOString() : String(t == null ? '' : t); }
 function deskNote_(d) {
   const hold = reason => ({ ok: false, hold: true, reason: reason });
   if (PropertiesService.getScriptProperties().getProperty('DESK_NOTES_OFF')) return hold('Desk notes are kept on each device for now.');
@@ -1427,10 +1432,11 @@ function deskNote_(d) {
   try {
     list = rows(); wrong = bound(list); if (wrong) return hold(wrong);
     const cur = list.find(x => x.r[2] === note), rev = cur ? Number(cur.r[4]) || 0 : 0;
-    if (cur && String(cur.r[7]) === op) return { ok: true, rev: rev, same: true, notes: view(list) };   // a retry of a save that already landed
+    // a retry of a save that already landed: same save id AND same words (a reused id with different words is a new edit, checked below)
+    if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, notes: view(list) };
     if (base !== rev) return { ok: false, conflict: true, current: view(list)[note] || { text: '', rev: 0, saved: 0 }, notes: view(list) };
     const row = [desk, listed[0][0], note, deskNoteText_(d.text), rev + 1, new Date(), me, op];
-    if (cur) { tab_('Desk notes history', DESK_NOTE_HISTORY).appendRow([new Date()].concat(cur.r.slice(0, 8))); sh.getRange(cur.at, 1, 1, 8).setValues([row]); }
+    if (cur) { tab_('Desk notes history', DESK_NOTE_HISTORY).appendRow([new Date(), cur.r[0], cur.r[1], cur.r[2], deskNoteText_(deskNoteRead_(cur.r[3])), cur.r[4], cur.r[5], cur.r[6], cur.r[7]]); sh.getRange(cur.at, 1, 1, 8).setValues([row]); }
     else sh.appendRow(row);
     return { ok: true, rev: rev + 1, notes: view(rows()) };
   } finally { lock.releaseLock(); }

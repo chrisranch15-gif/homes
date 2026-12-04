@@ -98,6 +98,21 @@ try:
         check(n6 in body(pc) and pc.locator('[data-note-conflict]').count() > 0 and notes()['homeBookNote'][3] == n5, 'its own note is kept and offered next to the saved one; nothing is overwritten')
         pc.locator('[data-act="note-take"]').click(); pc.wait_for_timeout(800)
         check(n5 in body(pc) and pc.locator('[data-note-conflict]').count() == 0, '“Use that version” takes the saved note')
+        print('8. A save lands but its answer is lost; the note is changed in the older Desk before the next open')
+        def lose(r):   # the engine gets the save and writes it; the phone never hears back
+            if 'deskNote' in (r.request.post_data or '') and '"save"' in (r.request.post_data or ''): r.fetch(); r.abort()
+            else: r.continue_()
+        book(pa); A.route('**/engine', lose)
+        n7 = 'Practice note whose answer was lost.'; write(pa, n7)
+        A.unroute('**/engine', lose)
+        check(notes()['homeBookNote'][3] == n7 and pa.locator('[data-note-held]').count() > 0, 'the Sheet has it; the phone still marks it as not yet on other devices')
+        desk(OLD); pa.reload(); pa.wait_for_timeout(3500); pa.goto(U + '/desk/#home-book'); pa.wait_for_timeout(3000)
+        n8 = 'Practice note changed in the older Desk while that save was unanswered.'; write(pa, n8)
+        desk(NEW); book(pa); shot(pa, '8-lost-answer.png')
+        check(n8 in body(pa) and notes()['homeBookNote'][3] == n7 and pa.locator('[data-note-synced]').count() == 0, 'the changed note is never marked as on every device while the Sheet has the other one')
+        check(pa.locator('[data-note-conflict]').count() > 0 and n7 in pa.inner_text('[data-note-conflict]'), 'it is offered as a choice next to the saved one')
+        pa.locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)
+        check(notes()['homeBookNote'][3] == n8, '“Keep mine everywhere” sends the changed note')
         errs = ea + eb + ec
         check(not errs, 'no script errors in any session' + (': ' + errs[0][:200] if errs else ''))
         ops = json.loads(urllib.request.urlopen(U + '/__practice/log').read())['ops']

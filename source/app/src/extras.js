@@ -13,9 +13,11 @@ const noteOp = () => 'n-' + Date.now().toString(36) + '-' + Math.random().toStri
 const noteReq = b => NOTE_SYNC(Object.assign({ desk: LID, address: V('address') }, b)).catch(e => ({ ok: false, hold: true, reason: (e && e.message) || 'offline' }));
 async function notePush(k) {   // sends this device's note; keeps it here whatever happens
   const m = noteMeta(), x = m[k] || (m[k] = { rev: 0 });
-  if (!x.op) x.op = noteOp(); x.pending = true; dirty = true; scheduleSave();
-  const r = await noteReq({ action: 'save', note: k, text: L()[k] || '', base: x.rev || 0, opId: x.op });
-  if (r && r.ok) { Object.assign(x, { rev: r.rev, text: L()[k] || '', pending: false, op: null, conflict: null, at: Date.now() }); }
+  const text = L()[k] || '';
+  if (!x.op || x.sent !== text) { x.op = noteOp(); x.sent = text; }   // a save id always goes with exactly one text
+  x.pending = true; dirty = true; scheduleSave();
+  const r = await noteReq({ action: 'save', note: k, text: text, base: x.rev || 0, opId: x.op });
+  if (r && r.ok) { Object.assign(x, { rev: r.rev, text: text, pending: false, op: null, sent: null, conflict: null, at: Date.now() }); }
   else if (r && r.conflict) x.conflict = r.current || { text: '', rev: 0 };
   dirty = true; scheduleSave(); return r && r.ok ? 'synced' : r && r.conflict ? 'conflict' : 'held';
 }
@@ -32,7 +34,7 @@ async function notesPull() {   // on open and on coming back to the front: newer
       if (!here || here === s.text) { l[k] = s.text; m[k] = { rev: s.rev, text: s.text, at: s.saved }; continue; }
       m[k] = { rev: 0 }; await notePush(k); continue;
     }
-    if (s && s.rev !== x.rev) { l[k] = s.text; Object.assign(x, { rev: s.rev, text: s.text, at: s.saved, conflict: null }); }
+    if (s && s.rev > x.rev) { l[k] = s.text; Object.assign(x, { rev: s.rev, text: s.text, at: s.saved, conflict: null }); }
   }
   dirty = true; scheduleSave(); render();
 }
@@ -41,6 +43,7 @@ function noteLabel(k, cls) {
   if (!NOTE_SYNC) return `<p class="small muted ${cls || ''}" data-here-only>${NOTE_HERE_ONLY}</p>`;
   const x = noteMeta()[k] || {};
   if (x.conflict) return `<div class="notice noprint" data-note-conflict="${k}" style="margin-top:12px"><p style="margin:0 0 8px"><b>Another device saved a different version${x.conflict.saved ? ' (' + esc(when(x.conflict.saved)) + ')' : ''}.</b> Yours is shown above and is still on this device.</p><p class="serif" style="margin:0 0 10px;white-space:pre-wrap">${esc(x.conflict.text || '(empty)')}</p><button class="btn small" data-act="note-keep" data-v="${k}">Keep mine everywhere</button> <button class="btn ghost small" data-act="note-take" data-v="${k}">Use that version</button></div>`;
+  if (ui.noteHold && !x.pending && !x.conflict) return `<p class="small muted ${cls || ''}" data-here-only>Saved on this device. Notes aren’t reaching your other devices right now.</p>`;
   if (x.pending) return `<p class="small muted ${cls || ''}" data-note-held>Saved on this device. It hasn’t reached your other devices yet; it tries again when the Desk opens.</p>`;
   return x.rev ? `<p class="small muted ${cls || ''}" data-note-synced>On all your signed-in devices.</p>` : '';
 }
@@ -270,7 +273,9 @@ document.addEventListener('keydown', e => {
 });
 Object.assign(A, {
   'note-keep': async el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return; x.rev = x.conflict.rev; x.op = noteOp(); x.conflict = null; const how = await notePush(k); render(); toast(how === 'synced' ? 'Your version is now on every signed-in device.' : 'Kept on this device; it’ll try again.'); },
-  'note-take': el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return; L()[k] = x.conflict.text; Object.assign(x, { rev: x.conflict.rev, text: x.conflict.text, at: x.conflict.saved, pending: false, op: null, conflict: null }); dirty = true; scheduleSave(); render(); toast('Using the version from your other device.'); },
+  'note-take': el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return;
+    x.replaced = [{ text: L()[k] || '', at: Date.now() }].concat(x.replaced || []).slice(0, 5);   // the version set aside stays on this device
+    L()[k] = x.conflict.text; Object.assign(x, { rev: x.conflict.rev, text: x.conflict.text, at: x.conflict.saved, pending: false, op: null, sent: null, conflict: null }); dirty = true; scheduleSave(); render(); toast('Using the version from your other device.'); },
 });
 Object.assign(A, {
   follow: () => followSheet(),

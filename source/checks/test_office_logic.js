@@ -253,6 +253,8 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('write: privacy catches the lender’s phone in a seller update', W.draftPrivacy('seller', 'Call (555) 0102 with questions.', D).length > 0 || W.draftPrivacy('seller', 'Call 555-0102 with questions.', D).length > 0, true);
   check('write: privacy catches each seller name in an agent email', [W.draftPrivacy('agent', 'Alex was thrilled.', D), W.draftPrivacy('agent', 'The Samples say hi.', D)], [['Alex is one of the sellers'], []]);
   check('write: privacy catches the sellers’ email', W.draftPrivacy('agent', 'Reach them at sam@home.example', D).includes('the sellers’ email'), true);
+  check('write: an unconfirmed buyer-side contact is still caught in a seller update', W.draftPrivacy('seller', 'Jordan’s buyers loved it.', Object.assign({}, D, { contacts: [], block: { offers: [], contacts: [["Buyer's agent", 'Jordan Smith', '', '', '']] } })), ['Jordan is the buyer’s agent'.replace('the buyer’s agent', 'on the buyer’s side')]);
+  check('write: an offer filed without the unit is still caught', W.draftPrivacy('seller', 'Quinn called.', Object.assign({}, D, { offers: [], block: { offers: [{ buyers: 'Quinn Plantedbuyer', agent: '' }], contacts: [] } })), ['Quinn is on the buyer’s side']);
   check('write: whole words only ("same" is not Sam)', W.draftPrivacy('agent', 'Same time next week works.', D), []);
   check('write: a clean seller update passes', W.draftPrivacy('seller', 'Your inspection period ends Tuesday, December 8. I’ll let you know as soon as we hear back.', D), []);
   check('write: copy rules flag AI credit in a seller update', W.copyFindings('seller', 'Good news: the system booked a new showing.').some(x => x.level === 'error'), true);
@@ -273,7 +275,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     check('facts: only email tied to this one listing (not same number, not digits in a subject, not two homes)', f.mail.length === 1 && /ours/.test(f.mail[0]), true);
   }
   check('write: To is blank on every saved draft', /mail\('draft', \{ to: \[\], subject/.test(wo) && !/to\.email/.test(wo + ws), true);
-  check('write: unsaved edits say they’re on this device only', /Kept on this device only<\/b> until you tap Save to Gmail drafts/.test(ws), true);
+  check('write: unsaved edits say they’re on this device only, and the note follows each edit', /Kept on this device only<\/b> until you tap Save to Gmail drafts/.test(ws) && /kept\.innerHTML = \(dup \?/.test(ws), true);
   check('write: drawing the sheet makes no AI call', /caps\.sample\.json|engine\(/.test(ws + dv + grab('draftFacts')), false);
   check('write: one Write at a time (a double tap is one call)', /if \(WRITING\[key\]\) return;/.test(wg) && /WRITING\[key\] = 1;/.test(wg), true);
   check('write: Write again never throws away edits on one tap', /edited && \(!writeGo\.sure/.test(wg), true);

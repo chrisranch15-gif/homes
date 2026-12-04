@@ -1463,8 +1463,9 @@ function draftPrivacy(kind, text, d) {
   const words = s => String(s || '').split(/[\s,&/]+|\band\b/i).map(x => x.replace(/[^A-Za-z'’-]/g, '')).filter(x => x.length > 1 && /^[A-Z]/.test(x));
   const person = (full, why) => { const f = String(full || '').trim(); if (!f) return; if (hitName(f, why)) { words(f).forEach(w => { seen[w.toLowerCase()] = 1; }); return; } words(f).forEach(w => hitName(w, why)); };   // one line per person
   if (kind === 'seller' || kind === 'marketing') {
-    (d.offers || []).forEach(o => { person(o.buyers, '% is on the buyer’s side'); person(o.agent, '% is the buyer’s agent'); });
-    (d.contacts || []).filter(c => !/seller|listing|\btc\b|coordinator|escrow|title/i.test(c[0] || '')).forEach(c => { person(c[1], '% is on the buyer’s side'); hitRaw(c[2], 'the buyer side’s email'); hitRaw(c[3], 'the buyer side’s phone'); });
+    const W = d.block || d;   // the wide list: confirmed or not, this unit or the address next door
+    (W.offers || []).concat(W === d ? [] : d.offers || []).forEach(o => { person(o.buyers, '% is on the buyer’s side'); person(o.agent, '% is the buyer’s agent'); });
+    (W.contacts || []).concat(W === d ? [] : d.contacts || []).filter(c => !/seller|listing|\btc\b|coordinator|escrow|title/i.test(c[0] || '')).forEach(c => { person(c[1], '% is on the buyer’s side'); hitRaw(c[2], 'the buyer side’s email'); hitRaw(c[3], 'the buyer side’s phone'); });
   }
   if (kind === 'agent' || kind === 'marketing') { person((d.l || {}).sellers, '% is one of the sellers'); (d.sellerEmails || []).forEach(e => hitRaw(e, 'the sellers’ email')); }
   return out;
@@ -1490,7 +1491,9 @@ function draftFacts(a) {   // everything the draft may use, from what the Office
   const contacts = (typeof dealContacts === 'function' ? dealContacts(a) : []).filter(r => r.ok && homeKey(r[0]) === homeKey(a)).map(r => [r[1], r[2], r[3], r[4], r[5]]);
   const mail = (S.inbox || []).filter(m => m.deal && m.deal === a && !(m.homes && m.homes.length > 1)).slice(0, 6).map(m => [m.date, m.from, m.subject, String(m.snippet || '').slice(0, 200)].filter(Boolean).join(' · '));
   const k = filesFor(a, l.city), facts = k && !k.ambiguous ? [k.look ? 'Campaign files built in the ' + k.look + ' look' : '', l.page ? 'Property page: ' + l.page : ''].filter(Boolean) : [];
-  const d = { l, stage: stg.label || stg.key, dom: stg.key === 'live' && l.listed ? Math.floor((Date.now() - l.listed) / 864e5) + 1 : 0, dates, ohs, timeline, marketing, offers, contacts, mail, facts, sellerEmails: [] };
+  // The privacy net is wider than the prompt: every offer and contact on file near this address, confirmed or not, is a name to keep out.
+  const block = { offers: offersFor(a).map(r => ({ buyers: r[2], agent: r[3] })), contacts: (typeof dealContacts === 'function' ? dealContacts(a) : []).map(r => [r[1], r[2], r[3], r[4], r[5]]) };
+  const d = { l, stage: stg.label || stg.key, dom: stg.key === 'live' && l.listed ? Math.floor((Date.now() - l.listed) / 864e5) + 1 : 0, dates, ohs, timeline, marketing, offers, contacts, mail, facts, sellerEmails: [], block };
   return d;
 }
 function draftTo(kind, d) {   // who the draft is for (a greeting name only): exactly one confirmed contact in that role, or nobody. To stays blank on every draft.
@@ -1534,6 +1537,7 @@ function writeSheet(a, kind, st) {
     if (!busy) try { store(key, JSON.stringify(next)); } catch (e) { }
     $('#wrchk').innerHTML = pv.map(x => `<p class="s" style="color:var(--warn,#a4441f);margin:2px 0">Privacy: ${esc(x)}. Take it out before this goes anywhere.</p>`).join('') + cf.map(x => `<p class="s" style="color:${x.level === 'error' ? 'var(--warn,#a4441f)' : 'var(--muted,#8a8378)'};margin:2px 0">${x.level === 'error' ? 'Fix' : 'Look again'}: ${esc(x.why)}${x.sample ? ` (“${esc(x.sample)}”)` : ''}</p>`).join('');
     const dup = next.savedAt && next.savedBody === next.body && next.savedSubject === next.subject;   // already in Gmail: no second copy
+    const kept = $('#sheet [data-kept]'); if (kept) kept.innerHTML = (dup ? 'Saved to your Gmail drafts. Change it to save it again. ' : next.body.trim() ? '<b>Kept on this device only</b> until you tap Save to Gmail drafts. It won’t show on your other phone or computer. ' : '') + 'Nothing is sent or posted from here. You send it yourself from Gmail, or paste it where it goes.';
     document.querySelectorAll('[data-act="writesave"]').forEach(b => { b.disabled = busy || !!bad || !$('#wrb').value.trim() || !!dup; });
     document.querySelectorAll('[data-act="writecopy"]').forEach(b => { b.disabled = busy || !!bad || !$('#wrb').value.trim(); }); };
   $('#wrb').oninput = recheck; if ($('#wrs')) $('#wrs').oninput = recheck; if ($('#wrn')) $('#wrn').oninput = recheck; recheck();

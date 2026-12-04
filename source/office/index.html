@@ -171,8 +171,23 @@ const toDate = v => { if (!v) return null; let x = String(v).replace(/^(\d{1,2})
   const t = new Date(x).getTime(); return isNaN(t) ? null : t; };
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), Math.max(2600, String(t).length * 70)); }
 function doneIds() { const ids = new Set(((S.sheet && S.sheet.done) || []).map(r => r[1])); try { JSON.parse(store('done') || '[]').forEach(i => ids.add(i)); } catch (e) { } return ids; }
-function markDone(m, how) { try { const l = JSON.parse(store('done') || '[]'); l.push(m.id); store('done', JSON.stringify(l.slice(-300))); } catch (e) { }
-  append('Hub done', [[nowStamp(), m.id, how, m.subject]]).catch(() => { }); }
+function markDone(m, how) { doneLocal(m.id); doneWrite([nowStamp(), m.id, how, m.subject]); }
+function doneLocal(id) { try { const l = JSON.parse(store('done') || '[]'); l.push(id); store('done', JSON.stringify(l.slice(-300))); } catch (e) { } }
+/* A clear shows at once on this device; the "Hub done" row is what every other device reads. If that write fails (no signal, engine
+   asleep), the row waits in a local queue and goes up on the next load, when the connection returns, or when the Office comes back
+   to the screen. A row that lands twice is harmless: doneIds is a set. */
+function doneQueue() { try { const q = JSON.parse(store('doneq') || '[]'); return Array.isArray(q) ? q.filter(r => Array.isArray(r) && r[1]) : []; } catch (e) { return []; } }
+function doneWrite(row) {
+  return append('Hub done', [row]).then(() => true, () => {
+    const q = doneQueue(); if (!q.some(r => r[1] === row[1] && r[2] === row[2])) q.push(row);
+    try { store('doneq', JSON.stringify(q.slice(-200))); } catch (e) { }
+    toast('Cleared on this device. It syncs to your other devices once you’re back online.'); return false; }); }
+async function flushDone() {
+  if (flushDone.busy) return; const q = doneQueue(); if (!q.length) return; flushDone.busy = true; let sent = 0;
+  try { for (const row of q) { try { await append('Hub done', [row]); sent++;
+        const left = doneQueue().filter(r => !(r[1] === row[1] && r[2] === row[2])); store('doneq', JSON.stringify(left)); } catch (e) { break; } } }
+  finally { flushDone.busy = false; }
+  if (sent) toast(sent === 1 ? 'Your clear from earlier is synced to your other devices.' : 'Your ' + sent + ' clears from earlier are synced to your other devices.'); }
 function inboxView() { const done = doneIds(), all = S.inbox || [];
   return { open: all.filter(m => !done.has(m.id) && !m.replied), replied: all.filter(m => !done.has(m.id) && m.replied), cleared: all.filter(m => done.has(m.id)) }; }
 function store(k, v) { try { if (v === undefined) return localStorage.getItem('ranch.' + k); localStorage.setItem('ranch.' + k, v); } catch (e) { return null; } }
@@ -246,6 +261,7 @@ async function loadSheet() {
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
   try { store('sheet', JSON.stringify({ at: S.at, out })); } catch (e) { }
+  if (out.done) flushDone();   // the Sheet answered, so clears that failed earlier can go up now
 }
 async function loadPosts() {
   try {
@@ -2388,7 +2404,7 @@ document.addEventListener('click', async e => {
   else if (a === 'buyeraddgo') { const f = $('#baf'); if (!f.reportValidity()) return; const v = Object.fromEntries(new FormData(f)), code = newBuyerCode(v.names); b.disabled = true;
     const r = [code, v.names, v.agent, nowStamp(), 'Getting started', '', '', '', '', v.phone || '', (v.email || '').toLowerCase(), 'Added in the Office', ''];
     try { await append('Buyers', [r]); (S.sheet.buyers = S.sheet.buyers || []).push(r); render(); buyerSheet(code); toast('Portal ready. Code ' + code); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
-  else if (a === 'leaddone') { const id = b.dataset.k; try { const l = JSON.parse(store('done') || '[]'); l.push(id); store('done', JSON.stringify(l.slice(-300))); } catch (err) { } render(); toast('Handled. It’s off your list.'); append('Hub done', [[nowStamp(), id, 'Handled by call or text', x || '']]).catch(() => { }); }
+  else if (a === 'leaddone') { const id = b.dataset.k; doneLocal(id); render(); toast('Handled. It’s off your list.'); doneWrite([nowStamp(), id, 'Handled by call or text', x || '']); }
   else if (a === 'sellerdates') sellerDatesSheet(x);
   else if (a === 'offeraccept') { const n = +b.dataset.r, r = ((S.sheet && S.sheet.offers) || [])[n - 2];
     if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again: ' + offerWho(r || []) + ' accepted'; b.classList.remove('ghost'); return; }
@@ -2398,7 +2414,7 @@ document.addEventListener('click', async e => {
   else if (a === 'offermail') { const t = b.dataset.t, ad = ($('#sheet h3') && $('#sheet .date').textContent) || ''; S.offerMail = Object.assign({}, S.offerMail, { [t]: 'loading' }); const re = () => { const a2 = listings().find(l => l.address.toUpperCase() === ad.toUpperCase()); offersSheet(a2 ? a2.address : ad); }; re();
     try { const g = await tool('Gmail', 'get_thread', { threadId: t, messageFormat: 'PLAIN_TEXT' }); S.offerMail[t] = ((g && g.messages) || []).filter(m => !/no-?reply|do-?not-?reply|mailer-daemon|notifications?@/i.test(m.sender || '')); }
     catch (err) { S.offerMail[t] = { error: err.message || 'not available' }; } re(); }
-  else if (a === 'fbok') { const id = 'fb:' + b.dataset.k; try { const l = JSON.parse(store('done') || '[]'); l.push(id); store('done', JSON.stringify(l.slice(-300))); } catch (err) { } render(); toast('Removed. Feedback is in.'); append('Hub done', [[nowStamp(), id, 'Feedback received', x || '']]).catch(() => { }); }
+  else if (a === 'fbok') { const id = 'fb:' + b.dataset.k; doneLocal(id); render(); toast('Removed. Feedback is in.'); doneWrite([nowStamp(), id, 'Feedback received', x || '']); }
   else if (a === 'tccall') { b.disabled = true; tcCall(b.dataset.k, b.dataset.v); }
   else if (a === 'tcsend') { b.disabled = true; tcSend(b.dataset.k); }
   else if (a === 'tcsavesend') { const f = b.closest('form'); if (!f) return; if (/\[\s*chris\b/i.test(f.subject.value + ' ' + f.body.value)) return toast('Fill in the [Chris …] spot first.');
@@ -2586,7 +2602,8 @@ S.theme = store('theme') || 'daylight';
 try { const c = JSON.parse(store('sheet') || 'null'); if (c && c.out && Date.now() - c.at < 7 * 864e5) { S.sheet = c.out; S.at = c.at; } } catch (e) { }
 render();
 async function quietRefresh() { if (!caps.mcp || S.busy.all || S.busy.quiet) return; S.busy.quiet = true; try { await loadSheet(); render(); if (!S.busy.inbox && Date.now() - (S.inboxAt || 0) > 5 * 60e3) loadInbox(); } finally { S.busy.quiet = false; } }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - (S.at || 0) > 45e3) quietRefresh(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - (S.at || 0) > 45e3) quietRefresh(); else if (document.visibilityState === 'visible' && caps.mcp) flushDone(); });
+window.addEventListener('online', () => { if (caps.mcp) flushDone(); });
 window.addEventListener('pageshow', e => { if (e.persisted) quietRefresh(); });
 setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (S.at || 0) > 150e3) quietRefresh(); }, 30e3);
 (async () => {

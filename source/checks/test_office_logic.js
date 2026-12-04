@@ -503,7 +503,37 @@ const inboxTests = (async () => {
   }
 
 })();
-inboxTests.then(() => {
+
+// Office clears that fail to reach the Sheet wait in a queue and go up later (SAVES.md R2): before, the "Hub done" write's failure was
+// swallowed, so a clear made with no signal showed on the phone and never reached the laptop.
+const clearTests = (async () => {
+  const mk = () => { const st = {}, toasts = [], sheet = []; let up = true;
+    const store = (k, v) => v === undefined ? st[k] : (st[k] = v);
+    const append = (tab, rows) => up ? (sheet.push(...rows.map(r => [tab].concat(r))), Promise.resolve()) : Promise.reject(new Error('offline'));
+    const f = new Function('store', 'append', 'toast', 'nowStamp',
+      [grab('doneLocal'), grab('doneQueue'), grab('doneWrite'), 'async ' + grab('flushDone'), grab('markDone')].join('\n') + '; return { markDone, flushDone, doneQueue };')(store, append, t => toasts.push(t), () => '2026-12-04 10:00');
+    return Object.assign(f, { st, toasts, sheet, net: v => { up = v; } }); };
+  let c = mk();
+  c.markDone({ id: 'm1', subject: 'Hi' }, 'cleared'); await Promise.resolve(); await Promise.resolve();
+  check('clears: online clear writes one Hub done row and queues nothing', [c.sheet.length, c.doneQueue().length, c.toasts.length], [1, 0, 0]);
+  c = mk(); c.net(false);
+  c.markDone({ id: 'm1', subject: 'Hi' }, 'cleared'); c.markDone({ id: 'm2', subject: 'Yo' }, 'later'); await new Promise(r => setTimeout(r));
+  check('clears: offline clear still shows on this device', JSON.parse(c.st.done), ['m1', 'm2']);
+  check('clears: offline clears wait in the queue', c.doneQueue().map(r => r[1]), ['m1', 'm2']);
+  check('clears: offline clear says plainly it has not synced', /this device/.test(c.toasts[0]) && !/synced to/.test(c.toasts[0]), true);
+  c.markDone({ id: 'm1', subject: 'Hi' }, 'cleared'); await new Promise(r => setTimeout(r));
+  check('clears: the same clear twice queues once', c.doneQueue().length, 2);
+  await c.flushDone();
+  check('clears: still offline, the flush keeps the queue and claims nothing', [c.doneQueue().length, c.toasts.some(t => /synced to/.test(t))], [2, false]);
+  c.net(true); await c.flushDone();
+  check('clears: back online, every queued clear reaches the Sheet in order', c.sheet.map(r => [r[0], r[2], r[3]]), [['Hub done', 'm1', 'cleared'], ['Hub done', 'm2', 'later']]);
+  check('clears: queue empties and the toast says synced only after the Sheet took them', [c.doneQueue().length, /2 clears from earlier are synced/.test(c.toasts.pop())], [0, true]);
+  await c.flushDone(); check('clears: nothing left, nothing written again', c.sheet.length, 2);
+  c = mk(); c.st.doneq = 'not json'; check('clears: a damaged queue reads as empty', c.doneQueue(), []);
+  check('clears: every Office clear goes through doneWrite', (html.match(/append\('Hub done', \[\[nowStamp\(\), (?:m\.id|id), /g) || []).length, 0);
+  check('clears: the Sheet load, coming online and coming back to the screen all flush', [/if \(out\.done\) flushDone\(\)/.test(html), /addEventListener\('online', \(\) => \{ if \(caps\.mcp\) flushDone\(\)/.test(html), /visible' && caps\.mcp\) flushDone\(\)/.test(html)], [true, true, true]);
+})();
+Promise.all([inboxTests, clearTests]).then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Office logic: all ' + checks + ' passed');
 });

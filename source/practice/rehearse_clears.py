@@ -1,0 +1,93 @@
+"""Clears rehearsal (practice only): an email cleared in the Office on a phone with no signal stays cleared on the phone, says
+plainly it has not synced, and reaches the laptop once the phone is back online (SAVES.md R2). Two signed-in browser sessions
+share one practice engine; nothing here reaches Google or Gmail.
+Run: python3 source/practice/rehearse_clears.py"""
+import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+HERE = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(os.path.dirname(HERE))
+PORT = 8779; KEY = 'practice-office-key-0123456789abcdef'; ME = 'chris@practice.invalid'
+results = []
+def check(ok, what):
+    print(('ok   ' if ok else 'FAIL ') + what); results.append(ok)
+
+MAIL = [
+    {'id': 'tperson', 'messages': [{'from': 'Carmen Example <carmen@example.invalid>', 'to': ME, 'subject': 'Monday meeting', 'body': 'Are we still on for Monday at 10?', 'daysAgo': 0.3}]},
+    {'id': 'tpaint', 'messages': [{'from': 'Alex Example <alex@example.invalid>', 'to': ME, 'subject': 'Paint colors', 'body': 'Which paint color did the sellers pick?', 'daysAgo': 0.4}]},
+    {'id': 'tcoffee', 'messages': [{'from': 'Dana Example <dana@example.invalid>', 'to': ME, 'subject': 'Coffee Tuesday', 'body': 'Coffee Tuesday morning?', 'daysAgo': 0.9}]},
+]
+
+def main():
+    from playwright.sync_api import sync_playwright
+    t = tempfile.mkdtemp(prefix='clears-rehearsal-'); state = os.path.join(t, 'sheet.json'); mail = os.path.join(t, 'mail.json')
+    os.makedirs(os.path.join(t, 'office'))
+    subprocess.run([sys.executable, os.path.join(R, 'source/office/inject_sites.py'), os.path.join(R, 'source/office/index.html'), os.path.join(R, 'source/office/sites.json'), os.path.join(t, 'office/index.html')], check=True, capture_output=True)
+    h = open(os.path.join(t, 'office/index.html')).read().replace('__MY_EMAILS__', '[]'); open(os.path.join(t, 'office/index.html'), 'w').write(h)
+    d = json.loads(subprocess.run(['node', '-e', "const F=require('%s/fixture.js');console.log(JSON.stringify(F.data()))" % HERE], capture_output=True, text=True, check=True).stdout)
+    d['Hub done'] = [['When', 'ID', 'How', 'Subject']]   # the live Sheet has this tab; the shared fixture doesn't
+    json.dump(d, open(state, 'w')); json.dump(MAIL, open(mail, 'w'))
+    json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY}, open(state + '.props', 'w'))
+    srv = subprocess.Popen(['node', os.path.join(HERE, 'server.js'), '--root', t, '--state', state, '--port', str(PORT), '--mail', mail, '--me', ME], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for _ in range(50):
+        try: urllib.request.urlopen('http://localhost:%d/__practice/log' % PORT, timeout=10).read(); break
+        except Exception: time.sleep(0.1)
+    hubdone = lambda: [r[1] for r in json.load(open(state)).get('Hub done', [])[1:]]
+    try:
+        with sync_playwright() as p:
+            chrome = shutil.which('google-chrome') or shutil.which('chromium')
+            b = p.chromium.launch(**({'executable_path': chrome} if chrome else {}))
+            def office(w, hgt):
+                ctx = b.new_context(viewport={'width': w, 'height': hgt}); pg = ctx.new_page(); errs = []
+                pg.on('pageerror', lambda e: errs.append(str(e)))
+                pg.goto('http://localhost:%d/office/' % PORT); pg.wait_for_timeout(1200)
+                pg.fill('#keyf [name=k]', KEY); pg.locator('#keyf').evaluate('f => f.requestSubmit()'); pg.wait_for_timeout(3500)
+                return ctx, pg, errs
+            phone, ph, perr = office(390, 844)
+            laptop, lp, lerr = office(1280, 800)
+            listed = lambda pg: pg.evaluate("() => { const d = doneIds(); return (S.inbox || []).filter(m => !d.has(m.id)).map(m => m.id); }")
+            toast = lambda pg: pg.inner_text('#toast')
+
+            print('\n1. Both sessions open with the same inbox')
+            check(not perr and not lerr, 'both sessions open without script errors')
+            check('tpaint' in listed(ph) and 'tpaint' in listed(lp), 'the paint email is open on the phone and on the laptop')
+
+            print('\n2. Online clear: reaches the Sheet at once')
+            ph.evaluate('() => { S.inboxMoved = 0; }')
+            ph.locator('[data-act="mdone"][data-id="tperson"]').evaluate('b => b.click()'); ph.wait_for_timeout(1200)
+            check('tperson' in hubdone(), 'the clear is a Hub done row in the shared Sheet')
+            check(ph.evaluate("() => doneQueue().length") == 0, 'nothing waits in the phone queue')
+
+            print('\n3. Offline clear on the phone')
+            phone.set_offline(True)
+            ph.locator('[data-act="mdone"][data-id="tpaint"]').evaluate('b => b.click()'); ph.wait_for_timeout(1500)
+            check('tpaint' not in listed(ph), 'the phone shows it cleared at once')
+            check('tpaint' not in hubdone(), 'the shared Sheet does not have it yet (the write failed)')
+            check([r[1] for r in ph.evaluate("() => doneQueue()")] == ['tpaint'], 'it waits in the phone queue')
+            tt = toast(ph); check('this device' in tt and 'synced to' not in tt, 'the phone says plainly it has not synced: ' + tt)
+            ph.evaluate('() => loadSheet().then(render)'); ph.wait_for_timeout(2500)   # a page can't reload with no signal; this is the Office's own refresh
+            check('tpaint' not in listed(ph) and [r[1] for r in ph.evaluate("() => doneQueue()")] == ['tpaint'], 'after a refresh with no signal it is still cleared and still queued')
+            lp.reload(); lp.wait_for_timeout(3500)
+            check('tpaint' in listed(lp), 'the laptop still shows it open (honest: the save has not reached the shared record)')
+            check('tperson' not in listed(lp), 'the laptop shows the online clear from step 2')
+
+            print('\n4. Signal returns')
+            phone.set_offline(False); ph.wait_for_timeout(2500)
+            check('tpaint' in hubdone(), 'the queued clear reaches the shared Sheet on its own')
+            check(ph.evaluate("() => doneQueue().length") == 0, 'the phone queue is empty')
+            tt = toast(ph); check('synced to your other devices' in tt, 'the phone says it synced only now: ' + tt)
+            lp.reload(); lp.wait_for_timeout(3500)
+            check('tpaint' not in listed(lp), 'after a refresh the laptop shows it cleared')
+            check(hubdone().count('tpaint') == 1, 'one Hub done row, not a duplicate')
+
+            print('\n5. Coming back to the screen also retries')
+            phone.set_offline(True)
+            ph.locator('[data-act="mdone"][data-id="tcoffee"]').evaluate('b => b.click()'); ph.wait_for_timeout(1200)
+            phone.set_offline(False)   # no online event fired by the page here: call the visible path the way a phone unlock does
+            ph.evaluate("() => { S.at = Date.now(); document.dispatchEvent(new Event('visibilitychange')); }"); ph.wait_for_timeout(2000)
+            check('tcoffee' in hubdone() and ph.evaluate("() => doneQueue().length") == 0, 'returning to the Office sends what was waiting')
+            check(not perr and not lerr, 'no script errors in either session' + ('' if not (perr or lerr) else ': ' + (perr + lerr)[0][:200]))
+            b.close()
+    finally:
+        srv.terminate(); srv.wait(5); shutil.rmtree(t, ignore_errors=True)
+    bad = results.count(False)
+    print('\nRESULT: %d checks, %d failed' % (len(results), bad)); sys.exit(1 if bad else 0)
+
+if __name__ == '__main__': main()

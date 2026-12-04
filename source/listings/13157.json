@@ -258,5 +258,9 @@
   "big": "3.25%",
   "eyebrow": "Assumable FHA loan",
   "hero": "Ask about the 3.25% loan"
+ },
+ "more_link": {
+  "text": "Read the Discovery Park repair and financing update",
+  "url": "/discovery-park"
  }
 }

@@ -389,20 +389,24 @@ if (!html.includes("const DESK_19917 = (window.claude && window.claude.use) ? 'h
 // writes, saves or sends. The browser run is python3 source/practice/rehearse_dictate.py (iPhone-sized, pretend microphone).
 {
   const ins0 = new Function(grab('dictateInsert') + '; return dictateInsert;')(), ins = (...a) => { const o = ins0(...a); return { text: o.text, caret: o.caret }; };
-  const DH = new Function(grab('dictateNew') + grab('dictateHeard') + grab('dictateFinish') + '; return { dictateNew, dictateHeard, dictateFinish };')();
+  const DH = new Function(grab('dictateHeard') + grab('dictateMode') + '; return { dictateHeard, dictateMode };')();
   check('dictate: the inserted piece is exactly what was added', (o => [o.at, o.piece, 'Hi Pat. Talk soon'.slice(0, o.at) + o.piece + 'Hi Pat. Talk soon'.slice(o.at) === o.text])(ins0('Hi Pat. Talk soon', 7, 7, 'the appraisal is Monday.')), [7, ' The appraisal is Monday.', true]);
   check('dictate: capital after a full stop or in an empty field', [ins('Done.', 5, 5, 'next week').text, ins('', 0, 0, 'hello').text, ins('Hi Pat,', 7, 7, 'thanks').text, ins('Really?', 7, 7, 'yes').text], ['Done. Next week', 'Hello', 'Hi Pat, thanks', 'Really? Yes']);
   { const run = batches => { let st = null; const out = []; batches.forEach(l => { const h = DH.dictateHeard(st, l); st = h.st; out.push(...h.add); }); return { out, st }; };
     const F = t => ({ t, final: true }), I = t => ({ t, final: false });
-    check('dictate results: a final sent again at the same index is added once', run([[F('hello there')], [F('hello there')]]).out, ['hello there']);
+    check('dictate results: a repeated event for the same final index goes in once', run([[F('hello there')], [F('hello there')]]).out, ['hello there']);
     check('dictate results: earlier finals re-sent with each batch are not added again', run([[F('hello')], [F('hello'), F('world')]]).out, ['hello', 'world']);
-    check('dictate results: Android cumulative finals at new indexes add only the new words', run([[F('hello')], [F('hello'), F('hello world')], [F('hello'), F('hello world'), F('Hello world, see you')]]).out, ['hello', 'world', 'see you']);
-    check('dictate results: words in progress are not added, only shown', [DH.dictateHeard(null, [F('one'), I('two thr')]).add, DH.dictateHeard(null, [F('one'), I('two thr')]).interim], [['one'], 'two thr']);
-    const r = run([[I('call the lender')]]);
-    check('dictate results: a session ending with no final keeps what was heard', [r.out, DH.dictateFinish(r.st, 'call the lender')], [[], 'call the lender']);
-    const r2 = run([[F('call the lender')]]);
-    check('dictate results: ending after its final adds nothing twice', DH.dictateFinish(r2.st, 'call the lender'), '');
-    check('dictate results: resultIndex resetting to 0 with a new phrase is added', run([[F('first part')], [F('second part')]]).out, ['first part', 'second part']);
+    check('dictate results: "do not send" then "do not send until Friday" at separate indexes: both kept', run([[F('do not send')], [F('do not send'), F('do not send until Friday')]]).out, ['do not send', 'do not send until Friday']);
+    check('dictate results: two identical finals at separate indexes: both kept', run([[F('yes')], [F('yes'), F('yes')]]).out, ['yes', 'yes']);
+    check('dictate results: an interim after a final: only the final goes in', [run([[F('call the lender'), I('tomor')]]).out, DH.dictateHeard(null, [F('call the lender'), I('tomor')]).interim], [['call the lender'], 'tomor']);
+    check('dictate results: words only in progress never go in', run([[I('call the lender')]]).out, []);
+    check('dictate results: a restarted (shorter) list counts as new phrases', run([[F('first part'), F('second part')], [F('third part')]]).out, ['first part', 'second part', 'third part']);
+  }
+  { const M = o => DH.dictateMode(Object.assign({ here: true, off: false, api: true, hasAvailable: true, hasLocal: true, status: 'available', remoteAllowed: false }, o));
+    check('dictate privacy: button only when on-device speech is available', [M({}), M({ status: 'downloadable' }), M({ status: 'downloading' }), M({ status: 'unavailable' }), M({ status: 'none' }), M({ hasAvailable: false, status: '' }), M({ hasLocal: false })], ['button', 'tip', 'tip', 'tip', 'tip', 'tip', 'tip']);
+    check('dictate privacy: iPhone Safari today (recognizer, no on-device API) gets the tip', M({ hasAvailable: false, hasLocal: false, status: 'none' }), 'tip');
+    check('dictate privacy: no recognizer, the claude.ai copy, or a refused mic: the tip', [M({ api: false }), M({ here: false }), M({ off: true })], ['tip', 'tip', 'tip']);
+    check('dictate privacy: the remote-speech switch exists, is off, and only it would allow remote', [M({ status: 'unavailable', remoteAllowed: true }), /const DICT_REMOTE_SPEECH_ALLOWED = false;/.test(html), (html.match(/DICT_REMOTE_SPEECH_ALLOWED/g) || []).length], ['button', true, 3]);
   }
   check('dictate: empty field', ins('', 0, 0, 'hello there'), { text: 'Hello there', caret: 11 });
   check('dictate: at the end, adds a space', ins('First weekend went well', 23, 23, 'three showings'), { text: 'First weekend went well three showings', caret: 38 });
@@ -419,6 +423,8 @@ if (!html.includes("const DESK_19917 = (window.claude && window.claude.use) ? 'h
   check('dictate: never submits, clicks or presses keys', /submit|\.click\(|KeyboardEvent|keydown|engine\(|tool\(|mail\(|store\(/.test(code.replace(/never submits a form[^\n]*/g, '').replace(/nothing is submitted, written, saved or sent/g, '')), false);
   check('dictate: its button is type=button', /<button type="button" class="dict-b"/.test(code), true);
   check('dictate: tells the page the text changed (input event), nothing more', (code.match(/dispatchEvent\(/g) || []).length === 1 && /dispatchEvent\(new Event\('input', \{ bubbles: true \}\)\)/.test(code) && /execCommand\('insertText'/.test(code), true);
+  check('dictate privacy: every recognizer asks for on-device speech, never downloads a model', /r\.processLocally = DICT\.avail === 'available'/.test(code) && /processLocally: true/.test(code) && !/\.install\(/.test(code) && !/device's own|no new service/.test(html), true);
+  check('dictate: a field switch rechecks the field and the page before it starts', /if \(!f\.isConnected \|\| !w\.isConnected \|\| f\.readOnly \|\| f\.disabled \|\| document\.visibilityState !== 'visible'\) return;/.test(code) && /DICT\.next !== want/.test(code), true);
   check('dictate: phones listen one phrase per tap (no Android repeats)', /r\.continuous = !DICT_TOUCH/.test(code) && /Android/.test(code), true);
   check('dictate: the live region never carries the words in progress', /class="dict-s" role="status" aria-live="polite"><\/span><span class="dict-i" aria-hidden="true">/.test(code) && !/aria-pressed/.test(code), true);
   check('dictate: words that could not go in are shown, not dropped', /Not added: /.test(code), true);

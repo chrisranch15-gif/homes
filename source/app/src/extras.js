@@ -9,35 +9,51 @@ const NOTE_SYNC = typeof window !== 'undefined' && typeof window.RANCH_NOTES ===
 const NOTE_FIELDS = ['closingNote', 'homeBookNote'];
 /* ---------- Dictate (Chris, Dec 4, 2026) ----------
    An optional Dictate button beside the fields where Chris writes in his own words (any field marked data-dictate). Same as the Office.
-   It uses the device's own speech recognition: free, no new service, no keys. It only types into the field, at the cursor
-   (LC.dictateInsert), never over what he typed. It never submits a form, runs the writer, saves a note or sends anything.
-   Where the page can't listen (the claude.ai copy has no microphone), a short tip points to the keyboard's microphone. */
-const dictateInsert = LC.dictateInsert, dictateHeard = LC.dictateHeard, dictateFinish = LC.dictateFinish;
+   Privacy (Codex, Dec 4): the button shows only when the browser confirms speech is processed on this device
+   (SpeechRecognition.available with processLocally, answer 'available'; every recognizer runs with processLocally = true).
+   Everywhere else, including iPhone Safari today, a short tip points to the keyboard's microphone instead.
+   It only types into the field, at the cursor, never over what he typed. It never submits a form, runs the writer,
+   saves a note or sends anything. */
+const dictateInsert = LC.dictateInsert, dictateHeard = LC.dictateHeard, dictateMode = LC.dictateMode;
 const DICT_HERE = () => !!NOTE_SYNC;   // office.ranchpnw.com/desk listens (its adapter defines RANCH_NOTES); the claude.ai copy shows the keyboard tip
-const DICT = { rec: null, field: null, wrap: null, st: null, pending: '', lost: [], msg: '', off: false, timer: 0 };
+const DICT = { rec: null, field: null, wrap: null, st: null, pending: '', lost: [], msg: '', off: false, timer: 0, avail: '', next: null, seq: 0 };
+const DICT_LANG = 'en-US';
+const DICT_REMOTE_SPEECH_ALLOWED = false;   // Chris's decision alone, not in any screen: true would let browsers that send audio to their own servers show the button
 const DICT_IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 const DICT_TOUCH = DICT_IOS || (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)) || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
 const DICT_TIP = 'Tip: tap the microphone on your keyboard to dictate (on a Mac, press Fn twice or your dictation shortcut).';
-function dictateSR() {   // the browser's own recognizer, only where this copy may use the microphone
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR || DICT.off || !DICT_HERE()) return null;
-  try { const fp = document.featurePolicy || document.permissionsPolicy; if (fp && fp.allowsFeature && !fp.allowsFeature('microphone')) return null; } catch (e) { }
-  return SR;
+const dictateRec = () => typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+async function dictateProbe() {   // asks once whether speech can stay on this device; never starts a download
+  const SR = dictateRec(); let st = 'none';
+  if (SR && typeof SR.available === 'function' && 'processLocally' in SR.prototype) { try { st = String(await SR.available({ langs: [DICT_LANG], processLocally: true })); } catch (e) { st = 'unavailable'; } }
+  DICT.avail = st; dictateRedraw();
+}
+function dictateSR() {   // the recognizer, only where dictateMode says the button may show
+  const SR = dictateRec(); let mic = true;
+  try { const fp = document.featurePolicy || document.permissionsPolicy; if (fp && fp.allowsFeature && !fp.allowsFeature('microphone')) mic = false; } catch (e) { }
+  return dictateMode({ here: DICT_HERE() && mic, off: DICT.off, api: !!SR, hasAvailable: !!SR && typeof SR.available === 'function', hasLocal: !!SR && 'processLocally' in SR.prototype, status: DICT.avail, remoteAllowed: DICT_REMOTE_SPEECH_ALLOWED }) === 'button' ? SR : null;
 }
 function dictateTip(w, text) { w.textContent = ''; const h = document.createElement('span'); h.className = 'dict-h'; h.textContent = text || DICT_TIP; w.appendChild(h); }
+function dictateFill(f, w) {   // the button, or the keyboard tip, beside one field
+  w.textContent = '';
+  if (dictateSR()) {
+    w.innerHTML = '<button type="button" class="dict-b">Dictate</button><span class="dict-s" role="status" aria-live="polite"></span><span class="dict-i" aria-hidden="true"></span>';
+    w.querySelector('.dict-b').addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); if (DICT.field === f && DICT.rec) dictateStop(); else dictateStart(f, w); });
+  } else dictateTip(w);
+}
 function dictateWire(root) {   // adds the button (or the tip) once beside each data-dictate field; stops listening if its field was re-drawn away
   (root || document).querySelectorAll('[data-dictate]:not([data-dictated])').forEach(f => {
     f.setAttribute('data-dictated', '');
     const keep = ev => { if (ev && ev.isTrusted === false) return; try { f._dictPos = [f.selectionStart, f.selectionEnd]; } catch (e) { } };   // where his cursor was last
     ['keyup', 'pointerup', 'mouseup', 'select', 'input'].forEach(t => f.addEventListener(t, keep));
-    const w = document.createElement('div'); w.className = 'dict';
-    if (dictateSR()) {
-      w.innerHTML = '<button type="button" class="dict-b">Dictate</button><span class="dict-s" role="status" aria-live="polite"></span><span class="dict-i" aria-hidden="true"></span>';
-      w.querySelector('.dict-b').addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); if (DICT.field === f && DICT.rec) dictateStop(); else dictateStart(f, w); });
-    } else dictateTip(w);
-    f.insertAdjacentElement('afterend', w);
+    const w = document.createElement('div'); w.className = 'dict'; f._dictWrap = w;
+    dictateFill(f, w); f.insertAdjacentElement('afterend', w);
   });
   if (DICT.field && !DICT.field.isConnected) dictateEnd();
+  if (DICT.next && !DICT.next.f.isConnected) DICT.next = null;   // a field switch waiting on a field that was re-drawn away
+}
+function dictateRedraw() {   // the on-device answer arrived: every field not listening shows the button or the tip to match
+  document.querySelectorAll('[data-dictated]').forEach(f => { const w = f._dictWrap; if (w && w.isConnected && DICT.wrap !== w) dictateFill(f, w); });
 }
 function dictateShow() {   // the live region says only Listening; the words in progress show beside it, hidden from VoiceOver
   const w = DICT.wrap; if (!w) return; const b = w.querySelector('.dict-b'), s = w.querySelector('.dict-s'), i = w.querySelector('.dict-i'); if (!b || !s) return;
@@ -59,8 +75,12 @@ function dictatePut(t) {   // one finished phrase into the field, at his cursor,
 }
 function dictateAdd(t) { if (t && !dictatePut(t)) DICT.lost.push(t); }
 function dictateStart(f, w) {
-  if (DICT.rec) {   // another field is listening: let it close first, then start here
-    const old = dictateEnd(); let went = false; const go = () => { if (went) return; went = true; dictateStart(f, w); };
+  DICT.next = null;
+  if (DICT.rec) {   // another field is listening: let it close first, then start here if this is still what he wants
+    const old = dictateEnd(), want = DICT.next = { f, w, seq: ++DICT.seq };
+    const go = () => { if (DICT.next !== want) return; DICT.next = null;
+      if (!f.isConnected || !w.isConnected || f.readOnly || f.disabled || document.visibilityState !== 'visible') return;
+      dictateStart(f, w); };
     if (old) old.onend = go; setTimeout(go, 150); return;
   }
   dictateEnd();
@@ -68,14 +88,16 @@ function dictateStart(f, w) {
   const SR = dictateSR(); if (!SR) return say(DICT_TIP);
   if (f.readOnly || f.disabled) return say('Wait for it to finish, then dictate.');
   let r; try { r = new SR(); } catch (e) { return say('Dictation isn’t available here. ' + DICT_TIP); }
-  r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = !DICT_TOUCH; r.maxAlternatives = 1;   // phones: one phrase per tap; it stops after a pause
+  r.lang = DICT_LANG; r.interimResults = true; r.continuous = !DICT_TOUCH; r.maxAlternatives = 1;   // phones: one phrase per tap; it stops after a pause
+  if ('processLocally' in r) r.processLocally = DICT.avail === 'available';   // speech stays on this device (true on every start unless remote speech was allowed)
+  if (r.processLocally !== true && !DICT_REMOTE_SPEECH_ALLOWED) return say(DICT_TIP);
   Object.assign(DICT, { rec: r, field: f, wrap: w, st: null, pending: '', lost: [], msg: '' });
   r.onresult = ev => { if (DICT.rec !== r) return;
     const list = []; for (let i = 0; i < ev.results.length; i++) { const x = ev.results[i]; list.push({ t: x && x[0] ? x[0].transcript : '', final: !!(x && x.isFinal) }); }
     const h = dictateHeard(DICT.st, list); DICT.st = h.st; h.add.forEach(dictateAdd); DICT.pending = h.interim; dictateShow(); };
   r.onerror = ev => { if (DICT.rec !== r) return; const c = ev && ev.error;
-    if (c === 'not-allowed') { DICT.off = true; DICT.msg = 'Microphone is off for this site. Allow it in Settings › Apps › Safari › Microphone (iPhone) or your browser’s site settings, or tap the microphone on your keyboard.'; }
-    else if (c === 'service-not-allowed') { DICT.off = true; DICT.msg = 'Dictation is off on this device. Turn it on in Settings › General › Keyboard › Enable Dictation, or type here.'; }
+    if (c === 'not-allowed') { DICT.off = true; DICT.msg = 'Microphone is off for this site. Allow it in your browser’s site settings, or tap the microphone on your keyboard.'; }
+    else if (c === 'service-not-allowed') { DICT.off = true; DICT.msg = 'Dictation isn’t available here. ' + DICT_TIP; }
     else if (c === 'no-speech') DICT.msg = 'Didn’t catch anything. Tap Dictate and try again.';
     else if (c === 'audio-capture') DICT.msg = 'No microphone found. ' + DICT_TIP;
     else if (c && c !== 'aborted') DICT.msg = 'Dictation stopped (' + c + '). ' + DICT_TIP;
@@ -92,7 +114,7 @@ function dictateStop() {   // his Stop: let the last words land, then end
 }
 function dictateEnd() {   // tear down: keep what was heard, put the button back, say why if it stopped on its own. Returns the closed recognizer
   const r = DICT.rec, w = DICT.wrap, f = DICT.field; clearTimeout(DICT.timer);
-  if (DICT.pending) dictateAdd(dictateFinish(DICT.st, DICT.pending));
+  if (DICT.pending) DICT.lost.push(DICT.pending);   // words still in progress never go in on their own; they show so he can retype them
   const lost = DICT.lost.join(' '), msg = (lost ? 'Not added: “' + lost + '”. ' : '') + (DICT.msg || '');
   Object.assign(DICT, { rec: null, field: null, wrap: null, st: null, pending: '', lost: [], msg: '' });
   if (r) { r.onresult = r.onerror = r.onend = null; try { r.abort(); } catch (e) { } }
@@ -107,8 +129,9 @@ function dictateEnd() {   // tear down: keep what was heard, put the button back
 }
 if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
   new MutationObserver(() => dictateWire()).observe(document.documentElement, { childList: true, subtree: true });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && DICT.rec) dictateStop(); });
-  window.addEventListener('pagehide', () => { if (DICT.rec) dictateEnd(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { DICT.next = null; if (DICT.rec) dictateStop(); } });
+  window.addEventListener('pagehide', () => { DICT.next = null; if (DICT.rec) dictateEnd(); });
+  dictateProbe();
 }
 const DESK_NOTES_SYNC = 'This copy of the Desk saves changes on this phone or computer only, except the closing note and the home book note, which reach your other signed-in devices.';
 const noteMeta = () => (DB.noteSync = DB.noteSync || {});

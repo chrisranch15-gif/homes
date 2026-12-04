@@ -390,17 +390,23 @@ var LCTests = (function () {
       && eq(f('Hi Pat,', 7, 7, 'thanks'), { text: 'Hi Pat, thanks', caret: 14 });
     return { pass: ok, detail: 'At the cursor or the end, spaced, a selection kept; nothing heard changes nothing; a capital starts a sentence' };
   });
-  test('Dictate', 'Only new words go in: repeated finals, Android re-sends, iPhone ending with no final', function (LC) {
+  test('Dictate', 'Every finished phrase goes in once, by result index; words in progress never go in', function (LC) {
     var eq = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); }, F = function (t) { return { t: t, final: true }; }, I = function (t) { return { t: t, final: false }; };
-    var run = function (batches) { var st = null, out = []; batches.forEach(function (l) { var h = LC.dictateHeard(st, l); st = h.st; out = out.concat(h.add); }); return { out: out, st: st }; };
-    var r = run([[I('call the lender')]]), r2 = run([[F('call the lender')]]);
-    var ok = eq(run([[F('hello there')], [F('hello there')]]).out, ['hello there'])
-      && eq(run([[F('hello')], [F('hello'), F('world')]]).out, ['hello', 'world'])
-      && eq(run([[F('hello')], [F('hello'), F('hello world')], [F('hello'), F('hello world'), F('Hello world, see you')]]).out, ['hello', 'world', 'see you'])
-      && eq(run([[F('first part')], [F('second part')]]).out, ['first part', 'second part'])
-      && eq(r.out, []) && LC.dictateFinish(r.st, 'call the lender') === 'call the lender' && LC.dictateFinish(r2.st, 'call the lender') === ''
-      && LC.dictateHeard(null, [F('one'), I('two thr')]).interim === 'two thr';
-    return { pass: ok, detail: 'A final sent twice goes in once; cumulative finals add only new words; words heard before a silent end are kept' };
+    var run = function (batches) { var st = null, out = []; batches.forEach(function (l) { var h = LC.dictateHeard(st, l); st = h.st; out = out.concat(h.add); }); return out; };
+    var ok = eq(run([[F('hello there')], [F('hello there')]]), ['hello there'])
+      && eq(run([[F('hello')], [F('hello'), F('world')]]), ['hello', 'world'])
+      && eq(run([[F('do not send')], [F('do not send'), F('do not send until Friday')]]), ['do not send', 'do not send until Friday'])
+      && eq(run([[F('yes')], [F('yes'), F('yes')]]), ['yes', 'yes'])
+      && eq(run([[F('call the lender'), I('tomor')]]), ['call the lender']) && eq(run([[I('call the lender')]]), [])
+      && eq(run([[F('first part'), F('second part')], [F('third part')]]), ['first part', 'second part', 'third part']);
+    return { pass: ok, detail: 'A repeated event goes in once; “do not send” and “do not send until Friday” both kept; identical phrases both kept' };
+  });
+  test('Dictate', 'The Dictate button shows only when speech is verified to stay on this device', function (LC) {
+    var M = function (o) { var b = { here: true, off: false, api: true, hasAvailable: true, hasLocal: true, status: 'available', remoteAllowed: false }; for (var k in o) b[k] = o[k]; return LC.dictateMode(b); };
+    var ok = M({}) === 'button' && ['downloadable', 'downloading', 'unavailable', 'none'].every(function (s) { return M({ status: s }) === 'tip'; })
+      && M({ hasAvailable: false, hasLocal: false, status: 'none' }) === 'tip' && M({ api: false }) === 'tip' && M({ here: false }) === 'tip' && M({ off: true }) === 'tip'
+      && M({ status: 'unavailable', remoteAllowed: true }) === 'button';
+    return { pass: ok, detail: 'Button only for on-device “available”; iPhone Safari today, downloads, no recognizer and claude.ai get the keyboard tip' };
   });
 
   function run(LC) {

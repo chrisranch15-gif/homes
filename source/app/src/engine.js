@@ -216,8 +216,8 @@ var LC = (function () {
 
   function rid(p) { return (p || '') + Math.random().toString(36).slice(2, 8).toUpperCase(); }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
-  // Dictate (Dec 4, 2026): pure helpers, the same as in the Office. Where dictated words go (never over what he typed), and which
-  // recognizer results are new: a final sent again, Android re-sending the whole phrase, iPhone ending with no final.
+  // Dictate (Dec 4, 2026): pure helpers, the same as in the Office. Where dictated words go (never over what he typed), which
+  // recognizer results are new (by result index only), and whether the button may show (only with speech verified on this device).
   function dictateInsert(text, selStart, selEnd, said) {   // pure: where dictated words go. A selection is kept; the words go after it.
     text = String(text == null ? '' : text); said = String(said == null ? '' : said).replace(/\s+/g, ' ').trim();
     var n = text.length, num = function (v) { return v === null || v === undefined || v === '' || isNaN(+v) ? null : Math.max(0, Math.min(+v, n)); };
@@ -228,27 +228,24 @@ var LC = (function () {
     var pre = before && !/[\s(\[“"]$/.test(before) ? ' ' : '', post = after && !/^[\s.,!?;:)\]”"]/.test(after) ? ' ' : '';
     return { text: before + pre + said + post + after, caret: (before + pre + said).length, at: e, piece: pre + said + post };
   }
-  function dictateNew(last, t) {   // pure: the part of a finished phrase not already put in. Some phones (Android) re-send the whole phrase so far.
-    t = String(t == null ? '' : t).replace(/\s+/g, ' ').trim(); last = String(last == null ? '' : last).replace(/\s+/g, ' ').trim();
-    if (!t || !last) return t;
-    var k = function (s) { return s.toLowerCase().replace(/[.,!?;:"“”]/g, ''); }, tw = t.split(' '), lw = last.split(' ');
-    if (tw.length < lw.length) return t;
-    for (var i = 0; i < lw.length; i++) if (k(tw[i]) !== k(lw[i])) return t;
-    return tw.slice(lw.length).join(' ');   // only the new words; '' when it's the same phrase again
-  }
-  function dictateHeard(st, list) {   // pure: one batch of results [{t, final}] -> the phrases to add now, the words still in progress, and the new state
-    st = st || {}; var seen = {}, k, last = st.last || '', add = [], interim = '';
-    for (k in (st.seen || {})) seen[k] = st.seen[k];
+  function dictateHeard(st, list) {   // pure: one batch of results [{t, final}] -> the finished phrases to add now, the words still in progress, the new state.
+    // Only by result index: a final at an index already put in is skipped; every new final index goes in whole, even if it repeats words.
+    st = st || {}; var seen = {}, k, add = [], interim = '';
+    if ((list || []).length >= (st.len || 0)) for (k in (st.seen || {})) seen[k] = st.seen[k];   // a shorter list means the browser started a new one: its indexes are new
     for (var i = 0; i < (list || []).length; i++) {
       var x = list[i] || {}, t = String(x.t == null ? '' : x.t).replace(/\s+/g, ' ').trim(); if (!t) continue;
       if (!x.final) { interim += (interim ? ' ' : '') + t; continue; }
-      if (seen[i] === t) continue;   // the same finished phrase sent again
-      seen[i] = t; var nw = dictateNew(last, t); last = t; if (nw) add.push(nw);
+      if (seen[i] !== undefined) continue;   // this index is already in
+      seen[i] = t; add.push(t);
     }
-    return { add: add, interim: interim, st: { seen: seen, last: last } };
+    return { add: add, interim: interim, st: { seen: seen, len: (list || []).length } };
   }
-  function dictateFinish(st, interim) {   // pure: a session that ended with words still in progress (iPhone, after a pause): what to keep
-    return dictateNew((st || {}).last || '', interim);
+  function dictateMode(o) {   // pure: 'button' only when speech is verified to stay on this device; otherwise 'tip' (the keyboard microphone)
+    // o: { here, off, api, hasAvailable, hasLocal, status, remoteAllowed }. status is SpeechRecognition.available(...) for processLocally.
+    o = o || {};
+    if (!o.here || o.off || !o.api) return 'tip';
+    if (o.hasAvailable && o.hasLocal && o.status === 'available') return 'button';
+    return o.remoteAllowed === true ? 'button' : 'tip';   // remote speech: off unless Chris decides otherwise (not in any screen)
   }
   function money(n) { return '$' + Number(n).toLocaleString('en-US'); }
 
@@ -1091,6 +1088,6 @@ var LC = (function () {
   }
 
   return { TALKERS: TALKERS, POLICY_WORDS: POLICY_WORDS, ADJUSTABLE: ADJUSTABLE, LOCKED: LOCKED, KIND_WORDS: KIND_WORDS, TENANTS: TENANTS, MEDIA: MEDIA, STATES: STATES, SPINE: SPINE, SEED_FACTS: SEED_FACTS, BLOCKED_PHRASES: BLOCKED_PHRASES, SAVES: SAVES,
-    seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone, dictateInsert: dictateInsert, dictateNew: dictateNew, dictateHeard: dictateHeard, dictateFinish: dictateFinish };
+    seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone, dictateInsert: dictateInsert, dictateHeard: dictateHeard, dictateMode: dictateMode };
 })();
 if (typeof module !== 'undefined') module.exports = LC;

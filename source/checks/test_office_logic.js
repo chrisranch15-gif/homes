@@ -101,54 +101,37 @@ const inboxTests = (async () => {
   S1 = await run({ inbox: [mk('tz', 'Bank <notifications@bank.invalid>', 1, 3)], deal: [], sent: [], readFail: { tz: 1 }, threads: {} });
   check('inbox: a notice whose read failed isn’t flagged as maybe-unanswered', !!S1.inbox[0].unsure, false);
   check('inbox: the error shows even over an older list', /const warn = S\.err\.inbox \?/.test(grab('inboxHtml')), true);
-  // the reply composer, driven for real against a pretend Gmail (Codex P1 @ 0b86616): what it shows is what it drafts and sends
+  // the reply composer, driven for real against a pretend Gmail (Codex P1s @ 0b86616 and 4e7b537): it only saves drafts; sending is in Gmail
   {
-    const RS = new Function('sheet', '$', 'tool', 'mail', 'markDone', 'render', 'close', 'toast', 'esc', 'INBOX_AUTO', 'ME', 'draftBody', grab('replySheet') + '; return replySheet;');
+    const RS = new Function('sheet', '$', 'tool', 'mail', 'markDone', 'render', 'close', 'toast', 'esc', 'INBOX_AUTO', 'ME', grab('replySheet') + '; return replySheet;');
     const open = (m, gm) => {
-      const log = { drafts: [], sent: [], toasts: [], deleted: [] }, btn = () => ({ disabled: false, textContent: '' });
-      const send = btn(), save = btn(), ta = { value: 'Thanks, Pat. Tuesday works.', defaultValue: '' }, el = { '#rsend': send, '#rb': ta, '#rto': { textContent: '' }, '#rfrom': { textContent: '' } };
-      const form = { body: ta, querySelectorAll: () => [send, save], querySelector: () => save }; el['#replyf'] = form;
-      const tool = async (srv, name, a) => { if (name === 'get_thread') return { messages: gm.thread.slice() }; if (name === 'get_draft') return gm.drafts[a.draftId] || null;
-        if (name === 'send_message') { log.sent.push(a.draftId); return {}; } if (name === 'delete_draft') { log.deleted.push(a.draftId); return {}; } };
-      const mail = async (how, x) => { const id = 'd' + (log.drafts.length + 1); log.drafts.push(x.replyToMessageId); gm.drafts[id] = { toRecipients: [gm.to[x.replyToMessageId]], plaintextBody: x.body + '\n\nChris Ranch' }; return { id }; };
-      RS(() => { }, q => el[q], tool, mail, () => { }, () => { }, () => { }, t => log.toasts.push(t), x => String(x), /noreply|notifications@/i, /chris@example\.invalid/i, d => d.plaintextBody)(m);
-      return { log, el, save: () => form.onsubmit({ preventDefault() { } }), send: () => send.onclick(), tick: () => new Promise(r => setTimeout(r, 0)) };
+      const log = { drafts: [], tools: [], toasts: [], sheets: [] }, save = { disabled: false, textContent: '' }, ta = { value: 'Thanks, Pat. Tuesday works.', defaultValue: '' }, el = { '#rfrom': { textContent: '' } };
+      const form = { body: ta, querySelector: () => save }; el['#replyf'] = form;
+      const tool = async (srv, name, a) => { log.tools.push(name); if (name === 'get_thread') return { messages: gm.thread.slice() }; };
+      const mail = async (how, x) => { log.drafts.push([how, x.replyToMessageId]); return { id: 'd' + log.drafts.length }; };
+      RS(h => log.sheets.push(h), q => el[q], tool, mail, () => { }, () => { }, () => { }, t => log.toasts.push(t), x => String(x), /noreply|notifications@/i, /chris@example\.invalid/i)(m);
+      return { log, el, save: () => form.onsubmit({ preventDefault() { } }), tick: () => new Promise(r => setTimeout(r, 0)) };
     };
     const A = { id: 'a1', sender: 'Pat <pat@example.invalid>' }, B = { id: 'b1', sender: 'Lou <lou@example.invalid>' };
-    const gm = () => ({ thread: [A], drafts: {}, to: { a1: 'pat@example.invalid', b1: 'lou@example.invalid', a2: 'pat@example.invalid' } });
+    let g = { thread: [A] }, m = { id: 't1', subject: 'Re: 9 Oak', msgId: 'a1', from: A.sender }, c = open(m, g);
+    check('reply: the composer has no Send button, only Save to drafts', [/id="rsend"/.test(c.log.sheets[0]), /Save to drafts/.test(c.log.sheets[0]), /You send it from Gmail/.test(c.log.sheets[0])], [false, true, true]);
     // opened showing Pat; the background read then moves the row to Lou
-    let g = gm(), m = { id: 't1', subject: 'Re: 9 Oak', msgId: 'a1', from: A.sender }, c = open(m, g);
     Object.assign(m, { msgId: 'b1', from: B.sender, target: 1 }); g.thread.push(B);
     await c.save(); await c.tick();
     check('reply: a recipient change after opening blocks Save to drafts', [c.log.drafts, /Lou/.test(c.log.toasts.pop()), c.el['#rfrom'].textContent], [[], true, B.sender]);
     await c.save(); await c.tick();
-    check('reply: after he sees the new person, Save drafts to that message', c.log.drafts, ['b1']);
-    g = gm(); m = { id: 't1', subject: 'Re: 9 Oak', msgId: 'a1', from: A.sender }; c = open(m, g);
-    Object.assign(m, { msgId: 'b1', from: B.sender, target: 1 }); g.thread.push(B);
-    await c.send(); await c.tick();
-    check('reply: a recipient change after opening blocks Send too', [c.log.drafts, c.log.sent], [[], []]);
-    await c.send(); await c.tick();
-    check('reply: Send then shows who it goes to before anything goes', [c.log.drafts, c.log.sent, c.el['#rto'].textContent], [['b1'], [], 'To lou@example.invalid']);
-    await c.send(); await c.tick();
-    check('reply: the second tap sends that checked draft', c.log.sent, ['d1']);
-    // a new message from the same person after the target was confirmed
-    g = gm(); m = { id: 't1', subject: 'Re: 9 Oak', msgId: 'a1', from: A.sender, target: 1 }; c = open(m, g); g.thread.push({ id: 'a2', sender: A.sender });
+    check('reply: after he sees the new person, Save drafts to that message', c.log.drafts, [['draft', 'b1']]);
+    check('reply: it ends in Gmail to send, naming who it answers', /Send it from Gmail[\s\S]*Your reply to Lou[\s\S]*Open in Gmail/.test(c.log.sheets.pop()), true);
+    check('reply: nothing is ever sent from the Office', c.log.tools.concat(c.log.drafts.map(d => d[0])).some(x => /send/.test(x)), false);
+    g = { thread: [A] }; m = { id: 't1', subject: 'Re: 9 Oak', msgId: 'a1', from: A.sender, target: 1 }; c = open(m, g); g.thread.push({ id: 'a2', sender: A.sender });
     await c.save(); await c.tick();
     check('reply: a newer message, even from the same person, is read before drafting', [c.log.drafts, /newer message/.test(c.log.toasts.pop())], [[], true]);
-    // the draft was changed in Gmail between the two taps
-    g = gm(); m = { id: 't1', subject: 'Re: 9 Oak', msgId: 'a1', from: A.sender }; c = open(m, g);
-    await c.send(); await c.tick(); g.drafts.d1.toRecipients.push('someone@example.invalid');
-    await c.send(); await c.tick();
-    check('reply: a recipient added in Gmail between taps stops the send', [c.log.sent, /changed in Gmail/.test(c.log.toasts.pop())], [[], true]);
-    g = gm(); c = open({ id: 't1', subject: 'Re', msgId: 'a1', from: A.sender }, g);
-    await c.send(); await c.tick(); g.drafts.d1.plaintextBody = 'Something else\n\nChris Ranch';
-    await c.send(); await c.tick();
-    check('reply: text changed in Gmail between taps stops the send', c.log.sent, []);
-    // no message id from Gmail: nothing is drafted
-    g = gm(); g.thread = [{ sender: A.sender }]; c = open({ id: 't1', subject: 'Re', msgId: 'a1', from: A.sender, target: 1 }, g);
+    g = { thread: [{ sender: A.sender }] }; c = open({ id: 't1', subject: 'Re', msgId: 'a1', from: A.sender, target: 1 }, g);
     await c.save(); await c.tick();
     check('reply: a message with no id is never treated as confirmed', c.log.drafts, []);
+    check('reply: the source has no send call left', /send_message|how === 'send'/.test(grab('replySheet')), false);
   }
+
 })();
 inboxTests.then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }

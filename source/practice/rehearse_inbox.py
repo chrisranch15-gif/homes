@@ -1,5 +1,5 @@
 """Inbox rehearsal (practice only): the real web Office, signed in to the practice engine with a pretend Gmail, proves the
-inbox works with AI off. It opens, refreshes, reads a thread, saves a reply as a draft and sends a reply, and counts model
+inbox works with AI off. It opens, refreshes, reads a thread, saves replies as drafts (sending is in Gmail), and counts model
 calls the whole time (the practice engine has an AI key set, so any AI call would be counted, not blocked).
 Nothing here reaches Google, Gmail or Anthropic.
 Run: python3 source/practice/rehearse_inbox.py"""
@@ -109,18 +109,16 @@ def main():
             check(len(L['box']['sent']) == 0, 'saving a draft sends nothing')
             check(len(L['ai']) == 0, 'writing and saving the reply made 0 model calls')
 
-            print('\n4. Send a reply (practice mailbox only)')
+            print('\n4. A second reply goes to Gmail to send (the Office never sends a reply)')
             pg.locator('[data-act="close"]').first.click() if pg.locator('[data-act="close"]').count() else None
             row = pg.locator('#inbox .row', has_text='Monday meeting').first
             row.locator('[data-act="reply"]').click(); pg.wait_for_timeout(500)
-            pg.fill('#rb', 'Yes, Monday at 10 works. See you then.')
-            pg.locator('#rsend').click(); pg.wait_for_timeout(2000)
-            L = log(); txt = pg.inner_text('#rsend')
-            check(len(L['box']['sent']) == 0 and 'carmen@example.invalid' in txt, 'the first tap only addresses it and shows who it goes to (%s)' % txt[:80])
-            pg.locator('#rsend').click(); pg.wait_for_timeout(2000)
-            L = log(); sent = L['box']['sent']
-            check(len(sent) == 1 and sent[0]['thread'] == 'tperson' and 'carmen@example.invalid' in sent[0]['to'], 'the second tap sends it, in the same thread, to Carmen')
-            check(len(L['openDrafts']) == 1, 'sending leaves no extra draft behind (only the one saved on purpose in step 3 is still there)')
+            check(pg.locator('#rsend').count() == 0, 'the reply screen has no Send button')
+            pg.fill('#rb', 'Yes, Monday at 10 works. See you then.'); pg.locator('#replyf [type=submit]').click(); pg.wait_for_timeout(2000)
+            L = log(); dr = L['box']['drafts']; sh = pg.inner_text('#sheet')
+            check(len(dr) == 2 and dr[1].get('thread') == 'tperson' and 'carmen@example.invalid' in dr[1]['to'], 'the draft is in the same thread, to Carmen')
+            check('Send it from Gmail' in sh and pg.locator('#sheet a', has_text='Open in Gmail').count() == 1, 'it ends with Open in Gmail to send')
+            check(len(L['box']['sent']) == 0, 'nothing was sent from the Office')
             check(len(L['ai']) == 0 and not L['ops'].get('ai'), 'the whole visit made 0 model calls')
             check(not errs, 'no script errors along the way' + ('' if not errs else ': ' + errs[0][:200]))
             b.close()

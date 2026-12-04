@@ -1102,45 +1102,29 @@ function readSheet(m) {
   }).catch(e => mine() && sheet(head + `<div class="s">Couldn’t open it here (${esc(e.message || 'try again')}).${m.url ? ` <a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>` : ''}</div>`));
 }
 function replySheet(m) {
+  // Reply saves a Gmail draft in the same thread; sending happens in Gmail, where he sees every field (Chris, Dec 4: Save to drafts + send in Gmail)
   const snap = { msgId: m.msgId, from: m.from };   // what this composer shows; a later background read never changes it (Codex, Dec 4)
   sheet(`<p class="date">Reply</p><h3>${esc(m.subject)}</h3><p class="s" id="rfrom" style="margin:-4px 0 14px">${esc(snap.from)}</p>
   <form id="replyf"><div class="field"><label for="rb">Your reply</label><textarea id="rb" name="body">${esc(m.reply || '')}</textarea></div>
-  <p class="s" id="rto" style="margin:0 0 10px"></p>
-  <div class="acts"><button type="button" class="pill" id="rsend">Send</button><button type="submit" class="pill ghost">Save to drafts</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
-  let pend = null;   // the reply draft Gmail addressed, shown before it goes: {id, to, body}
-  const list = d => [].concat(d.toRecipients || [], d.ccRecipients || [], d.bccRecipients || []).map(x => String(x).trim().toLowerCase()).sort().join('|');
-  const who2 = d => ['To ' + (d.toRecipients || []).join(', '), (d.ccRecipients || []).length ? 'CC ' + d.ccRecipients.join(', ') : ''].filter(Boolean).join(' · ');
-  const flat = v => String(v || '').replace(/\s+/g, ' ').trim();
-  const addr = v => (String(v || '').match(/<([^>]+)>/) || [, String(v || '')])[1].trim().toLowerCase();
-  const reset = () => { if (pend) { tool('Gmail', 'delete_draft', { draftId: pend.id }).catch(() => { }); pend = null; } const s2 = $('#rsend'); if (s2) s2.textContent = 'Send'; const l = $('#rto'); if (l) l.textContent = ''; };
-  const go = async how => { const f = $('#replyf'); if (!f) return; const body = f.body.value.trim();
+  <p class="s" style="margin:0 0 10px">Saves to your Gmail drafts in this thread. You send it from Gmail.</p>
+  <div class="acts"><button type="submit" class="pill">Save to drafts</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
+  const addr = v => (String(v || '').match(/<([^>]+)>/) || [, String(v || '')])[1].trim().toLowerCase(), nm = v => String(v || '').replace(/<.*>/, '').replace(/"/g, '').trim() || addr(v);
+  const go = async () => { const f = $('#replyf'); if (!f) return; const body = f.body.value.trim();
     if (!body) return toast('Write the reply first.');
     if (/\[\s*chris\b/i.test(body)) return toast('Fill in the [Chris …] spot first.');
-    const bs = [...f.querySelectorAll('button')], b = how === 'send' ? $('#rsend') : f.querySelector('[type=submit]'), back = () => { bs.forEach(z => { z.disabled = false; }); };
-    bs.forEach(z => { z.disabled = true; });
+    const b = f.querySelector('[type=submit]'); b.disabled = true; b.textContent = 'Saving…';
     try {
-      if (how === 'send' && pend) {   // second tap: send only the draft he saw, as it is in Gmail right now
-        b.textContent = 'Checking…'; const d = await tool('Gmail', 'get_draft', { draftId: pend.id, messageFormat: 'FULL_CONTENT' }).catch(() => null);
-        if (!d || list(d) !== pend.to || flat(draftBody(d)).indexOf(pend.body) !== 0) { pend = null; throw new Error('the draft changed in Gmail after you checked it. Open it in Gmail to send'); }
-        b.textContent = 'Sending…'; await tool('Gmail', 'send_message', { draftId: pend.id }); pend = null; markDone(m, 'replied'); render(); close(); return toast('Sent.'); }
-      b.textContent = how === 'send' ? 'Getting it ready…' : 'Saving…';
       // every time: the newest message a person wrote must still be the one this composer shows, or nothing is drafted
       const g = await tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'MINIMAL' }), hs = ((g && g.messages) || []).filter(x => !INBOX_AUTO.test(x.sender || '') && !ME.test(x.sender || ''));
       const last = hs[hs.length - 1]; if (!last || !last.id) throw new Error('there’s no message from a person to reply to here. Open it in Gmail');
       if (last.id !== snap.msgId) { const was = addr(snap.from), now = last.sender || snap.from; snap.msgId = last.id; snap.from = now; m.msgId = last.id; m.from = now; m.target = 1;
         const h = $('#rfrom'); if (h) h.textContent = now;
-        throw new Error((addr(now) !== was ? 'the last person who wrote is now ' : 'there’s a newer message from ') + (String(now).replace(/<.*>/, '').replace(/"/g, '').trim() || addr(now)) + '. Read it and tap again'); }
+        throw new Error((addr(now) !== was ? 'the last person who wrote is now ' : 'there’s a newer message from ') + nm(now) + '. Read it and tap again'); }
       const r = await mail('draft', { replyToMessageId: snap.msgId, body: f.body.value, orig: f.body.defaultValue, kind: 'reply', aud: '', home: m.subject || '' });
-      if (how === 'send' && r && r.id) {   // Gmail chose the recipients from the thread: read them back and show them before anything goes
-        const d = await tool('Gmail', 'get_draft', { draftId: r.id, messageFormat: 'FULL_CONTENT' });
-        if (!d || !(d.toRecipients || []).length) throw new Error('Gmail didn’t address the reply. It’s in your drafts');
-        pend = { id: r.id, to: list(d), body: flat(body) }; back(); b.textContent = 'Tap again to send · ' + who2(d); const l = $('#rto'); if (l) l.textContent = who2(d); return; }
       markDone(m, 'drafted'); render(); const u = (r && r.viewUrl) || 'https://mail.google.com/mail/u/0/#drafts';
-      sheet(`<p class="date">Saved to your Gmail drafts</p><h3>${how === 'send' ? 'Send it from Gmail' : 'Saved for later'}</h3><p class="s" style="margin:-4px 0 16px">Your reply is in Gmail, in the same thread, to ${esc(String(snap.from).replace(/<.*>/, '').replace(/"/g, '').trim() || addr(snap.from))}.</p><div class="acts"><a class="pill" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a><button type="button" class="pill ghost" data-act="close">Done</button></div>`); }
-    catch (err) { back(); const s2 = $('#rsend'), sv = f.querySelector('[type=submit]'); if (s2) s2.textContent = pend ? s2.textContent : 'Send'; if (sv) sv.textContent = 'Save to drafts'; toast((how === 'send' ? 'Not sent — ' : 'Not saved — ') + (err.message || 'try again')); } };
-  $('#rsend').onclick = () => go('send');
-  $('#rb').oninput = reset;   // changed after it was addressed: start over, so what goes is what he saw
-  $('#replyf').onsubmit = e => { e.preventDefault(); go('draft'); };
+      sheet(`<p class="date">Saved to your Gmail drafts</p><h3>Send it from Gmail</h3><p class="s" style="margin:-4px 0 16px">Your reply to ${esc(nm(snap.from))} is in Gmail, in the same thread. Check who it goes to there, then send.</p><div class="acts"><a class="pill" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a><button type="button" class="pill ghost" data-act="close">Done</button></div>`); }
+    catch (err) { b.disabled = false; b.textContent = 'Save to drafts'; toast('Not saved — ' + (err.message || 'try again')); } };
+  $('#replyf').onsubmit = e => { e.preventDefault(); go(); };
 }
 const SOC_OFFERED = 2.5; // buyer brokerage compensation the listing offers (Specific Term 17a); per listing later
 function socCheck(r) { const pct = v => { const n = parseFloat(String(v || '').replace(/[^\d.]/g, '')); return isNaN(n) ? null : n; }, a = pct(r[15]), b = pct(r[16]), price = +String(r[5]).replace(/[^\d.]/g, '') || 0, base = a == null ? SOC_OFFERED : a;

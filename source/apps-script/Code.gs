@@ -1421,15 +1421,18 @@ function deskNote_(d) {
   if (!ls) return hold('There\u2019s no Listings tab.');
   const live = ls.getDataRange().getDisplayValues().slice(1).filter(r => r[0] && !/^removed$/i.test(String(r[3] || '').trim()));
   const names = cell => { cell = String(cell || '').trim(); const id = cell.match(/^(L-[A-Za-z0-9-]{1,40})$/), url = cell.match(/^https:\/\/claude\.ai\/artifact\/([A-Za-z0-9]{10,40})(?:#desk)?$/);
-    return (id && id[1] === desk) || (url && url[1] === link); };
+    return id && id[1] === desk ? id[1] : url && url[1] === link ? 'artifact-' + url[1] : ''; };   // the Desk's storage key, from the row itself
   const mine = live.filter(r => names(r[6]));
   if (mine.length !== 1) return hold(mine.length ? 'More than one Listings row names this Desk.' : 'No Listings row names this Desk.');
   if (homeKey_(mine[0][0]) !== home) return hold('This Desk belongs to another home on the Listings tab.');
+  // Notes are filed under the key the Listings row gives (its L- id, or artifact-<link id>), never under the id the request sends,
+  // so a request can't open a second set of notes for the same home or take another Desk's key.
+  const key = names(mine[0][6]);
   const listed = live.filter(r => homeKey_(r[0]) === home);
   if (listed.length !== 1) return hold('This home is on more than one Listings row.');
   const me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
   let sh = book_().getSheetByName('Desk notes');   // a read never creates the tab; the first save does
-  const rows = () => sh ? sh.getDataRange().getValues().slice(1).map((r, i) => ({ r: r, at: i + 2 })).filter(x => x.r[0] === desk) : [];
+  const rows = () => sh ? sh.getDataRange().getValues().slice(1).map((r, i) => ({ r: r, at: i + 2 })).filter(x => x.r[0] === key) : [];
   const view = list => { const o = {}; list.forEach(x => { o[x.r[2]] = { text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, saved: x.r[5] ? new Date(x.r[5]).getTime() : 0 }; }); return o; };
   const bound = list => { const b = list.find(x => homeKey_(x.r[1]) !== home); if (b) return 'This Desk\u2019s notes belong to another home.';
     const o = list.find(x => x.r[6] && String(x.r[6]).toLowerCase() !== me); return o ? 'These notes were saved under another account.' : ''; };
@@ -1447,7 +1450,7 @@ function deskNote_(d) {
     // a retry of a save that already landed: same save id AND same words (a reused id with different words is a new edit, checked below)
     if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, notes: view(list) };
     if (base !== rev) return { ok: false, conflict: true, current: view(list)[note] || { text: '', rev: 0, saved: 0 }, notes: view(list) };
-    const row = [desk, listed[0][0], note, deskNoteText_(d.text), rev + 1, new Date(), me, op];
+    const row = [key, listed[0][0], note, deskNoteText_(d.text), rev + 1, new Date(), me, op];
     if (cur) { tab_('Desk notes history', DESK_NOTE_HISTORY).appendRow([new Date(), cur.r[0], cur.r[1], cur.r[2], deskNoteText_(deskNoteRead_(cur.r[3])), cur.r[4], cur.r[5], cur.r[6], cur.r[7]]); sh.getRange(cur.at, 1, 1, 8).setValues([row]); }
     else sh.appendRow(row);
     return { ok: true, rev: rev + 1, notes: view(rows()) };

@@ -107,6 +107,19 @@ let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
   { const { call, book, tab } = fresh(); delete book.sheets.Listings;
     check('no Listings tab: held, and a read or save never creates it', [call({ action: 'get' }).hold, call({ action: 'save', note: 'homeBookNote', text: 'x', base: 0, opId: id() }).hold, tab('Listings'), tab('Desk notes')], [true, true, null, null]); }
 }
+{ // the storage key comes from the Listings binding, never from the Desk id a request sends (link-bound row)
+  const other = '5151 Other Practice Way';
+  const { call, tab } = fresh(d => d.Listings.push([other, 'Practice', 1, 'Active', '', '', 'L-5151', '', '', '']));
+  const a = call({ action: 'save', note: 'homeBookNote', text: 'From Desk id A', base: 0, opId: id() });
+  const b = call({ action: 'save', desk: 'L-SOMETHING-ELSE', note: 'homeBookNote', text: 'From Desk id B', base: 0, opId: id() });
+  check('same link and home, two request Desk ids: one record, the second is a conflict with the first', [a.ok, b.ok, !!b.conflict, b.current && b.current.text], [true, false, true, 'From Desk id A']);
+  check('one record, filed under the link from Listings', tab('Desk notes').slice(1).map(r => [r[0], r[2], r[3]]), [['artifact-' + LINK, 'homeBookNote', 'From Desk id A']]);
+  check('a read under another request id sees that same record', call({ action: 'get', desk: 'L-ANY-ID' }).notes.homeBookNote.text, 'From Desk id A');
+  const own = call({ action: 'save', desk: 'L-5151', link: 'OtherDeskLink0002', address: other, note: 'homeBookNote', text: 'Other Desk', base: 0, opId: id() });
+  const reserve = call({ action: 'save', desk: 'L-5151', note: 'closingNote', text: 'Trying the other Desk’s key', base: 0, opId: id() });
+  check('a link-bound request using another Desk’s id is held (two rows would match) and writes nothing under that Desk’s key', [own.ok, reserve.ok, !!reserve.hold, tab('Desk notes').slice(1).filter(r => r[0] === 'L-5151').map(r => r[3])], [true, false, true, ['Other Desk']]);
+  check('and that Desk’s own saves still work', call({ action: 'save', desk: 'L-5151', link: 'OtherDeskLink0002', address: other, note: 'closingNote', text: 'Other closing', base: 0, opId: id() }).ok, true);
+}
 { // two Listings rows for one home, a removed row, and the off switch
   check('two Listings rows for the home: held', (() => { const { call } = fresh(d => d.Listings.push([HOME, 'Practice', 1, 'Active', '', '', '', '', ''])); return call({ action: 'get' }).hold; })(), true);
   const { E, call } = fresh(); E.props.DESK_NOTES_OFF = '1';

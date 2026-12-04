@@ -53,7 +53,7 @@ try:
         n1 = 'Practice home book note, version one.'
         write(pa, n1); shot(pa, '1-saved.png')
         row = notes().get('homeBookNote')
-        check(row and row[3] == n1 and row[4] == 1 and row[0] == 'L-19917', 'the note is in the pretend Sheet, version 1, under this Desk (%s)' % (row[:5] if row else None))
+        check(row and row[3] == n1 and row[4] == 1 and row[0] == 'artifact-E6iKnuAbJ77ML5sArMqhEq', 'the note is in the pretend Sheet, version 1, under this Desk’s link from Listings (%s)' % (row[:5] if row else None))
         check(pa.locator('[data-note-synced]').count() > 0, 'the Desk says it’s on all signed-in devices')
         print('2. Phone: refresh')
         pa.reload(); pa.wait_for_timeout(3500)

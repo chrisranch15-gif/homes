@@ -222,7 +222,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
 //    and the writing helper runs only when Chris taps Write (never on open or load).
 {
   const SIG = { name: 'Chris Ranch', team: 'The Ranch Real Estate Group', brokerage: 'Keller Williams Realty Puget Sound' };
-  const W = new Function('COPY_RULES', 'VOICE', 'SIG', grabConst('WRITE_KINDS') + '\n' + grabConst('NOT_NAMES') + '\nlet COPY_BROKEN = "";\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'draftTo', 'writePrompt'].map(grab).join('\n') + '; return { draftContext, draftPrivacy, copyFindings, draftTo, writePrompt };')(
+  const W = new Function('COPY_RULES', 'VOICE', 'SIG', grabConst('WRITE_KINDS') + '\n' + grabConst('NOT_NAMES') + '\nlet COPY_BROKEN = "";\n' + ['draftContext', 'draftPrivacy', 'copyFindings', 'draftTo', 'writePrompt'].map(grab).join('\n') + '\n' + html.match(/const sameName = [^\n]*\n/)[0] + '; return { draftContext, draftPrivacy, copyFindings, draftTo, writePrompt };')(
     JSON.parse(fs.readFileSync(path.join(__dirname, 'copy_rules.json'), 'utf8')), '- Warm, direct, specific, human.', SIG);
   const D = { l: { address: '4242 Practice Ln E', city: 'Practice', price: 650000, sellers: 'Sam and Alex Sample' }, stage: 'Under contract',
     dates: [{ t: 'Inspection ends · Tue, Dec 8', seller: false }, { t: 'Movers come · Fri, Dec 11', seller: true }],
@@ -230,13 +230,17 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     offers: [{ buyers: 'Pat Buyer', agent: 'Riley Agent', price: '$640,000', financing: 'Conventional', status: 'Accepted' }, { buyers: 'Jo Other', agent: 'Kim Rival', price: '$655,000', financing: 'Cash', status: 'Received' }],
     contacts: [["Buyer's agent", 'Riley Agent', 'riley@agents.example', '555-0101', 'Example Realty'], ['Lender', 'Lee Lender', 'lee@loans.example', '555-0102', ''], ['TC', 'Tess Coordinator', 'tess@tc.example', '', ''], ['Selling broker', 'Bo Broker', 'bo@brokers.example', '', '']],
     mail: ['Dec 3 · Sam Sample <sam@home.example> · 4242 move date · We move out the 11th'], facts: ['Campaign files built in the editorial look'], sellerEmails: ['sam@home.example'] };
-  const ctx = k => W.writePrompt('4242 Practice Ln E', k, '', D);
+  const D1 = Object.assign({}, D, { contacts: D.contacts.filter(c => c[0] !== 'Selling broker') });   // one confirmed buyer's agent
+  const ctx = k => W.writePrompt('4242 Practice Ln E', k, '', k === 'agent' ? D1 : D);
   const sc = ctx('seller'), ac = ctx('agent'), tc = ctx('tc'), mc = ctx('marketing');
   check('write: a seller update never carries the buyer side', ['Pat Buyer', 'Riley', 'Lee Lender', 'riley@', '555-0101', 'Kim Rival', 'Bo Broker'].filter(x => sc.includes(x)), []);
   check('write: a seller update knows the offers’ terms and the dates', [sc.includes('$640,000'), sc.includes('Inspection ends'), sc.includes('Movers come')], [true, true, true]);
   check('write: an agent email never carries the sellers, their dates or their email', ['Sam', 'Alex', 'Mutual acceptance', 'Movers come', 'move out', 'sam@'].filter(x => ac.includes(x)), []);
   check('write: an agent email shows only that agent’s own offer', [ac.includes('$640,000'), ac.includes('$655,000'), ac.includes('Kim Rival'), ac.includes('Jo Other')], [true, false, false, false]);
-  check('write: an agent email is addressed to the buyer’s agent', W.draftTo('agent', D), { name: 'Riley Agent', email: 'riley@agents.example' });
+  check('write: an agent email is written for the one confirmed buyer’s agent (name only, no address)', W.draftTo('agent', D1), { name: 'Riley Agent' });
+  check('write: two people who could be the agent → written for nobody, no offer shown', [W.draftTo('agent', D), W.writePrompt('4242 Practice Ln E', 'agent', '', D).includes('$640,000')], [null, false]);
+  check('write: a similar name isn’t the same agent', W.writePrompt('4242 Practice Ln E', 'agent', '', Object.assign({}, D1, { offers: [Object.assign({}, D.offers[0], { agent: 'Riley Agentson' })] })).includes('$640,000'), false);
+  check('write: two offers from the same agent → neither is shown', W.writePrompt('4242 Practice Ln E', 'agent', '', Object.assign({}, D1, { offers: [D.offers[0], Object.assign({}, D.offers[0], { price: '$600,000' })] })).includes('Their offer'), false);
   check('write: a TC reply knows the deal contacts and recent email', [tc.includes('Tess Coordinator'), tc.includes('move out')], [true, true]);
   check('write: marketing never carries contacts, mail, offers or sellers', ['Riley', 'Tess', 'move out', '$640,000', '$655,000', 'Sam'].filter(x => mc.includes(x)), []);
   check('write: privacy catches the buyer’s agent in a seller update', W.draftPrivacy('seller', 'Riley Agent said the inspection went well.', D), ['Riley Agent is the buyer’s agent']);
@@ -252,6 +256,20 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
   check('write: a [blank] left by the writer blocks saving, every kind', ['seller', 'tc', 'agent', 'marketing'].map(k => W.copyFindings(k, 'The appraisal is on [appraisal date].').some(x => x.level === 'error' && /blank/.test(x.why))), [true, true, true, true]);
   check('write: the prompt carries the voice guide and only that audience’s facts', [sc.includes('Warm, direct, specific, human'), sc.includes('Riley')], [true, false]);
   const ws = grab('writeSheet'), wg = grab('writeGo'), wo = grab('writeOut'), dv = grab('deskView');
+  {
+    const HOME = '13157 175th Ave E #P2', st = { sheet: { offers: [['', HOME, 'Pat Buyer', 'Riley Agent', '', 465000, 'FHA', '', '', 'Received'], ['', '13157 175th Ave E #P3', 'Jo Other', 'Kim Rival', '', 470000, 'Cash', '', '', 'Received']] },
+      inbox: [{ deal: HOME, subject: 'Re: 13157 175th inspection', from: 'tc@example.invalid', snippet: 'ours' }, { deal: '13157 Other Rd', subject: '13157 Other Rd docs', snippet: 'same number, other street' },
+        { deal: '', subject: 'Invoice 13157 for your account', snippet: 'digits only' }, { deal: HOME, homes: [HOME, '13157 175th Ave E #P3'], subject: 'P2 and P3', snippet: 'two homes' }] };
+    const contacts = [Object.assign([HOME, "Buyer's agent", 'Riley Agent', 'riley@example.invalid', '', ''], { ok: true }), Object.assign([HOME, 'Lender', 'Unconfirmed Lender', 'l@example.invalid', '', ''], { ok: false }), Object.assign(['13157 175th Ave E #P3', 'TC', 'Other Unit TC', 'o@example.invalid', '', ''], { ok: true })];
+    const DF = new Function('S', 'listings', 'stageOf', 'shadowRows', 'ohList', 'offersFor', 'money', 'dealContacts', 'filesFor', 'day', 'dueAt', 'sameHome', grabConst('ROADS') + '\n' + ['homeKey', 'cityKey', 'draftFacts'].map(grab).join('\n') + '; return draftFacts;')(
+      st, () => [{ address: HOME, city: 'Bonney Lake' }], () => ({ key: 'live', label: 'Live' }), () => [], () => [], () => st.sheet.offers, n => '$' + n, () => contacts, () => null, () => '', () => 0, () => true);
+    const f = DF(HOME);
+    check('facts: only this unit’s offers', f.offers.map(o => o.agent), ['Riley Agent']);
+    check('facts: only contacts you confirmed on this unit', f.contacts.map(c => c[1]), ['Riley Agent']);
+    check('facts: only email tied to this one listing (not same number, not digits in a subject, not two homes)', f.mail.length === 1 && /ours/.test(f.mail[0]), true);
+  }
+  check('write: To is blank on every saved draft', /mail\('draft', \{ to: \[\], subject/.test(wo) && !/to\.email/.test(wo + ws), true);
+  check('write: unsaved edits say they’re on this device only', /Kept on this device only<\/b> until you tap Save to Gmail drafts/.test(ws), true);
   check('write: drawing the sheet makes no AI call', /caps\.sample\.json|engine\(/.test(ws + dv + grab('draftFacts')), false);
   check('write: one Write at a time (a double tap is one call)', /if \(WRITING\[key\]\) return;/.test(wg) && /WRITING\[key\] = 1;/.test(wg), true);
   check('write: Write again never throws away edits on one tap', /edited && \(!writeGo\.sure/.test(wg), true);

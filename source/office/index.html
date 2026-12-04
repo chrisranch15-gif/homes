@@ -1441,9 +1441,9 @@ function draftContext(a, kind, d) {
   if (kind !== 'agent') (d.marketing || []).forEach(x => lines.push('Marketing done: ' + x));
   if (kind === 'seller') (d.offers || []).forEach(o => lines.push('Offer: ' + [o.price, o.financing, o.status].filter(Boolean).join(' · ')));
   if (kind === 'tc') (d.offers || []).forEach(o => lines.push('Offer: ' + [o.price, o.financing, o.status, o.buyers, o.agent].filter(Boolean).join(' · ')));
-  if (kind === 'agent') { const to = (d.to && d.to.name || '').toLowerCase(); (d.offers || []).filter(o => to && String(o.agent || '').toLowerCase().includes(to)).forEach(o => lines.push('Their offer: ' + [o.price, o.financing, o.status].filter(Boolean).join(' · '))); }
+  if (kind === 'agent' && d.to) { const theirs = (d.offers || []).filter(o => sameName(o.agent, d.to.name)); if (theirs.length === 1) lines.push('Their offer: ' + [theirs[0].price, theirs[0].financing, theirs[0].status].filter(Boolean).join(' · ')); }
   if (kind === 'tc') (d.contacts || []).forEach(c => lines.push('Deal contact: ' + c.filter(Boolean).join(' · ')));
-  if (kind === 'agent' && d.to) lines.push('Writing to: ' + d.to.name);
+  if ((kind === 'agent' || kind === 'tc') && d.to) lines.push('Writing to: ' + d.to.name);
   if (kind === 'tc') (d.mail || []).forEach(m => lines.push('Recent email: ' + m));
   if (kind === 'marketing') (d.facts || []).forEach(x => lines.push('Fact: ' + x));
   return lines.join('\n');
@@ -1481,18 +1481,21 @@ function draftFacts(a) {   // everything the draft may use, from what the Office
   const ohs = ohList(a).map(r => [r[2], r[3] && r[4] ? r[3] + '–' + r[4] : ''].filter(Boolean).join(' '));
   const timeline = ((S.sheet && S.sheet.sellertl) || []).filter(r => sameHome(r[1], a) && r[2]).slice(-8).map(r => [r[0], r[2], r[3], r[4]].filter(Boolean).join(' · '));
   const marketing = ((S.sheet && S.sheet.marketing) || []).filter(r => homeKey(r[1]) === homeKey(a)).slice(-6).map(r => [r[0], r[2]].filter(Boolean).join(' · '));
-  const offers = offersFor(a).map(r => ({ buyers: r[2], agent: r[3], price: r[5] ? money(r[5]) : '', financing: r[6], status: r[9] }));
-  const contacts = (typeof dealContacts === 'function' ? dealContacts(a) : []).map(r => [r[1], r[2], r[3], r[4], r[5]]);
-  const n = (String(a).match(/^\d{3,6}/) || [''])[0], mail = (S.inbox || []).filter(m => n && (String(m.deal || '').indexOf(n) === 0 || String(m.subject || '').indexOf(n) >= 0)).slice(0, 6).map(m => [m.date, m.from, m.subject, String(m.snippet || '').slice(0, 200)].filter(Boolean).join(' · '));
+  // Only what's verified for this exact home (Codex, Dec 4): offers whose address is this home's whole address, contacts Chris confirmed
+  // ("Looks good") on this home, and email the inbox sort tied to this one listing. Anything uncertain is left out, not guessed.
+  const offers = offersFor(a).filter(r => homeKey(r[1]) === homeKey(a)).map(r => ({ buyers: r[2], agent: r[3], price: r[5] ? money(r[5]) : '', financing: r[6], status: r[9] }));
+  const contacts = (typeof dealContacts === 'function' ? dealContacts(a) : []).filter(r => r.ok && homeKey(r[0]) === homeKey(a)).map(r => [r[1], r[2], r[3], r[4], r[5]]);
+  const mail = (S.inbox || []).filter(m => m.deal && m.deal === a && !(m.homes && m.homes.length > 1)).slice(0, 6).map(m => [m.date, m.from, m.subject, String(m.snippet || '').slice(0, 200)].filter(Boolean).join(' · '));
   const k = filesFor(a, l.city), facts = k && !k.ambiguous ? [k.look ? 'Campaign files built in the ' + k.look + ' look' : '', l.page ? 'Property page: ' + l.page : ''].filter(Boolean) : [];
   const d = { l, stage: stg.label || stg.key, dom: stg.key === 'live' && l.listed ? Math.floor((Date.now() - l.listed) / 864e5) + 1 : 0, dates, ohs, timeline, marketing, offers, contacts, mail, facts, sellerEmails: [] };
   return d;
 }
-function draftTo(kind, d) {   // who the draft is addressed to, shown before anything is saved
-  const c = (d.contacts || []), find = re => c.find(x => re.test(x[0] || '') && /@/.test(x[2] || ''));
-  const r = kind === 'tc' ? find(/\btc\b|coordinator/i) : kind === 'agent' ? find(/buyer.?s? agent|selling (broker|agent)|^agent|co-?op/i) : null;
-  return r ? { name: r[1] || '', email: r[2] } : null;
+function draftTo(kind, d) {   // who the draft is for (a greeting name only): exactly one confirmed contact in that role, or nobody. To stays blank on every draft.
+  const re = kind === 'tc' ? /\btc\b|coordinator/i : kind === 'agent' ? /buyer.?s? agent|selling (broker|agent)|^agent|co-?op/i : null;
+  const c = re ? (d.contacts || []).filter(x => re.test(x[0] || '') && String(x[1] || '').trim()) : [];
+  return c.length === 1 ? { name: String(c[0][1]).trim() } : null;
 }
+const sameName = (x, y) => String(x || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim() === String(y || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
 function writePrompt(a, kind, note, d) {
   const K = WRITE_KINDS[kind];
   return `You write for ${SIG.name}, ${SIG.team} (${SIG.brokerage}). Write as ${SIG.name.split(' ')[0]} ("I", or "we" for the team).
@@ -1515,12 +1518,12 @@ function writeSheet(a, kind, st) {
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px">${Object.entries(WRITE_KINDS).map(([k, x]) => `<button type="button" class="pill${k === kind ? '' : ' ghost'}" data-act="write" data-a="${esc(a)}" data-v="${k}">${esc(x.t)}</button>`).join('')}</div>
     <form id="wrf" class="form" autocomplete="off"><label class="s" for="wrn">What should it say? (optional)</label><input id="wrn" name="note" value="${esc(note)}" placeholder="${kind === 'seller' ? 'e.g. first weekend of showings went well' : kind === 'tc' ? 'e.g. confirm the appraisal date' : kind === 'agent' ? 'e.g. thank them and ask for feedback' : 'e.g. caption for the kitchen photo'}">
     <div class="acts" style="margin-top:8px"><button type="button" class="pill" data-act="writego" data-a="${esc(a)}" data-v="${kind}" ${caps.sample && !busy ? '' : 'disabled'}>${busy ? 'Writing…' : sure ? 'Tap again: replaces your edits' : body ? 'Write it again' : 'Write it'}</button>${caps.sample ? '' : '<span class="s">Writing help is off right now. You can still type it here.</span>'}</div></form>
-    ${to ? `<p class="s" style="margin:12px 0 0">To: ${esc(to.name)} · ${esc(to.email)}</p>` : kind === 'marketing' ? '' : '<p class="s" style="margin:12px 0 0">To: you add who it goes to in Gmail.</p>'}
+    ${kind === 'marketing' ? '' : `<p class="s" style="margin:12px 0 0" data-to>To: left blank. You add who it goes to in Gmail.${to ? ' Written for ' + esc(to.name) + ', the ' + (kind === 'tc' ? 'TC' : 'buyer’s agent') + ' you confirmed on this deal.' : ''}</p>`}
     ${kind === 'marketing' ? '' : `<input id="wrs" class="cgin" aria-label="Subject" placeholder="Subject" value="${esc(subject)}" style="margin-top:8px" ${busy ? 'readonly' : ''}>`}
     <textarea id="wrb" class="cgin" rows="9" aria-label="Draft" placeholder="Your draft shows here. Edit anything." style="margin-top:8px" ${busy ? 'readonly' : ''}>${esc(body)}</textarea>
     <div id="wrchk" style="margin-top:8px"></div>
     <div class="acts" style="margin-top:10px;flex-wrap:wrap">${kind === 'marketing' ? '' : `<button type="button" class="pill" data-act="writesave" data-a="${esc(a)}" data-v="${kind}">Save to Gmail drafts</button>`}<button type="button" class="pill ghost" data-act="writecopy" data-a="${esc(a)}" data-v="${kind}">Copy</button><button type="button" class="pill ghost" data-act="deskback" data-a="${esc(a)}">Back to the listing</button></div>
-    <p class="s" style="margin:10px 0 0;font-size:12px">${saved.savedAt && saved.savedBody === body ? 'Saved to your Gmail drafts. Change it to save it again. ' : ''}Nothing is sent or posted from here. You send it yourself from Gmail, or paste it where it goes.</p>`);
+    <p class="s" style="margin:10px 0 0;font-size:12px" data-kept>${saved.savedAt && saved.savedBody === body ? 'Saved to your Gmail drafts. Change it to save it again. ' : body ? '<b>Kept on this device only</b> until you tap Save to Gmail drafts. It won’t show on your other phone or computer. ' : ''}Nothing is sent or posted from here. You send it yourself from Gmail, or paste it where it goes.</p>`);
   const c = $('#sheet .card'); if (c) { c.style.maxWidth = '640px'; c.style.width = 'calc(100vw - 24px)'; }
   const recheck = () => { const txt = ($('#wrs') ? $('#wrs').value + '\n' : '') + $('#wrb').value, pv = draftPrivacy(kind, txt, d), cf = copyFindings(kind, txt), bad = pv.length || cf.some(x => x.level === 'error');
     let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
@@ -1549,14 +1552,14 @@ async function writeGo(a, kind) {
   } catch (e) { delete WRITING[key]; if (here()) writeSheet(a, kind); toast(/locked/.test(e.message || '') ? 'Please sign in to your office again.' : 'That didn’t work: ' + (e.message || e)); }
 }
 async function writeOut(a, kind, how, btn) {
-  const d = draftFacts(a), to = draftTo(kind, d), key = draftKey(a, kind), body = $('#wrb').value, subject = $('#wrs') ? $('#wrs').value : '';
+  const d = draftFacts(a), key = draftKey(a, kind), body = $('#wrb').value, subject = $('#wrs') ? $('#wrs').value : '';
   if (draftPrivacy(kind, subject + '\n' + body, d).length || copyFindings(kind, subject + '\n' + body).some(x => x.level === 'error')) return toast('Fix what’s flagged first.');
   let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
   if (how === 'save' && cur.savedAt && cur.savedBody === body && cur.savedSubject === subject) return toast('That one is already in your Gmail drafts.');
   btn.disabled = true;
   try {
     if (how === 'copy') { await navigator.clipboard.writeText(subject && kind !== 'marketing' ? subject + '\n\n' + body : body); toast('Copied.'); btn.disabled = false; }
-    else { await mail('draft', { to: to ? [to.email] : [], subject, body, orig: cur.orig || '', kind: WRITE_KINDS[kind].t.toLowerCase(), aud: WRITE_KINDS[kind].aud, home: a });
+    else { await mail('draft', { to: [], subject, body, orig: cur.orig || '', kind: WRITE_KINDS[kind].t.toLowerCase(), aud: WRITE_KINDS[kind].aud, home: a });
       try { store(key, JSON.stringify(Object.assign({}, cur, { subject, body, orig: body, savedAt: Date.now(), savedBody: body, savedSubject: subject }))); } catch (e) { }
       toast('Saved to your Gmail drafts. Review and send it from Gmail.'); writeSheet(a, kind); }
   } catch (e) { btn.disabled = false; toast('That didn’t work: ' + (e.message || e)); }

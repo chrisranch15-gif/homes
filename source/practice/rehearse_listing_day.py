@@ -83,6 +83,7 @@ try:
             check('the seller prompt follows Chris’s voice guide', 'How Chris writes' in prompt or 'HOW CHRIS WRITES' in prompt, prompt[:200])
             shot(pg, '3-draft.png')
             pg.fill('#wrb', pg.input_value('#wrb') + ' Edited on the phone.'); pg.wait_for_timeout(300)
+            check('the screen says the unsaved edit is kept on this device only', 'Kept on this device only' in pg.locator('#sheet').text_content())
             pg.reload(); pg.wait_for_function('() => typeof S !== "undefined" && S.sheet && S.sheet.listings && S.sheet.listings.length > 1', timeout=20000); pg.wait_for_timeout(1200)
             check('refreshing makes no AI call', len(log()['ai']) == 1, len(log()['ai']))
             pg.locator('[data-act="listing"][data-a="%s"]' % HOME).first.click(); pg.wait_for_timeout(500)
@@ -102,7 +103,8 @@ try:
             pg.locator('[data-act="deskback"]').click(); pg.wait_for_timeout(500)
             pg.evaluate("() => deskView('4242 Practice Ln E')"); pg.wait_for_timeout(500)
             pg.locator('[data-act="write"][data-v="agent"]').first.click(); pg.wait_for_timeout(400)
-            check('the agent email is addressed to the buyer’s agent on file', 'pat.planted@example.invalid' in pg.locator('#sheet').text_content())
+            tx = pg.locator('[data-to]').text_content()
+            check('the agent email leaves To blank and names the confirmed buyer’s agent', 'To: left blank' in tx and 'Written for Pat Planted-Agent' in tx and 'pat.planted@' not in pg.locator('#sheet').text_content(), tx)
             pg.locator('[data-act="writego"]').dblclick(); pg.wait_for_function("() => document.querySelector('#wrb') && document.querySelector('#wrb').value.length > 20", timeout=20000)
             pg.wait_for_timeout(600)
             check('a double tap on Write is one AI call', len(log()['ai']) == 2, len(log()['ai']))
@@ -111,6 +113,11 @@ try:
             shot(pg, '4-privacy.png')
             pg.fill('#wrb', pg.input_value('#wrb').replace('Sam mentioned your buyers loved the kitchen. ', '')); pg.wait_for_timeout(300)
             check('fixed, it can be saved', not pg.locator('[data-act="writesave"]').is_disabled())
+            ap = log()['ai'][-1]['body']
+            check('the agent prompt has only their own offer and no seller names', '640,000' in ap and 'Sam and Alex' not in ap and 'Quinn' not in ap, ap[-600:])
+            pg.locator('[data-act="writesave"]').click(); pg.wait_for_timeout(1500)
+            dr = (log().get('box') or {}).get('drafts') or []
+            check('the agent email saves once, with To blank, nothing sent', len(dr) == 2 and not str(dr[-1].get('to') or '').strip() and not (log().get('box') or {}).get('sent'), [x.get('to') for x in dr])
             check('two Write taps, two AI calls', len(log()['ai']) == 2, len(log()['ai']))
             # 6. an open house added on the phone shows on the second device
             pg.evaluate("a => deskView(a)", HOME); pg.wait_for_timeout(400)

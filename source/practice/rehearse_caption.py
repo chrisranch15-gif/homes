@@ -1,0 +1,98 @@
+"""Practice: a short caption from Write with me (Chris, Dec 4, 2026), on the practice listing 4242 Practice Ln E, on a phone.
+Chris asked for "a short caption for the kitchen photo" and got a full listing blurb with a [bracketed blank] and Copy turned off.
+  1. The note names a photo the writer can't see: one clear question shows beside the input, and no writing call is made.
+  2. Answer it, tap Write: one call; the prompt asks for one or two lines and carries no price, address or link; the caption
+     comes back short, with no blank, and Copy works.
+  3. Marketing copy never mentions Gmail drafts and has no Save to Gmail drafts button.
+  4. A writer answer that still leaves a [blank] comes back as a question, never as a draft with Copy turned off.
+  5. Asking for the price and the link puts them in the prompt.
+Runs the real Office against the practice engine (pretend Sheet, Gmail and AI). Nothing reaches Google, Gmail or a client, and
+no real listing is used. Usage: python3 source/practice/rehearse_caption.py [--shots DIR]"""
+import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+R = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+SHOTS = sys.argv[sys.argv.index('--shots') + 1] if '--shots' in sys.argv else ''
+PORT, KEY, HOME = 8783, 'practice-office-key-0123456789abcdef', '4242 Practice Ln E'
+from playwright.sync_api import sync_playwright
+fails, notes = [], []
+def check(name, ok, got=''): (notes if ok else fails).append(name + ('' if ok else ': got ' + str(got)[:300]))
+t = tempfile.mkdtemp(prefix='caption-')
+try:
+    os.makedirs(t + '/site/office')
+    subprocess.run([sys.executable, R + '/source/office/inject_sites.py', R + '/source/office/index.html', R + '/source/office/sites.json', t + '/site/office/index.html'], check=True)
+    h = open(t + '/site/office/index.html').read().replace('__MY_EMAILS__', '[]'); open(t + '/site/office/index.html', 'w').write(h)
+    d = json.loads(subprocess.run(['node', '-e', "const F=require('%s/source/practice/fixture.js');console.log(JSON.stringify(F.data()))" % R], capture_output=True, text=True, check=True).stdout)
+    d['Open houses'] = [['Id', 'Listing', 'Day', 'Start', 'End', 'Status', 'Updated']]
+    json.dump(d, open(t + '/sheet.json', 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY, 'ANTHROPIC_API_KEY': 'practice-not-a-real-key'}, open(t + '/sheet.json.props', 'w'))
+    json.dump([], open(t + '/mail.json', 'w'))
+    srv = subprocess.Popen(['node', R + '/source/practice/server.js', '--root', t + '/site', '--state', t + '/sheet.json', '--port', str(PORT), '--mail', t + '/mail.json'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    log = lambda: json.load(urllib.request.urlopen('http://localhost:%d/__practice/log' % PORT))
+    try:
+        for _ in range(80):
+            try: urllib.request.urlopen('http://localhost:%d/engine?api=ping' % PORT, timeout=5); break
+            except Exception: time.sleep(0.1)
+        with sync_playwright() as p:
+            b = p.chromium.launch(executable_path='/opt/pw-browsers/chromium')
+            ctx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2)
+            ctx.grant_permissions(['clipboard-read', 'clipboard-write'], origin='http://localhost:%d' % PORT)
+            pg = ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+            pg.goto('http://localhost:%d/office/' % PORT); pg.wait_for_timeout(1200)
+            if pg.locator('#keyf').count(): pg.fill('#keyf [name=k]', KEY); pg.locator('#keyf').evaluate('f => f.requestSubmit()')
+            pg.wait_for_function('() => typeof S !== "undefined" && S.sheet && S.sheet.listings && S.sheet.listings.length > 0', timeout=20000); pg.wait_for_timeout(1500)
+            shot = lambda n: pg.screenshot(path=os.path.join(SHOTS, n)) if SHOTS else None
+            if SHOTS: os.makedirs(SHOTS, exist_ok=True)
+            ai = lambda: log()['ai']
+            pg.evaluate("a => deskView(a)", HOME); pg.wait_for_timeout(600)
+            pg.locator('[data-act="write"][data-v="marketing"]').first.click(); pg.wait_for_timeout(500)
+            sheet = lambda: pg.locator('#sheet').text_content()
+            check('Marketing copy says nothing about Gmail and has no Save to Gmail drafts button', 'Gmail' not in sheet() and pg.locator('[data-act="writesave"]').count() == 0, sheet()[-300:])
+            # 1. a photo the writer can't see: one question first, no call
+            pg.fill('#wrn', 'Write a short caption for the kitchen photo'); pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(600)
+            q = pg.locator('[data-ask]')
+            check('one clear question shows beside the input', q.count() == 1 and "I can't see the kitchen photo." in q.text_content(), q.text_content() if q.count() else sheet()[:300])
+            check('the question sits right under the note, above Write', pg.evaluate("() => { const n = document.querySelector('#wrn'), a = document.querySelector('[data-ask]'), w = document.querySelector('[data-act=writego]'); return !!(n && a && w) && (n.compareDocumentPosition(a) & 4) && (a.compareDocumentPosition(w) & 4) ? true : false }"), '')
+            check('no writing call before it is answered', len(ai()) == 0, len(ai()))
+            check('the Write button says it will use the answer', 'Write it with this' in pg.locator('[data-act="writego"]').text_content())
+            shot('1-question.png')
+            pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(500)
+            check('tapping Write again without an answer still makes no call', len(ai()) == 0, len(ai()))
+            # 2. answer it: one call, short caption, no blank, Copy works
+            pg.fill('#wra', 'white oak island, morning light'); pg.locator('[data-act="writego"]').click()
+            pg.wait_for_function("() => document.querySelector('#wrb') && document.querySelector('#wrb').value.length > 10", timeout=20000); pg.wait_for_timeout(400)
+            check('one Write tap with the answer, one call', len(ai()) == 1, len(ai()))
+            pr = ai()[0]['body']; facts = pr.split('FACTS:')[1] if 'FACTS:' in pr else pr
+            check('the prompt asks for one or two lines', 'one or two lines' in pr, pr[:300])
+            check('the prompt carries Chris’s answer about the photo', 'white oak island, morning light' in pr)
+            check('no price, address or link in what the writer is given', not any(x in facts for x in ['650,000', '$650', HOME, 'homes.ranchpnw.com']), facts[:400])
+            body = pg.input_value('#wrb')
+            check('the caption is one or two lines, no blank', body.count('\n') <= 1 and '[' not in body and len(body.split()) <= 35, body)
+            copy = pg.locator('[data-act="writecopy"]')
+            check('Copy is on', copy.is_enabled())
+            copy.click(); pg.wait_for_timeout(400)
+            check('Copy copies the caption', pg.evaluate('() => navigator.clipboard.readText()') == body, '')
+            check('still nothing about Gmail', 'Gmail' not in sheet(), sheet()[-200:])
+            shot('2-caption.png')
+            # 4. a writer answer that leaves a [blank] comes back as a question
+            pg.fill('#wrn', 'short caption, stretch the blurb'); pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300)
+            if 'Tap again' in pg.locator('[data-act="writego"]').text_content(): pg.locator('[data-act="writego"]').click()
+            pg.wait_for_function("() => document.querySelector('[data-ask]') || (document.querySelector('#wrb') && document.querySelector('#wrb').value.includes('['))", timeout=8000)
+            pg.wait_for_timeout(300)
+            check('a new note drops the old photo answer', 'white oak' not in (ai()[-1]['body'] if len(ai()) == 2 else ''), '')
+            check('a [blank] from the writer becomes a question, not a draft', pg.locator('[data-ask]').count() == 1 and '[' not in pg.input_value('#wrb'), (pg.locator('[data-ask]').count(), pg.input_value('#wrb')))
+            check('two writing calls so far', len(ai()) == 2, len(ai()))
+            shot('3-blank-question.png')
+            # 5. price and link only when asked
+            pg.fill('#wrn', 'short caption with the price and the link'); pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300)
+            if 'Tap again' in pg.locator('[data-act="writego"]').text_content(): pg.locator('[data-act="writego"]').click()
+            pg.wait_for_function("n => window.__n === undefined && document.querySelector('#wrb') && !document.querySelector('[data-act=writego]').disabled", arg=0, timeout=20000); pg.wait_for_timeout(800)
+            pr3 = ai()[-1]['body'] if len(ai()) == 3 else ''
+            check('asking for the price and the link puts them in the prompt', '650,000' in pr3 and 'homes.ranchpnw.com/4242' in pr3, pr3.split('FACTS:')[-1][:300])
+            check('no page errors', not errs, errs)
+            b.close()
+    finally:
+        srv.terminate()
+finally:
+    shutil.rmtree(t, ignore_errors=True)
+for n in notes: print('ok   ' + n)
+for f in fails: print('FAIL ' + f)
+print('Short caption: %d of %d passed' % (len(notes), len(notes) + len(fails)))
+sys.exit(1 if fails else 0)

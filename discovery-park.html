@@ -53,6 +53,7 @@ ul.rep{list-style:none;padding:0;margin:20px 0 0;display:grid;gap:14px}ul.rep li
 .btn{display:inline-block;background:var(--gold);color:var(--night);text-decoration:none;font-weight:600;border-radius:999px;padding:13px 22px;font-size:16px}
 .btn.line{background:transparent;color:var(--ink);border:1px solid var(--ink)}
 .rt{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:16px}.rt th{text-align:left;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--brass);font-weight:600;padding:8px 0;border-bottom:1px solid var(--line)}.rt td{padding:12px 0;border-bottom:1px solid var(--line)}.rt td+td,.rt th+th{text-align:right}
+.tldr{background:var(--stone);padding:clamp(30px,4vw,44px) 0;border-bottom:1px solid var(--line)}.tldr ul{margin:12px 0 0;padding-left:20px;font-size:18px;display:grid;gap:6px}.tb{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;margin-top:20px}.tb a{font-weight:500}
 .own{background:var(--night);color:#F7F5F1;padding:clamp(48px,7vw,80px) 0}.own p{color:#D9D3C8}.ownb{display:flex;flex-wrap:wrap;gap:12px;margin:22px 0 0}.btn.ghost{background:transparent;color:#F7F5F1;border:1px solid rgba(255,255,255,.55)}button.btn{border:0;cursor:pointer;font:inherit;font-weight:600}.ownc{margin:18px 0 0;font-size:15px}.ownc a{color:var(--sand)}
 dialog#od{border:0;border-radius:14px;padding:0;width:min(460px,92vw);background:var(--night);color:#fff}dialog#od::backdrop{background:rgba(10,12,13,.7)}#of{position:relative;display:grid;gap:12px;padding:28px 24px 22px}#of h3{font-size:26px;padding-right:34px;margin:0}#of label{display:grid;gap:4px;font-size:14px;color:#CFC8BD}#of input,#of textarea{font:inherit;font-size:16px;padding:11px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.06);color:#fff}#of .fs{margin:0;font-size:14px;color:#CFC8BD}#of .fer{margin:0;font-size:14px;color:#F2B8A8}#od .fx{position:absolute;top:14px;right:14px;width:40px;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;font-size:22px;cursor:pointer}#od .fok{display:none;margin:0;padding:34px 24px;font-size:18px;line-height:1.5}
 details{background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px 20px;margin:12px 0 0}summary{cursor:pointer;font-weight:600}details p{margin:10px 0 0}
@@ -62,11 +63,15 @@ details{background:#fff;border:1px solid var(--line);border-radius:10px;padding:
 </style>
 </head>
 <body>
-<div class="top"><a class="brand" href="/">The Ranch Real Estate Group</a><a class="call" href="tel:+12533355630">(253) 335-5630</a></div>
+<div class="top"><a class="brand" href="/">The Ranch Real Estate Group</a><a class="call" href="#own">Own here? Ask Chris</a></div>
 <header class="hero"><img src="photos/13157/09-13157-175th-ave-e-009.jpg" alt="Drone view of the Discovery Park at Tehaleh townhomes, with the park and the Cascades beyond">
 <div class="wrap hc"><p class="eb">Discovery Park at Tehaleh · December 2026</p><h1>A new chapter at Discovery Park</h1><p>Where the community stands today on the builder litigation, the repairs and the path back to conventional financing.</p></div></header>
 
 <section class="lead"><div class="wrap narrow"><p>Discovery Park is past the hardest part. The litigation with the original builder is settled and the settlement funds have been received. The HOA has hired a professional construction firm to plan and oversee the repairs, and no special assessment is anticipated at this time.</p></div></section>
+
+<section class="tldr"><div class="wrap narrow"><p class="eb">The short version</p>
+<ul><li>The litigation is settled and the settlement funds are in.</li><li>Repairs are funded, with no special assessment anticipated at this time.</li><li>The goal is Fannie Mae approval, which brings conventional financing back.</li></ul>
+<div class="tb"><button type="button" class="btn" data-own="ask">Ask Chris</button><a href="#own">Own here? Read what it means for you</a></div></div></section>
 
 <section class="s"><div class="wrap narrow">
 <p class="eb">What happened</p><h2>Why Discovery Park became non-warrantable</h2>
@@ -131,7 +136,7 @@ details{background:#fff;border:1px solid var(--line);border-radius:10px;padding:
 <details><summary>Can a buyer refinance later?</summary><p>That's where we're heading. Once Fannie Mae approves Discovery Park, conventional financing is available here again, and FHA financing can follow with HUD's approval. Owners can then refinance into those loans, subject to rates and their own qualification at the time.</p></details>
 </div></section>
 
-<section class="own"><div class="wrap narrow">
+<section class="own" id="own"><div class="wrap narrow">
 <p class="eb" style="color:var(--sand)">Own a home in Discovery Park?</p>
 <h2>What does all this mean for you?</h2>
 <p>Whether you're thinking about selling or just want to understand where your home stands, I'm happy to talk it through. I live this as a homeowner and board member too, so you'll get a straight answer, with no pressure.</p>

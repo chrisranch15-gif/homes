@@ -1326,6 +1326,7 @@ function deskView(a) {
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 4px">${STAGES.map(([k, t], i) => `<span class="pill${i === at ? '' : ' ghost'}" style="pointer-events:none;${i > at ? 'opacity:.45' : ''}">${esc(i === at ? stg.label : t)}</span>`).join('')}</div>
     ${stg.key === 'live' && l.listed ? `<p class="s" style="margin:4px 0 0">Day ${Math.floor((Date.now() - l.listed) / 864e5) + 1} on the market</p>` : ''}
     ${stg.key === 'contract' || stg.key === 'closed' ? `<div style="margin:14px 0 4px"><button class="pill" data-act="asktc" data-a="${esc(a)}">Ask the TC</button> <span class="s">Type or talk: “Has the appraisal been ordered?”</span></div>` : ''}
+    <div style="margin:14px 0 4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="s" style="width:100%">Write with me</span>${Object.entries(WRITE_KINDS).map(([k, x]) => `<button type="button" class="pill ghost" data-act="write" data-a="${esc(a)}" data-v="${k}">${esc(x.t)}</button>`).join('')}</div>
     ${mine.length ? `<h4 class="mini" style="margin-top:16px">Waiting on you</h4><div class="group">${mine.map(upCard).join('')}</div>` : ''}
     ${dates ? `<h4 class="mini" style="margin-top:16px">Next dates</h4>${dates}` : ''}
     ${stg.key === 'contract' || stg.key === 'closed' ? dcSection(a) : ''}
@@ -1466,6 +1467,157 @@ function kitBlock(a, l, desk) {
     : desk ? go(desk, 'Marketing studio') : '';
   const mark = { ready: ['✓', 'var(--ok,#2f6b3a)'], unverified: ['?', 'var(--warn,#a4441f)'], prepared: ['◐', 'var(--muted,#8a8378)'], check: ['?', 'var(--muted,#8a8378)'], missing: ['○', 'var(--muted,#8a8378)'] };
   return `<h4 class="mini" style="margin-top:16px">Listing kit · ${n} of ${parts.length} ready</h4><p class="s" style="margin:-2px 0 8px">Gallery and files as of the last Office update.${stg.key === 'check' ? ' Stage: Check. ' + esc(stg.why) + '. Files that announce a listing, contract or sale wait until that’s sorted out.' : ''}</p><div class="group">${parts.map(x => `<div class="row plain" data-kit="${x.id}" data-state="${x.state}" style="align-items:flex-start;flex-wrap:wrap"><span style="width:22px;flex:none;font-size:16px;color:${mark[x.state][1]}" aria-hidden="true">${mark[x.state][0]}</span><div class="body" style="min-width:0;flex:1 1 220px"><div class="t" style="font-size:15px">${x.t} · ${KIT_STATE[x.state]}</div><div class="s">${esc(x.why)}</div>${x.id === 'files' ? kitFiles(x) : ''}</div>${acts(x) ? `<div class="acts" style="flex-wrap:wrap">${acts(x)}</div>` : ''}</div>`).join('')}</div>`;
+}
+// Write with me (Chris, Dec 4, 2026): a seller update, a reply to the TC, an email to another agent, or marketing copy, from the
+// listing screen. Reuses the Office's one writing helper (caps.sample: the engine's AI in the web Office, Claude inside claude.ai)
+// and the playbooks: voice.md and the copy rules are built in by inject_sites.py. Runs only when Chris taps Write; nothing is
+// sent or posted from here: he edits, then copies it or saves a Gmail draft he sends himself.
+const VOICE = "# How Chris writes\n\nEvery client message and post is written to sound like Chris wrote it himself (CLAUDE.md rules 16\u201317).\nThis guide grows from his real edits: the weekly review proposes a line here only after it has seen the same\nchange at least 3 times, and Chris approves it. Each line says who it applies to.\n\n## Always\n- Warm, direct, specific, human. Short sentences. First person (\"I\", \"we\").\n- Lead with the answer. Dates with the weekday: \"Tuesday, December 1.\"\n- Never mention AI, a system, automation or a bot.\n- No \"dream home\", \"won't last\", \"must see\", \"stunning\" stacks, or exclamation-mark runs.\n\n## Sellers (portal answers, updates)\n- Example Chris approved word for word (Nov 25, 2026): \"Your inspection period ends Tuesday, December 1. I'll let\n  you know as soon as we hear back.\"\n- Updates follow four beats: what happened, what's next, what to expect, expectations set low.\n- No address in emails to our own clients, subject or body (Chris, Dec 1, 2026: \"When we're talking directly with our clients, we do not need to include the address. They know the address, it's their house.\"). Subject example: \"Earnest money, inspection and appraisal\", not \"... \u00b7 19917 145th St E\". Exception: a buyer's email about the home they're buying.\n\n## Professionals (title, escrow, lenders, other agents)\n- Always include the property address (subject line at least) for title, escrow, lenders, buyer's agents and their TCs (Chris, Dec 1, 2026: \"It just keeps things really clean.\").\n- Short. One warm opener, the one ask, a warm close. Don't recap contract terms they already know. Flag only what's\n  unusual, like a closing much faster than the usual ~30 days. (Chris, Nov 25, 2026)\n\n## Social captions\n- Hook first; specific beats superlative; see source/marketing/social/README.md.\n\n## Learned from Chris's edits\n(The weekly review adds approved lines here, with the date and the audience.)\n";
+const COPY_RULES = {"_note": "Rules for client-facing words (CLAUDE.md rules 6, 7, 16, 17 and locked-rules.md). The weekly review may add a rule here with Chris's approval. level: error (must fix) or warn (look again). kinds: which kinds of text the rule applies to (caption, client, pro, portal, print); missing = all.", "agent_phone": "(253) 335-5630", "rules": [{"id": "ai-credit", "level": "error", "kinds": ["caption", "client", "portal", "print"], "pattern": "\\b(AI|A\\.I\\.|artificial intelligence|ChatGPT|Claude|chatbot|bot|(?<![Nn]o )(?<![Nn]ever )automated|automation|our system|the system|algorithm)\\b", "flags": "", "why": "Client-facing words never credit AI, a system or automation (rule 16)."}, {"id": "other-phone", "level": "error", "kinds": ["caption", "client", "portal", "print"], "pattern": "\\(?\\b\\d{3}\\)?[ .-]?\\d{3}[ .-]?\\d{4}\\b", "allow": ["(253) 335-5630", "253-335-5630", "253.335.5630", "2533355630"], "why": "Only Chris's direct line goes in marketing and client messages; never the office line or anyone else's number."}, {"id": "email-address", "level": "error", "kinds": ["caption", "portal", "print"], "pattern": "[\\w.+-]+@[\\w-]+\\.[\\w.]+", "why": "No email addresses in posts, print or portal answers (Chris's address never in public; nobody else's contact details)."}, {"id": "contact-handoff", "level": "error", "kinds": ["portal"], "pattern": "\\b(lender|buyer'?s agent|buyers'? agent|the buyers?)\\b[^.]{0,60}\\b(phone|number|email|reach (him|her|them) at|call (him|her|them) at)\\b", "flags": "i", "why": "Sellers never get the buyer's, buyer's agent's or lender's contact details (locked rule 3)."}, {"id": "wires", "level": "error", "kinds": ["caption", "client", "portal", "print"], "pattern": "\\b(wire instructions|wiring instructions|routing number|account number)\\b", "flags": "i", "why": "Never give or confirm wiring details (locked rule 8). Escrow sends them to the buyer."}, {"id": "cliche", "level": "warn", "kinds": ["caption", "client", "print", "portal"], "pattern": "\\b(dream home|won'?t last|must see|nestled|boasts|turn[- ]key|priced to sell|act fast|hidden gem|oasis)\\b", "flags": "i", "why": "Specific beats superlative (copy brief)."}, {"id": "exclaim", "level": "warn", "kinds": ["caption", "client", "portal", "print"], "pattern": "!{2,}", "why": "No exclamation-mark runs."}, {"id": "offers", "level": "error", "kinds": ["caption", "print"], "pattern": "\\b(multiple offers|bidding war|\\d+ offers|over asking|above asking)\\b", "flags": "i", "why": "No offer counts or price talk in posts unless Chris says so. When he does, add the words to \"approved_claims\" in that listing's facts file (source/marketing/pieces/<key>.json) and they pass for that listing (Chris, Dec 1, 2026)."}, {"id": "placeholder", "level": "error", "pattern": "\\[(Chris:|TODO|TBD|name|amount|address)[^\\]]*\\]", "flags": "i", "kinds": ["caption", "portal", "print"], "why": "A placeholder is still in the text."}, {"id": "fair-housing", "level": "error", "kinds": ["caption", "client", "portal", "print"], "pattern": "\\b(perfect for (a )?famil(y|ies)|family[- ]friendly (neighborhood|community)|ideal for (young|a young|empty|retirees|singles|couples|professionals)|empty[- ]nesters?|young professionals|bachelor pad|adults? only|no (kids|children)|exclusive (neighborhood|community|area)|(safe|crime[- ]free|safest) (neighborhood|area|community|town|city|place)|(great|good|top|best|excellent|top[- ]rated) schools|ideal for famil(y|ies)|good for (famil(y|ies)|kids)|(suits|best for|fits) (people|folks|buyers|anyone) who|christian (home|neighborhood|community|area)|near (the )?church|integrated neighborhood|ethnic|handicapped|able[- ]bodied|mature (persons?|adults?|couples?|individuals?)|adult (community|building|living|neighborhood)|singles only|no (wheelchairs|section 8)|physically fit|crippled|mentally ill|caucasian|oriental|hispanic (neighborhood|area|community|residence)|jewish (home|neighborhood|area)|catholic (home|neighborhood|area)|restricted (community|neighborhood|area)|perfect for (a )?(young )?(couples?|singles|retirees|empty[- ]nesters?|newlyweds))\\b", "flags": "i", "why": "Fair Housing (HUD 24 CFR 100.75, the 1989 HUD word list, the 1995 HUD advertising memo; WA RCW 49.60.222): describe the property, never the people who should live there (brain.md \u00a78, library/compliance.md)."}, {"id": "ai-punctuation", "level": "error", "kinds": ["client", "portal", "pro"], "pattern": "(\\b[A-Za-z][A-Za-z ']{0,24}:\\s|\\u2014|\\u2013| - |\\u2026|\\.\\.\\.)", "flags": "", "why": "Chris (Nov 30, 2026): no \"Good news: ...\" colons, dashes or ellipses in emails and portal notes; it reads like AI. Use a comma or a new sentence (\"Great news, the appraisal has been ordered.\")."}, {"id": "process-detail", "level": "warn", "kinds": ["client", "portal"], "pattern": "\\b(lottery|accepted by an appraiser|appraiser accept|AMC|appraisal management)\\b", "flags": "i", "why": "Sellers get the step and the next step, not the back-office mechanics (like the appraisal lottery) unless they ask."}, {"id": "guess-timing", "level": "warn", "kinds": ["client", "portal"], "pattern": "\\bshould (happen|be) (by )?(tomorrow|today|tonight)\\b", "flags": "i", "why": "Don't promise timing we don't control; say what we'll do when it happens."}, {"id": "client-address", "level": "error", "kinds": ["client", "portal"], "pattern": "\\b\\d{3,6}\\s+(?:[NSEW]{1,2}\\s+)?\\d*[A-Za-z]+\\.?\\s+(?:St|Street|Ave|Avenue|Dr|Drive|Rd|Road|Ct|Court|Pl|Place|Ln|Lane|Way|Blvd|Loop|Cir|Circle|Ter|Terrace)\\b", "flags": "i", "why": "Chris, Dec 1, 2026: when we write to our own clients we don't include their address, in the subject or the body (they know it, it's their house). Title, escrow, lenders, buyer's agents and their TCs always get the address. Exception: a buyer's email about the home they're buying."}, {"id": "note-to-chris", "level": "error", "kinds": ["caption", "client", "portal", "print", "pro"], "pattern": "\\[\\s*chris\\b", "flags": "i", "why": "Chris, Dec 1, 2026: no note, option list or bracket addressed to Chris inside a draft, caption or portal text. It could go out by mistake. Put the question in the row he reviews and write the safe line in the draft (for a date change: \"Let me check with the sellers and get back to you\")."}], "require": [{"id": "kw-disclosure", "level": "error", "kinds": ["print"], "pattern": "Keller Williams", "why": "Printed pieces carry the brokerage disclosure (rule 7)."}], "long_sentence_words": 38};
+const WRITE_KINDS = {
+  seller: { t: 'Seller update', aud: 'sellers', check: 'client', ask: 'An update to the sellers about their home: what happened, what’s next, what to expect, expectations set low. No address (it’s their house).' },
+  tc: { t: 'Reply to the TC', aud: 'tc', check: 'pro', ask: 'A short email to the transaction coordinator on this file: one warm line, the ask or the answer, a warm close. Property address in the subject.' },
+  agent: { t: 'Email to an agent', aud: 'agent', check: 'pro', ask: 'A short professional email to another agent (the buyer’s agent on this deal, or agents in general while it’s on the market). Property address in the subject. One warm line, the point, a warm close.' },
+  marketing: { t: 'Marketing copy', aud: 'public', check: 'caption', ask: 'Marketing copy for this listing (a social caption unless Chris asks for something else). Only facts given below; never invent a feature, price or date.' } };
+// What the draft may know. Sellers' drafts never carry the buyer side (rule 4); an agent's draft never carries the sellers or the
+// other offers (the sellers' negotiating position); marketing gets listing facts only.
+function draftContext(a, kind, d) {
+  d = d || {}; const L = d.l || {}, lines = [];
+  lines.push('Home: ' + a + (L.city ? ', ' + L.city : '') + (L.price ? ' · list price $' + Number(String(L.price).replace(/[^\d.]/g, '') || 0).toLocaleString('en-US') : '') + ' · stage: ' + (d.stage || ''));
+  if (d.dom) lines.push('Days on market: ' + d.dom);
+  if (kind === 'seller' || kind === 'tc') { if (L.sellers) lines.push('Sellers: ' + L.sellers); }
+  (d.dates || []).filter(x => kind === 'seller' || kind === 'tc' || !x.seller).forEach(x => lines.push('Date: ' + x.t));
+  (d.ohs || []).forEach(x => lines.push('Open house: ' + x));
+  if (kind === 'seller' || kind === 'tc') (d.timeline || []).forEach(x => lines.push('Seller timeline: ' + x));
+  if (kind !== 'agent') (d.marketing || []).forEach(x => lines.push('Marketing done: ' + x));
+  if (kind === 'seller') (d.offers || []).forEach(o => lines.push('Offer: ' + [o.price, o.financing, o.status].filter(Boolean).join(' · ')));
+  if (kind === 'tc') (d.offers || []).forEach(o => lines.push('Offer: ' + [o.price, o.financing, o.status, o.buyers, o.agent].filter(Boolean).join(' · ')));
+  if (kind === 'agent' && d.to) { const theirs = (d.offers || []).filter(o => sameName(o.agent, d.to.name)); if (theirs.length === 1) lines.push('Their offer: ' + [theirs[0].price, theirs[0].financing, theirs[0].status].filter(Boolean).join(' · ')); }
+  if (kind === 'tc') (d.contacts || []).forEach(c => lines.push('Deal contact: ' + c.filter(Boolean).join(' · ')));
+  if ((kind === 'agent' || kind === 'tc') && d.to) lines.push('Writing to: ' + d.to.name);
+  if (kind === 'tc') (d.mail || []).forEach(m => lines.push('Recent email: ' + m));
+  if (kind === 'marketing') (d.facts || []).forEach(x => lines.push('Fact: ' + x));
+  return lines.join('\n');
+}
+// Names and details a draft for this audience must not carry: the buyer side for sellers and the public, the sellers for agents.
+// Whole words only ("Sam" never fires on "same"), each first name and surname on its own, any contact who isn't on the sellers'
+// side counts as the buyer side.
+const NOT_NAMES = { and: 1, the: 1, mr: 1, mrs: 1, ms: 1, dr: 1, jr: 1, sr: 1, team: 1, realty: 1, group: 1, homes: 1, home: 1, llc: 1, inc: 1, co: 1 };
+function draftPrivacy(kind, text, d) {
+  d = d || {}; const T = String(text || ''), t = T.toLowerCase(), out = [], seen = {};
+  const re = v => new RegExp('(^|[^A-Za-z0-9])' + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9])', '');
+  const hitName = (v, why) => { v = String(v || '').trim(); const k = v.toLowerCase(); if (v.length < 2 || seen[k] || NOT_NAMES[k]) return; if (re(v).test(T)) { seen[k] = 1; out.push(why.replace('%', v)); return true; } };
+  const hitRaw = (v, why) => { v = String(v || '').trim(); const k = v.toLowerCase(); if (v.length < 5 || seen[k]) return; if (t.includes(k) || (/\d{7}/.test(k.replace(/\D/g, '')) && T.replace(/\D/g, '').includes(k.replace(/\D/g, '')))) { seen[k] = 1; out.push(why); } };
+  const words = s => String(s || '').split(/[\s,&/]+|\band\b/i).map(x => x.replace(/[^A-Za-z'’-]/g, '')).filter(x => x.length > 1 && /^[A-Z]/.test(x));
+  const person = (full, why) => { const f = String(full || '').trim(); if (!f) return; if (hitName(f, why)) { words(f).forEach(w => { seen[w.toLowerCase()] = 1; }); return; } words(f).forEach(w => hitName(w, why)); };   // one line per person
+  if (kind === 'seller' || kind === 'marketing') {
+    const W = d.block || d;   // the wide list: confirmed or not, this unit or the address next door
+    (W.offers || []).concat(W === d ? [] : d.offers || []).forEach(o => { person(o.buyers, '% is on the buyer’s side'); person(o.agent, '% is the buyer’s agent'); });
+    (W.contacts || []).concat(W === d ? [] : d.contacts || []).filter(c => !/seller|listing|\btc\b|coordinator|escrow|title/i.test(c[0] || '')).forEach(c => { person(c[1], '% is on the buyer’s side'); hitRaw(c[2], 'the buyer side’s email'); hitRaw(c[3], 'the buyer side’s phone'); });
+  }
+  if (kind === 'agent' || kind === 'marketing') { person((d.l || {}).sellers, '% is one of the sellers'); (d.sellerEmails || []).forEach(e => hitRaw(e, 'the sellers’ email')); }
+  return out;
+}
+let COPY_BROKEN = '';
+function copyFindings(kind, text) {
+  const out = [], k = (WRITE_KINDS[kind] || {}).check || 'client', T = String(text || '');
+  ((COPY_RULES && COPY_RULES.rules) || []).forEach(r => { if (r.kinds && r.kinds.indexOf(k) < 0) return; let re; try { re = new RegExp(r.pattern, 'g' + (/i/.test(r.flags || '') ? 'i' : '')); } catch (e) { COPY_BROKEN = r.id || 'a rule'; out.push({ level: 'error', why: 'The copy check can’t run in this browser (' + (r.id || 'rule') + '). Update the phone’s browser, or finish this on the computer', sample: '' }); return; }
+    const ms = (T.match(re) || []).filter(m => !(r.allow || []).some(a => m.indexOf(a) >= 0 || a.indexOf(m) >= 0)); if (ms.length) out.push({ level: r.level || 'warn', why: r.why || r.id, sample: ms[0] }); });
+  const blank = T.match(/\[[^\]\n]{1,80}\]/);   // the writer leaves [blanks] for what it doesn't know: they're filled before anything is saved
+  if (blank) out.push({ level: 'error', why: 'Fill in the blank first', sample: blank[0] });
+  return out;
+}
+function draftFacts(a) {   // everything the draft may use, from what the Office already loaded (no extra calls, no AI)
+  const l = listings().find(x => x.address === a) || { address: a }, stg = stageOf(a), now = Date.now() - 864e5 / 2;
+  const dates = shadowRows(a).map(r => ({ r, t: dueAt(r[3]) })).filter(x => x.t && x.t >= now).sort((x, y) => x.t - y.t).slice(0, 6).map(x => ({ seller: /^seller date:/i.test(String(x.r[2])), t: String(x.r[2]).replace(/^seller date:\s*/i, '').slice(0, 90) + ' · ' + day(x.t) }));
+  const ohs = ohList(a).map(r => [r[2], r[3] && r[4] ? r[3] + '–' + r[4] : ''].filter(Boolean).join(' '));
+  const timeline = ((S.sheet && S.sheet.sellertl) || []).filter(r => sameHome(r[1], a) && r[2]).slice(-8).map(r => [r[0], r[2], r[3], r[4]].filter(Boolean).join(' · '));
+  const marketing = ((S.sheet && S.sheet.marketing) || []).filter(r => homeKey(r[1]) === homeKey(a)).slice(-6).map(r => [r[0], r[2]].filter(Boolean).join(' · '));
+  // Only what's verified for this exact home (Codex, Dec 4): offers whose address is this home's whole address, contacts Chris confirmed
+  // ("Looks good") on this home. No inbox email until a thread is linked to a home for sure. Anything uncertain is left out, not guessed.
+  const offers = offersFor(a).filter(r => homeKey(r[1]) === homeKey(a)).map(r => ({ buyers: r[2], agent: r[3], price: r[5] ? money(r[5]) : '', financing: r[6], status: r[9] }));
+  const contacts = (typeof dealContacts === 'function' ? dealContacts(a) : []).filter(r => r.ok && homeKey(r[0]) === homeKey(a)).map(r => [r[1], r[2], r[3], r[4], r[5]]);
+  const mail = [];   // first release: no inbox email at all. The inbox sort ties a thread to a home by a guess (house number, street), not a verified link (Codex, Dec 4)
+  const k = filesFor(a, l.city), facts = k && !k.ambiguous ? [k.look ? 'Campaign files built in the ' + k.look + ' look' : '', l.page ? 'Property page: ' + l.page : ''].filter(Boolean) : [];
+  // The privacy net is wider than the prompt: every offer and contact on file near this address, confirmed or not, is a name to keep out.
+  const block = { offers: offersFor(a).map(r => ({ buyers: r[2], agent: r[3] })), contacts: (typeof dealContacts === 'function' ? dealContacts(a) : []).map(r => [r[1], r[2], r[3], r[4], r[5]]) };
+  const d = { l, stage: stg.label || stg.key, dom: stg.key === 'live' && l.listed ? Math.floor((Date.now() - l.listed) / 864e5) + 1 : 0, dates, ohs, timeline, marketing, offers, contacts, mail, facts, sellerEmails: [], block };
+  return d;
+}
+function draftTo(kind, d) {   // who the draft is for (a greeting name only): exactly one confirmed contact in that role, or nobody. To stays blank on every draft.
+  const re = kind === 'tc' ? /\btc\b|coordinator/i : kind === 'agent' ? /buyer.?s? agent|selling (broker|agent)|^agent|co-?op/i : null;
+  const c = re ? (d.contacts || []).filter(x => re.test(x[0] || '') && String(x[1] || '').trim()) : [];
+  return c.length === 1 ? { name: String(c[0][1]).trim() } : null;
+}
+const sameName = (x, y) => String(x || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim() === String(y || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+function writePrompt(a, kind, note, d) {
+  const K = WRITE_KINDS[kind];
+  return `You write for ${SIG.name}, ${SIG.team} (${SIG.brokerage}). Write as ${SIG.name.split(' ')[0]} ("I", or "we" for the team).
+Job: ${K.ask}
+${note ? 'What they want it to say: ' + note + '\n' : ''}Rules: use only the facts below; if something asked for isn't in them, leave a short [bracketed blank] instead of guessing. Never mention AI, a system or automation. Never invent prices, dates or features. Sellers never see the buyer side's names or contact details; agents never see the sellers' or other offers.
+HOW ${SIG.name.split(' ')[0].toUpperCase()} WRITES:
+${VOICE}
+FACTS:
+${draftContext(a, kind, Object.assign({}, d, { to: draftTo(kind, d) }))}
+Reply as JSON: {"subject": "email subject, or empty for marketing copy", "body": "the draft"}`;
+}
+const WRITING = {};   // one Write at a time per home and kind
+function draftKey(a, kind) { const l = listings().find(x => x.address === a) || {}; return 'draft.' + homeKey(a) + '.' + cityKey(l.city) + '.' + kind; }
+function writeSheet(a, kind, st) {
+  st = st || {}; const K = WRITE_KINDS[kind] || WRITE_KINDS.seller, d = draftFacts(a), to = draftTo(kind, d), key = draftKey(a, kind), busy = !!WRITING[key];
+  let saved = {}; try { saved = JSON.parse(store(key) || '{}') || {}; } catch (e) { saved = {}; }
+  const body = st.body != null ? st.body : saved.body || '', subject = st.subject != null ? st.subject : saved.subject || '', note = st.note != null ? st.note : saved.note || '';
+  const edited = !!(saved.body && saved.orig != null && saved.body !== saved.orig), sure = st.sure;
+  sheet(`<p class="date" data-write="${esc(key)}">Write with me · ${esc(a)}</p><h3>${esc(K.t)}</h3>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px">${Object.entries(WRITE_KINDS).map(([k, x]) => `<button type="button" class="pill${k === kind ? '' : ' ghost'}" data-act="write" data-a="${esc(a)}" data-v="${k}">${esc(x.t)}</button>`).join('')}</div>
+    <form id="wrf" class="form" autocomplete="off"><label class="s" for="wrn">What should it say? (optional)</label><input id="wrn" name="note" value="${esc(note)}" placeholder="${kind === 'seller' ? 'e.g. first weekend of showings went well' : kind === 'tc' ? 'e.g. confirm the appraisal date' : kind === 'agent' ? 'e.g. thank them and ask for feedback' : 'e.g. caption for the kitchen photo'}">
+    <div class="acts" style="margin-top:8px"><button type="button" class="pill" data-act="writego" data-a="${esc(a)}" data-v="${kind}" ${caps.sample && !busy ? '' : 'disabled'}>${busy ? 'Writing…' : sure ? 'Tap again: replaces your edits' : body ? 'Write it again' : 'Write it'}</button>${caps.sample ? '' : '<span class="s">Writing help is off right now. You can still type it here.</span>'}</div></form>
+    ${kind === 'marketing' ? '' : `<p class="s" style="margin:12px 0 0" data-to>To: left blank. You add who it goes to in Gmail.${to ? ' Written for ' + esc(to.name) + ', the ' + (kind === 'tc' ? 'TC' : 'buyer’s agent') + ' you confirmed on this deal.' : ''}</p>`}
+    ${kind === 'marketing' ? '' : `<input id="wrs" class="cgin" aria-label="Subject" placeholder="Subject" value="${esc(subject)}" style="margin-top:8px" ${busy ? 'readonly' : ''}>`}
+    <textarea id="wrb" class="cgin" rows="9" aria-label="Draft" placeholder="Your draft shows here. Edit anything." style="margin-top:8px" ${busy ? 'readonly' : ''}>${esc(body)}</textarea>
+    <div id="wrchk" style="margin-top:8px"></div>
+    <div class="acts" style="margin-top:10px;flex-wrap:wrap">${kind === 'marketing' ? '' : `<button type="button" class="pill" data-act="writesave" data-a="${esc(a)}" data-v="${kind}">Save to Gmail drafts</button>`}<button type="button" class="pill ghost" data-act="writecopy" data-a="${esc(a)}" data-v="${kind}">Copy</button><button type="button" class="pill ghost" data-act="deskback" data-a="${esc(a)}">Back to the listing</button></div>
+    <p class="s" style="margin:10px 0 0;font-size:12px" data-kept>${saved.savedAt && saved.savedBody === body ? 'Saved to your Gmail drafts. Change it to save it again. ' : body ? '<b>Kept on this device only</b> until you tap Save to Gmail drafts. It won’t show on your other phone or computer. ' : ''}Nothing is sent or posted from here. You send it yourself from Gmail, or paste it where it goes.</p>`);
+  const c = $('#sheet .card'); if (c) { c.style.maxWidth = '640px'; c.style.width = 'calc(100vw - 24px)'; }
+  const recheck = () => { const txt = ($('#wrs') ? $('#wrs').value + '\n' : '') + $('#wrb').value, pv = draftPrivacy(kind, txt, d), cf = copyFindings(kind, txt), bad = pv.length || cf.some(x => x.level === 'error');
+    let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
+    const next = Object.assign({}, cur, { subject: $('#wrs') ? $('#wrs').value : '', body: $('#wrb').value, note: ($('#wrn') || {}).value || '', orig: st.orig != null ? st.orig : (cur.orig || ''), at: Date.now() });
+    if (!busy) try { store(key, JSON.stringify(next)); } catch (e) { }
+    $('#wrchk').innerHTML = pv.map(x => `<p class="s" style="color:var(--warn,#a4441f);margin:2px 0">Privacy: ${esc(x)}. Take it out before this goes anywhere.</p>`).join('') + cf.map(x => `<p class="s" style="color:${x.level === 'error' ? 'var(--warn,#a4441f)' : 'var(--muted,#8a8378)'};margin:2px 0">${x.level === 'error' ? 'Fix' : 'Look again'}: ${esc(x.why)}${x.sample ? ` (“${esc(x.sample)}”)` : ''}</p>`).join('');
+    const dup = next.savedAt && next.savedBody === next.body && next.savedSubject === next.subject;   // already in Gmail: no second copy
+    const kept = $('#sheet [data-kept]'); if (kept) kept.innerHTML = (dup ? 'Saved to your Gmail drafts. Change it to save it again. ' : next.body.trim() ? '<b>Kept on this device only</b> until you tap Save to Gmail drafts. It won’t show on your other phone or computer. ' : '') + 'Nothing is sent or posted from here. You send it yourself from Gmail, or paste it where it goes.';
+    document.querySelectorAll('[data-act="writesave"]').forEach(b => { b.disabled = busy || !!bad || !$('#wrb').value.trim() || !!dup; });
+    document.querySelectorAll('[data-act="writecopy"]').forEach(b => { b.disabled = busy || !!bad || !$('#wrb').value.trim(); }); };
+  $('#wrb').oninput = recheck; if ($('#wrs')) $('#wrs').oninput = recheck; if ($('#wrn')) $('#wrn').oninput = recheck; recheck();
+}
+async function writeGo(a, kind) {
+  if (!caps.sample) return toast('Writing help is off right now.');
+  const key = draftKey(a, kind); if (WRITING[key]) return;
+  let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
+  const edited = !!(cur.body && cur.body.trim() && cur.body !== (cur.orig || ''));
+  if (edited && (!writeGo.sure || writeGo.sure.key !== key || Date.now() - writeGo.sure.t > 15000)) { writeGo.sure = { key, t: Date.now() }; return writeSheet(a, kind, { sure: true }); }   // never throw away his edits on one tap
+  writeGo.sure = null;
+  const note = ($('#wrn') || {}).value || cur.note || '', d = draftFacts(a);
+  WRITING[key] = 1; writeSheet(a, kind);
+  const here = () => { const h = $('#sheet [data-write]'); return h && h.dataset.write === key; };
+  try { const r = await caps.sample.json(writePrompt(a, kind, note, d)) || {}, body = String(r.body || '').trim(), subject = String(r.subject || '').trim();
+    if (!body) throw new Error('No draft came back. Try again.');
+    try { store(key, JSON.stringify({ subject, body, note, orig: body, at: Date.now() })); } catch (e) { }
+    delete WRITING[key]; if (here()) writeSheet(a, kind); else toast('Your ' + WRITE_KINDS[kind].t.toLowerCase() + ' draft is ready on ' + a.split(',')[0] + '.');
+  } catch (e) { delete WRITING[key]; if (here()) writeSheet(a, kind); toast(/locked/.test(e.message || '') ? 'Please sign in to your office again.' : 'That didn’t work: ' + (e.message || e)); }
+}
+async function writeOut(a, kind, how, btn) {
+  const d = draftFacts(a), key = draftKey(a, kind), body = $('#wrb').value, subject = $('#wrs') ? $('#wrs').value : '';
+  if (draftPrivacy(kind, subject + '\n' + body, d).length || copyFindings(kind, subject + '\n' + body).some(x => x.level === 'error')) return toast('Fix what’s flagged first.');
+  let cur = {}; try { cur = JSON.parse(store(key) || '{}') || {}; } catch (e) { }
+  if (how === 'save' && cur.savedAt && cur.savedBody === body && cur.savedSubject === subject) return toast('That one is already in your Gmail drafts.');
+  btn.disabled = true;
+  try {
+    if (how === 'copy') { await navigator.clipboard.writeText(subject && kind !== 'marketing' ? subject + '\n\n' + body : body); toast('Copied.'); btn.disabled = false; }
+    else { await mail('draft', { to: [], subject, body, orig: cur.orig || '', kind: WRITE_KINDS[kind].t.toLowerCase(), aud: WRITE_KINDS[kind].aud, home: a });
+      try { store(key, JSON.stringify(Object.assign({}, cur, { subject, body, orig: body, savedAt: Date.now(), savedBody: body, savedSubject: subject }))); } catch (e) { }
+      toast('Saved to your Gmail drafts. Review and send it from Gmail.'); writeSheet(a, kind); }
+  } catch (e) { btn.disabled = false; toast('That didn’t work: ' + (e.message || e)); }
 }
 // Tools that lived only on the old "All tools" screen (listingSheet, retired Dec 3, 2026), now under "More for this listing".
 function moreTools(c) {
@@ -1982,6 +2134,10 @@ document.addEventListener('click', async e => {
     try { await append('Deal sources', [row]); (S.sheet.dsources = S.sheet.dsources || []).push(row); const nx = whereFrom().missing[0]; render(); if (nx && $('#sheet')) sourceSheet(nx.key); else close(); toast('Saved: ' + b.dataset.v + (nx ? '. Next one up.' : '')); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
   else if (a === 'spendadd') spendSheet();
   else if (a === 'kitview') kitView(b.dataset.k, b.dataset.v, b.dataset.s, b.dataset.w);
+  else if (a === 'write') writeSheet(x, b.dataset.v);
+  else if (a === 'writego') writeGo(x, b.dataset.v);
+  else if (a === 'writesave' || a === 'writecopy') writeOut(x, b.dataset.v, a === 'writesave' ? 'save' : 'copy', b);
+  else if (a === 'deskback') deskView(x);
   else if (a === 'newcode') { const ad = b.dataset.a, l = listings().find(x => x.address === ad) || listings().find(x => homeKey(x.address) === homeKey(ad)) || {}, old = String(l.code || '').toUpperCase(); if (!old) return;
     if (!S.codeSure || S.codeSure.a !== ad || Date.now() - S.codeSure.t > 15000) { S.codeSure = { a: ad, t: Date.now() }; return deskView(ad); } S.codeSure = null; b.disabled = true; toast('Changing the code…');
     const ch = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = new Uint32Array(8); crypto.getRandomValues(r); let tail = ''; r.forEach(n => tail += ch[n % ch.length]); const code = old.split('-')[0] + '-' + tail;

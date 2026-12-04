@@ -289,8 +289,8 @@ function plainSort(t, ls, AUTO) {
 // home they name). Those rows say "Checking the thread" until that read lands; a thread the summary may have misread (newest
 // message automated, or answered-or-not unclear) is never folded under FYI until it is read.
 // The full conversation itself loads when Read is tapped (readSheet). (Chris, Dec 3, 2026: summaries first, the whole thread on Read.)
-let INBOX_LOAD = 0;
-const INBOX_AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;   // automated senders: their message is never the one a reply goes to   // each load gets its own number: a slow check from an older load never lands on a newer list
+let INBOX_LOAD = 0;   // each load gets its own number: a slow check from an older load never lands on a newer list
+const INBOX_AUTO = /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i;   // automated senders: their message is never the one a reply goes to
 function sortInbox(th, AUTO) {   // plain rules, no AI (Chris, Dec 2, 2026: opening or refreshing the inbox makes zero model calls; AI help is a button he taps)
   const list = th.slice(0, 60), triage = list.map((t, i) => Object.assign({ i }, plainSort(t, listings(), AUTO)));
   const rank = { now: 0, today: 1, fyi: 2, later: 3, skip: 4 }, krank = { deal: 0, lead: 1, person: 2, auto: 3 };
@@ -308,7 +308,7 @@ async function loadInbox() {
     if (!mine()) return;
     if (!p1 && !p2) throw new Error('Gmail didn’t answer. Tap Refresh to try again.');   // never "caught up" when the inbox wasn't read
     // a search that failed is said out loud: the list is what loaded, not the whole inbox (Codex, Dec 4)
-    S.partial = [!p1 ? 'your last 6 days of email' : '', !p2 ? 'the deal search' : '', !sp ? 'your sent mail (so nothing is marked replied from it)' : ''].filter(Boolean);
+    S.partial = [!p1 ? 'your last 6 days of email' : '', !p2 ? 'the deal search' : ''].filter(Boolean); S.noSent = !sp;
     S.err.inbox = '';
     const seen = {}, th = [];
     [p2, p1].forEach(p => ((p && p.threads) || []).forEach(t => { if (seen[t.id]) return; seen[t.id] = 1;
@@ -333,17 +333,17 @@ async function loadInbox() {
       const ms = ((g && g.messages) || []).filter(m => !AUTO.test(m.sender || ''));
       const last = ms[ms.length - 1]; if (last) { t.replied = ME.test(last.sender || ''); delete t.unsure; if (!t.replied) { t.msgId = last.id || t.msgId; t.from = last.sender || t.from; t.snippet = last.snippet || t.snippet; t.date = last.date || t.date; t.target = 1; } }   // the row and the reply point at the same message
       else if (t.answered) t.unsure = true;   // only automated messages came back: not settled
-    } catch (e) { if (t.answered || t.count !== 1) t.unsure = true; } }));   // the read failed: say so, never assume
+    } catch (e) { if (t.answered) t.unsure = true; } }));   // the read failed: say so, never assume (an automated notice he never wrote in stays where it was)
     if (!mine()) return;
     // read the back-and-forth on threads that look like deals, so the sort knows where each one stands and every home they name
     const dealish = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
     await Promise.all(dealish.map(async t => { if (!mine()) return; try { const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'PLAIN_TEXT' });
       t.convo = ((g && g.messages) || []).slice(-4).map(m => `${ME.test(m.sender || '') ? 'CHRIS' : m.sender}: ${String(m.plaintextBody || m.snippet || '').replace(/\n>.*$/gs, '').replace(/\s+/g, ' ').slice(0, 500)}`).join('\n'); } catch (e) { } }));
     if (!mine()) return;
-    th.forEach(t => { delete t.checking; delete t.answered; });   // t.unsure stays: shown until a later load or a Read settles it
+    th.forEach(t => { delete t.checking; delete t.answered; });   // t.unsure stays until a later load settles it
     const was = (S.inbox || []).map(t => t.id).join();
     S.inbox = sortInbox(th, AUTO); S.inboxAt = Date.now(); if (S.inbox.map(t => t.id).join() !== was) S.inboxMoved = Date.now();   // rows moved: a ✕ aimed at the old spot waits (see 'mdone')
-    store('inbox', JSON.stringify({ at: S.inboxAt, items: S.inbox }));
+    if (!(S.partial || []).length && !S.noSent) store('inbox', JSON.stringify({ at: S.inboxAt, items: S.inbox }));   // a partial load is never cached: reopening reads Gmail again
   } catch (e) { if (mine()) { S.err.inbox = e.message || String(e); (S.inbox || []).forEach(t => { delete t.checking; }); } }
   if (mine()) { S.busy.inbox = false; render(); }
 }
@@ -372,7 +372,7 @@ async function loadAll() {
   await Promise.all([loadPosts(), loadCalendar()]);
   S.busy.all = false; render(); loadBounces();
   const cached = JSON.parse(store('inbox') || 'null');
-  if (cached && Date.now() - cached.at < 4 * 60e3) { S.inbox = cached.items; S.inboxAt = cached.at; render(); } else loadInbox();
+  if (cached && Date.now() - cached.at < 4 * 60e3) { S.inbox = cached.items; S.inboxAt = cached.at; S.partial = []; S.noSent = false; render(); } else loadInbox();   // only complete loads are cached
 }
 
 /* ---------- derived ---------- */
@@ -843,7 +843,7 @@ function inboxHtml() {
   const v = inboxView(), up = m => m.urgency === 'now' || m.urgency === 'today' || m.checking === 'recheck' || m.unsure, main = v.open.filter(up), later = v.open.filter(m => !up(m)), past = v.replied.concat(v.cleared);
   const showLater = S.showLater || !main.length, rows = main.concat(showLater ? later : []);
   const warn = S.err.inbox ? 'Couldn’t refresh: ' + S.err.inbox + ' This is the list from ' + (S.inboxAt ? new Date(S.inboxAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'before') + '.'
-    : (S.partial || []).length ? 'Part of your inbox didn’t load (' + S.partial.join(', ') + '). Tap Refresh to try again.' : '';
+    : [(S.partial || []).length ? 'Part of your inbox didn’t load (' + S.partial.join(' and ') + '). Tap Refresh to try again.' : '', S.noSent ? 'Couldn’t check your sent mail, so emails you already answered may still show here.' : ''].filter(Boolean).join(' ');
   return `${warn ? `<p class="s" data-inboxwarn style="color:var(--warn,#a4441f);margin:0 0 8px">${esc(warn)}</p>` : ''}<div class="group">${rows.length ? rows.map(m => mailRow(m)).join('') : ((S.partial || []).length ? '<div class="empty">Nothing in what loaded needs a reply, but part of your inbox didn’t load.</div>' : '<div class="empty">You’re caught up. Nothing needs a reply.</div>')}</div>
     <div class="moreline">${!showLater && later.length ? `<button class="linkbtn" data-act="later">${later.length} FYI or can wait · show</button>` : ''}${past.length ? `<button class="linkbtn" data-act="past">${S.showPast ? 'Hide' : 'Show'} ${v.replied.length ? v.replied.length + ' replied' : ''}${v.replied.length && v.cleared.length ? ' · ' : ''}${v.cleared.length ? v.cleared.length + ' cleared' : ''}</button>` : ''}</div>
     ${S.showPast && past.length ? `<div class="group">${past.map(m => mailRow(m, true)).join('')}</div>` : ''}`;
@@ -1120,8 +1120,9 @@ function replySheet(m) {
       if (!m.target) {   // not yet read: find the newest message a person wrote before drafting (Codex, Dec 4), so the reply goes where the row says
         const g = await tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'MINIMAL' }), hs = ((g && g.messages) || []).filter(x => !INBOX_AUTO.test(x.sender || '') && !ME.test(x.sender || ''));
         const last = hs[hs.length - 1]; if (!last) throw new Error('there’s no message from a person to reply to here. Open it in Gmail');
-        const moved = last.id !== m.msgId && String(last.sender || '') !== String(m.from || ''); m.msgId = last.id; m.from = last.sender || m.from; m.target = 1;
-        if (moved) { const h = $('#sheet .s'); if (h) h.textContent = m.from; throw new Error('the last person who wrote is ' + String(m.from).replace(/<.*>/, '').trim() + '. Check it and tap again'); } }
+        const addr = v => (String(v || '').match(/<([^>]+)>/) || [, String(v || '')])[1].trim().toLowerCase();
+        const moved = last.id !== m.msgId && addr(last.sender) !== addr(m.from); m.msgId = last.id; m.from = last.sender || m.from; m.target = 1;
+        if (moved) { const h = $('#sheet .s'); if (h) h.textContent = m.from; throw new Error('the last person who wrote is ' + (String(m.from).replace(/<.*>/, '').replace(/"/g, '').trim() || addr(m.from)) + '. Check it and tap again'); } }
       const r = await mail('draft', { replyToMessageId: m.msgId, body: f.body.value, orig: f.body.defaultValue, kind: 'reply', aud: '', home: m.subject || '' });
       if (how === 'send' && r && r.id) {   // Gmail chose the recipients from the thread: read them back and show them before anything goes
         const d = await tool('Gmail', 'get_draft', { draftId: r.id, messageFormat: 'MINIMAL' });

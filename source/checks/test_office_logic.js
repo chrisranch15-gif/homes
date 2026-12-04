@@ -91,11 +91,15 @@ const inboxTests = (async () => {
   check('inbox: after a notice, the row shows the person and the reply targets their message', [S1.inbox[0].from, S1.inbox[0].msgId, !!S1.inbox[0].target], ['Pat <pat@example.invalid>', 'p2', true]);
   // one search down: what loaded shows, and it says part didn't load
   S1 = await run({ inbox: [mk('tq', 'Pat <pat@example.invalid>', 1, 1)], deal: [], sent: [], fail: { deal: 1, sent: 1 }, threads: {} });
-  check('inbox: a failed deal or sent search is reported as partial', S1.partial, ['the deal search', 'your sent mail (so nothing is marked replied from it)']);
+  check('inbox: a failed deal or sent search is reported', [S1.partial, S1.noSent], [['the deal search'], true]);
   S1 = await run({ inbox: [], deal: [], sent: [], fail: { deal: 1 }, threads: {} });
   check('inbox: empty results with a failed search never say "caught up" alone', [S1.inbox.length, S1.partial.length > 0], [0, true]);
   S1 = await run({ inbox: [], deal: [], sent: [], fail: { deal: 1, inbox: 1 }, threads: {} });
   check('inbox: both inbox searches down is an error, not an empty inbox', [S1.inbox, !!S1.err.inbox], [null, true]);
+  check('inbox: a fresh open still loads the inbox when nothing is cached', /\} else loadInbox\(\);/.test(html), true);
+  check('inbox: a partial load is never cached', /if \(!\(S\.partial \|\| \[\]\)\.length && !S\.noSent\) store\('inbox'/.test(grab('loadInbox')), true);
+  S1 = await run({ inbox: [mk('tz', 'Bank <notifications@bank.invalid>', 1, 3)], deal: [], sent: [], readFail: { tz: 1 }, threads: {} });
+  check('inbox: a notice whose read failed isn’t flagged as maybe-unanswered', !!S1.inbox[0].unsure, false);
   check('inbox: the error shows even over an older list', /const warn = S\.err\.inbox \?/.test(grab('inboxHtml')), true);
   check('inbox: Reply reads the thread first when the target isn’t confirmed', /if \(!m\.target\) \{/.test(grab('replySheet')) && grab('replySheet').indexOf('if (!m.target)') < grab('replySheet').indexOf("mail('draft'"), true);
 })();

@@ -1389,11 +1389,12 @@ function kitStage(a, city) {
   }
   const lk = ST_CLOSED.test(st) ? 'closed' : ST_CONTRACT.test(st) ? 'contract' : ST_LIVE.test(st) ? 'live' : ST_BEFORE.test(st) ? 'ready' : '';
   if (!lk) return chk('Listings says “' + st + '”, which the Office doesn’t read as a stage');
-  // Listings and the newest deal must agree. The deal may run one step ahead of an Active listing (the Sheet lags a day), never more,
-  // never ahead of a home that hasn’t launched, and never without a Listed date that proves it isn’t an old sale of the same house.
-  const at = { ready: 0, live: 1, contract: 2, closed: 3 }, said = '“' + st + '”' + (d ? ' and the newest deal says “' + dst + '”' : ' with no dated deal behind it');
-  if (lk === 'contract' || lk === 'closed') { if (!dk || at[dk] < at[lk] || at[dk] - at[lk] > 1) return chk('Listings says ' + said); return { key: dk, why: '' }; }
-  if (dk) { if (lk !== 'live' || dk !== 'contract' || !listed) return chk('Listings says ' + said); return { key: 'contract', why: '' }; }
+  // Listings and the newest deal must say the same stage. When they disagree, the stage is Check and the pieces that announce a
+  // listing, contract or sale wait; an Updated time only proves which row was edited last, not that a contract is mutual (Codex, Dec 4).
+  // Contract or sold also needs a dated deal behind it: Listings alone never announces one.
+  const said = '“' + st + '”' + (d ? ' and the newest deal says “' + dst + '”' : ' with no dated deal behind it');
+  if ((lk === 'contract' || lk === 'closed') && dk !== lk) return chk('Listings says ' + said);
+  if (dk && dk !== lk) return chk('Listings says ' + said);
   const k = lk;
   return { key: k, why: /coming soon/i.test(st) && k === 'ready' ? 'Coming soon' : '' };
 }

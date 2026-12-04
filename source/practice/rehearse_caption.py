@@ -99,6 +99,17 @@ try:
             pg.wait_for_function("() => !document.querySelector('[data-ask]') && !document.querySelector('[data-act=writego]').disabled", timeout=20000); pg.wait_for_timeout(500)
             check('Write without it makes one call, telling the writer not to describe the photo', len(ai()) == n0 + 1 and 'do not describe what a photo shows' in ai()[-1]['body'], len(ai()) - n0)
             shot('4-without-it.png')
+            # 7. a slow writer (Codex, Dec 4): while Writing, the note and answer are locked, so nothing typed is overwritten when the answer lands
+            pg.evaluate("() => { const f = caps.sample.json; caps.sample.json = async p => { await new Promise(r => setTimeout(r, 2500)); return f(p); }; }")
+            pg.fill('#wrn', 'caption for the porch photo'); pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300)
+            if 'Tap again' in pg.locator('[data-act="writego"]').text_content(): pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(300)
+            pg.fill('#wra', 'wide cedar porch'); n2 = len(ai()); pg.locator('[data-act="writego"]').click(); pg.wait_for_timeout(400)
+            locked = pg.evaluate("() => ['#wrn', '#wra', '#wrb'].map(s => { const e = document.querySelector(s); return !e || e.readOnly; })")
+            check('while Writing, the note, the answer and the draft are read-only', all(locked) and 'Writing' in pg.locator('[data-act="writego"]').text_content(), locked)
+            pg.locator('#wrn').click(); pg.keyboard.type(' EXTRA'); pg.locator('#wra').click(); pg.keyboard.type(' EXTRA')
+            check('typing while Writing changes nothing', pg.input_value('#wrn') == 'caption for the porch photo' and pg.input_value('#wra') == 'wide cedar porch', (pg.input_value('#wrn'), pg.input_value('#wra')))
+            pg.wait_for_function("() => !document.querySelector('[data-act=writego]').disabled", timeout=20000); pg.wait_for_timeout(400)
+            check('after the slow answer lands: one call, the note as sent, the fields editable again', len(ai()) == n2 + 1 and pg.input_value('#wrn') == 'caption for the porch photo' and not pg.evaluate("() => document.querySelector('#wrn').readOnly || document.querySelector('#wrb').readOnly") and len(pg.input_value('#wrb')) > 10, (len(ai()) - n2, pg.input_value('#wrn')))
             check('no page errors', not errs, errs)
             b.close()
     finally:

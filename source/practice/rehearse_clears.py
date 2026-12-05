@@ -151,9 +151,26 @@ def main():
             td = c9.new_page(); td.on('pageerror', lambda e: e9.append(str(e))); td.route('**/engine**', lambda r: r.abort())
             td.goto('http://localhost:%d/office/' % PORT); td.wait_for_timeout(1500); td.fill('#keyf [name=k]', 'half-typed')
             td.unroute('**/engine**'); td.evaluate("() => window.dispatchEvent(new Event('online'))"); td.wait_for_timeout(4000)
-            check(td.locator('#keyf').count() == 1 and td.input_value('#keyf [name=k]') == 'half-typed' and len(listed(td)) > 0, 'a sign-in sheet someone is typing in stays open while the tab opens behind it')
+            check(td.locator('#keyf').count() == 1 and td.input_value('#keyf [name=k]') == 'half-typed' and len(listed(td)) > 0 and td.locator('#keyf .already').count() == 1, 'a sign-in sheet someone is typing in stays open while the tab opens behind it, and says you are already signed in')
             check(not e9, 'no script errors in the step 9 tabs' + ('' if not e9 else ': ' + e9[0][:200]))
             c9.close()
+
+            print('\n10. A re-ping while a password is being tried stands down: one startup, one try')
+            c10 = b.new_context(viewport={'width': 1280, 'height': 800}); e10 = []; te = c10.new_page(); te.on('pageerror', lambda e: e10.append(str(e)))
+            te.goto('http://localhost:%d/office/' % PORT); te.wait_for_timeout(1500)
+            te.evaluate("() => { window.__loads = 0; const o = loadAll; loadAll = function () { window.__loads++; return o.apply(this, arguments); }; }")
+            held, pings = [], []
+            def hold(route):
+                if '"ping"' in (route.request.post_data or ''): pings.append(1); held.append(route) if len(pings) == 1 else route.continue_()
+                else: route.continue_()
+            te.route('**/engine**', hold)
+            te.fill('#keyf [name=k]', KEY); te.locator('#keyf').evaluate('f => f.requestSubmit()'); te.wait_for_timeout(500)
+            te.evaluate("() => { window.dispatchEvent(new Event('online')); document.dispatchEvent(new Event('visibilitychange')); quietRefresh(); }"); te.wait_for_timeout(800)
+            check(len(pings) == 1, 'while the password ping is out, coming online, the screen and the quiet tick send no second ping (%d sent)' % len(pings))
+            held[0].continue_(); te.wait_for_timeout(4000); te.unroute('**/engine**')
+            check(te.evaluate('() => window.__loads') == 1 and len(listed(te)) > 0 and te.locator('#keyf').count() == 0, 'the password\'s answer opens the tab once (%s Sheet loads)' % te.evaluate('() => window.__loads'))
+            check(not e10, 'no script errors in step 10' + ('' if not e10 else ': ' + e10[0][:200]))
+            c10.close()
             check(not perr and not lerr, 'no script errors in either session' + ('' if not (perr or lerr) else ': ' + (perr + lerr)[0][:200]))
             b.close()
     finally:

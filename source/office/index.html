@@ -197,10 +197,10 @@ if (typeof window !== 'undefined' && window.addEventListener) window.addEventLis
 // ping failed). Tried again on coming back online, on coming back to the screen and on every quiet refresh until it answers. The answer
 // counts only if the key is still the one it was asked with; a key that changed while it waited is asked about next. A "locked" answer
 // asks for the password only if it was about the key still stored (engine() forgets that key itself).
-function officeRePing() { if (!S.officeMode || S.office || !store('officeKey') || officeRePing.busy) return Promise.resolve(false);
+function officeRePing() { if (!S.officeMode || S.office || !store('officeKey') || officeRePing.busy || (typeof unlockSheet !== 'undefined' && unlockSheet.busy)) return Promise.resolve(false);   // a password being tried has the floor: its answer opens the tab
   const key = store('officeKey'); officeRePing.busy = true;
   return engine({ op: 'ping' }).then(p => { if (store('officeKey') !== key || S.office) return false;
-      if (S.officeMode && !caps.mcp) { officeSignedIn(); return officeStart(p); }   // this tab never finished opening (offline at open, or still at Sign in): open it now
+      if (S.officeMode && !caps.mcp) { officeSignedIn(); return officeStart(p, key); }   // this tab never finished opening (offline at open, or still at Sign in): open it now
       S.office = p; officeRePing.answered = key; doneTick++;
       officeSignedIn(); if (typeof render === 'function') render(); flushDone(); return true; },
     e => { const now = store('officeKey'); if (/locked/.test((e && e.message) || '') && (!now || now === key)) officeAskSignIn('Your sign-in changed. Enter your office password to keep going here.'); if (typeof render === 'function') render(); return false; })
@@ -211,7 +211,8 @@ function officeAskSignIn(msg) { if (typeof document === 'undefined' || typeof un
   toast('Your office needs your password again. Finish here; the sign-in opens when you close this.'); clearInterval(officeAskSignIn.t);
   officeAskSignIn.t = setInterval(() => { if (document.getElementById('sheet')) return; clearInterval(officeAskSignIn.t); if (!store('officeKey')) unlockSheet(msg); }, 800); }
 function officeSignedIn() { clearInterval(officeAskSignIn.t); if (typeof document === 'undefined' || typeof close !== 'function') return;   // a password sheet left open is closed only if nothing is typed in it and no sign-in is under way (it focuses its field on open, so focus alone says nothing)
-  const f = document.getElementById('keyf'), k = f && f.k; if (!f || unlockSheet.busy || (k && k.value)) return; close(); }   // a stale "Sign in" sheet goes once the engine answers
+  const f = document.getElementById('keyf'), k = f && f.k; if (!f || unlockSheet.busy) return;
+  if (k && k.value) { if (!f.querySelector('.already')) f.insertAdjacentHTML('afterbegin', '<p class="s already" style="margin:0 0 10px">You’re already signed in here. You can close this.</p>'); return; } close(); }   // a stale "Sign in" sheet goes once the engine answers
 // doneHash only keeps one sign-in's clears apart from another's on this device: a UI partition, never an authorization boundary.
 // Who may write to the Sheet is decided by the engine and the Sheet's own sign-in.
 function doneHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
@@ -2806,13 +2807,15 @@ const officeCaps = {
 function unlockSheet(msg) {
   sheet(`<p class="date">office.ranchpnw.com</p><h3>Sign in to your office</h3><p class="s" style="margin:-4px 0 14px">${esc(msg || 'Enter your office password. This device remembers it.')}</p>
   <form id="keyf"><div class="field"><label for="kk">Password</label><input id="kk" name="k" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required><input type="text" name="username" value="Chris" autocomplete="username" style="display:none"></div><div class="acts"><button class="pill">Sign in</button></div></form>`);
-  $('#keyf').onsubmit = async e => { e.preventDefault(); if (unlockSheet.busy) return; unlockSheet.busy = true; store('officeKey', e.target.k.value.trim()); let p;
-    try { p = await engine({ op: 'ping' }); } catch (err) { unlockSheet.busy = false; return unlockSheet('That password didn’t work. After 8 wrong tries the office locks for an hour.'); }
-    unlockSheet.busy = false; close(); if (officeStart(p)) toast('Welcome back, Chris.'); };
+  $('#keyf').onsubmit = async e => { e.preventDefault(); if (unlockSheet.busy) return; unlockSheet.busy = true; const key = e.target.k.value.trim(); store('officeKey', key); let p;
+    try { p = await Promise.race([engine({ op: 'ping' }), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 20e3))]); }   // a ping that never settles can't leave Sign in dead
+    catch (err) { unlockSheet.busy = false; return unlockSheet(err.message === 'timeout' ? 'Couldn’t reach your office just now. Check your signal and try again.' : 'That password didn’t work. After 8 wrong tries the office locks for an hour.'); }
+    unlockSheet.busy = false; close(); if (officeStart(p, key)) toast('Welcome back, Chris.'); };
 }
-function officeStart(p) {   // everything after a good ping, in one place: the first open, the password sheet, and a re-ping in a tab that never got this far
+function officeStart(p, key) {   // everything after a good ping, in one place: the first open, the password sheet, and a re-ping in a tab that never got this far
+  if (p && store('officeKey') !== key) { officeRePing(); return false; }   // the key changed while that ping waited: ask again with the new one, bind nothing
   if (p) { if (/desk=1/.test(location.search)) { location.replace('/desk/#desk'); return false; }
-    caps.mcp = officeCaps.mcp; caps.sample = p.ai ? officeCaps.sample : null; S.office = p; officeRePing.answered = store('officeKey'); doneTick++;
+    caps.mcp = officeCaps.mcp; caps.sample = p.ai ? officeCaps.sample : null; S.office = p; officeRePing.answered = key; doneTick++;
     if (!CALENDARS.length && p.emails) CALENDARS = p.emails; }
   if (officeStart.done) { if (caps.mcp) loadAll(); else render(); return true; }
   officeStart.done = true; S.ready = true;
@@ -2842,10 +2845,11 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (
     caps.mcp = m; caps.sample = s; caps.db = d;
   } else {
     if (!store('officeKey')) { S.ready = true; render(); return unlockSheet(); }
-    let p; try { p = await engine({ op: 'ping' }); }
-    catch (err) { S.ready = true; render(); return unlockSheet(err.message === 'locked' ? '' : 'Couldn’t reach your engine: ' + err.message); }
+    const key = store('officeKey'); let p; try { p = await engine({ op: 'ping' }); }
+    catch (err) { if (S.office && officeStart.done) return;   // a re-ping already opened this tab while the first ping waited
+      S.ready = true; render(); return unlockSheet(err.message === 'locked' ? '' : 'Couldn’t reach your engine: ' + err.message); }
     if (S.office && officeStart.done) return;   // a re-ping already opened this tab while the first ping waited
-    return officeStart(p);
+    return officeStart(p, key);
   }
   officeStart(null);
 })();

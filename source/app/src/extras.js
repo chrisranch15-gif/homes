@@ -166,15 +166,27 @@ const canDiscard = k => !INFLIGHT.has(k);
    never land). If the record hasn't moved, the Desk writes the shared words back from that same version (a "fence"): once that
    lands, the old save can never land, so the discard holds everywhere. No timer decides anything. */
 const UNC = () => 'lc.unc.' + LID + '.' + NOTE_BIND.who + '.' + DESK_LINK_ID + '.';
+// A discard is its own key next to the receipt (lc.und.<same>.<save id>), written once and never written "false": no tab, reload or
+// late answer can write an older copy of the receipt over it. It goes only with its receipt, or when the same Discard tap that wrote
+// it couldn't record the rest (Codex, Dec 5, 2026).
+const UND = () => 'lc.und.' + LID + '.' + NOTE_BIND.who + '.' + DESK_LINK_ID + '.';
+const uncMarked = op => { try { return localStorage.getItem(UND() + op) === '1'; } catch (e) { return false; } };
+function uncMark(op) { try { localStorage.setItem(UND() + op, '1'); return localStorage.getItem(UND() + op) === '1'; } catch (e) { return false; } }
+function uncUnmark(op) { try { localStorage.removeItem(UND() + op); return localStorage.getItem(UND() + op) === null; } catch (e) { return false; } }
+function uncGet(op) { let u = null; try { u = JSON.parse(localStorage.getItem(UNC() + op)); } catch (e) { }   // the receipt as stored now (null once it's gone)
+  return u && typeof u.k === 'string' && typeof u.op === 'string' && typeof u.text === 'string' && Number.isInteger(u.base) ? Object.assign(u, { discard: !!u.discard || uncMarked(u.op) }) : null; }
+// a change to a receipt that exists now, read fresh and written back with only that change; never brings back one that's gone
+function uncUpdate(op, patch) { const u = uncGet(op); if (!u) return false; if (u.discard && !uncMarked(op) && !uncMark(op)) return false;   // an older receipt's own discard flag moves to its marker first
+  return uncPut(Object.assign(u, patch)); }
 function uncAll() { const out = []; if (!NOTE_SYNC || !NOTE_BIND.who) return out;
   try { const pre = UNC(); for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); if (!key || key.indexOf(pre) !== 0) continue;
     let u = null; try { u = JSON.parse(localStorage.getItem(key)); } catch (e) { }
-    if (u && typeof u.k === 'string' && typeof u.op === 'string' && typeof u.text === 'string' && Number.isInteger(u.base)) out.push(u); } } catch (e) { }
+    if (u && typeof u.k === 'string' && typeof u.op === 'string' && typeof u.text === 'string' && Number.isInteger(u.base)) out.push(Object.assign(u, { discard: !!u.discard || uncMarked(u.op) })); } } catch (e) { }
   return out.sort((a, b) => (a.at || 0) - (b.at || 0)); }
 const uncFor = k => uncAll().filter(u => u.k === k);
-function uncPut(u) { const key = UNC() + u.op, body = JSON.stringify({ v: 1, k: u.k, op: u.op, text: u.text, base: u.base, was: String(u.was || ''), at: u.at || Date.now(), discard: !!u.discard, fence: !!u.fence, stuck: String(u.stuck || '') });
+function uncPut(u) { const key = UNC() + u.op, body = JSON.stringify({ v: 1, k: u.k, op: u.op, text: u.text, base: u.base, was: String(u.was || ''), at: u.at || Date.now(), discard: false, fence: !!u.fence, stuck: String(u.stuck || '') });
   try { localStorage.setItem(key, body); return localStorage.getItem(key) === body; } catch (e) { return false; } }
-function uncDrop(op) { try { localStorage.removeItem(UNC() + op); } catch (e) { } }
+function uncDrop(op) { try { localStorage.removeItem(UNC() + op); localStorage.removeItem(UND() + op); } catch (e) { } }
 // the engine's own word: written (a reply that gives back exactly this field, words and save id), or not written. A success-shaped
 // reply that doesn't check out is not an answer
 const definite = (r, k, text, op) => !!(r && (r.ok ? LC.syncConfirmed(r, k, text, op) : r.conflict || r.refused || (r.hold && r.nowrite)));
@@ -186,20 +198,23 @@ const engineNo = r => !!(r && !r.ok && !r.notSent && !r.retry && (r.refused || r
 function uncLater() { const open = uncAll(), n = open.length; uncRounds = n && n >= uncWas ? uncRounds + 1 : 0; uncWas = n;
   clearTimeout(notesPull.again); if (!n || open.every(u => u.stuck)) return;
   notesPull.again = setTimeout(() => notesPull(), Math.min(30 * 60000, 60000 * Math.pow(2, Math.max(0, uncRounds - 1)))); }
-function uncStuck(u, why) { if (!u.stuck) uncPut(Object.assign({}, u, { stuck: String(why || 'no') })); }
+function uncStuck(u, why) { const now = uncGet(u.op); if (now && !now.stuck) uncUpdate(u.op, { stuck: String(why || 'no') }); }
 // for the labels and the open/take rules: a discarded save still being checked ("checking"), never "synced" or surely discarded
 const withUnc = (k, x) => uncFor(k).some(u => u.discard || u.fence) ? Object.assign({}, x || {}, { uncertain: true }) : x;
 async function uncSettle() {
-  for (const u of uncAll()) {
-    if (!LC.syncKey(u.k) || !bindOk()) continue;
-    const st = await noteReq({ action: 'status', note: u.k, opId: u.op });
+  for (const u0 of uncAll()) {
+    if (!LC.syncKey(u0.k) || !bindOk()) continue;
+    const st = await noteReq({ action: 'status', note: u0.k, opId: u0.op });
+    // read again after the wait: a Discard (here or in another tab) or another check may have changed it, or settled it
+    let u = uncGet(u0.op); if (!u) continue;
     if (!st || !st.ok || !bindOk()) { if (engineNo(st) && (UNC_NO[u.op] = (UNC_NO[u.op] || 0) + 1) >= 3) uncStuck(u, st.code || st.reason); continue; }
     delete UNC_NO[u.op];
-    if (u.stuck && u.stuck.indexOf('fence:') !== 0) { u.stuck = ''; uncPut(u); }   // the office answers again: no longer "couldn't confirm" (a refused write-back still waits for Check again)
+    if (u.stuck && u.stuck.indexOf('fence:') !== 0) { uncUpdate(u.op, { stuck: '' }); u = uncGet(u.op); if (!u) continue; }   // the office answers again: no longer "couldn't confirm" (a refused write-back still waits for Check again)
     const m = noteMeta(), cur = st.current || { text: '', rev: 0, saved: 0 }; let x = m[u.k];
     if (st.committed) {
       if (u.discard && cur.op === u.op) {   // discarded here, but it landed and is still the shared version: a choice
         if (!x) { x = m[u.k] = { rev: 0 }; syncSet(u.k, u.was); }   // this device's record is gone (Start over, another tab): what it went back to
+        else if (syncGet(u.k) === u.text) syncSet(u.k, u.was);   // discarded in another tab while this one still showed it: this tab follows the discard (a newer edit here is left alone)
         if (syncGet(u.k) !== cur.text) Object.assign(x, { conflict: { text: cur.text, rev: cur.rev, saved: cur.saved, op: cur.op }, pending: true, op: null, sent: null });
         else Object.assign(x, { rev: cur.rev, text: cur.text, at: cur.saved });
       } else if (!u.discard && !u.fence && x && x.pending && x.op === u.op && syncGet(u.k) === u.text) {   // it landed: confirmed (a later version, if any, comes in with the read below)
@@ -223,6 +238,7 @@ async function uncFence(u, f, cur) {   // the shared words written back from the
     if (isTask(u.k) && !LC.taskOf(t)) return;   // never an empty checklist line
     f = { k: u.k, op: noteOp(), text: t, base: u.base, was: cur.text, fence: true }; if (!uncPut(f)) return; }
   const r = await noteReq({ action: 'save', note: f.k, text: f.text, base: f.base, opId: f.op });
+  if (!uncGet(f.op)) return;   // settled meanwhile (another tab): nothing to do
   if (!(r && r.notSent) && !definite(r, f.k, f.text, f.op)) return;   // no answer it can trust: checked (and sent again) next time
   uncDrop(f.op);
   if (r && r.refused) { uncAll().filter(d => d.k === f.k && d.discard && d.base === f.base).forEach(d => uncStuck(d, 'fence:' + (r.code || 'refused'))); return; }   // refused (say, the checklist is full): not tried again on its own
@@ -261,13 +277,11 @@ function jWho() { return keyHash(noteKeyNow()); }   // which office this device 
    in this browser changes (another tab signs in differently), this page stops showing, replaying and sending notes and asks for a
    reload. Notes an earlier Desk kept in the snapshot (lc.state), tied to no sign-in, stay in lc.state exactly as that Desk left them,
    so going back to it still finds and sends them; this Desk never writes them (nor anything an earlier copy of this Desk set aside,
-   lc.state's legacyNotes). They can't be tied to a sign-in, so by default they are only counted: no words on the page, no Copy, no
-   Use. Their words, with Copy, Use this and Discard, show only once the engine has confirmed, for this page, that the sign-in in use is
-   the office this home's Desk belongs to (a read of this listing, through this Desk's link and home, that the engine answered ok:
-   the same Listings-row, home and account checks as every save), and that is asked again right before anything is copied or sent.
-   A click is never taken as proof (Codex, Dec 5, 2026). Nothing of them is sent until Chris picks. */
-const NOTE_BIND = { who: '', lost: false, handled: [], owner: '' };   // owner: the sign-in the engine confirmed for this home, this page
-let NOTE_LEGACY = [];   // [{k, text, op, h}]: what an earlier Desk kept here and never got onto the shared record (read when the page opens)
+   lc.state's legacyNotes). Nothing records who wrote them, and a sign-in that works for this home today doesn't prove it did, so
+   they are only counted, under every sign-in: no words on the page, no Copy, Use or Discard, nothing sent (Codex, Dec 5, 2026).
+   Whether the office now signed in should inherit them is Chris's decision; until he makes it, they stay quarantined. */
+const NOTE_BIND = { who: '', lost: false, handled: [] };
+let NOTE_LEGACY = [];   // [{k, h}]: what an earlier Desk kept here and never got onto the shared record (read when the page opens)
 const NOTES_KEY = () => 'lc.notes.' + LID + '.' + NOTE_BIND.who + '.' + DESK_LINK_ID;
 const bindOk = () => !!NOTE_BIND.who && !NOTE_BIND.lost && jWho() === NOTE_BIND.who;
 function bindCheck() { if (NOTE_SYNC && NOTE_BIND.who && !NOTE_BIND.lost && jWho() !== NOTE_BIND.who) bindLose(); return bindOk(); }
@@ -303,7 +317,7 @@ function notesBind() {   // once, as the page opens: this sign-in's notes on scr
     Object.keys(vals).forEach(k => { const v = vals[k], x = sync[k], h = keyHash(k + '\n' + v);
       if (!LC.syncKey(k) || typeof v !== 'string' || !v || (isTask(k) && !LC.taskOf(v)) || seen.has(h)) return;
       if (x && x.rev > 0 && x.text === v && !x.pending && !x.conflict && !x.refused && !x.unsaved) return;
-      seen.add(h); NOTE_LEGACY.push({ k: k, text: v, op: x && x.sent === v && typeof x.op === 'string' ? x.op : null, h: h }); }); });
+      seen.add(h); NOTE_LEGACY.push({ k: k, h: h }); }); });   // a count and a fingerprint only: the words aren't kept in this page
   NOTE_FIELDS.forEach(f => { delete l[f]; }); l.dealTasks = {}; DB.noteSync = {};   // off the screen; lc.state keeps them as they were (notesStrip)
   let st = null; try { st = JSON.parse(localStorage.getItem(NOTES_KEY()) || 'null'); } catch (e) { }
   if (st && typeof st === 'object' && st.who === NOTE_BIND.who && st.link === DESK_LINK_ID) {
@@ -313,22 +327,12 @@ function notesBind() {   // once, as the page opens: this sign-in's notes on scr
     NOTE_BIND.handled = Array.isArray(st.handled) ? st.handled.filter(h => typeof h === 'string') : [];
   }
 }
-// an earlier Desk's change still to offer: not handled (used or discarded) here, and not already exactly what this sign-in holds
-const legacyOffers = () => NOTE_SYNC && !NOTE_BIND.lost ? NOTE_LEGACY.filter(o => NOTE_BIND.handled.indexOf(o.h) < 0 && syncGet(o.k) !== o.text) : [];
-function legacyDone(o) { if (NOTE_BIND.handled.indexOf(o.h) < 0) NOTE_BIND.handled.push(o.h); notesStore(); }
-const NOTE_NAMES = { dealNote: 'Deal note', closingNote: 'Closing note', homeBookNote: 'Home book note' };
-const legacyOwned = () => bindOk() && !!NOTE_BIND.owner && NOTE_BIND.owner === NOTE_BIND.who;
-async function legacyVerify() {   // asked of the engine right before anything is copied, sent or set aside: never on a click alone
-  const r = await noteReq({ action: 'get' }); NOTE_BIND.owner = r && r.ok && bindOk() ? NOTE_BIND.who : ''; render(); return legacyOwned(); }
-function legacyBlock() {   // staff only (inside "My deal notes"): counted, or, once the engine confirms this sign-in for this home, his choice
-  const os = legacyOffers(); if (!os.length) return '';
-  const n = os.length, one = n === 1;
-  if (!legacyOwned()) return `<div class="notice noprint" data-legacy="${n}" data-legacy-locked style="margin-top:12px"><p class="small" style="margin:0">${one ? 'One note or checklist change' : n + ' notes or checklist changes'} kept on this ${SYNC_DEV} by an earlier version of the Desk ${one ? 'isn’t' : 'aren’t'} shown until your office confirms this sign-in for this home. Open the Desk for that home while signed in to your office to recover ${one ? 'it' : 'them'}. ${one ? 'It stays' : 'They stay'} on this ${SYNC_DEV} as ${one ? 'it was' : 'they were'}.</p></div>`;
-  return `<div data-legacy="${n}">` + os.map(o => { const t = isTask(o.k) && LC.taskOf(o.text);
-    const words = t ? (t.state === 'x' ? 'Done: ' : t.state === '-' ? 'Removed: ' : 'To do: ') + t.text : o.text;
-    return `<div class="notice noprint" data-legacy-offer="${o.k}" style="margin-top:12px"><p class="small muted" style="margin:0 0 6px">Kept on this ${SYNC_DEV} by an earlier version of the Desk · ${t ? 'Checklist' : NOTE_NAMES[o.k] || 'Note'}</p>
-      <p class="small" style="margin:0 0 8px;white-space:pre-wrap">${esc(words)}</p>
-      <button type="button" class="btn text small" data-act="legacy-copy" data-v="${o.k}">Copy</button> <button type="button" class="btn text small" data-act="legacy-use" data-v="${o.k}">Use this (send under my sign-in)</button> <button type="button" class="btn text small" data-act="legacy-drop" data-v="${o.k}">Discard</button></div>`; }).join('') + '</div>';
+// an earlier Desk's changes, counted only (one set aside by an earlier copy of this branch stays set aside); never compared with
+// what this sign-in holds, so not even the count depends on their words matching
+const legacyOffers = () => NOTE_SYNC && !NOTE_BIND.lost ? NOTE_LEGACY.filter(o => NOTE_BIND.handled.indexOf(o.h) < 0) : [];
+function legacyBlock() {   // staff only (inside "My deal notes"): a count, nothing else
+  const n = legacyOffers().length, one = n === 1; if (!n) return '';
+  return `<div class="notice noprint" data-legacy="${n}" data-legacy-locked style="margin-top:12px"><p class="small" style="margin:0">${one ? 'One note or checklist change' : n + ' notes or checklist changes'} kept on this ${SYNC_DEV} by an earlier version of the Desk ${one ? 'isn’t' : 'aren’t'} shown, because the Desk can’t tell who wrote ${one ? 'it' : 'them'}. ${one ? 'It stays' : 'They stay'} on this ${SYNC_DEV} as ${one ? 'it was' : 'they were'}.</p></div>`;
 }
 if (typeof window !== 'undefined') window.addEventListener('storage', e => { if (!e.key || e.key === 'ranch.officeKey') bindCheck(); });
 const jOk = e => !!(e && typeof e.k === 'string' && LC.syncKey(e.k) && typeof e.op === 'string' && e.op && typeof e.text === 'string' && Number.isInteger(e.base) && e.base >= 0 && typeof e.at === 'number' && isFinite(e.at));
@@ -424,7 +428,7 @@ async function notePushNow(k, again) {   // sends this device's value; keeps it 
   if (!uncFor(k).some(u => u.op === op) && !uncPut({ k: k, op: op, text: text, base: base, was: x.text || '', at: Date.now() })) { INFLIGHT.delete(k); return keepHere(x, k) ? 'held' : 'unsaved'; }
   sentTry(k, op);
   let r; try { r = await noteReq({ action: 'save', note: k, text: text, base: base, opId: op }); } finally { INFLIGHT.delete(k); }
-  if (r && r.notSent || definite(r, k, text, op)) uncDrop(op);   // it never left, or the engine's own answer: written, or not written
+  if ((r && r.notSent || definite(r, k, text, op)) && !(r && r.ok && uncMarked(op))) uncDrop(op);   // it never left, or the engine's own answer: written, or not written (written but discarded meanwhile in another tab: kept, so the next check offers the choice)
   else uncLater();   // no answer it can trust: it may have landed. Its status is read before it is sent again or called discarded
   if (r && r.reason === 'signin') return 'held';   // another sign-in now: this page's notes are put away, nothing settled
   const same = r && r.conflict && r.current && r.current.text === text && r.current.rev;   // the shared record already holds exactly this: nothing to choose
@@ -450,7 +454,7 @@ async function notesPull() {   // on open, on coming back to the front and when 
     // saves sent without a definite answer: their status first, so nothing is taken over, discarded or sent again on a guess;
     // then a fresh read, taken after those checks (never an earlier one)
     await uncSettle(); if (!bindOk()) return;
-    const r = await noteReq({ action: 'get' }); NOTE_BIND.owner = r && r.ok && bindOk() ? NOTE_BIND.who : '';   // the engine's answer for this home, this sign-in
+    const r = await noteReq({ action: 'get' });
     if (!r || !r.ok) { ui.noteHold = (r && r.reason) || 'offline'; render(); return; }
     ui.noteHold = null; const m = noteMeta();
     if (uncAll().length) uncLater();
@@ -800,8 +804,11 @@ Object.assign(A, {
     if (!canDiscard(k)) { toast('This change is being sent right now. Discard it once it’s answered.'); return render(); }
     const us = uncFor(k).filter(u => !u.fence), unsure = us.length > 0, never = !x.rev && !unsure;   // never: this value only ever existed here; unsure: a save of it got no definite answer and may have landed
     // the discard goes on each open save's own receipt first, written and read back; if this phone won't keep that, nothing is discarded
-    const marked = [];   // each receipt as it was before this tap: put back exactly on failure (one discarded earlier stays discarded)
-    for (const u of us.filter(u => !u.discard)) { if (uncPut(Object.assign({}, u, { discard: true }))) marked.push(u); else { marked.concat([u]).forEach(m => uncPut(m)); toast('Couldn’t record that on this ' + SYNC_DEV + '. Nothing was discarded.'); return render(); } }
+    const marked = [];   // only the marks this tap writes: on failure, only those are taken back (one discarded earlier stays discarded)
+    for (const u of us.filter(u => !u.discard)) { if (uncMark(u.op)) marked.push(u.op); else {
+      const left = marked.concat([u.op]).filter(op => !uncUnmark(op));
+      toast(left.length ? 'Couldn’t record that on this ' + SYNC_DEV + '. Your edit is still here, but part of the discard may stay marked; if a choice appears, pick the one you want.' : 'Couldn’t record that on this ' + SYNC_DEV + '. Nothing was discarded.');
+      if (left.length) notesPull(); return render(); } }
     x.replaced = [{ text: syncGet(k), at: Date.now() }].concat(x.replaced || []).slice(0, 5);
     const t0 = isTask(k) && !x.rev ? LC.taskOf(syncGet(k)) : null;   // a new item: a "removed" line while its save is checked, never an empty one
     if (isTask(k) && !x.rev && (!unsure || !t0)) { delete (L().dealTasks || {})[k]; delete noteMeta()[k]; }
@@ -810,28 +817,8 @@ Object.assign(A, {
     render(); toast(unsure ? 'Discarded here. It may already have reached your other devices; checking now.' : never ? 'Discarded. It never reached your other devices.' : 'Discarded. Your other devices keep what they had.');
     if (unsure) notesPull(); },
   'notes-retry': async () => { await notesPull(); render(); },
-  'notes-recheck': async () => { uncAll().forEach(u => { if (u.stuck) uncPut(Object.assign({}, u, { stuck: '' })); }); Object.keys(UNC_NO).forEach(o => delete UNC_NO[o]); uncRounds = 0;
+  'notes-recheck': async () => { uncAll().forEach(u => { if (u.stuck) uncUpdate(u.op, { stuck: '' }); }); Object.keys(UNC_NO).forEach(o => delete UNC_NO[o]); uncRounds = 0;
     await notesPull(); render(); if (uncAll().some(u => u.stuck)) toast('Your office still couldn’t confirm it. It stays marked on this ' + SYNC_DEV + '.'); },
-  // what an earlier Desk kept on this device: nothing is used or sent until Chris picks; Discard only sets it aside here (the earlier
-  // Desk's own copy in lc.state is never changed, so going back to it still finds it)
-  'legacy-copy': async el => { const o = legacyOffers().find(o => o.k === el.dataset.v); if (!o) return render();
-    if (!await legacyVerify()) return toast('Your office didn’t confirm this sign-in for this home, so it isn’t shown.');
-    const t = isTask(o.k) && LC.taskOf(o.text); copy(t ? t.text : o.text); },
-  'legacy-drop': async el => { const o = legacyOffers().find(o => o.k === el.dataset.v); if (!o) return render();
-    if (!await legacyVerify()) return toast('Your office didn’t confirm this sign-in for this home, so nothing changed.');
-    legacyDone(o); render(); toast('Discarded here. The earlier version of the Desk still keeps its copy on this ' + SYNC_DEV + '.'); },
-  'legacy-use': async el => { const o = legacyOffers().find(o => o.k === el.dataset.v); if (!o) return render();
-    if (!bindCheck()) { toast('You signed in differently in another tab. Reload this page first.'); return render(); }
-    if (!await legacyVerify()) return toast('Your office didn’t confirm this sign-in for this home, so nothing was sent.');
-    const x = noteMeta()[o.k] || (noteMeta()[o.k] = { rev: 0 });
-    if (x.conflict || x.refused || x.pending || x.unsaved || uncFor(o.k).length || INFLIGHT.has(o.k)) { toast('Finish the other change to this one first, then use this.'); return render(); }
-    if (isTask(o.k) && !x.rev && LC.taskOf(o.text).state !== '-' && Object.values(L().dealTasks || {}).filter(v => !/^\[-\] /.test(v)).length >= DEAL_TASKS_MAX) return toast('Your checklist holds ' + DEAL_TASKS_MAX + ' items. Remove one first.');
-    // sent like any edit here: from the version this sign-in has, journaled first, a different shared version comes back as a choice.
-    // Its earlier save id goes with it when the words are the same, so if the earlier Desk sends it too, it lands once.
-    x.replaced = syncGet(o.k) ? [{ text: syncGet(o.k), at: Date.now() }].concat(x.replaced || []).slice(0, 5) : x.replaced;
-    syncSet(o.k, o.text); Object.assign(x, { op: o.op || noteOp(), sent: o.text, pending: true, refused: null }); legacyDone(o);
-    jPut(o.k, o.text, x.rev || 0, x.op); keepHere(x, o.k); render();
-    syncToast(await notePush(o.k), o.k); render(); },
   'note-take': async el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict || !(x.conflict.rev || x.conflict.draft)) return;
     if (x.conflict.draft) { const o = x.conflict, mine = syncGet(k); JOFFER.delete(o.key); x.replaced = [{ text: mine, at: Date.now() }].concat(x.replaced || []).slice(0, 5);
       syncSet(k, o.text); const from = o.stale ? x.rev || 0 : o.base || 0; Object.assign(x, { conflict: null, op: o.stale ? noteOp() : o.op, sent: o.text, rev: from, pending: true });

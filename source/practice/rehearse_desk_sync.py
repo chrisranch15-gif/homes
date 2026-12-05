@@ -498,17 +498,16 @@ try:
         q = 'Practice P1-2 save whose discard this phone can’t record.'
         A.route('**/engine', after_send('abort')); save_fast(pa, q); pa.wait_for_timeout(2500); A.unroute('**/engine')
         u0, j0 = uncs(pa), jcount(pa)
+        marks = lambda pg: pg.evaluate("() => Object.keys(localStorage).filter(k => k.indexOf('lc.und.') === 0).map(k => k.split('.').pop())")
+        uop = lambda pg, text: [json.loads(x)['op'] for x in uncs(pg) if json.loads(x).get('text') == text]
         check(len(u0) == 1 and note('dealNote')[3] == q and j0 >= 1, 'P1-2: a save landed with its answer lost: one receipt, its journal entry kept')
         for mode, word in (('throw', 'storage full'), ('readback', 'read-back differs')):
-            pa.evaluate("""m => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.unc.') === 0) { if (m === 'throw') throw new Error('QuotaExceededError'); return s.call(this, k, String(v).replace('"discard":true', '"discard":false').replace('"at":', '"at":1,"x":')); } return s.call(this, k, v); }; }""", mode)
+            pa.evaluate("""m => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.und.') === 0) { if (m === 'throw') throw new Error('QuotaExceededError'); return s.call(this, k, '0'); } return s.call(this, k, v); }; }""", mode)
             pa.locator('#dealwork [data-note-held] [data-act="note-discard"]:visible').click(); pa.wait_for_timeout(800)
             bt = pa.inner_text('body'); held_ok = pa.locator('#dealwork [data-note-held]').count() > 0; lq = local_note(pa); jn = jcount(pa)
             pa.evaluate("() => { Storage.prototype.setItem = window.__keep; }")
             un = uncs(pa)
-            if mode == 'readback':   # the bad write is put back to the receipt as it was
-                pa.evaluate("u => { const o = JSON.parse(u); localStorage.setItem(Object.keys(localStorage).find(k => k.indexOf('lc.unc.') === 0), u); }", u0[0]); un2 = uncs(pa)
-            else: un2 = un
-            check('Couldn’t record that on this phone. Nothing was discarded.' in bt and q in W(pa) and held_ok and lq == q and jn == j0 and un2 == u0 and all('"discard":true' not in x for x in un) and note('dealNote')[3] == q,
+            check('Couldn’t record that on this phone. Nothing was discarded.' in bt and q in W(pa) and held_ok and lq == q and jn == j0 and un == u0 and not marks(pa) and note('dealNote')[3] == q,
                   'P1-2 (%s): “Couldn’t record that on this phone. Nothing was discarded.”: the edit, its journal entry and its receipt are as they were, still “will sync”' % word)
         reopen(pa); nudge(pa)
         check(synced(pa) and note('dealNote')[3] == q and ukeys(pa) == 0, 'P1-2: after a reload its status says it landed: “Saved across devices”, its receipt goes')
@@ -532,12 +531,12 @@ try:
         A.route('**/engine', lambda r: r.abort()); save_fast(pa, q6a); pa.wait_for_timeout(1500)
         pa.locator('#dealwork [data-act="note-discard"]:visible').first.click(); pa.wait_for_timeout(1500)
         save_fast(pa, q6b); pa.wait_for_timeout(1500)
-        first6 = lambda: [json.loads(x) for x in uncs(pa) if json.loads(x).get('text') == q6a]
-        check(first6() and first6()[0]['discard'], 'N6: an earlier edit discarded while its save is unanswered: its receipt records the discard')
-        pa.evaluate("""t => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.unc.') === 0 && String(v).indexOf(t) >= 0) throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }""", q6b)
+        first6 = lambda: bool(uop(pa, q6a)) and uop(pa, q6a)[0] in marks(pa)
+        check(first6(), 'N6: an earlier edit discarded while its save is unanswered: its discard is recorded')
+        pa.evaluate("""o => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.und.') === 0 && String(k).endsWith('.' + o)) throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }""", uop(pa, q6b)[0])
         pa.locator('#dealwork [data-note-held] [data-act="note-discard"]:visible').click(); pa.wait_for_timeout(800)
         bt6 = pa.inner_text('body'); pa.evaluate("() => { Storage.prototype.setItem = window.__keep; }")
-        check('Nothing was discarded' in bt6 and local_note(pa) == q6b and first6() and first6()[0]['discard'], 'N6: a later Discard that can’t be recorded puts each receipt back exactly: the earlier discard is still recorded')
+        check('Nothing was discarded' in bt6 and local_note(pa) == q6b and first6() and len(marks(pa)) == 1, 'N6: a later Discard that can’t be recorded puts each receipt back exactly: the earlier discard is still recorded')
         A.unroute('**/engine'); nudge(pa); nudge(pa)
         check(note('dealNote')[3] == q6b and synced(pa) and ukeys(pa) == 0 and q6a not in W(pa), 'N6: back online: the earlier discard holds, the later edit is sent (Sheet: %s)' % note('dealNote')[3][:40])
 
@@ -575,6 +574,54 @@ try:
         check(note('dealNote')[3] == n1w and int(note('dealNote')[4]) == int(r1[4]) + 2 and pb.locator('#dealwork [data-note-conflict]').count() == 0 and synced(pb),
               'N1: the shared record moved on with the same words this edit started from: sent again from that version, no choice')
         nudge(pa)
+
+        print('4n. A Discard made while a check is out is never undone by that check, in this tab or another (P1-2)')
+        held_st = []
+        def hold_status(r):
+            if '"action":"status"' in (r.request.post_data or ''): held_st.append(r); return
+            r.continue_()
+        def release():
+            for r in list(held_st):
+                try: r.continue_()
+                except Exception: pass
+            held_st.clear()
+        def tapd(pg): pg.evaluate("() => { const b = document.createElement('button'); b.dataset.act = 'note-discard'; b.dataset.v = 'dealNote'; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }"); pg.wait_for_timeout(800)
+        online = lambda pg: pg.evaluate("() => window.dispatchEvent(new Event('online'))")
+        def choice_of(pgs, mine, theirs):
+            for pg in pgs:
+                c = conflict(pg); ct = c.inner_text() if c.count() else ''
+                if mine in ct and theirs in ct: return pg
+            return None
+        for how in ('landed', 'never landed', 'stuck, then the office answers'):
+            w = 'Practice race save (%s), discarded while its check is out.' % how; wb = note('dealNote')[3]
+            A.route('**/engine', cutsave if how == 'never landed' else after_send('abort')); save_fast(pa, w); pa.wait_for_timeout(2500); A.unroute('**/engine')
+            if how.startswith('stuck'):
+                A.route('**/engine', no_status)
+                for _ in range(3): nudge(pa)
+                A.unroute('**/engine')
+                check(pa.locator('#dealwork [data-note-unchecked]').count() > 0, 'race (%s): marked “couldn’t confirm”' % how)
+            A.route('**/engine', hold_status); online(pa); pa.wait_for_timeout(1500)
+            out = len(held_st); tapd(pa); rec = bool(uop(pa, w)) and uop(pa, w)[0] in marks(pa)
+            A.unroute('**/engine'); release(); pa.wait_for_timeout(4000)
+            check(out >= 1 and rec, 'race (%s): Discard while its check is out is recorded (%d checks out)' % (how, out))
+            if how == 'never landed':
+                nudge(pa)
+                check(note('dealNote')[3] == wb and synced(pa) and ukeys(pa) == 0 and not marks(pa) and conflict(pa).count() == 0, 'race (%s): the late answer doesn’t undo the discard: it’s made real, nothing to choose' % how)
+            else:
+                pg = choice_of([pa], w, wb)
+                check(pg is not None and ukeys(pa) == 0 and pa.locator('#dealwork [data-note-unchecked]').count() == 0, 'race (%s): the late answer sees the discard: it landed, so a choice, never dropped' % how)
+                if pg: conflict(pg).locator('[data-act="note-keep"]').click(); pg.wait_for_timeout(2500)
+                check(note('dealNote')[3] == wb and synced(pa), 'race (%s): Keep mine everywhere makes the discard real' % how)
+        w, wb = 'Practice race save discarded in a second tab while the first tab’s check is out.', note('dealNote')[3]
+        A.route('**/engine', after_send('abort')); save_fast(pa, w); pa.wait_for_timeout(2500); A.unroute('**/engine')
+        A.route('**/engine', hold_status); online(pa); pa.wait_for_timeout(1000); pS2 = newtab(A)   # both tabs' checks are held
+        out = len(held_st); tapd(pS2); rec = bool(uop(pa, w)) and uop(pa, w)[0] in marks(pa)
+        A.unroute('**/engine'); release(); pa.wait_for_timeout(4000)
+        pg = choice_of([pa, pS2], w, wb)
+        check(out >= 1 and rec and pg is not None and ukeys(pa) == 0, 'race (another tab): a Discard in a second tab while this tab’s check is out is seen by that check: a choice, never dropped (%d checks out)' % out)
+        if pg: conflict(pg).locator('[data-act="note-keep"]').click(); pg.wait_for_timeout(2500)
+        pS2.close(); nudge(pa)
+        check(note('dealNote')[3] == wb and synced(pa), 'race (another tab): Keep mine everywhere makes the discard real')
 
         print('4j. A choice is named by save id, never by matching words (S13)')
         t8 = 'Practice S13 order the pre-inspection'; add(pa, t8); desk(pb); k8 = item(t8)[2]
@@ -688,13 +735,12 @@ try:
         Lx, pL, eL = session(False); lposts = []; Lx.on('request', lambda r: lposts.append(r.post_data or '') if '/engine' in r.url else None)
         desk(pL); LEG = 'Practice LEGACY note kept by an older Desk.'
         pL.evaluate("""t => { const s = JSON.parse(localStorage.getItem('lc.state')); Object.values(s.tenants).forEach(x => { if (x.listings['L-19917']) x.listings['L-19917'].dealNote = t; }); localStorage.setItem('lc.state', JSON.stringify(s)); }""", LEG)
-        desk(pL); pL.wait_for_timeout(1500)
-        lo = pL.locator('#dealwork [data-legacy-offer="dealNote"]')
-        check(lo.count() == 1 and LEG in lo.inner_text() and 'by an earlier version of the Desk' in lo.inner_text() and LEG not in pL.inner_text('#dealwork [data-deal-note]') and not any(LEG in x for x in lposts),
-              'a note an older Desk kept with no sign-in is offered as a choice (Copy, Use this, Discard), not put in the notes and not sent')
-        lo.locator('[data-act="legacy-drop"]').click(); pL.wait_for_timeout(800); desk(pL)
-        check(pL.locator('[data-legacy-offer]').count() == 0 and LEG in pL.evaluate("() => localStorage.getItem('lc.state')") and not any(LEG in x for x in lposts) and note('dealNote')[3] == nA,
-              'Discard sets it aside here only: not offered again after a reload, still in the older Desk’s own storage, never sent')
+        desk(pL); nudge(pL)
+        lk = pL.locator('#dealwork [data-legacy-locked]')
+        check(lk.count() == 1 and lk.get_attribute('data-legacy') == '1' and 'can’t tell who wrote it' in lk.inner_text() and LEG not in pL.evaluate("() => document.documentElement.outerHTML")
+              and pL.locator('[data-act^="legacy-"]').count() == 0 and not any(LEG in x for x in lposts) and note('dealNote')[3] == nA,
+              'a note an older Desk kept with no sign-in is only counted, even under the office this home belongs to: no words, no Copy, Use or Discard, never sent')
+        desk(pL); check(pL.locator('#dealwork [data-legacy-locked]').count() == 1 and LEG in pL.evaluate("() => localStorage.getItem('lc.state')"), 'after a reload: still counted only, still in the older Desk’s own storage')
         Lx.close()
 
         print('8d. Upgrading from the live Desk with a note it never sent, then rolling back')
@@ -714,23 +760,28 @@ try:
         was = legacy_part(pu); at = len(uposts)
         shutil.copy(NEW, root + '/desk/index.html')
         Ux.route('**/engine', cutsave); desk(pu); Ux.unroute('**/engine'); nudge(pu)
-        uo = pu.locator('#dealwork [data-legacy-offer]')
-        check(uo.count() == 1 and u2 in uo.inner_text() and 'Kept on this phone by an earlier version of the Desk' in uo.inner_text() and u1 not in uo.inner_text(),
-              'after the upgrade: only the unsent note is offered, labelled as the earlier Desk’s; the confirmed one is not')
-        check(cnote()[3] == u1 and not any(u2 in x for x in uposts[at:]) and legacy_part(pu) == was, 'nothing is sent until Chris picks, and the earlier Desk’s storage is unchanged')
-        v0 = cvers(); uo.locator('[data-act="legacy-use"]').click(); pu.wait_for_timeout(3000)
-        check(cnote()[3] == u2 and cvers() == v0 + 1 and pu.locator('#dealwork [data-legacy-offer]').count() == 0 and legacy_part(pu) == was,
-              '“Use this” sends it once under this sign-in; the offer goes; the earlier Desk’s storage is still unchanged')
-        desk(pu); check(pu.locator('#dealwork [data-legacy-offer]').count() == 0, 'it isn’t offered again after a reload')
+        uk = pu.locator('#dealwork [data-legacy-locked]')
+        check(uk.count() == 1 and uk.get_attribute('data-legacy') == '1' and u2 not in pu.evaluate("() => document.documentElement.outerHTML") and pu.locator('[data-act^="legacy-"]').count() == 0,
+              'after the upgrade: only the unsent note is counted (the confirmed one isn’t); its words aren’t on the page and there’s nothing to tap')
+        check(cnote()[3] == u1 and not any(u2 in x for x in uposts[at:]) and legacy_part(pu) == was, 'nothing is sent, and the earlier Desk’s storage is unchanged')
+        v0 = cvers(); desk(pu); check(pu.locator('#dealwork [data-legacy-locked]').count() == 1 and legacy_part(pu) == was, 'after a reload: the same')
         shutil.copy(LIVE, root + '/desk/index.html'); cb(pu); pu.evaluate("() => window.dispatchEvent(new Event('online'))"); pu.wait_for_timeout(4000); cb(pu)
         bt = pu.inner_text('body'); r0 = cnote()
         check(u2 in bt and r0[3] == u2 and cvers() == v0 + 1 and 'Two versions' not in bt and u1 in [x[4] for x in history() if x[3] == 'closingNote'],
-              'rolled back to the live Desk: it still has its note, sends it, and it lands once (no second version, no choice); the confirmed one is in history (v%s)' % r0[4])
-        shutil.copy(NEW, root + '/desk/index.html'); Ux.close()
+              'rolled back to the live Desk: it still has its note, sends it, and it lands once (no choice); the confirmed one is in history (v%s)' % r0[4])
+        shutil.copy(NEW, root + '/desk/index.html'); desk(pu); nudge(pu)
+        check(pu.locator('#dealwork [data-legacy-locked]').count() == 0, 'back on this build: the note the live Desk has now sent isn’t counted any more')
+        Ux.close()
 
-        print('8e. What an earlier Desk kept is count-only until the engine confirms this sign-in for this home (P1-1)')
+        print('8e. What an earlier Desk kept stays counted only, under every sign-in, even one this home now belongs to (P1-1)')
         Gx, pg8, eg = session(False); gseen = []
         Gx.on('request', lambda r: gseen.append((r.url or '') + '\n' + (r.post_data or '')))
+        gets = []
+        def on_resp(r):
+            try:
+                if '/engine' in r.url and '"action":"get"' in (r.request.post_data or ''): gets.append(bool(r.json().get('ok')))
+            except Exception: pass
+        Gx.on('response', on_resp)
         desk(pg8)
         LG = {'dealNote': 'Practice LEGACY-P1 deal note, A only.', 'closingNote': 'Practice LEGACY-P1 closing note, A only.', 'homeBookNote': 'Practice LEGACY-P1 home book note, A only.'}
         LGT = 'Practice LEGACY-P1 checklist item, A only'
@@ -741,47 +792,34 @@ try:
             return json.dumps([[l.get(f) for f in ('dealNote', 'closingNote', 'homeBookNote')] + [(l.get('dealTasks') or {}).get('task-legacyp1001')] for l in ls])
         was8 = lraw(pg8)
         check(all(x in was8 for x in secrets), 'an earlier Desk’s storage holds a deal, closing and home book note and a checklist item, never sent')
-        def tapv(pg, act, v): pg.evaluate("([a, v]) => { const b = document.createElement('button'); b.dataset.act = a; b.dataset.v = v; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }", [act, v]); pg.wait_for_timeout(1500)
-        def leaked(pg): return [x for x in secrets if x in pg.evaluate("() => document.documentElement.outerHTML")]
-        restart(lambda s: [r.__setitem__(6, 'https://claude.ai/artifact/AnotherDeskLink0001#desk') for r in s['Listings'][1:] if r[0] == ADDR], props={'OFFICE_KEY': KEYB})
-        pg8.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEYB); at8 = len(gseen)
-        desk(pg8); nudge(pg8)
-        lk = pg8.locator('#dealwork [data-legacy-locked]')
-        check(lk.count() == 1 and lk.get_attribute('data-legacy') == '4' and pg8.locator('[data-legacy-offer]').count() == 0 and not leaked(pg8) and 'Open the Desk for that home while signed in to your office' in lk.inner_text(),
-              'B (a valid sign-in, not this home’s): four kept changes are only counted; none of their words are on the page, no Copy, no Use (%s)' % leaked(pg8))
-        for v in ('dealNote', 'closingNote', 'homeBookNote', 'task-legacyp1001'):
-            for act in ('legacy-copy', 'legacy-use', 'legacy-drop'): tapv(pg8, act, v)
-        bt8 = pg8.inner_text('body')
-        check(not leaked(pg8) and 'didn’t confirm this sign-in for this home' in bt8 and pg8.locator('#dealwork [data-legacy-locked]').count() == 1, 'B: Copy, Use and Discard (forced) each ask the engine first, show no words, send nothing and change nothing')
-        for h in ('#closing-book', '#home-book', '#desk'):
-            pg8.goto(U + '/desk/' + h); pg8.wait_for_timeout(2500)
-            check(not leaked(pg8), 'B: the %s page shows none of them' % h)
-        reopen(pg8); nudge(pg8)
-        check(pg8.locator('#dealwork [data-legacy-locked]').count() == 1 and not leaked(pg8), 'B, re-opened: still count-only')
-        check(not any(x in q0 for q0 in gseen[at8:] for x in secrets) and lraw(pg8) == was8, 'B: no request carries them (%d requests), and the earlier Desk’s storage still holds all four exactly as it was' % len(gseen[at8:]))
-        restart(lambda s: [r.__setitem__(6, DESKCELL) for r in s['Listings'][1:] if r[0] == ADDR], props={'OFFICE_KEY': KEY})
-        pg8.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEY); pa.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEY)
-        desk(pg8); nudge(pg8)
-        lo8 = pg8.locator('#dealwork [data-legacy-offer]')
-        check(lo8.count() == 4 and all(x in pg8.inner_text('#dealwork') for x in secrets) and pg8.locator('[data-legacy-locked]').count() == 0,
-              'signed in as A, this home’s office: once the engine confirms it, all four are shown with Copy, Use this and Discard')
-        pg8.locator('#dealwork [data-legacy-offer="dealNote"] [data-act="legacy-copy"]').click(); pg8.wait_for_timeout(1500)
-        bt8 = pg8.inner_text('body')
-        check('Copied' in bt8 or LG['dealNote'] in pg8.evaluate("() => [...document.querySelectorAll('textarea')].map(t => t.value).join('\\n')"), 'A: Copy gives the deal note')
-        pg8.keyboard.press('Escape'); desk(pg8); nudge(pg8)
-        n3 = 'Practice N3 deal note edited here, not sent yet.'; n3b = note('dealNote')[3]
-        Gx.route('**/engine', cutsave); write(pg8, n3); Gx.unroute('**/engine')
-        pg8.locator('#dealwork [data-legacy-offer="dealNote"] [data-act="legacy-use"]').click(); pg8.wait_for_timeout(2500)
-        check('Finish the other change' in pg8.inner_text('body') and local_note(pg8) == n3 and note('dealNote')[3] == n3b and pg8.locator('#dealwork [data-legacy-offer="dealNote"]').count() == 1,
-              'N3: “Use this” over an edit that hasn’t synced yet changes nothing: the edit stays, the offer stays, nothing is sent')
-        nudge(pg8); check(note('dealNote')[3] == n3, 'N3: and that edit then syncs as usual')
-        pg8.locator('#dealwork [data-legacy-offer="task-legacyp1001"] [data-act="legacy-use"]').click(); pg8.wait_for_timeout(3500)
-        check(item(LGT) is not None and item(LGT)[3] == '[ ] ' + LGT and pg8.locator('#dealwork [data-legacy-offer]').count() == 3 and lraw(pg8) == was8,
-              'A: “Use this” sends the checklist item once under A; the other three stay offered; the earlier Desk’s storage is unchanged')
+        def tapv(pg, act, v): pg.evaluate("([a, v]) => { const b = document.createElement('button'); b.dataset.act = a; b.dataset.v = v; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }", [act, v]); pg.wait_for_timeout(1000)
+        def leaked(pg): return [x for x in secrets if x in pg.evaluate("() => document.documentElement.outerHTML + [...document.querySelectorAll('textarea,input')].map(t => t.value).join('\\n')")]
+        def quarantined(pg, who):
+            desk(pg); nudge(pg); lk = pg.locator('#dealwork [data-legacy-locked]')
+            check(lk.count() == 1 and lk.get_attribute('data-legacy') == '4' and 'can’t tell who wrote them' in lk.inner_text() and pg.locator('[data-act^="legacy-"]').count() == 0 and not leaked(pg),
+                  '%s: the four are only counted; none of their words on the page, nothing to tap (%s)' % (who, leaked(pg)))
+            for v in ('dealNote', 'closingNote', 'homeBookNote', 'task-legacyp1001'):
+                for act in ('legacy-copy', 'legacy-use', 'legacy-drop'): tapv(pg, act, v)
+            for h in ('#closing-book', '#home-book', '#desk'):
+                pg.goto(U + '/desk/' + h); pg.wait_for_timeout(2500)
+                check(not leaked(pg), '%s: forced Copy/Use/Discard do nothing, and the %s page shows none of them' % (who, h))
+            reopen(pg); check(pg.locator('#dealwork [data-legacy-locked]').count() == 1 and not leaked(pg), '%s, re-opened: still counted only' % who)
+        # B: a different office key the engine accepts for this same home and Desk link, with no shared rows yet (as if B's office had
+        # just been given this home): its get succeeds, which still says nothing about who wrote what an earlier Desk left here
+        kept_rows = []
+        def no_rows(s0):
+            kept_rows[:] = [r for r in s0.get('Desk notes', [])[1:]]; s0['Desk notes'] = s0.get('Desk notes', [[]])[:1]
+        restart(no_rows, props={'OFFICE_KEY': KEYB}); pg8.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEYB); at8 = len(gseen)
+        g0 = len(gets); quarantined(pg8, 'B, validly signed in for this same home and Desk')
+        check(any(gets[g0:]) and not rows(), 'B (same home, same Desk link, no shared rows) is valid: the engine answers its reads ok (%s)' % gets[g0:][:6])
+        check(not any(x in q0 for q0 in gseen[at8:] for x in secrets) and lraw(pg8) == was8, 'B: no request carries them (%d requests), and the earlier Desk’s storage is exactly as it was' % len(gseen[at8:]))
+        restart(lambda s0: s0.__setitem__('Desk notes', s0['Desk notes'][:1] + kept_rows), props={'OFFICE_KEY': KEY})
+        pg8.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEY); pa.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEY); at8 = len(gseen)
+        quarantined(pg8, 'A, this home’s office')
+        check(not any(x in q0 for q0 in gseen[at8:] for x in secrets) and lraw(pg8) == was8 and item(LGT) is None, 'A: nothing of them is sent either; the earlier Desk’s storage is unchanged')
         shutil.copy(LIVE, root + '/desk/index.html'); cb(pg8)
         check(lraw(pg8) == was8 and LG['closingNote'] in pg8.inner_text('body'), 'rolled back to the live Desk under A: its own copy of all four is still there, and it shows its closing note')
-        shutil.copy(NEW, root + '/desk/index.html'); desk(pg8); nudge(pg8)
-        check(pg8.locator('#dealwork [data-legacy-offer]').count() >= 1 and pg8.locator('[data-legacy-locked]').count() == 0, 'back on this build under A: what wasn’t used is still offered')
+        shutil.copy(NEW, root + '/desk/index.html'); desk(pg8)
         check(not eg, 'no script errors in the A-to-B session' + (': ' + eg[0][:200] if eg else ''))
         Gx.close()
 

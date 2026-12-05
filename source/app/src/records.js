@@ -15,6 +15,7 @@ const REC_TABS = {
 const REC_KINDS = { offer: 'Offers', mchange: 'Marketing changes', review: 'Improvement review', answer: 'Seller questions' };
 const REC_ID = /^rec-[a-z0-9]{8,32}$/, REC_CHANGED = 'This changed since you opened it. Refresh.';
 const REC_CONFLICT = 'This changed while it was saving, so I stopped. Check it in the Sheet before you tap again.', REC_OFFICE = 'Open the Office to do this.';
+const REC_HELD = 'This is still being finished. Check What happened.';
 const REC_CALLS = /^(Approve|Not quite|None of these|I don't understand|Skip|Picked [A-D])$/;
 function recCells_(row, width) { const out = []; for (let i = 0; i < width; i++) { const v = row ? row[i] : ''; out.push(v === null || v === undefined ? '' : String(v)); } return out; }
 // the record's version: a 53-bit fingerprint of its own cells (never its id), as the Sheet displays them
@@ -51,7 +52,7 @@ function recHomes_(listings) { const out = [];
   return out; }
 // the home an address means: { h }, { amb: [homes] } when more than one fits as well, or {} when none does
 function recOwner_(homes, s) { const t = recTok_(s); if (t.length < 2) return {};
-  const score = homes.map(h => recPre_(h.a, t) ? (t[h.a.length] === 'unit' || !recCity_(h.c, t.slice(h.a.length)) ? 0 : 2 + h.a.length)   // the whole street address, then its city if any
+  const score = homes.map(h => recPre_(h.a, t) ? (t[h.a.length] === 'unit' || !recCity_(h.c, t.slice(h.a.length).filter(w => w !== 'wa' && !/^\d{5}$/.test(w))) ? 0 : 2 + h.a.length)   // the whole street address, then its city if any
     : recPre_(t, h.a) ? 1 : 0);                                                                                                       // shorter (no direction, say): the weakest fit
   const top = Math.max.apply(null, [0].concat(score)), best = homes.filter((h, i) => top && score[i] === top);
   return best.length === 1 ? { h: best[0] } : best.length ? { amb: best } : {}; }
@@ -144,7 +145,7 @@ const Records = (() => {
     (rows || []).forEach((r, i) => { const v = String(((idv[i + off] || [])[0]) || '').trim(); if (Array.isArray(r) && REC_ID.test(v)) { while (r.length < t.width) r.push(''); r[t.width] = v; } }); return rows; }
   function done(o) { o = o || {};
     if (o.ok) return Object.assign({ message: '' }, o);
-    const message = o.changed || o.code === 'changed' || o.code === 'twice' ? REC_CHANGED : o.conflict ? REC_CONFLICT : o.code === 'office' ? REC_OFFICE : o.busy ? MSG.busy : o.unsure ? MSG.unsure : o.reach ? MSG.reach : o.reason === 'locked' ? MSG.signin : o.reason || MSG.unsure;
+    const message = o.changed || o.code === 'changed' || o.code === 'twice' ? REC_CHANGED : o.conflict ? REC_CONFLICT : o.code === 'held' ? REC_HELD : o.code === 'office' ? REC_OFFICE : o.busy ? MSG.busy : o.unsure ? MSG.unsure : o.reach ? MSG.reach : o.reason === 'locked' ? MSG.signin : o.reason || MSG.unsure;
     return Object.assign({}, o, { ok: false, message }); }
   const inflight = {};
   // One save. A tap while the same save is still out is not sent again. A save with no answer, or an engine error part way, goes once more
@@ -166,6 +167,6 @@ const Records = (() => {
       return done(last ? Object.assign({ unsure: true }, last) : { reach: true });
     } finally { delete inflight[key]; }
   }
-  return { ref: recRef_, fp: recFp_, find: recFind_, plan: recPlan_, offersOn: recOffersOn_, withIds, save, newOp, CHANGED: REC_CHANGED, CONFLICT: REC_CONFLICT, OFFICE: REC_OFFICE, TABS: REC_TABS };
+  return { ref: recRef_, fp: recFp_, find: recFind_, plan: recPlan_, offersOn: recOffersOn_, withIds, save, newOp, CHANGED: REC_CHANGED, CONFLICT: REC_CONFLICT, HELD: REC_HELD, OFFICE: REC_OFFICE, TABS: REC_TABS };
 })();
 if (typeof module !== 'undefined') module.exports = Records;

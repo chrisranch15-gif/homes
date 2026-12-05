@@ -202,9 +202,9 @@ function pageStatus_(page) {
   const ss = book_(), vals = n => { const sh = ss.getSheetByName(n); return sh ? recHide_(ss, n, sh.getDataRange().getValues()).slice(1) : []; };   // R6: held records left alone
   const row = vals('Listings').filter(r => !/removed/i.test(String(r[3] || '')) && String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, '').toLowerCase() === page).pop();
   let stage = 'live', label = '';
-  if (row) { const k = homeKey_(row[0]), st = String(row[3] || '');
-    const acc = vals('Offers').some(r => homeKey_(r[1]) === k && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || '')));
-    const d = vals('Deals').filter(r => homeKey_(r[1]) === k).pop(), ds = d ? String(d[3] || '') : '';
+  if (row) { const k = homeKey_(row[0]), st = String(row[3] || ''), idn = recIdentity_(vals('Listings')), mine = s => homeKey_(s) === k && recFits_(idn, k, s);   // R6: this home's own rows only
+    const acc = vals('Offers').some(r => mine(r[1]) && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || '')));
+    const d = vals('Deals').filter(r => mine(r[1])).pop(), ds = d ? String(d[3] || '') : '';
     if (/sold|closed/i.test(st) || /closed|sold/i.test(ds)) { stage = 'closed'; label = 'Sold'; }
     else if (acc || /pending|contract/i.test(st) || /pending|contract|mutual/i.test(ds)) { stage = 'contract'; label = 'Under contract'; }
     else if (/coming soon/i.test(st)) { stage = 'soon'; label = 'Coming soon'; }
@@ -1512,6 +1512,7 @@ const REC_TABS = {
 const REC_KINDS = { offer: 'Offers', mchange: 'Marketing changes', review: 'Improvement review', answer: 'Seller questions' };
 const REC_ID = /^rec-[a-z0-9]{8,32}$/, REC_CHANGED = 'This changed since you opened it. Refresh.';
 const REC_CONFLICT = 'This changed while it was saving, so I stopped. Check it in the Sheet before you tap again.', REC_OFFICE = 'Open the Office to do this.';
+const REC_HELD = 'This is still being finished. Check What happened.';
 const REC_CALLS = /^(Approve|Not quite|None of these|I don't understand|Skip|Picked [A-D])$/;
 function recCells_(row, width) { const out = []; for (let i = 0; i < width; i++) { const v = row ? row[i] : ''; out.push(v === null || v === undefined ? '' : String(v)); } return out; }
 // the record's version: a 53-bit fingerprint of its own cells (never its id), as the Sheet displays them
@@ -1548,7 +1549,7 @@ function recHomes_(listings) { const out = [];
   return out; }
 // the home an address means: { h }, { amb: [homes] } when more than one fits as well, or {} when none does
 function recOwner_(homes, s) { const t = recTok_(s); if (t.length < 2) return {};
-  const score = homes.map(h => recPre_(h.a, t) ? (t[h.a.length] === 'unit' || !recCity_(h.c, t.slice(h.a.length)) ? 0 : 2 + h.a.length)   // the whole street address, then its city if any
+  const score = homes.map(h => recPre_(h.a, t) ? (t[h.a.length] === 'unit' || !recCity_(h.c, t.slice(h.a.length).filter(w => w !== 'wa' && !/^\d{5}$/.test(w))) ? 0 : 2 + h.a.length)   // the whole street address, then its city if any
     : recPre_(t, h.a) ? 1 : 0);                                                                                                       // shorter (no direction, say): the weakest fit
   const top = Math.max.apply(null, [0].concat(score)), best = homes.filter((h, i) => top && score[i] === top);
   return best.length === 1 ? { h: best[0] } : best.length ? { amb: best } : {}; }
@@ -1636,8 +1637,10 @@ function recSig_(req) { const keep = {}; ['kind', 'address', 'accept', 'seen', '
      the Hub done line goes in, tagged with the save id so it's there exactly once (done). A save that stops part way (a timeout, a
      Sheets error) is finished from that row by a retry with the same save id or by the engine's next pass (recSettle_), and only
      when every record still reads as it did before or as planned. Otherwise it's a conflict: nothing more is written, it's listed in
-     What happened, and the queue (watch_) and ripple_ leave those records alone until a later save of them finishes or Chris writes
-     Checked in its State;
+     What happened, and the queue (watch_) and ripple_ leave those records alone until Chris writes Checked in its State;
+   - every save not finished yet is listed in "Open saves" (written before its intent, removed once it's done or Checked), so an
+     unfinished save is found however long the log grows. A record is held while any open save names it, and a new save that
+     touches a held record is refused ("This is still being finished. Check What happened.") rather than planned on part-written rows;
    - a save id reused for a different request is refused.
    A record gets its id the first time one of these saves touches it (the Record id header is added then too, never over anything);
    recordIds() gives every row one at once when Chris runs it. A hand edit landing mid-save is caught by the version checks, not
@@ -1665,6 +1668,26 @@ function recLog_(ls) { if (!ls) return []; const last = ls.getLastRow(); if (las
 // the save log, made the first time (its header is written whenever the tab is empty, even if an earlier try stopped right after making it)
 function recLogTab_(ss) { const sh = ss.getSheetByName('Record saves') || ss.insertSheet('Record saves');
   if (!sh.getLastRow()) sh.getRange(1, 1, 1, REC_LOG_HEADERS.length).setValues([REC_LOG_HEADERS]); return sh; }
+// "Open saves": one row per save not finished yet (Save id, Tab, Records, its row in Record saves). It stays small, so it is read whole.
+const REC_OPEN_HEADERS = ['Save id', 'Tab', 'Records', 'Log row', 'Since'];
+function recOpenTab_(ss) { const sh = ss.getSheetByName('Open saves') || ss.insertSheet('Open saves');
+  if (!sh.getLastRow()) sh.getRange(1, 1, 1, REC_OPEN_HEADERS.length).setValues([REC_OPEN_HEADERS]); return sh; }
+function recOpen_(ss) { const sh = ss.getSheetByName('Open saves'), last = sh ? sh.getLastRow() : 0; if (last < 2) return [];
+  return sh.getRange(2, 1, last - 1, 4).getDisplayValues().map((r, i) => ({ at: i + 2, op: String(r[0]).trim(), tab: String(r[1]).trim(), ids: String(r[2]).split(' ').filter(Boolean), logAt: Number(r[3]) || 0 })).filter(e => e.op); }
+// an open save's row in Record saves ({ at, r }), checked by its save id and looked for through the whole log if rows moved; null if never logged
+function recLogRow_(ls, e) { const last = ls ? ls.getLastRow() : 0; if (last < 2) return null;
+  if (e.logAt >= 2 && e.logAt <= last) { const r = ls.getRange(e.logAt, 1, 1, REC_LOG_HEADERS.length).getDisplayValues()[0]; if (r[5] === e.op) return { at: e.logAt, r: r }; }
+  const f = ls.getRange(2, 6, last - 1, 1).getDisplayValues(); for (let i = f.length - 1; i >= 0; i--) if (f[i][0] === e.op) return { at: i + 2, r: ls.getRange(i + 2, 1, 1, REC_LOG_HEADERS.length).getDisplayValues()[0] };
+  return null; }
+// an open save with no row in Record saves: never logged when its Log row is still blank (it stopped before its intent, so nothing
+// was written). Otherwise its row was removed by hand: it stays held, and Chris is told once.
+function recNeverLogged_(ls, o) { return !o.logAt; }
+function recLost_(ss, o) { const sh = ss.getSheetByName('Open saves'); if (!sh || /^Log row gone/.test(String(sh.getRange(o.at, 5).getDisplayValues()[0][0]))) return;
+  sh.getRange(o.at, 5).setValue('Log row gone ' + recNow_());
+  tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), 'All',
+    'A save that hadn’t finished (' + o.op + ', ' + o.tab + ') is no longer in Record saves, so I’m keeping its records held. Check them in the ' + o.tab + ' tab, and once they’re right, delete its line in Open saves.', 'Office and Desk', 'Record saves']); }
+function recClose_(ss, op) { const sh = ss.getSheetByName('Open saves'); if (!sh) return;
+  recOpen_(ss).filter(e => e.op === op).reverse().forEach(e => sh.deleteRow(e.at)); }
 function recMark_(ls, at, state) { ls.getRange(at, 9, 1, 2).setValues([[state, "'" + recNow_()]]); }   // State and Updated, one write
 // one record's planned cells ([column, value, text]), side-by-side cells as one write; typed words always stay text
 function recWriteRow_(sh, row, cells) { const runs = [];
@@ -1699,23 +1722,25 @@ function recFinish_(ss, ls, e) {
   if (state === 'saved') {
     const hub = p.hub ? ss.getSheetByName('Hub done') : null;   // the Office's own log of what was handled; never created here
     if (hub && !recHubHas_(hub, String(r[5]))) hub.appendRow(["'" + recNow_(), p.hub[0], p.hub[1] + ' · save:' + r[5], p.hub[2]]);
-    recMark_(ls, e.at, 'done'); state = 'done';
+    recMark_(ls, e.at, 'done'); state = 'done'; recClose_(ss, String(r[5]));
   }
   return { state: state === 'done' ? 'done' : 'conflict' };
 }
 // The engine's pass: finish every save that stopped part way. The caller holds the script lock (ripple_, syncShowings, record_).
-function recSettle_() { const ss = book_(), ls = ss.getSheetByName('Record saves'); if (!ls) return 0; let n = 0;
-  recLog_(ls).forEach(e => { if (!/^(pending|saved)$/.test(String(e.r[8]).trim())) return;
+function recSettle_() { const ss = book_(), ls = ss.getSheetByName('Record saves'); let n = 0;
+  recOpen_(ss).forEach(o => { const e = recLogRow_(ls, o), st = e ? String(e.r[8]).trim().toLowerCase() : '';
+    if (!e && !recNeverLogged_(ls, o)) { recLost_(ss, o); return; }   // its log row was removed by hand: held, and Chris is told
+    if (!e || st === 'done' || st === 'checked') { recClose_(ss, o.op); return; }   // never logged (so nothing was written), finished, or Chris checked it
+    if (!/^(pending|saved)$/.test(st)) return;   // a conflict waits for Chris
     try { recFinish_(ss, ls, e); n++; }
     catch (x) { console.log('recSettle_: ' + x);   // the Sheet refused it (a protected cell, a dropdown): tried each pass; after an hour it's a conflict Chris sees
       try { const p = JSON.parse(e.r[10] || '{}'); if (p.t && Date.now() - p.t > 3600e3) { recMark_(ls, e.at, 'conflict'); recNotice_(ss, e.r, p, 'the Sheet kept refusing it (' + String((x && x.message) || x).slice(0, 120) + ')'); } } catch (y) { } } });
   return n; }
-// Records the queue and ripple must leave alone: in a save that is pending or a conflict, unless a later save of that record finished
-// (or Chris wrote Checked). { tab: { id: 1 } }
-function recHeld_(ss) { const held = {}, ls = ss.getSheetByName('Record saves'), last = ls ? ls.getLastRow() : 0; if (last < 2) return held;
-  const from = Math.max(2, last - REC_LOG_SCAN + 1);
-  ls.getRange(from, 3, last - from + 1, 7).getDisplayValues().forEach(r => { const st = String(r[6]).trim().toLowerCase(), m = held[r[0]] = held[r[0]] || {};   // C Tab .. I State only
-    String(r[1]).split(' ').filter(Boolean).forEach(id => { if (st === 'pending' || st === 'conflict') m[id] = 1; else delete m[id]; }); });
+// Records the queue and ripple must leave alone: every record an open save names (pending, saved or a conflict), until that save is done or
+// Chris writes Checked; a record two open saves name stays held until both are. { tab: { id: 1 } }
+function recHeld_(ss) { const held = {}, ls = ss.getSheetByName('Record saves');
+  recOpen_(ss).forEach(o => { const e = recLogRow_(ls, o), st = e ? String(e.r[8]).trim().toLowerCase() : 'pending';   // listed, not logged yet: in flight
+    if (st === 'done' || st === 'checked') return; const m = held[o.tab] = held[o.tab] || {}; o.ids.forEach(id => { m[id] = 1; }); });
   return held; }
 // a tab's rows as just read (header first) with every held record blanked, row positions kept; read the rows first, then this
 function recHide_(ss, tab, rows) { const t = REC_TABS[tab]; if (!t || !rows || rows.length < 2) return rows; const m = recHeld_(ss)[tab];
@@ -1733,7 +1758,10 @@ function record_(d) {
     const answer = (fin, ids, what, same) => { const now = recRead_(sh, t), recs = ids.map(id => now.findIndex((r, i) => i > 0 && recIdOf_(tab, r) === id)).filter(i => i > 0).map(i => view(now, i));
       return fin.state === 'done' ? { ok: true, same: same, what: what, records: recs } : { ok: false, conflict: true, unsure: true, same: same, reason: REC_CONFLICT, records: recs }; };
     // the same save id again: finish it if it stopped part way, then answer as it stands; never a second write
-    const prior = recLog_(ss.getSheetByName('Record saves')).filter(e => e.r[5] === op).pop();
+    const open = recOpen_(ss).filter(o => o.op === op)[0], prior = open ? recLogRow_(ss.getSheetByName('Record saves'), open) : recLog_(ss.getSheetByName('Record saves')).filter(e => e.r[5] === op).pop();
+    if (open && !prior && !recNeverLogged_(ss.getSheetByName('Record saves'), open)) return refuse('held', REC_HELD);   // its log row was removed by hand
+    if (open && !prior) recClose_(ss, op);   // listed but never logged: it stopped before its intent, so nothing was written; plan it afresh
+    if (open && prior && /^(done|checked)$/i.test(String(prior.r[8]).trim())) recClose_(ss, op);   // finished, but stopped before it left the list
     if (prior) {
       if (prior.r[6] !== sig) return refuse('reused', 'This save id was already used for something else. Refresh, then try again.');
       const st = String(prior.r[8]).trim(), fin = /^(pending|saved)$/.test(st) ? recFinish_(ss, ss.getSheetByName('Record saves'), prior) : { state: st === 'done' ? 'done' : 'conflict' };
@@ -1744,6 +1772,8 @@ function record_(d) {
     const lsh = d.kind === 'offer' ? ss.getSheetByName('Listings') : null, listings = lsh && lsh.getLastRow() ? lsh.getDataRange().getDisplayValues() : [];
     const plan = recPlan_(d, { [tab]: rows, Listings: listings }, { who: d.who, now: Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm:ssXXX") });   // a time with its offset, so quiet hours read it exactly
     if (!plan.ok) return { ok: false, nowrite: true, changed: plan.code === 'changed' || plan.code === 'twice', code: plan.code, reason: plan.reason };
+    const held = recHeld_(ss)[tab] || {};   // a save that couldn't finish still names one of these records: never plan over part-written rows
+    if (plan.targets.some(i => held[recIdOf_(tab, rows[i])])) return refuse('held', REC_HELD);
     // every record this save touches gets its Record id first (the header too, the first time); an id never changes a record's version
     recHeader_(sh, t, rows);
     const ids = plan.targets.map(i => { let id = recIdOf_(tab, rows[i]); if (!id) { id = recNewId_(); sh.getRange(i + 1, t.id).setValue(id); rows[i][t.width] = id; } return id; });
@@ -1753,8 +1783,10 @@ function record_(d) {
         cells: plan.cells.filter(c => c.at === i).map(c => [c.col, String(c.value), c.text ? 1 : 0]) })) };
     // the intent, durable before any record changes
     const ls = recLogTab_(ss), row = [new Date(), d.kind, tab, ids.join(' '), "'" + plan.what, op, sig, me, 'pending', "'" + recNow_(), JSON.stringify(p)];
+    const os = recOpenTab_(ss); os.appendRow([op, tab, ids.join(' '), '', "'" + recNow_()]); const oat = os.getLastRow();   // listed first, so it can't be forgotten
     ls.appendRow(row); SpreadsheetApp.flush();
     const e = { at: ls.getLastRow(), r: row.map(v => typeof v === 'string' ? v.replace(/^'/, '') : v) };
+    os.getRange(oat, 4).setValue(e.at);   // logged: from here a missing log row means it was removed, never that it wasn't written
     // rule 22 is unchanged: the Office and Desk redraw from this answer; Listings, the seller portal and the pages follow at the engine's
     // next pass (ripple_, within 15 minutes, or when a screen opens). This op writes only the records it names.
     return answer(recFinish_(ss, ls, e), ids, plan.what, false);
@@ -1922,6 +1954,17 @@ function freshen_() {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(3000)) return;
   try { ripple_(); } catch (e) { console.log('freshen: ' + e); } finally { lock.releaseLock(); }
 }
+// R6: the short key (number and street) is only where to look; a home is its whole address (directional, unit, city).
+// recIdentity_(Listings rows, header dropped) -> { key: { home, skip: [] } | { amb: 'address; address', quiet } }: amb when two different
+// homes still on the market share the key (a sold or withdrawn neighbor never blocks a new listing; quiet when none is on the market).
+const REC_OFF_MARKET = /sold|closed|expired|withdrawn|cancel/i;
+function recIdentity_(listings) { const by = {}, idn = {};
+  (listings || []).forEach(r => { if (!r || !r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]); (by[k] = by[k] || []).push(r.map(v => String(v))); });
+  Object.keys(by).forEach(k => { const on = by[k].filter(r => !REC_OFF_MARKET.test(r[3])), use = on.length ? on : by[k], hs = recHomes_(use);
+    idn[k] = hs.length > 1 ? { amb: use.map(r => r[0] + (r[1] ? ', ' + r[1] : '')).filter((v, i, a) => a.indexOf(v) === i).sort().join('; '), quiet: !on.length } : { home: hs[0] || null, skip: [] }; });
+  return idn; }
+// whether an address under key k is that key's one home (its whole address fits; a ZIP after it is fine)
+function recFits_(idn, k, s) { const d = idn[k]; return !!d && !d.amb && (!d.home || !!recOwner_([d.home], String(s || '')).h); }   // a home whose address can't be read in full: the key alone, as before
 function ripple_() {
   try { recSettle_(); } catch (e) { console.log('recSettle_: ' + e); }   // R6: finish any save that stopped part way (the caller holds the lock)
   const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? recHide_(ss, n, sh.getDataRange().getValues()) : []; };   // and leave held records alone
@@ -1930,25 +1973,38 @@ function ripple_() {
   const tz = 'America/Los_Angeles', today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), seen = {};
   tab_('To do', TODO_HEADERS).getDataRange().getValues().slice(1).forEach(r => { seen[r[4]] = 1; });
   const now = {}, put = (k, a) => (now[k] = now[k] || { a: a });
-  get('Listings').slice(1).forEach(r => { if (!r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]), o = put(k, String(r[0]));
+  // R6: under a key two different homes on the market share, nothing moves on its own: that key keeps its last state and Chris is told
+  // once. A listing row, offer, deal, seller row or timeline line under a key counts for that home only when its whole address fits it.
+  const idn = recIdentity_(get('Listings').slice(1)), fits = (k, s) => recFits_(idn, k, s);
+  const skip = (k, s) => { const l = idn[k] && idn[k].skip; if (l && l.indexOf(String(s)) < 0) l.push(String(s)); };
+  get('Listings').slice(1).forEach(r => { if (!r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]); if (idn[k] && idn[k].home && !fits(k, r[0])) return;   // an old neighbor's row
+    const o = put(k, String(r[0]));
     o.status = String(r[3] || ''); o.price = Number(String(r[2] || '').replace(/[^\d.]/g, '')) || 0; o.page = String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, ''); });
   const ohBy = {}, ohLast = {}; get('Open houses').slice(1).forEach(r => { if (r[0]) ohLast[r[0]] = r; });   // latest row per open house: a later "Canceled" row cancels it
   Object.keys(ohLast).forEach(id => { const r = ohLast[id]; if (!/cancel/i.test(String(r[5] || ''))) (ohBy[String(r[1])] = ohBy[String(r[1])] || []).push(String(r[0]) + '|' + r[2] + ' ' + r[3]); });
   Object.values(now).forEach(o => { o.oh = (ohBy[o.page] || []).sort(); });
   get('Offers').slice(1).forEach(r => { if (!r[1]) return; const k = homeKey_(r[1]); if (!now[k]) return;
-    if (/accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || ''))) now[k].accepted = 1; });
-  get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''); if (/closed|sold/i.test(st)) now[k].closed = 1; else if (/pending|contract|mutual/i.test(st)) now[k].accepted = 1; });   // one status per home: a deal marked pending counts too
+    if (/accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || ''))) { if (fits(k, r[1])) now[k].accepted = 1; else skip(k, r[1]); } });
+  get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''), a = r[1] || r[0];
+    if (/closed|sold|pending|contract|mutual/i.test(st) && !fits(k, a)) { if (!/closed|sold/i.test(st)) skip(k, a); return; }   // another home's deal under the same short key (a closed one is just history)
+    if (/closed|sold/i.test(st)) now[k].closed = 1; else if (/pending|contract|mutual/i.test(st)) now[k].accepted = 1; });   // one status per home: a deal marked pending counts too
+  get('Sellers').slice(1).forEach(r => { const k = homeKey_(r[2]); if (r[2] && now[k] && !/closed/i.test(String(r[5] || '')) && !fits(k, r[2])) skip(k, r[2]); });
   get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) now[k].appt = String(r[11]); if (/ready|deliver/i.test(r[2])) now[k].photos = 1; });
   Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
+  Object.keys(now).forEach(k => { const d = idn[k]; if (!d) return;   // R6: two homes under one short key: that key stays as it was
+    if (d.amb) now[k] = Object.assign({}, prev[k] || {}, { a: now[k].a, amb: d.quiet ? '' : d.amb, held: 1 }); else if (d.skip.length) now[k].skip = d.skip.slice().sort().join('; '); });
   { const m = recHeld_(ss).Offers || {}, osh = ss.getSheetByName('Offers');   // R6: a home whose offer save is in flight or a conflict stays as it was, until it's settled
     if (osh && Object.keys(m).length) osh.getDataRange().getValues().slice(1).forEach(r => { const k = homeKey_(r[1]); if (!m[String(r[REC_TABS.Offers.width] || '').trim()] || !now[k]) return;
-      if (prev[k]) now[k] = Object.assign({}, prev[k], { a: now[k].a }); else delete now[k]; }); }
-  if (first) { bigPut_(props, 'ripple', JSON.stringify(now)); return; }
+      now[k] = Object.assign({}, prev[k] || {}, { a: now[k].a, amb: now[k].amb, skip: now[k].skip, held: 1 }); }); }
+  if (first) { bigPut_(props, 'ripple', JSON.stringify(now, (key, v) => key === 'amb' || key === 'skip' || key === 'held' ? undefined : v)); return; }   // (shared-key notices still go out on the next pass)
   const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm"), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);
-  const sellers = tab_('Sellers', SELLER_HEADERS), sv = sellers.getDataRange().getValues(), sRow = k => { for (let i = 1; i < sv.length; i++) if (sv[i][2] && homeKey_(sv[i][2]) === k) return i + 1; return 0; };
-  const listingsSh = ss.getSheetByName('Listings'), lv = listingsSh ? listingsSh.getDataRange().getValues() : [], lRow = k => { for (let i = 1; i < lv.length; i++) if (lv[i][0] && homeKey_(lv[i][0]) === k && !/removed/i.test(lv[i][3])) return i + 1; return 0; };
-  const tl = tab_('Seller timeline', TIMELINE_HEADERS), tlv = tl.getDataRange().getValues(), hasTl = (a, m) => tlv.some(r => homeKey_(r[1]) === homeKey_(a) && new RegExp(m, 'i').test(String(r[2])));
-  Object.keys(now).forEach(k => { const o = now[k], p = prev[k] || {}, a = o.a, sr = sRow(k), lr = lRow(k);
+  Object.keys(now).forEach(k => { const o = now[k], p = prev[k] || {};   // said once, when it starts or changes
+    if (o.amb && o.amb !== p.amb) log(o.a, 'Two homes share a short address (' + o.amb + '), so I’m not moving either one’s status, seller portal, timeline or posts on my own. Update them by hand while both are listed', ['Office and Desk']);
+    if (o.skip && o.skip !== p.skip) log(o.a, 'A row under ' + o.skip + ' (in Offers, Deals or Sellers) doesn’t match this listing’s whole address, so it isn’t counted for ' + o.a + '. If it’s this home’s, make its address match the Listings tab', ['Offers, Deals or Sellers tab']); });
+  const sellers = tab_('Sellers', SELLER_HEADERS), sv = sellers.getDataRange().getValues(), sRow = k => { for (let i = 1; i < sv.length; i++) if (sv[i][2] && homeKey_(sv[i][2]) === k && fits(k, sv[i][2])) return i + 1; return 0; };
+  const listingsSh = ss.getSheetByName('Listings'), lv = listingsSh ? listingsSh.getDataRange().getValues() : [], lRow = k => { for (let i = 1; i < lv.length; i++) if (lv[i][0] && homeKey_(lv[i][0]) === k && !/removed/i.test(lv[i][3]) && fits(k, lv[i][0])) return i + 1; return 0; };
+  const tl = tab_('Seller timeline', TIMELINE_HEADERS), tlv = tl.getDataRange().getValues(), hasTl = (a, m) => tlv.some(r => homeKey_(r[1]) === homeKey_(a) && fits(homeKey_(a), r[1]) && new RegExp(m, 'i').test(String(r[2])));
+  Object.keys(now).forEach(k => { const o = now[k], p = prev[k] || {}, a = o.a, sr = sRow(k), lr = lRow(k); if (o.held) { delete o.held; return; }
     if (o.pending && !p.pending && !o.closed) {                                   // offer accepted, or marked pending anywhere
       const where = ['Office and Desk'];
       if (lr && !/pending|contract|sold|closed/i.test(listingsSh.getRange(lr, 4).getValue())) { listingsSh.getRange(lr, 4).setValue('Pending'); where.push('Listings: Pending'); }

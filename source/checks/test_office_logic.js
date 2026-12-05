@@ -910,7 +910,63 @@ const clearTests = (async () => {
   check('clears: the Sheet load, coming online, coming back to the screen and Try now all flush', [/if \(out\.done\) flushDone\(\)/.test(html), /addEventListener\('online', \(\) => \{ officeRePing\(\); if \(caps\.mcp\) flushDone\(\)/.test(html), /visible' && caps\.mcp\) flushDone\(\)/.test(html), /a === 'donesync'[^\n]*flushDone\(\)/.test(html)], [true, true, true, true]);
   check('clears: nothing adopts an unbound clear on its own any more', /doneAdopt/.test(html), false);
 })();
-Promise.all([inboxTests, clearTests]).then(() => {
+// R6 · writes that matter go by record identity (Dec 5, 2026). The engine side is tested in source/apps-script/test_records.js;
+// these check the Office uses that one op for every one of these writes, and the lower-risk writes re-read and match first.
+const recordTests = (async () => {
+  const Records = require(path.join(__dirname, '..', 'app', 'src', 'records.js'));
+  check('records: the Office build injects the shared module (one op for the Office and the Desk)', [/\/\*__RECORDS__\*\//.test(html), /__RECORDS__/.test(fs.readFileSync(path.join(__dirname, '..', 'office', 'inject_sites.py'), 'utf8'))], [true, true]);
+  check('records: no offer status is written by row number any more', /Offers!J' \+/.test(html), false);
+  check('records: no marketing change status or note is written by row number', /'Marketing changes'!(?:D|E)" \+ row/.test(html), false);
+  check('records: offerSetStatus uses the record op with every offer on the home, as the offers sheet drew them', [/Records\.save\(\{ kind: 'offer', address: a, accept: acc \? acc\.ref : null, seen: d\.seen \}, recHost\(\)\)/.test(grab('offerSetStatus')), /offersSheet\(a, openOthers\) \{ const l = [^\n]*rs = offerSeen\(a\)\.shown,/.test(html)], [true, true]);
+  check('records: Approve and Not quite on a marketing change both use it, with the record each button was drawn for', [(html.match(/Records\.save\(\{ kind: 'mchange', ref, status: /g) || []).length, (html.match(/data-act="mchg" data-row="\$\{i \+ 2\}" \$\{mchRefAttrs\(r\)\}/g) || []).length], [2, 4]);
+  // the offers sheet keeps what it drew; an offer listed under another spelling of the address says so instead of failing as "changed" every time
+  { const head = ['Received', 'Address', 'Buyers', 'Agent', 'Brokerage', 'Price', 'Financing', 'EM', 'Credit', 'Status'], o = (w, a, st) => ['2026-12-01', a, 'B (' + w + ')', '', '', 1, '', '', '', st || 'Received'];
+    const mk = (offers, listings) => { const S = { sheet: { offers, listings: listings || [] } }, sent = [];
+      const hk = new Function('return ' + grab('hk'))(), sameHome = new Function('hk', 'return ' + grab('sameHome'))(hk);
+      const offersFor = new Function('S', 'sameHome', 'return ' + grab('offersFor'))(S, sameHome), offerRowNo = new Function('S', 'return ' + grab('offerRowNo'))(S), offerWho = new Function('return ' + grab('offerWho'))();
+      const R = Object.assign({}, Records, { save: req => { sent.push(req); return Promise.resolve({ ok: true, records: [] }); } });
+      const f = new Function('S', 'Records', 'offersFor', 'offerRowNo', 'offerWho', 'recHost', 'recApply', 'const OFFER_SEEN = {};\n' + grab('offerSeen') + '\nasync ' + grab('offerSetStatus') + '\nreturn { offerSeen, offerSetStatus, OFFER_SEEN };')(S, R, offersFor, offerRowNo, offerWho, () => ({}), () => {});
+      return Object.assign(f, { S, sent }); };
+    const a = mk([o('Ana', '19917 145th St E'), o('Ben', '19917 145th St E')]); a.offerSeen('19917 145th St E');
+    const ben = a.OFFER_SEEN['19917 145th St E'].refs.find(p => p.n === 3);
+    a.S.sheet.offers = [o('Cy', '19917 145th St E'), o('Ana', '19917 145th St E'), o('Ben', '19917 145th St E')];   // a quiet refresh: row 3 is now Ana
+    const r1 = await a.offerSetStatus('19917 145th St E', 3);
+    check('records: after a quiet refresh, the tap still sends the offer the sheet drew (Ben), and the offers it showed', [r1.ok, a.sent[0].accept.ver === ben.ref.ver, a.sent[0].seen.length], [true, true, 2]);
+    const b = mk([o('Ana', '19917 145th St E'), o('Ben', '19917 E 145th St')]); b.offerSeen('19917 145th St E');
+    const r2 = await b.offerSetStatus('19917 145th St E', 2);
+    const c = mk([o('Tee', '9 Elm St Tacoma'), o('Ren', '9 Elm St Renton')], [['Address', 'City'], ['9 Elm St', 'Tacoma'], ['9 Elm St', 'Renton']]); c.offerSeen('9 Elm St');
+    const r3 = await c.offerSetStatus('9 Elm St', 2);
+    check('records: two listings at one street address (different cities): says so, sends nothing, never touches the other listing', [r3.ok, /More than one listing/.test(r3.message), c.sent.length], [false, true, 0]);
+    check('records: an offer under another spelling of the address: says which one and how to fix it, sends nothing', [r2.ok, r2.nowrite, r2.message, b.sent.length], [false, true, 'The Offers tab has Ben under an address I can’t match to one listing. Make it match the Listings tab (unit and city too), then refresh.', 0]);
+    const e = mk([o('East', '4242 Practice Ln E'), o('West', '4242 Practice Ln W')], [['Address', 'City'], ['4242 Practice Ln E', 'Bonney Lake'], ['4242 Practice Ln W', 'Bonney Lake']]);
+    const sv = e.offerSeen('4242 Practice Ln E'), r4 = await e.offerSetStatus('4242 Practice Ln E', 2);
+    check('records: E and W share a house number: E’s sheet lists only E’s offer, and its save goes through with only E’s offer', [sv.shown.map(r => r[2]), r4.ok, e.sent[0] && e.sent[0].seen.length], [['B (East)'], true, 1]); }
+  check('records: the improvement loop gets the op from the Office', /ImproveUI\.init\(\{ call: tool, record: req => Records\.save\(req, recHost\(\)\)/.test(html), true);
+  check('records: the Office reads the Record id columns on their own, never stopping its tabs loading', [/offers: \['Offers', 'Offers!R1:R300'\]/.test(html), /'Marketing changes'!H1:H400/.test(html), /offers: 'Offers!A1:Q300'/.test(html)], [true, true, true]);
+  check('records: the Hub done line for offers is written by the op, not the screen', /offer-status:' \+ hk/.test(html), false);
+  check('records: office mode goes to the engine, claude.ai to the connector', /engine: S\.officeMode \? recEngine : null, call: tool/.test(grab('recHost')), true);
+  check('records: the agent’s name comes from the profile, not typed into the op', /who: String\(AGENT_NAME_OFFICE/.test(grab('recHost')), true);
+  // a change since the load says the plain words and loads again; an unconfirmed save never re-enables the button for a blind retry
+  { const recFailed = new Function('toast', 'loadSheet', 'render', grab('recFailed') + '; return recFailed;'), said = [], reopened = [];
+    const f = recFailed(m => said.push(m), () => Promise.resolve(), () => {});
+    const b1 = { disabled: true }, b2 = { disabled: true }, b3 = { disabled: true };
+    f({ changed: true, nowrite: true, message: Records.CHANGED }, () => reopened.push(1), b1);
+    f({ unsure: true, message: 'I couldn’t confirm this saved. Refresh and check it before you tap again.' }, () => {}, b2);
+    f({ busy: true, nowrite: true, message: 'Busy for a moment. Try again.' }, () => {}, b3, 'Ben accepted');
+    await new Promise(r => setTimeout(r, 0));
+    check('records: changed: “This changed since you opened it. Refresh.”, and it loads again', [said[0], reopened.length], ['This changed since you opened it. Refresh.', 1]);
+    check('records: unsure keeps the button off (no blind second tap); not written brings it back', [b1.disabled, b2.disabled, b3.disabled, b3.textContent], [true, true, false, 'Ben accepted']); }
+  // the plan the Office sends for an offer, on a loaded Sheet with a row inserted above since: still the right offer
+  { const head = ['Received', 'Address', 'Buyers', 'Agent', 'Brokerage', 'Price', 'Financing', 'EM', 'Credit', 'Status'], o = (w, st) => ['2026-12-01', '19917 145th St E', 'B (' + w + ')', '', '', 1, '', '', '', st || 'Received'];
+    const loaded = [head, o('Ana'), o('Ben')], now = [head, ['2026-11-30', '100 Other St', 'X (Zed)', '', '', 1, '', '', '', 'Received'], o('Ana'), o('Ben')];
+    const live = Records.offersOn(loaded, '19917 145th St E', []).at, p = Records.plan({ kind: 'offer', address: '19917 145th St E', accept: Records.ref('Offers', loaded[2]), seen: live.map(i => Records.ref('Offers', loaded[i])) }, { Offers: now }, { who: 'Chris' });
+    check('records: the plan finds Ben where he is now (row 4), not where he was loaded (row 3)', [p.ok, p.cells.map(c => [c.at + 1, c.value])], [true, [[3, 'Not accepted'], [4, 'Accepted']]]); }
+  // lower-risk writes: re-read and match before writing (O33 buyer stage, O25 open house feedback)
+  check('records: a buyer’s stage is written to the row found now by code and the stage shown', [/Buyers!E' \+ at/.test(html), /Buyers!E' \+ bb\.row/.test(html), /String\(hits\[0\]\[0\]\[4\] \|\| 'Getting started'\) === bb\.stage/.test(grab('buyerRowNow'))], [true, false, true]);
+  { const fb = grab('feedbackSheet'), reread = fb.indexOf("const now = rows(await tool('Google Sheets', 'get_values'"), write = fb.indexOf("'Open house feedback'!F${at[k]}"), log = fb.indexOf("await append('Showings'");
+    check('records: feedback is re-read and matched first; the sellers’ Showings rows go before the card is marked shared (as before R6)', [reread > 0 && reread < log, log < write, /'Open house feedback'!F\$\{o\.x\.row\}/.test(fb)], [true, true, false]); }
+})();
+Promise.all([inboxTests, clearTests, recordTests]).then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Office logic: all ' + checks + ' passed');
 });

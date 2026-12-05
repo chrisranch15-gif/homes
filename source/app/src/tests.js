@@ -464,6 +464,34 @@ var LCTests = (function () {
     return { pass: ok, detail: 'A bare “ok”, or a record with other words, another save id or version, stays “will sync”' };
   });
 
+  /* R6 — writes that matter go by record identity (the same op as the Office; source/app/src/records.js) */
+  var REC = typeof Records !== 'undefined' ? Records : (typeof require === 'function' ? require('./records.js') : null);
+  function recSheet() { var h = ['Received', 'Address', 'Buyers', 'Agent', 'Brokerage', 'Price', 'Financing', 'EM', 'Credit', 'Status'];
+    var o = function (w, st) { return ['2026-12-01', '19917 145th St E', 'B (' + w + ')', '', '', 1, '', '', '', st || 'Received']; };
+    return { loaded: [h, o('Ana'), o('Ben')], o: o, h: h }; }
+  test('Record identity', 'Mark accepted reaches the offer the Desk showed, even after a row is inserted above', function () {
+    var x = recSheet(), live = REC.offersOn(x.loaded, '19917 145th St E', []).at, now = [x.h, ['2026-11-30', '100 Other St', 'X (Zed)', '', '', 1, '', '', '', 'Received'], x.o('Ana'), x.o('Ben')];
+    var p = REC.plan({ kind: 'offer', address: '19917 145th St E', accept: REC.ref('Offers', x.loaded[2]), seen: live.map(function (i) { return REC.ref('Offers', x.loaded[i]); }) }, { Offers: now }, { who: 'Chris' });
+    var ok = p.ok && p.cells.length === 2 && p.cells[1].at === 3 && p.cells[1].value === 'Accepted' && p.cells[0].at === 2 && p.cells[0].value === 'Not accepted';
+    return { pass: ok, detail: 'Ben is accepted at Sheet row 4 where he is now; the inserted row is never touched' };
+  });
+  test('Record identity', 'A record changed since the Desk loaded is refused, with nothing to write', function () {
+    var x = recSheet(), live = REC.offersOn(x.loaded, '19917 145th St E', []).at, now = x.loaded.map(function (r) { return r.slice(); }); now[2][5] = 2;
+    var p = REC.plan({ kind: 'offer', address: '19917 145th St E', accept: REC.ref('Offers', x.loaded[2]), seen: live.map(function (i) { return REC.ref('Offers', x.loaded[i]); }) }, { Offers: now }, { who: 'Chris' });
+    var m = REC.plan({ kind: 'mchange', ref: REC.ref('Marketing changes', ['a', 'b', 'c', 'd', 'Ready', '', '']), status: 'Approved' }, { 'Marketing changes': [['h'], ['a', 'b', 'c', 'd', 'Ready', '', 'changed']] }, {});
+    return { pass: !p.ok && p.reason === 'This changed since you opened it. Refresh.' && !p.cells && !m.ok && m.code === 'changed', detail: 'Offers and marketing changes: “This changed since you opened it. Refresh.” and no cells' };
+  });
+  test('Record identity', 'A new offer logged since the Desk loaded stops Mark accepted', function () {
+    var x = recSheet(), live = REC.offersOn(x.loaded, '19917 145th St E', []).at, now = x.loaded.concat([x.o('Cy')]);
+    var p = REC.plan({ kind: 'offer', address: '19917 145th St E', accept: REC.ref('Offers', x.loaded[1]), seen: live.map(function (i) { return REC.ref('Offers', x.loaded[i]); }) }, { Offers: now }, {});
+    return { pass: !p.ok && p.code === 'changed', detail: 'The comparison he saw is out of date, so nothing is marked' };
+  });
+  test('Record identity', 'The answer’s name comes from the agent profile', function () {
+    var rows = [['h'], ['2026-12-03', 'PX', '19917 145th St E', '', 'When?', '', '', '', 'For Chris', '', '']];
+    var p = REC.plan({ kind: 'answer', ref: REC.ref('Seller questions', rows[1]), text: 'Tuesday.' }, { 'Seller questions': rows }, { who: 'Dana' });
+    return { pass: p.ok && p.cells[1].value === 'Dana' && p.cells[2].value === 'Answered' && p.cells[0].text === true, detail: 'Answered by Dana (from the profile), the words kept as text' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

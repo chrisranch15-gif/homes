@@ -199,7 +199,7 @@ function photoLayout_(page) { // the agent's photo order, hidden photos and feat
 function pageStatus_(page) {
   page = String(page || '').trim().toLowerCase(); if (!page) return { ok: false };
   const cache = CacheService.getScriptCache(), hit = cache.get('st:' + page); if (hit) return JSON.parse(hit);
-  const ss = book_(), vals = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues().slice(1) : []; };
+  const ss = book_(), vals = n => { const sh = ss.getSheetByName(n); return sh ? recHide_(ss, n, sh.getDataRange().getValues()).slice(1) : []; };   // R6: held records left alone
   const row = vals('Listings').filter(r => !/removed/i.test(String(r[3] || '')) && String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, '').toLowerCase() === page).pop();
   let stage = 'live', label = '';
   if (row) { const k = homeKey_(row[0]), st = String(row[3] || '');
@@ -276,6 +276,7 @@ function syncShowings() {
     });
   } finally { lock.releaseLock(); }
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
+  { const l = LockService.getScriptLock(); if (l.tryLock(20000)) { try { recSettle_(); } catch (e) { console.log('recSettle_: ' + e); } finally { l.releaseLock(); } } }   // R6: saves that stopped part way finish before the queue reads them
   try { watch_(); } catch (e) { console.log('watch: ' + e); }
   try { titleWatch_(); } catch (e) { console.log('title: ' + e); }
   try { sendFollowerNotices_(); } catch (e) { console.log('notices: ' + e); }
@@ -343,7 +344,7 @@ function partyMail_(get, live, acceptedOffers, seen) {
   return out;
 }
 function watch_() {
-  const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
+  const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? recHide_(ss, n, sh.getDataRange().getValues()) : []; };   // R6: a save still in flight, or a conflict, is left alone
   const seen = { _seed: !ss.getSheetByName('To do') }; get('To do').slice(1).forEach(r => { seen[r[4]] = 1; });   // the first run only records what's already there (all handled by the old tasks)
   const tz = 'America/Los_Angeles', day = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), hour = Number(Utilities.formatDate(new Date(), tz, 'H'));
   const listings = get('Listings').slice(1).filter(r => r[0] && !/removed/i.test(r[3]));
@@ -484,7 +485,7 @@ function draftLinks_() {
 function dealContactsWatch_() {   // at mutual acceptance: the people on the deal's emails, exact addresses from message headers only (never search previews)
   const p = PropertiesService.getScriptProperties(), last = Number(p.getProperty('dcLast') || 0);
   if (Date.now() - last < 3600 * 1000) return; p.setProperty('dcLast', String(Date.now()));
-  const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
+  const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? recHide_(ss, n, sh.getDataRange().getValues()) : []; };   // R6: a save in flight or a conflict is left alone
   const tz = 'America/Los_Angeles', dom = String(p.getProperty('TITLE_DOMAIN') || 'tapugetsound.com').toLowerCase(), co = String(p.getProperty('TITLE_NAME') || 'Title Alliance Puget Sound');
   const RX = /[\w.+'-]+@[\w.-]+\.[a-z]{2,}/gi, emails = v => (String(v || '').match(RX) || []).map(e => e.toLowerCase());
   const toDate = v => { if (v instanceof Date && !isNaN(v)) return v; const d = v ? new Date(String(v).replace(/^'/, '')) : null; return d && !isNaN(d) ? d : null; };
@@ -1386,6 +1387,7 @@ function officePost_(d) {
       return { ok: false, reason: 'No seller with that code' };
     }
     if (d.op === 'deskNote') return deskNote_(d);            // Desk notes on every signed-in device (office.ranchpnw.com/desk)
+    if (d.op === 'record') return record_(d);                // R6: offer status, marketing change OK, improvement calls, seller answers, by record id
     return { ok: false, reason: 'unknown' };
   } catch (err) { return { ok: false, reason: String(err && err.message || err).slice(0, 300) }; }
 }
@@ -1494,6 +1496,281 @@ function deskNote_(d) {
     SpreadsheetApp.flush(); const after = rows(), got = rec(after.find(x => x.r[2] === note));
     if (!got || got.rev !== rev + 1 || got.op !== op || got.text !== deskNoteClean_(d.text)) return { ok: false, hold: true, unsure: true, reason: 'The Sheet didn\u2019t show this save back.', notes: view(after) };   // written, perhaps: not "nowrite"
     return { ok: true, rev: rev + 1, record: got, notes: view(after) };
+  } finally { lock.releaseLock(); }
+}
+/* ---------- R6 record plan: BEGIN (this block is identical in source/apps-script/Code.gs and source/app/src/records.js; test_records.js checks) ----------
+   Writes that matter (an offer's status, a marketing change's OK, an improvement call, a seller question's answer) find their record by
+   its id, or, before the record has one, by its exact words; check the version (a fingerprint of the record's own cells) the screen read;
+   and only then say which cells change. Nothing here reads or writes the Sheet: the engine (record_) runs this plan under its lock,
+   and the Office and the Desk use the same functions to say which records they showed, so both sides agree on what is meant. */
+const REC_TABS = {
+  'Offers': { width: 17, id: 18 },               // A Received .. Q SOC asked; R Record id
+  'Marketing changes': { width: 7, id: 8 },      // A When .. G Note; H Record id
+  'Improvement review': { width: 14, id: 15 },   // A Week of .. N Undo; O Record id
+  'Seller questions': { width: 11, id: 12 }      // A When asked .. K Source of the answer; L Record id
+};
+const REC_KINDS = { offer: 'Offers', mchange: 'Marketing changes', review: 'Improvement review', answer: 'Seller questions' };
+const REC_ID = /^rec-[a-z0-9]{8,32}$/, REC_CHANGED = 'This changed since you opened it. Refresh.';
+const REC_CONFLICT = 'This changed while it was saving, so I stopped. Check it in the Sheet before you tap again.', REC_OFFICE = 'Open the Office to do this.';
+const REC_CALLS = /^(Approve|Not quite|None of these|I don't understand|Skip|Picked [A-D])$/;
+function recCells_(row, width) { const out = []; for (let i = 0; i < width; i++) { const v = row ? row[i] : ''; out.push(v === null || v === undefined ? '' : String(v)); } return out; }
+// the record's version: a 53-bit fingerprint of its own cells (never its id), as the Sheet displays them
+function recFp_(row, width) {
+  const s = JSON.stringify(recCells_(row, width)); let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 'v' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+function recIdOf_(tab, row) { const id = String((row && row[REC_TABS[tab].width]) || '').trim(); return REC_ID.test(id) ? id : ''; }
+// what a screen sends for a record it shows: its id (blank until the engine gives it one) and the version it read
+function recRef_(tab, row) { return { id: recIdOf_(tab, row), ver: recFp_(row, REC_TABS[tab].width) }; }
+function recHome_(s) { const m = String(s || '').toLowerCase().replace(/street/g, 'st').replace(/[^a-z0-9 ]/g, ' ').match(/^\s*(\d+)\s+(\S+)(?:\s+(\S+))?/); return m ? m.slice(1).filter(Boolean).join(' ') : ''; }
+function recAccepted_(st) { st = String(st || ''); return /accept|mutual|pending|under contract/i.test(st) && !/not accepted|unaccepted/i.test(st); }
+function recWho_(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
+// Which listing an offer belongs to: the whole address, word for word after the usual short forms (unit, city and direction included),
+// never just the number and street. Listings rows of one home (re-entered, or a city left blank or written longer) are one home. Each
+// offer goes to the one home it fits best; an offer that fits two equally, or none though it has the home's number, is unclear, and a
+// save on that home is refused until the Offers tab says which.
+const REC_SHORT = { street: 'st', avenue: 'ave', av: 'ave', road: 'rd', drive: 'dr', lane: 'ln', court: 'ct', place: 'pl', boulevard: 'blvd', highway: 'hwy', parkway: 'pkwy', terrace: 'ter',
+  circle: 'cir', north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', apartment: 'unit', apt: 'unit', suite: 'unit', ste: 'unit', washington: 'wa' };
+function recAddr_(s) { const out = []; String(s || '').toLowerCase().replace(/#/g, ' unit ').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).forEach(w => { if (!w) return; w = REC_SHORT[w] || w;
+  if (!(w === 'unit' && out[out.length - 1] === 'unit')) out.push(w); }); return out.join(' '); }
+function recTok_(s) { const a = recAddr_(s); return a ? a.split(' ') : []; }
+function recPre_(x, y) { if (x.length > y.length) return false; for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false; return true; }   // y starts with x
+function recCity_(x, y) { const n = Math.min(x.length, y.length, 2); for (let i = 0; i < n; i++) if (x[i] !== y[i]) return false; return true; }   // a blank city agrees with any
+// the Listings tab (A address, B city, D status) as homes: { a: street address words, c: city words }
+function recHomes_(listings) { const out = [];
+  (listings || []).forEach(r => { r = r || []; let a = recTok_(r[0]); const c = recTok_(r[1]);
+    if (a.length < 2 || /^address$/i.test(String(r[0]).trim()) || /removed/i.test(String(r[3] || ''))) return;
+    if (c.length && a.length > c.length + 1 && recPre_(c, a.slice(a.length - c.length))) a = a.slice(0, a.length - c.length);   // "…, Bonney Lake" written in the address too
+    const h = out.find(x => x.a.join(' ') === a.join(' ') && recCity_(x.c, c)); if (h) { if (c.length > h.c.length) h.c = c; } else out.push({ a: a, c: c }); });
+  return out; }
+// the home an address means: { h }, { amb: [homes] } when more than one fits as well, or {} when none does
+function recOwner_(homes, s) { const t = recTok_(s); if (t.length < 2) return {};
+  const score = homes.map(h => recPre_(h.a, t) ? (t[h.a.length] === 'unit' || !recCity_(h.c, t.slice(h.a.length)) ? 0 : 2 + h.a.length)   // the whole street address, then its city if any
+    : recPre_(t, h.a) ? 1 : 0);                                                                                                       // shorter (no direction, say): the weakest fit
+  const top = Math.max.apply(null, [0].concat(score)), best = homes.filter((h, i) => top && score[i] === top);
+  return best.length === 1 ? { h: best[0] } : best.length ? { amb: best } : {}; }
+// the offers that count for a listing (rows: the Offers tab with its header): { at, odd } row indexes, and err when a save must wait
+function recOffersOn_(rows, address, listings) { const homes = recHomes_(listings), want = recOwner_(homes, address);
+  if (recTok_(address).length < 2) return { at: [], odd: [], err: 'This doesn’t say which home.' };
+  if (want.amb) return { at: [], odd: [], err: 'More than one listing matches ' + String(address || '').trim() + '. Make the addresses in the Listings tab tell them apart (unit or city), then refresh.' };
+  const L = want.h || { a: recTok_(address), c: [] }, all = want.h ? homes : homes.concat([L]), at = [], odd = [];
+  for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || []; if (!r[1] || /withdrawn|rejected|expired/i.test(String(r[9] || ''))) continue;
+    const o = recOwner_(all, r[1]);
+    if (o.h === L) at.push(i);
+    else if (o.amb ? o.amb.indexOf(L) >= 0 : !o.h && recTok_(r[1])[0] === L.a[0]) odd.push(i); }   // could be this home, or has its number and fits none
+  return { at: at, odd: odd, err: odd.length ? 'The Offers tab has ' + odd.map(i => recWho_(rows[i])).join(', ') + ' under an address I can’t match to one listing. Make it match the Listings tab (unit and city too), then refresh.' : '' }; }
+// Find the record a screen means. By id when it has one; otherwise the one row whose words are exactly what the screen read.
+function recFind_(tab, rows, ref) {
+  const t = REC_TABS[tab]; if (!t || !ref || typeof ref.ver !== 'string' || typeof ref.id !== 'string') return { err: 'changed' };
+  const hits = [], blank = recFp_([], t.width);   // a blank row is never a record, so a screen that lost its row can't land in an empty one
+  if (ref.ver === blank) return { err: 'changed' };
+  if (ref.id) { for (let i = 1; i < rows.length; i++) if (String((rows[i] || [])[t.width] || '').trim() === ref.id) hits.push(i);
+    if (hits.length !== 1) return { err: hits.length ? 'twice' : 'changed' };
+    return recFp_(rows[hits[0]], t.width) === ref.ver ? { at: hits[0] } : { err: 'changed' }; }
+  for (let i = 1; i < rows.length; i++) if (recFp_(rows[i], t.width) === ref.ver) hits.push(i);
+  return hits.length === 1 ? { at: hits[0] } : { err: hits.length ? 'same' : 'changed' };
+}
+function recText_(s, n) { return String(s == null ? '' : s).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, n); }
+// req: what the screen asked; tabs: { [tab]: display values, header first; Listings for an offer }; ctx: { who, now (the save's time, as text) }.
+// Gives { ok: false, code, reason } (nothing to write), or { ok: true, tab, cells: [{ at, col, value, text }], targets, hub, what }.
+// cells: at = index in rows (Sheet row = at + 1), col = 1-based column; text = keep as typed (never a formula).
+function recPlan_(req, tabs, ctx) {
+  const no = (code, reason) => ({ ok: false, code: code, reason: reason || REC_CHANGED });
+  const who = recText_(ctx && ctx.who, 40).replace(/[^\p{L} .'’-]/gu, '') || 'Agent';
+  const tab = REC_KINDS[req && req.kind]; if (!tab) return no('kind', 'That isn’t something this can save.');
+  const rows = (tabs && tabs[tab]) || [];
+  const one = ref => { const f = recFind_(tab, rows, ref); if (!f.err) return { at: f.at, r: rows[f.at] };
+    return { bad: f.err === 'same' ? no('same', 'Two rows in ' + tab + ' read exactly the same, so I can’t tell which one you meant. Remove the extra one in the Sheet, then refresh.') : no(f.err === 'twice' ? 'twice' : 'changed') }; };
+  const done = (cells, targets, what, hub) => ({ ok: true, tab: tab, cells: cells, targets: targets, what: what, hub: hub || null });
+  if (req.kind === 'offer') {
+    const on = recOffersOn_(rows, req.address, tabs.Listings), k = recHome_(req.address); if (on.err) return no('home', on.err);   // never another listing's offer
+    const live = on.at, seen = Array.isArray(req.seen) ? req.seen : [];
+    if (!seen.length || seen.length !== live.length) return no('changed');   // an offer was logged, withdrawn or moved since the screen loaded
+    const at = []; for (let i = 0; i < seen.length; i++) { const f = one(seen[i]); if (f.bad) return f.bad; if (live.indexOf(f.at) < 0 || at.indexOf(f.at) >= 0) return no('changed'); at.push(f.at); }
+    let acc = -1; if (req.accept) { const f = one(req.accept); if (f.bad) return f.bad; if (at.indexOf(f.at) < 0) return no('changed'); acc = f.at;
+      if (at.some(i => i !== acc && recAccepted_(rows[i][9]))) return no('changed'); }   // another offer is already marked accepted
+    const cells = [], moves = [];
+    at.forEach(i => { const st = String(rows[i][9] || '');
+      const to = acc >= 0 ? (i === acc ? 'Accepted' : /^received|^countered/i.test(st) ? 'Not accepted' : st) : (recAccepted_(st) || /not accepted/i.test(st) ? 'Received' : st);
+      if (to !== st) { cells.push({ at: i, col: 10, value: to }); moves.push(recWho_(rows[i]) + ' → ' + to); } });
+    if (!cells.length) return no('changed');   // nothing would change: the screen is out of date
+    const what = acc >= 0 ? 'offer accepted' : 'offers reopened';
+    return done(cells, at, what + ': ' + moves.join('; '), ['offer-status:' + k, what, moves.join('; ')]);
+  }
+  const f = one(req.ref); if (f.bad) return f.bad;
+  if (req.kind === 'mchange') {
+    if (req.status === 'Approved') return done([{ at: f.at, col: 5, value: 'Approved' }], [f.at], 'Marketing change approved: ' + recText_(f.r[2], 60));
+    const note = recText_(req.note, 1000); if (req.status !== 'Redo' || !note) return no('kind', 'Say what should change.');
+    return done([{ at: f.at, col: 4, value: (String(f.r[3] || '') + ' · ' + who + ': ' + note).replace(/^ · /, '').slice(0, 4000), text: true }, { at: f.at, col: 5, value: 'Redo' }], [f.at], 'Marketing change sent back: ' + recText_(f.r[2], 60));
+  }
+  if (req.kind === 'review') {
+    if (req.undo === true) return done([{ at: f.at, col: 14, value: 'Undo' }], [f.at], 'Improvement undo: ' + recText_(f.r[2], 60));
+    if (!REC_CALLS.test(String(req.call || ''))) return no('kind', 'That isn’t one of the choices.');
+    return done([{ at: f.at, col: 10, value: String(req.call) }, { at: f.at, col: 11, value: recText_(req.note, 1000), text: true }], [f.at], 'Improvement ' + req.call + ': ' + recText_(f.r[2], 60));
+  }
+  // answer: a seller's question, answered (or an auto-answer fixed) in the agent's words
+  const text = recText_(req.text, 2000); if (!text) return no('kind', 'Write the answer first.');
+  return done([{ at: f.at, col: 7, value: text, text: true }, { at: f.at, col: 8, value: who }, { at: f.at, col: 9, value: req.fix ? 'Fixed by ' + who : 'Answered' }, { at: f.at, col: 10, value: String((ctx && ctx.now) || ''), text: true }],
+    [f.at], (req.fix ? 'Answer fixed: ' : 'Answered: ') + recText_(f.r[4], 60));
+}
+// The row as it must read after the save: its cells with the planned values.
+function recAfter_(row, width, cells, at) { const out = recCells_(row, width); cells.forEach(c => { if (c.at === at) out[c.col - 1] = String(c.value); }); return out; }
+// One fingerprint of a request, without its save id or sign-in, so a reused save id with different words is told apart from a retry.
+function recSig_(req) { const keep = {}; ['kind', 'address', 'accept', 'seen', 'ref', 'status', 'note', 'call', 'undo', 'text', 'fix', 'who'].forEach(k => { if (req && req[k] !== undefined) keep[k] = req[k]; });
+  return recFp_([JSON.stringify(keep)], 1); }
+/* ---------- R6 record plan: END ---------- */
+/* ---------- R6 · Writes that matter, by record identity (Dec 5, 2026) ----------
+   op 'record' from the Office and the web Desk: an offer's status (Mark accepted / Not accepted after all), a marketing change's
+   Approve / Not quite, an improvement review call or Undo, and a seller question's answer. Each used to write by the row number the
+   screen loaded, so a row inserted or changed in between could take the write. Now:
+   - the record is found by its Record id (a column at the end of its tab), or, before it has one, by its exact words (recFind_);
+     an offer belongs to a listing by its whole address, unit, city and direction included (recOffersOn_), never by number and street;
+   - the version the screen read (a fingerprint of the record's cells) must still be the version in the Sheet, or nothing is written
+     and the screen says "This changed since you opened it. Refresh.";
+   - it runs under the script lock, so two engine saves never interleave;
+   - every save is a durable intent before any record changes: a "Record saves" row with the save id, the exact record ids, each
+     record's version before and after, and the cells to write (State: pending). Then the rows are written and read back (saved),
+     the Hub done line goes in, tagged with the save id so it's there exactly once (done). A save that stops part way (a timeout, a
+     Sheets error) is finished from that row by a retry with the same save id or by the engine's next pass (recSettle_), and only
+     when every record still reads as it did before or as planned. Otherwise it's a conflict: nothing more is written, it's listed in
+     What happened, and the queue (watch_) and ripple_ leave those records alone until a later save of them finishes or Chris writes
+     Checked in its State;
+   - a save id reused for a different request is refused.
+   A record gets its id the first time one of these saves touches it (the Record id header is added then too, never over anything);
+   recordIds() gives every row one at once when Chris runs it. A hand edit landing mid-save is caught by the version checks, not
+   prevented. Nothing here sends, drafts or publishes. */
+const REC_LOG_HEADERS = ['When', 'Kind', 'Tab', 'Records', 'What', 'Save id', 'Request', 'By', 'State', 'Updated', 'Plan'];
+const REC_LOG_SCAN = 3000;
+function recCol_(n) { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; }
+function recNewId_() { return 'rec-' + String(Utilities.getUuid()).replace(/[^a-z0-9]/gi, '').toLowerCase().slice(0, 16); }
+function recNow_() { return Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'); }
+function recMaxCols_(sh, t) { return typeof sh.getMaxColumns === 'function' ? sh.getMaxColumns() : t.id; }
+// the tab's display values (what the screens read), padded to the Record id column, header first
+function recRead_(sh, t) { const last = sh.getLastRow(), w = Math.min(t.id, recMaxCols_(sh, t)); if (!last) return [];
+  return sh.getRange(1, 1, last, w).getDisplayValues().map(r => { r = r.slice(); while (r.length < t.id) r.push(''); return r; }); }
+// '' when the Record id column is ours (or free); otherwise why nothing may be written there
+function recSetup_(tab, rows) { const t = REC_TABS[tab], head = String((rows[0] || [])[t.id - 1] || '').trim();
+  if (head && head !== 'Record id') return 'Column ' + recCol_(t.id) + ' of the ' + tab + ' tab is used for “' + head.slice(0, 30) + '”, so nothing was saved.';
+  for (let i = 1; i < rows.length; i++) { const v = String(rows[i][t.id - 1] || '').trim(); if (v && !REC_ID.test(v)) return 'Column ' + recCol_(t.id) + ' of the ' + tab + ' tab holds other words, so nothing was saved.'; }
+  return ''; }
+function recHeader_(sh, t, rows) { if (String((rows[0] || [])[t.id - 1] || '').trim()) return;
+  const mc = recMaxCols_(sh, t); if (mc < t.id && typeof sh.insertColumnsAfter === 'function') sh.insertColumnsAfter(mc, t.id - mc);
+  sh.getRange(1, t.id).setValue('Record id'); }
+// the newest rows of the save log, oldest first, each with its Sheet row
+function recLog_(ls) { if (!ls) return []; const last = ls.getLastRow(); if (last < 2) return []; const from = Math.max(2, last - REC_LOG_SCAN + 1);
+  return ls.getRange(from, 1, last - from + 1, REC_LOG_HEADERS.length).getDisplayValues().map((r, i) => ({ at: from + i, r: r })); }
+// the save log, made the first time (its header is written whenever the tab is empty, even if an earlier try stopped right after making it)
+function recLogTab_(ss) { const sh = ss.getSheetByName('Record saves') || ss.insertSheet('Record saves');
+  if (!sh.getLastRow()) sh.getRange(1, 1, 1, REC_LOG_HEADERS.length).setValues([REC_LOG_HEADERS]); return sh; }
+function recMark_(ls, at, state) { ls.getRange(at, 9, 1, 2).setValues([[state, "'" + recNow_()]]); }   // State and Updated, one write
+// one record's planned cells ([column, value, text]), side-by-side cells as one write; typed words always stay text
+function recWriteRow_(sh, row, cells) { const runs = [];
+  cells.slice().sort((a, b) => a[0] - b[0]).forEach(c => { const v = c[2] && c[1] !== '' ? "'" + c[1] : c[1], r = runs[runs.length - 1];
+    if (r && r.col + r.v.length === c[0]) r.v.push(v); else runs.push({ col: c[0], v: [v] }); });
+  runs.forEach(r => sh.getRange(row, r.col, 1, r.v.length).setValues([r.v])); }
+// whether Hub done already has this save's line (its How ends "· save:<save id>")
+function recHubHas_(hub, op) { const last = hub.getLastRow(); if (last < 2 || hub.getLastColumn() < 3) return false; const from = Math.max(2, last - REC_LOG_SCAN + 1);
+  return hub.getRange(from, 3, last - from + 1, 1).getDisplayValues().some(r => String(r[0]).slice(-(op.length + 5)) === 'save:' + op); }
+// a save that couldn't finish: said where Chris looks (What happened, in the Office and the Desk)
+function recNotice_(ss, r, p, why) {
+  tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), String((p && p.home) || 'All'),
+    'A save didn’t finish, because ' + why + '. It was ' + String(r[4]).replace(/:\s*/g, ', ') + '. Check it in the ' + r[2] + ' tab, and once it’s right, write Checked in its State in Record saves.', 'Office and Desk', 'Record saves']); }
+// Finish a save from its log row e ({ at, r }): pending -> rows written and read back -> saved -> Hub done line (once) -> done.
+// The caller holds the script lock. Gives { state: 'done' | 'conflict' }.
+function recFinish_(ss, ls, e) {
+  const r = e.r, tab = String(r[2]), t = REC_TABS[tab], sh = t ? ss.getSheetByName(tab) : null; let p = null; try { p = JSON.parse(r[10]); } catch (x) { }
+  const stop = why => { recMark_(ls, e.at, 'conflict'); recNotice_(ss, r, p, why); return { state: 'conflict' }; };
+  if (!sh || !p || !Array.isArray(p.rows)) return stop('its plan couldn’t be read');
+  let state = String(r[8]).trim();
+  if (state === 'pending') {
+    const find = rows => p.rows.map(x => { const h = []; for (let i = 1; i < rows.length; i++) if (recIdOf_(tab, rows[i]) === x.id) h.push(i); return h.length === 1 ? h[0] : -1; });
+    const rows = recRead_(sh, t), at = find(rows);
+    for (let k = 0; k < p.rows.length; k++) { if (at[k] < 0) return stop('a record it was saving is gone or appears twice');
+      const v = recFp_(rows[at[k]], t.width); if (v !== p.rows[k].old && v !== p.rows[k].new) return stop('a record it was saving changed meanwhile'); }
+    p.rows.forEach((x, k) => { if (recFp_(rows[at[k]], t.width) !== x.new) recWriteRow_(sh, at[k] + 1, x.cells); });   // only what isn't written yet
+    SpreadsheetApp.flush();
+    const after = recRead_(sh, t), now = find(after);
+    if (p.rows.some((x, k) => now[k] < 0 || recFp_(after[now[k]], t.width) !== x.new)) return stop('the Sheet didn’t read back as planned');
+    recMark_(ls, e.at, 'saved'); state = 'saved';
+  }
+  if (state === 'saved') {
+    const hub = p.hub ? ss.getSheetByName('Hub done') : null;   // the Office's own log of what was handled; never created here
+    if (hub && !recHubHas_(hub, String(r[5]))) hub.appendRow(["'" + recNow_(), p.hub[0], p.hub[1] + ' · save:' + r[5], p.hub[2]]);
+    recMark_(ls, e.at, 'done'); state = 'done';
+  }
+  return { state: state === 'done' ? 'done' : 'conflict' };
+}
+// The engine's pass: finish every save that stopped part way. The caller holds the script lock (ripple_, syncShowings, record_).
+function recSettle_() { const ss = book_(), ls = ss.getSheetByName('Record saves'); if (!ls) return 0; let n = 0;
+  recLog_(ls).forEach(e => { if (!/^(pending|saved)$/.test(String(e.r[8]).trim())) return;
+    try { recFinish_(ss, ls, e); n++; }
+    catch (x) { console.log('recSettle_: ' + x);   // the Sheet refused it (a protected cell, a dropdown): tried each pass; after an hour it's a conflict Chris sees
+      try { const p = JSON.parse(e.r[10] || '{}'); if (p.t && Date.now() - p.t > 3600e3) { recMark_(ls, e.at, 'conflict'); recNotice_(ss, e.r, p, 'the Sheet kept refusing it (' + String((x && x.message) || x).slice(0, 120) + ')'); } } catch (y) { } } });
+  return n; }
+// Records the queue and ripple must leave alone: in a save that is pending or a conflict, unless a later save of that record finished
+// (or Chris wrote Checked). { tab: { id: 1 } }
+function recHeld_(ss) { const held = {}, ls = ss.getSheetByName('Record saves'), last = ls ? ls.getLastRow() : 0; if (last < 2) return held;
+  const from = Math.max(2, last - REC_LOG_SCAN + 1);
+  ls.getRange(from, 3, last - from + 1, 7).getDisplayValues().forEach(r => { const st = String(r[6]).trim().toLowerCase(), m = held[r[0]] = held[r[0]] || {};   // C Tab .. I State only
+    String(r[1]).split(' ').filter(Boolean).forEach(id => { if (st === 'pending' || st === 'conflict') m[id] = 1; else delete m[id]; }); });
+  return held; }
+// a tab's rows as just read (header first) with every held record blanked, row positions kept; read the rows first, then this
+function recHide_(ss, tab, rows) { const t = REC_TABS[tab]; if (!t || !rows || rows.length < 2) return rows; const m = recHeld_(ss)[tab];
+  if (!m || !Object.keys(m).length) return rows;
+  return rows.map((r, i) => i && m[String((r || [])[t.width] || '').trim()] ? [] : r); }
+function record_(d) {
+  const refuse = (code, reason) => ({ ok: false, nowrite: true, refused: true, code: code, reason: reason });
+  const tab = REC_KINDS[d.kind]; if (!tab) return refuse('kind', 'That isn’t something this can save.');
+  const op = String(d.opId || ''); if (!/^[A-Za-z0-9-]{8,64}$/.test(op)) return refuse('opid', 'This save has no save id.');
+  const t = REC_TABS[tab], me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase(), sig = recSig_(d);
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, nowrite: true, busy: true, reason: 'Busy for a moment. Try again.' };
+  try {
+    const ss = book_(), sh = ss.getSheetByName(tab); if (!sh) return refuse('tab', 'There’s no ' + tab + ' tab.');
+    const view = (rows, i) => ({ tab: tab, id: recIdOf_(tab, rows[i]), row: i + 1, ver: recFp_(rows[i], t.width), values: recCells_(rows[i], t.width) });
+    const answer = (fin, ids, what, same) => { const now = recRead_(sh, t), recs = ids.map(id => now.findIndex((r, i) => i > 0 && recIdOf_(tab, r) === id)).filter(i => i > 0).map(i => view(now, i));
+      return fin.state === 'done' ? { ok: true, same: same, what: what, records: recs } : { ok: false, conflict: true, unsure: true, same: same, reason: REC_CONFLICT, records: recs }; };
+    // the same save id again: finish it if it stopped part way, then answer as it stands; never a second write
+    const prior = recLog_(ss.getSheetByName('Record saves')).filter(e => e.r[5] === op).pop();
+    if (prior) {
+      if (prior.r[6] !== sig) return refuse('reused', 'This save id was already used for something else. Refresh, then try again.');
+      const st = String(prior.r[8]).trim(), fin = /^(pending|saved)$/.test(st) ? recFinish_(ss, ss.getSheetByName('Record saves'), prior) : { state: st === 'done' ? 'done' : 'conflict' };
+      return answer(fin, String(prior.r[3]).split(' ').filter(Boolean), String(prior.r[4]), true);
+    }
+    recSettle_();   // any other save that stopped part way is finished first, so this one plans on the Sheet as it really is
+    const rows = recRead_(sh, t), bad = recSetup_(tab, rows); if (bad) return refuse('setup', bad);
+    const lsh = d.kind === 'offer' ? ss.getSheetByName('Listings') : null, listings = lsh && lsh.getLastRow() ? lsh.getDataRange().getDisplayValues() : [];
+    const plan = recPlan_(d, { [tab]: rows, Listings: listings }, { who: d.who, now: Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm:ssXXX") });   // a time with its offset, so quiet hours read it exactly
+    if (!plan.ok) return { ok: false, nowrite: true, changed: plan.code === 'changed' || plan.code === 'twice', code: plan.code, reason: plan.reason };
+    // every record this save touches gets its Record id first (the header too, the first time); an id never changes a record's version
+    recHeader_(sh, t, rows);
+    const ids = plan.targets.map(i => { let id = recIdOf_(tab, rows[i]); if (!id) { id = recNewId_(); sh.getRange(i + 1, t.id).setValue(id); rows[i][t.width] = id; } return id; });
+    const first = rows[plan.targets[0]] || [];
+    const p = { t: Date.now(), home: d.kind === 'offer' ? String(d.address || '') : tab === 'Marketing changes' ? String(first[1] || '') : tab === 'Seller questions' ? String(first[2] || '') : 'All',
+      hub: plan.hub, rows: plan.targets.map((i, k) => ({ id: ids[k], old: recFp_(rows[i], t.width), new: recFp_(recAfter_(rows[i], t.width, plan.cells, i), t.width),
+        cells: plan.cells.filter(c => c.at === i).map(c => [c.col, String(c.value), c.text ? 1 : 0]) })) };
+    // the intent, durable before any record changes
+    const ls = recLogTab_(ss), row = [new Date(), d.kind, tab, ids.join(' '), "'" + plan.what, op, sig, me, 'pending', "'" + recNow_(), JSON.stringify(p)];
+    ls.appendRow(row); SpreadsheetApp.flush();
+    const e = { at: ls.getLastRow(), r: row.map(v => typeof v === 'string' ? v.replace(/^'/, '') : v) };
+    // rule 22 is unchanged: the Office and Desk redraw from this answer; Listings, the seller portal and the pages follow at the engine's
+    // next pass (ripple_, within 15 minutes, or when a screen opens). This op writes only the records it names.
+    return answer(recFinish_(ss, ls, e), ids, plan.what, false);
+  } finally { lock.releaseLock(); }
+}
+// One pass that gives every row on the four tabs its Record id. Optional (each save above gives its own record one), and a change
+// to the live Sheet: run it from the editor only with Chris's OK. Each id goes into an empty cell only, checked just before it's written.
+function recordIds() {
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return 'Busy; try again in a minute.';
+  try {
+    return Object.keys(REC_TABS).map(tab => { const sh = book_().getSheetByName(tab), t = REC_TABS[tab]; if (!sh) return tab + ': no tab';
+      const rows = recRead_(sh, t), bad = recSetup_(tab, rows); if (bad) return tab + ': skipped. ' + bad;
+      recHeader_(sh, t, rows); let n = 0;
+      for (let i = 1; i < rows.length; i++) { if (!recCells_(rows[i], t.width).some(v => v !== '') || recIdOf_(tab, rows[i])) continue;
+        const cell = sh.getRange(i + 1, t.id); if (String(cell.getDisplayValue() || '').trim()) continue; cell.setValue(recNewId_()); n++; }
+      return tab + ': ' + n + ' new ids'; }).join(' · ');
   } finally { lock.releaseLock(); }
 }
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
@@ -1646,7 +1923,8 @@ function freshen_() {
   try { ripple_(); } catch (e) { console.log('freshen: ' + e); } finally { lock.releaseLock(); }
 }
 function ripple_() {
-  const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? sh.getDataRange().getValues() : []; };
+  try { recSettle_(); } catch (e) { console.log('recSettle_: ' + e); }   // R6: finish any save that stopped part way (the caller holds the lock)
+  const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? recHide_(ss, n, sh.getDataRange().getValues()) : []; };   // and leave held records alone
   const props = PropertiesService.getScriptProperties(), saved = bigGet_(props, 'ripple'), first = !saved;
   let prev = {}; try { prev = JSON.parse(saved || '{}'); } catch (e) { }
   const tz = 'America/Los_Angeles', today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), seen = {};
@@ -1662,6 +1940,9 @@ function ripple_() {
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''); if (/closed|sold/i.test(st)) now[k].closed = 1; else if (/pending|contract|mutual/i.test(st)) now[k].accepted = 1; });   // one status per home: a deal marked pending counts too
   get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) now[k].appt = String(r[11]); if (/ready|deliver/i.test(r[2])) now[k].photos = 1; });
   Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
+  { const m = recHeld_(ss).Offers || {}, osh = ss.getSheetByName('Offers');   // R6: a home whose offer save is in flight or a conflict stays as it was, until it's settled
+    if (osh && Object.keys(m).length) osh.getDataRange().getValues().slice(1).forEach(r => { const k = homeKey_(r[1]); if (!m[String(r[REC_TABS.Offers.width] || '').trim()] || !now[k]) return;
+      if (prev[k]) now[k] = Object.assign({}, prev[k], { a: now[k].a }); else delete now[k]; }); }
   if (first) { bigPut_(props, 'ripple', JSON.stringify(now)); return; }
   const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm"), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);
   const sellers = tab_('Sellers', SELLER_HEADERS), sv = sellers.getDataRange().getValues(), sRow = k => { for (let i = 1; i < sv.length; i++) if (sv[i][2] && homeKey_(sv[i][2]) === k) return i + 1; return 0; };

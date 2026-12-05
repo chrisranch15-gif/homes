@@ -424,7 +424,10 @@ const I = {
 async function loadSheet() {
   const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
-  await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
+  const idCols = { offers: ['Offers', 'Offers!R1:R300'], mchanges: ['Marketing changes', "'Marketing changes'!H1:H400"] }, ids = {};   // R6: each record's id, read on its own so an older grid without that column still loads
+  await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } })
+    .concat(Object.keys(idCols).map(async k => { try { ids[k] = await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: idCols[k][1] }); } catch (e) { ids[k] = null; } })));
+  Object.keys(idCols).forEach(k => { if (out[k] && ids[k]) Records.withIds(out[k], ids[k], idCols[k][0], false); });
   S.sheet = out; S.at = Date.now();
   try { store('sheet', JSON.stringify({ at: S.at, out })); } catch (e) { }
   if (out.done) flushDone();   // the Sheet answered, so clears that failed earlier can go up now
@@ -927,7 +930,7 @@ async function pageWordsSheet(i) { const r = ((S.sheet && S.sheet.mchanges) || [
   sheet(`<p class="date">${esc(r[1])}</p><h3>New page words</h3><p class="s" style="margin:-4px 0 14px">The sellers answered three questions in their portal. Your marketer wrote the page story and the MLS remarks from their answers. Open each part to read it.</p><div id="pwsel"><p class="s">Loading what the sellers said…</p></div>
     <details style="margin:10px 0"><summary style="cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center">2 · The listing page story <span class="s" style="font-weight:400;margin-left:8px">written by your marketer</span></summary><div style="margin-top:8px">${lede ? `<p style="margin:0 0 10px;font-weight:600;line-height:1.5">${esc(lede)}</p>` : ''}${para(story || (!lede && !mls ? t : ''))}</div></details>
     ${mls ? `<details style="margin:10px 0"><summary style="cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center">3 · Suggested MLS remarks <span class="s" style="font-weight:400;margin-left:8px">${mls.length} characters</span></summary><div style="margin-top:8px">${para(mls)}<button class="pill ghost" type="button" id="pwcopy">Copy the MLS remarks</button></div></details>` : ''}
-    <div class="acts" style="margin-top:14px"><button class="pill" data-act="mchg" data-row="${i + 2}" data-v="Approved">Approve the page words</button><button class="pill ghost" data-act="mchg" data-row="${i + 2}" data-v="Redo">Not quite</button></div>
+    <div class="acts" style="margin-top:14px"><button class="pill" data-act="mchg" data-row="${i + 2}" ${mchRefAttrs(r)} data-v="Approved">Approve the page words</button><button class="pill ghost" data-act="mchg" data-row="${i + 2}" ${mchRefAttrs(r)} data-v="Redo">Not quite</button></div>
     <p class="s" style="margin-top:8px">Approving updates the listing page. The MLS remarks are yours to paste into NWMLS.</p>`);
   const c = $('#pwcopy'); if (c) c.onclick = async () => { try { await navigator.clipboard.writeText(mls); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } };
   try { const f = (await getRaw("'Home facts'!A1:K400")) || [], h = f[0] || [], row = f.slice(1).filter(x => sameHome(x[1], r[1])).pop(), box = $('#pwsel'); if (!box) return;
@@ -962,7 +965,7 @@ function needs() {
       acts: `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">${its.map(a => `<a href="${esc(a.u)}" target="_blank" rel="noopener" title="${esc(a.t)}"><img src="${esc(ASSET_BASE + a.th)}" alt="${esc(a.t)}" style="width:72px;height:90px;object-fit:cover;border-radius:6px"></a>`).join('')}</div><button class="pill" data-act="pendposted" data-k="${esc(p.key)}">I posted them</button>` }); });
   (sh.mchanges || []).forEach((r, i) => { if (!/^ready/i.test(r[4] || '')) return;   // a marketing change made and waiting for Chris's OK
     if (/^page words$/i.test(String(r[2] || '').trim())) return out.push({ ico: I.doc, t: `New page words to approve · ${r[1]}`, s: 'Your marketer wrote these from the sellers’ answers in their portal: the listing page story and suggested MLS remarks.', acts: `<button class="pill" data-act="mchgview" data-i="${i}">Review</button>` });
-    out.push({ ico: I.doc, t: `Change ready · ${r[1]}`, s: `${r[2] ? r[2] + ': ' : ''}${r[3]}${r[6] ? ' · ' + r[6] : ''}`, acts: `${r[5] ? `<a class="pill ghost" href="${/^https?:\/\//.test(r[5] || '') ? esc(r[5]) : '#'}" target="_blank" rel="noopener">See it</a>` : ''}<button class="pill" data-act="mchg" data-row="${i + 2}" data-v="Approved">Approve</button><button class="pill ghost" data-act="mchg" data-row="${i + 2}" data-v="Redo">Not quite</button>` }); });
+    out.push({ ico: I.doc, t: `Change ready · ${r[1]}`, s: `${r[2] ? r[2] + ': ' : ''}${r[3]}${r[6] ? ' · ' + r[6] : ''}`, acts: `${r[5] ? `<a class="pill ghost" href="${/^https?:\/\//.test(r[5] || '') ? esc(r[5]) : '#'}" target="_blank" rel="noopener">See it</a>` : ''}<button class="pill" data-act="mchg" data-row="${i + 2}" ${mchRefAttrs(r)} data-v="Approved">Approve</button><button class="pill ghost" data-act="mchg" data-row="${i + 2}" ${mchRefAttrs(r)} data-v="Redo">Not quite</button>` }); });
   (sh.showings || []).forEach(r => {
     const at = toDate(r[2]), ph = String(r[5] || '').replace(/[^\d]/g, '').replace(/^1?(\d{10})$/, '+1$1');
     if (!at || !ph || /cancel|declin/i.test(r[7] || '') || Date.now() - at < 3600e3 || Date.now() - at > 3 * 864e5 || doneIds().has('fb:' + r[0])) return;
@@ -1246,6 +1249,10 @@ function buyersList() { const sh = S.sheet || {}, ans = sh.banswers || [], hm = 
   return (sh.buyers || []).map((r, i) => [r, i]).filter(([r]) => r[0]).map(([r, i]) => { const code = String(r[0]).toUpperCase();
     return { row: i + 2, code, names: String(r[1] || ''), agent: String(r[2] || 'Chris'), stage: String(r[4] || 'Getting started'), areas: String(r[5] || ''), price: String(r[6] || ''), top3: String(r[7] || ''), unlisted: String(r[8] || ''), phone: String(r[9] || ''), email: String(r[10] || ''), from: String(r[11] || ''),
       answered: ans.filter(a => String(a[1]).toUpperCase() === code && a[4] !== '(skipped)').length, away: hm.filter(h => String(h[1]).toUpperCase() === code && h[7] === 'Got away').length }; }); }
+// R6 (lower risk): the buyer's Sheet row right now, found by their code and only while it still shows the stage this screen read; 0 otherwise
+async function buyerRowNow(bb) { const now = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Buyers!A1:E400' }));
+  const hits = now.map((r, i) => [r, i]).filter(([r], i) => i > 0 && String(r[0] || '').toUpperCase() === bb.code);
+  return hits.length === 1 && String(hits[0][0][4] || 'Getting started') === bb.stage ? hits[0][1] + 1 : 0; }
 function buyerSheet(code) {
   const b = buyersList().find(x => x.code === String(code).toUpperCase()); if (!b) return toast('That buyer isn’t in the Sheet yet. Refresh.');
   const sh = S.sheet || {}, ans = (sh.banswers || []).filter(a => String(a[1]).toUpperCase() === b.code && a[4] !== '(skipped)'), hm = (sh.bhomes || []).filter(h => String(h[1]).toUpperCase() === b.code), link = BUYER_PORTAL + '#code=' + b.code, tel = b.phone.replace(/[^\d]/g, '').replace(/^1?(\d{10})$/, '+1$1');
@@ -1527,7 +1534,7 @@ function offerCompare(rs, money, esc, soc) {
 function offerAccepted(r) { const st = String(r[9] || ''); return /accept|mutual|pending|under contract/i.test(st) && !/not accepted|unaccepted/i.test(st); }
 function offerWho(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
 function offerRowNo(r) { const i = ((S.sheet && S.sheet.offers) || []).indexOf(r); return i >= 0 ? i + 2 : 0; }   // loaded rows skip the header, so row 0 is Sheet row 2
-function offersSheet(a, openOthers) { const l = listings().find(x => x.address === a) || {}, rs = offersFor(a), acc = rs.find(offerAccepted), others = acc ? rs.filter(r => r !== acc) : rs;
+function offersSheet(a, openOthers) { const l = listings().find(x => x.address === a) || {}, rs = offerSeen(a).shown, acc = rs.find(offerAccepted), others = acc ? rs.filter(r => r !== acc) : rs;
   const pick = rs.length && !acc ? `<div class="acts" style="margin-top:12px;flex-wrap:wrap">${rs.map(r => `<button class="pill ghost" data-act="offeraccept" data-a="${esc(a)}" data-r="${offerRowNo(r)}">${esc(offerWho(r))} accepted</button>`).join('')}</div><p class="s" style="margin:6px 2px 0;font-size:13px">Once your sellers sign, tap the accepted one. The comparison folds into a summary, and the other offers stay saved here.</p>` : '';
   const compare = others.length + (acc ? 1 : 0) > 1 ? `<h4 class="mini">Side by side · ${rs.length} offers</h4><div class="group" style="padding:6px 6px 12px">${offerCompare(rs.slice(), money, esc, socCheck)}</div>` : '';
   if (acc) return sheet(`<p class="date">${esc(a)}</p><h3>Accepted offer</h3><p class="s" style="margin:-4px 0 16px">${esc(offerWho(acc))} · ${money(acc[5])}${acc[13] ? ' · closing ' + esc(/^\d{4}-\d\d-\d\d$/.test(acc[13]) ? new Date(acc[13] + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : acc[13]) : ''}. Private to you.</p>
@@ -1538,14 +1545,34 @@ function offersSheet(a, openOthers) { const l = listings().find(x => x.address =
   ${compare}${rs.length > 1 ? '<h4 class="mini">Each offer</h4>' : ''}
   <div class="group">${rs.length ? offerCards(rs, l.price) : '<div class="empty">No offers logged. Tap “Log offer” on an offer email in your inbox.</div>'}</div>${pick}
   <div class="acts" style="margin-top:18px"><button class="pill ghost" data-act="listing" data-a="${esc(a)}">Back</button><button class="pill ghost" data-act="close">Done</button></div>`); }
-async function offerSetStatus(a, acceptRow) { const rs = offersFor(a), ups = [];
-  rs.forEach(r => { const n = offerRowNo(r), st = String(r[9] || ''); if (!n) return;
-    const to = acceptRow ? (n === acceptRow ? 'Accepted' : /^received|^countered/i.test(st) ? 'Not accepted' : st) : (offerAccepted(r) || /not accepted/i.test(st) ? 'Received' : st);
-    if (to !== st) ups.push({ n, r, to }); });
-  await Promise.all(ups.map(u => tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Offers!J' + u.n, values: [[u.to]] })));
-  ups.forEach(u => { u.r[9] = u.to; });
-  append('Hub done', [[nowStamp(), 'offer-status:' + hk(a), acceptRow ? 'offer accepted' : 'offers reopened', ups.map(u => offerWho(u.r) + ' → ' + u.to).join('; ')]]).catch(() => { });
-}
+// R6 (Dec 5, 2026): Mark accepted / Not accepted after all go through one record op (the engine's 'record' here, the same plan through
+// the Sheets connector on claude.ai): every offer on the home is found by its record id or exact words, checked against the version this
+// screen read, and written under the engine's lock, never by a row number from the last load. The Hub done line is written by the op.
+// The answer resolves (never throws): { ok, records, message }. Marking one accepted is that offer's status only, not mutual acceptance.
+// What the offers sheet showed, kept from when it was drawn: a tap saves what the screen showed, even after a quiet refresh loaded newer rows.
+// rows: the offers the engine counts for this listing (Records.offersOn, by its whole address); shown: those plus any that are unclear
+// (they could be this home), in Sheet order; err: why a save must wait (an unclear offer, or two listings that read the same)
+const OFFER_SEEN = {};
+function offerSeen(a) { const all = (S.sheet && S.sheet.offers) || [], tab = [[]].concat(all), on = Records.offersOn(tab, a, (S.sheet && S.sheet.listings) || []), live = on.at.map(i => tab[i]);
+  const shown = on.at.concat(on.odd || []).sort((x, y) => x - y).map(i => tab[i]);
+  return (OFFER_SEEN[a] = { rows: live, shown, seen: live.map(r => Records.ref('Offers', r)), refs: shown.map(r => ({ n: offerRowNo(r), ref: Records.ref('Offers', r), r })), err: on.err || '' }); }
+async function offerSetStatus(a, acceptRow) { const d = OFFER_SEEN[a] || offerSeen(a), acc = acceptRow ? d.refs.find(p => p.n === acceptRow) : null;
+  if (d.err) return { ok: false, nowrite: true, message: d.err };   // an offer that could be another listing's: nothing is decided for it
+  if (acceptRow && !acc) return { ok: false, nowrite: true, changed: true, message: Records.CHANGED };
+  const res = await Records.save({ kind: 'offer', address: a, accept: acc ? acc.ref : null, seen: d.seen }, recHost());
+  if (res.ok && !res.same) recApply(d.rows, res.records, 'Offers');
+  return res; }
+// The Office's side of the record op: the engine in office mode, the Sheets connector on claude.ai; the agent's first name from the profile
+function recHost() { return { engine: S.officeMode ? recEngine : null, call: tool, sheet: SHEET, who: String(AGENT_NAME_OFFICE || '').split(' ')[0], stamp: nowStamp }; }
+async function recEngine(body) { const key = store('officeKey'); if (!key || key !== S.officeKeyOk) { officeRePing(); return { ok: false, nowrite: true, reason: 'locked' }; }
+  const r = await fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'office', key }, body)) }), j = await r.json();
+  if (j && j.reason === 'locked' && store('officeKey') === key) { store('officeKey', ''); setTimeout(render, 0); }
+  return j; }
+// put the records as written back into the loaded rows (same order as asked), so every view that reads them redraws at once (rule 22)
+// a marketing change's button carries the record it was drawn for (id and version), so a quiet refresh can't move the tap to another row
+function mchRefAttrs(r) { const q = Records.ref('Marketing changes', r); return `data-rid="${esc(q.id)}" data-ver="${esc(q.ver)}"`; }
+function mchRefOf(b, r) { return b.dataset.ver ? { id: b.dataset.rid || '', ver: b.dataset.ver } : Records.ref('Marketing changes', r); }
+function recApply(loaded, recs, tab) { const w = Records.TABS[tab].width; (recs || []).forEach((q, k) => { const r = loaded[k]; if (!r || !q) return; for (let i = 0; i < w; i++) r[i] = q.values[i]; if (q.id) r[w] = q.id; }); }
 const SIGN_SETS = { '19917': [['gallery', 'Gallery'], ['noir', 'Noir'], ['daylight', 'Daylight']] }; // printed by source/print/open_house_signs.py
 
 /* ---------- One status per home (Chris, Nov 28, 2026): every screen reads stageOf(), worked out from what actually happened ----------
@@ -2192,7 +2219,7 @@ async function feedbackSheet(a) {
   let all;
   try { all = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Open house feedback'!A1:G500" })); }
   catch (e) { return sheet(`<p class="date">${esc(a)}</p><h3>Open house feedback</h3><p class="s" style="margin:-4px 0 16px">Nothing yet. Feedback from guests shows up here after your next open house.</p><div class="acts"><button class="pill ghost" data-act="close">Done</button></div>`); }
-  const items = all.slice(1).map((r, i) => ({ row: i + 2, when: r[0], home: r[1], name: r[2], verdict: r[4] || '', text: r[5] || '', shared: /^yes/i.test(r[6] || '') })).filter(x => x.home === a).reverse();
+  const items = all.slice(1).map((r, i) => ({ row: i + 2, when: r[0], home: r[1], name: r[2], verdict: r[4] || '', text: r[5] || '', shared: /^yes/i.test(r[6] || ''), was: r.slice(0, 6) })).filter(x => x.home === a).reverse();
   const open = items.filter(x => !x.shared);
   const card = x => `<div class="fbi" data-row="${x.row}" style="border:1px solid rgba(128,120,108,.3);border-radius:16px;padding:14px;margin-bottom:12px;${x.shared ? 'opacity:.55' : ''}">
     <p class="s" style="margin:0 0 8px">${esc(x.name || 'Guest')} · ${esc(String(x.when).slice(0, 16))}${x.verdict ? ' · ' + esc(x.verdict) : ''}${x.shared ? ' · <b>Published</b>' : ''}</p>
@@ -2206,11 +2233,17 @@ async function feedbackSheet(a) {
   const publish = async list => {
     const f = $('#fbf'), out = list.map(x => ({ x, text: (f['t' + x.row].value || '').trim() })).filter(o => o.text);
     if (!out.length) return toast('Nothing to publish.');
+    if (publish.busy) return; publish.busy = true;
     try {
-      await append('Showings', out.map(o => [nowStamp(), a, 'Open house' + (o.x.verdict ? ' · ' + o.x.verdict : ''), o.text]));
-      await Promise.all(out.map(o => tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `'Open house feedback'!F${o.x.row}:G${o.x.row}`, values: [[o.text, 'Yes ' + nowStamp()]] })));
+      // R6 (lower risk): each card's row as it is now, matched by its exact words and still unpublished; if any moved or changed, nothing is written
+      const now = rows(await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Open house feedback'!A1:G500" })), same = (r, x) => x.was.every((v, i) => String(r[i] || '') === String(v || '')) && !/^yes/i.test(r[6] || '');
+      const at = out.map(o => { const h = now.map((r, i) => i > 0 && same(r, o.x) ? i + 1 : 0).filter(Boolean); return h.length === 1 ? h[0] : 0; });
+      if (at.some(n => !n)) { toast(Records.CHANGED); return feedbackSheet(a); }
+      // the sellers' portal reads Showings, so it goes first (as before R6): a card is marked shared only once the sellers can see it
+      await append('Showings', out.map(o => [nowStamp(), a, 'Open house' + (o.x.verdict ? ' · ' + o.x.verdict : ''), noFx(o.text)]));
+      await Promise.all(out.map((o, k) => tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `'Open house feedback'!F${at[k]}:G${at[k]}`, values: [[noFx(o.text), 'Yes ' + nowStamp()]] })));
       toast(out.length > 1 ? `Published ${out.length}. The sellers see them now.` : 'Published. The sellers see it now.'); feedbackSheet(a);
-    } catch (err) { toast('Not published — ' + (err.message || 'try again')); }
+    } catch (err) { toast('Not published — ' + (err.message || 'try again')); } finally { publish.busy = false; }
   };
   document.querySelectorAll('[data-fb]').forEach(b => b.onclick = () => { b.disabled = true; publish(b.dataset.fb === 'all' ? open : items.filter(x => String(x.row) === b.dataset.row)); });
 }
@@ -2283,6 +2316,11 @@ function runLaunchNow(listing, photos) { queueJob('launch', listing, photos ? 'P
 const noFx = v => String(v || '').replace(/^[=+\-@]/, "'$&");   // a note that starts with - or = stays text in the Sheet
 // Wake the hourly check right now for something the engine also queues (it writes the To do row within 15 minutes, so nothing is lost
 // if this can't reach it, as on office.ranchpnw.com). No To do row here, so the same job never runs twice.
+// R6: what a record save that didn't go through says and does. A change since the screen loaded refreshes it; a save the Sheet didn't
+// confirm says so and stays put (never "saved", never sent again on its own). btn comes back for a plain retry only when nothing was written.
+function recFailed(res, reopen, btn, label) { toast(res.message);
+  if (res.changed || res.code === 'same') { loadSheet().then(() => { render(); reopen(); }).catch(() => {}); return; }
+  if (btn && (res.nowrite || res.reach) && !res.unsure) { btn.disabled = false; if (label) btn.textContent = label; } }
 function fireNow(what) { tool('Claude Code Remote', 'fire_trigger', { trigger_id: DISPATCH_TASK, text: 'From the Office, do this now: ' + what }).catch(() => { }); }
 async function socRedo(set, note) {   // a social set Chris turned down, with what to change: a Redo row (listing-marketing.md JOB 2); the engine queues it, and this wakes it now
   await append('Marketing changes', [[nowStamp(), set.address, 'Social posts · ' + set.event, noFx(note), 'Redo', '', 'Chris asked for a redo of the ' + set.event + ' posts']]);
@@ -2512,15 +2550,16 @@ document.addEventListener('click', async e => {
       close(); render(); toast((w ? (soc ? 'Got it. I’m redoing them with your note; they come back here for your OK.' : 'Declined. Your note is in the weekly review.') : 'Declined.') + (cleared ? '' : ' Done, but the clear didn’t save: sign in again to clear it.')); }; }
   else if (a === 'pendposted') { append('Hub done', [[nowStamp(), 'pend:' + b.dataset.k, 'pending package posted', '']]).then(() => { toast('Nice. Marked posted.'); loadSheet().then(render); }).catch(() => toast('Not saved. Try again.')); }
   else if (a === 'mchgview') pageWordsSheet(+b.dataset.i);
-  else if (a === 'mchg' && b.dataset.v === 'Redo') { const row = +b.dataset.row, r = ((S.sheet && S.sheet.mchanges) || [])[row - 2] || [];   // "Not quite" asks what to change, then the redo starts now (Chris, Dec 1, 2026: no means not yet)
+  else if (a === 'mchg' && b.dataset.v === 'Redo') { const row = +b.dataset.row, r = ((S.sheet && S.sheet.mchanges) || [])[row - 2] || [], ref = mchRefOf(b, r);   // "Not quite" asks what to change, then the redo starts now (Chris, Dec 1, 2026: no means not yet)
     sheet(`<p class="date">Not quite</p><h3>${esc(r[2] || 'Marketing change')} · ${esc(r[1] || '')}</h3><form id="mredof"><div class="field"><label for="mrw">What should change?</label><textarea id="mrw" name="w" required placeholder="Shorter, and lead with the view"></textarea></div><p class="s" style="margin:-4px 0 14px">I’ll redo it with your note right away. The new version comes back here for your OK.</p><div class="acts"><button class="pill">Redo it</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
     $('#mredof').onsubmit = async e => { e.preventDefault(); const w = e.target.w.value.trim(); if (!w) return; const btn = e.target.querySelector('button'); btn.disabled = true;
-      try { await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Marketing changes'!D" + row + ':E' + row, values: [[noFx((String(r[3] || '') + ' · Chris: ' + w).replace(/^ · /, '')), 'Redo']] });
-        fireNow('marketing · ' + (r[1] || '') + ' · ' + (r[2] || '') + ': Redo: ' + w); close(); toast('Got it. I’m redoing it; it comes back here for your OK.'); loadSheet().then(render); }
-      catch (err) { btn.disabled = false; toast('Not saved. Try again.'); } }; }
-  else if (a === 'mchg') { const row = b.dataset.row, v2 = b.dataset.v;
-    tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: "'Marketing changes'!E" + row, values: [[v2]] })
-      .then(() => { if (b.closest('#sheet')) close(); toast(v2 === 'Approved' ? 'Approved. It replaces the old version on the next run.' : 'Sent back. Tell the Concierge what to change.'); loadSheet().then(render); }).catch(() => toast('Not saved. Try again.')); }
+      const res = await Records.save({ kind: 'mchange', ref, status: 'Redo', note: w }, recHost());   // R6: by record id and version, never by row number
+      if (res.ok) { if (!res.same && Records.ref('Marketing changes', r).ver === ref.ver) recApply([r], res.records, 'Marketing changes'); { fireNow('marketing · ' + (r[1] || '') + ' · ' + (r[2] || '') + ': Redo: ' + w); } close(); toast('Got it. I’m redoing it; it comes back here for your OK.'); loadSheet().then(render); }
+      else recFailed(res, () => close(), btn); }; }
+  else if (a === 'mchg') { const r = ((S.sheet && S.sheet.mchanges) || [])[+b.dataset.row - 2] || [], ref = mchRefOf(b, r), v2 = b.dataset.v; b.disabled = true;
+    Records.save({ kind: 'mchange', ref, status: v2 }, recHost()).then(res => {
+      if (!res.ok) return recFailed(res, () => { if (b.closest('#sheet')) close(); }, b);
+      if (!res.same && Records.ref('Marketing changes', r).ver === ref.ver) recApply([r], res.records, 'Marketing changes'); if (b.closest('#sheet')) close(); toast(v2 === 'Approved' ? 'Approved. It replaces the old version on the next run.' : 'Sent back. Tell the Concierge what to change.'); loadSheet().then(render); }); }
   else if (a === 'rmask') removeAsk(x);
   else if (a === 'title') titleSheet(x);
   else if (a === 'asktc') { CHAT.length = 0; concierge(); TCDEAL = x; CHAT.tc = x; const h = $('#sheet .date'); if (h) h.textContent = 'Your TC · ' + x; const q = $('#cgq'); if (q) { q.placeholder = 'Ask about ' + x.split(',')[0] + ', or tell me what to check'; q.focus(); } }
@@ -2614,7 +2653,8 @@ document.addEventListener('click', async e => {
   else if (a === 'buyeradd') buyerAddSheet();
   else if (a === 'buyercopy') { try { await navigator.clipboard.writeText(x); toast('Link copied.'); } catch (err) { toast(x); } }
   else if (a === 'buyerstage') { const bb = buyersList().find(y => y.code === x); if (!bb) return; b.disabled = true;
-    try { await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Buyers!E' + bb.row, values: [[b.dataset.v]] }); S.sheet.buyers[bb.row - 2][4] = b.dataset.v; buyerSheet(x); toast('Their portal now shows: ' + b.dataset.v); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
+    try { const at = await buyerRowNow(bb); if (!at) { toast(Records.CHANGED); return loadSheet().then(() => { render(); buyerSheet(x); }).catch(() => {}); }   // R6: the row as it is now, matched by code and the stage this screen showed
+      await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: 'Buyers!E' + at, values: [[b.dataset.v]] }); S.sheet.buyers[bb.row - 2][4] = b.dataset.v; buyerSheet(x); toast('Their portal now shows: ' + b.dataset.v); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
   else if (a === 'buyerask' || a === 'buyerhome' || a === 'buyerupd') { const f = $(a === 'buyerask' ? '#bqf' : a === 'buyerhome' ? '#bhf' : '#buf'); if (!f.reportValidity()) return; const v = Object.fromEntries(new FormData(f)); b.disabled = true;
     const row = a === 'buyerask' ? ['Buyer asks', [nowStamp(), x, 'ask-' + Date.now().toString(36), v.q, v.why || '', v.kind, v.opts || '', 'Active']]
       : a === 'buyerhome' ? ['Buyer homes', [nowStamp(), x, v.address, v.link || '', v.note || '', '', 'Chris', 'For you']] : ['Buyer updates', [nowStamp(), x, v.title, v.msg, '']];
@@ -2624,10 +2664,12 @@ document.addEventListener('click', async e => {
     try { await append('Buyers', [r]); (S.sheet.buyers = S.sheet.buyers || []).push(r); render(); buyerSheet(code); toast('Portal ready. Code ' + code); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
   else if (a === 'leaddone') { if (markDone({ id: b.dataset.k, subject: x || '' }, 'Handled by call or text') === false) return; render(); toast('Handled. It’s off your list.'); }
   else if (a === 'sellerdates') sellerDatesSheet(x);
-  else if (a === 'offeraccept') { const n = +b.dataset.r, r = ((S.sheet && S.sheet.offers) || [])[n - 2];
+  else if (a === 'offeraccept') { const n = +b.dataset.r, r = ((OFFER_SEEN[x] && OFFER_SEEN[x].refs.find(p => p.n === n)) || {}).r;   // the offer as this sheet drew it
     if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again: ' + offerWho(r || []) + ' accepted'; b.classList.remove('ghost'); return; }
-    b.disabled = true; b.textContent = 'Saving…'; try { await offerSetStatus(x, n); toast('Marked accepted. The other offers stay saved.'); offersSheet(x); render(); } catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
-  else if (a === 'offerreopen') { b.disabled = true; try { await offerSetStatus(x, 0); toast('Back to comparing offers.'); offersSheet(x); render(); } catch (err) { b.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } }
+    b.disabled = true; b.textContent = 'Saving…'; const res = await offerSetStatus(x, n);
+    if (res.ok) { toast('Marked accepted. The other offers stay saved.'); offersSheet(x); render(); loadSheet().then(render).catch(() => {}); } else recFailed(res, () => offersSheet(x), b, offerWho(r || []) + ' accepted'); }
+  else if (a === 'offerreopen') { b.disabled = true; const res = await offerSetStatus(x, 0);
+    if (res.ok) { toast('Back to comparing offers.'); offersSheet(x); render(); loadSheet().then(render).catch(() => {}); } else recFailed(res, () => offersSheet(x), b); }
   else if (a === 'copylink') { try { await navigator.clipboard.writeText(b.dataset.u); toast('Link copied.'); } catch (err) { toast(b.dataset.u); } }
   else if (a === 'offermail') { const t = b.dataset.t, ad = ($('#sheet h3') && $('#sheet .date').textContent) || ''; S.offerMail = Object.assign({}, S.offerMail, { [t]: 'loading' }); const re = () => { const a2 = listings().find(l => l.address.toUpperCase() === ad.toUpperCase()); offersSheet(a2 ? a2.address : ad); }; re();
     try { const g = await tool('Gmail', 'get_thread', { threadId: t, messageFormat: 'PLAIN_TEXT' }); S.offerMail[t] = ((g && g.messages) || []).filter(m => !/no-?reply|do-?not-?reply|mailer-daemon|notifications?@/i.test(m.sender || '')); }
@@ -2823,10 +2865,11 @@ function officeStart(p, key) {   // everything after a good ping, in one place: 
   if (officeStart.done) { if (caps.mcp) loadAll(); else render(); return true; }
   officeStart.done = true; S.ready = true;
   { const sk = /#soc=([^&]+)/.exec(location.hash); if (sk) setTimeout(() => { try { socSheet(decodeURIComponent(sk[1])); } catch (e) { } }, 1500); }   // "Approve in Claude" lands right on that home's posts
-  if (typeof ImproveUI !== 'undefined') { ImproveUI.init({ call: tool, toast, sheet, close, redo: socRedo, tcChange: tcChangeNow, where: 'Office', office: S.officeMode, render: () => render(), wrap: () => $('#root .wrap') }); const __r = render; render = function () { __r(); ImproveUI.arrange($('#root .wrap')); }; }
+  if (typeof ImproveUI !== 'undefined') { ImproveUI.init({ call: tool, record: req => Records.save(req, recHost()), toast, sheet, close, redo: socRedo, tcChange: tcChangeNow, where: 'Office', office: S.officeMode, render: () => render(), wrap: () => $('#root .wrap') }); const __r = render; render = function () { __r(); ImproveUI.arrange($('#root .wrap')); }; }
   if (typeof SocialUI !== 'undefined') SocialUI.init({ call: tool, toast, redo: socRedo, base: ASSET_BASE, where: 'Office', office: S.officeMode, claudeUrl: 'https://claude.ai/artifact/Q228GwN6dXQQxY6SZNdfFA', render: () => { const b = $('#socbody'); if (b) b.innerHTML = SocialUI.html(S.socKey); render(); } });
   if (caps.mcp) loadAll(); else render(); return true; }
 
+/*__RECORDS__*/
 /*__SOCIAL_UI__*/
 /*__IMPROVE_UI__*/
 function socSheet(key) { S.socKey = key; const set = SOCIAL.find(x => x.key === key) || {}, pk = PENDING_PACKS.find(x => x.key === key), card = (pk && pk.items.find(a => a.kind === 'Print' && (!a.look || a.look === pk.look))) || null;

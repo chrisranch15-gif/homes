@@ -1307,7 +1307,7 @@ const photoDayTests = (async () => {
     W.book.getSheetByName('Photo shoots').getRange(2, 12).setValue(at2());   // same day, 2 pm
     const B = device(W), st = B.api.photoState({ address: A, code: CODE });
     check('photo day I3: after a ' + how + ', a same-day time change is a new appointment, not "already ' + (how === 'send' ? 'told' : 'drafted') + '"', [W.done.has(first), st.told, st.drafted, st.prior, st.priorDraft, st.appt], [true, false, false, how === 'send', how === 'draft', '2026-12-12@200pm']);
-    check('photo day I3: Needs you says the time changed', /t: ps\.prior \? `Photo time changed · \$\{l\.address\}`/.test(html), true);
+    check('photo day I3: Needs you says the time changed', /t: ps\.prior \|\| ps\.priorOld \? `Photo time changed · \$\{l\.address\}`/.test(html), true);
     await B.api.photoTell(A);
     if (how === 'send') check('photo day I3: after a send, the message is a correction with the new time', [/Quick update, your photos are now scheduled for Sat, Dec 12 at 2:00 pm\./.test(B.cur.html), /They were sent an earlier time; this sends the new one\./.test(B.cur.html)], [true, true]);
     else check('photo day I3: after an unsent draft, a fresh message (never “update”), and a note about the old draft', [/Your photos are scheduled for Sat, Dec 12 at 2:00 pm\./.test(B.cur.html), /Quick update/.test(B.cur.html), /An earlier draft with the old time may still be in your Gmail drafts/.test(B.cur.html)], [true, false, true]);
@@ -1339,6 +1339,12 @@ const photoDayTests = (async () => {
     await later(16 * 60e3, async () => { await device(W).api.photoChecked(A, tx, 'none'); const D = device(W); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
       check('photo day I8: both reasons at once: the one warning names both', [D.mails.length, /gives them a second copy/.test(D.last()), /was sent or drafted before, but not the time/.test(D.last()), D.api.photoState({ address: A, code: CODE }).confirm], [0, true, true, 'none:' + tx + ',older:2026-12-12']); });
     W.mailHeld.length = 0; }
+  { const W = world(); W.done.set('phototell:4242 practice ln:2026-12-05', {}); const D = device(W), st = D.api.photoState({ address: A, code: CODE });   // an older record for another day
+    check('photo day I9: an older record for another day: a changed day, never "Quick update" (it may have been a draft)', [st.priorOld, st.prior, st.legacy, st.told, /t: ps\.prior \|\| ps\.priorOld \? `Photo time changed/.test(html)], [true, false, false, false, true]);
+    await D.api.photoTell(A); check('photo day I9: the sheet says so plainly', [/A photo day email for an earlier day was sent or drafted before; this one gives them the new day\./.test(D.cur.html), /Quick update/.test(D.cur.html)], [true, false]); }
+  { const W = world(), D = device(W); W.book.getSheetByName('Photo shoots').getRange(2, 12).setValue('Saturday, December 12, 2026 @ 10 am');
+    const a1 = D.api.photoState({ address: A, code: CODE }).appt; W.book.getSheetByName('Photo shoots').getRange(2, 12).setValue('Saturday, December 12, 2026 @ 10 AM (2 hrs)');
+    check('photo day I10: a time without minutes is read as a time, so rewording keeps the appointment', [a1, device(W).api.photoState({ address: A, code: CODE }).appt], ['2026-12-12@1000am', '2026-12-12@1000am']); }
   check('photo day F5: a cancelled shoot says cancelled, not unclear', /\/cancel\/i\.test\(sh\.status \|\| ''\) \? ' · cancelled' : !pst\.day/.test(html), true);
   check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
   check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G300'/.test(html), true);

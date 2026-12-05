@@ -58,6 +58,17 @@ adapter = r'''<script>
       .finally(function () { if (timer) clearTimeout(timer); })
       .then(function (j) { if (j && j.reason === 'locked' && !lockedOut(nk)) return { ok: false, hold: true, nowrite: true, reason: 'signin' }; return j || { ok: false, hold: true }; });
   };
+  // R6: the record op (offer status, marketing change OK, improvement calls, seller answers). Answers come back as they are (the Desk reads
+  // ok / nowrite / unsure); only a request that got no readable answer rejects, and the Desk then sends it once more with the same save id.
+  window.RANCH_RECORD = function (b) {
+    var nk = keyNow(); if (!nk) return Promise.resolve({ ok: false, nowrite: true, reason: 'locked' });
+    var body = {}; for (var k in b) body[k] = b[k]; body.type = 'office'; body.key = nk;
+    var ac = typeof AbortController === 'function' ? new AbortController() : null, timer = ac ? setTimeout(function () { ac.abort(); }, 30000) : null;
+    return fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), signal: ac ? ac.signal : undefined })
+      .then(function (r) { return r.json(); })
+      .finally(function () { if (timer) clearTimeout(timer); })
+      .then(function (j) { if (j && j.reason === 'locked') lockedOut(nk); return j; });
+  };
   var mcp = { callTool: function (server, name, input) {
     if (/Metricool|Drive/.test(server)) return Promise.reject({ message: server + ' opens from claude.ai for now.' });
     return engine({ op: 'tool', server: server, name: name, input: input }).then(function (j) { return j.result; });

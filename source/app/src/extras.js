@@ -704,8 +704,8 @@ function mchBlock() {
     return `<div class="card" style="padding:18px;margin-bottom:12px"><div class="eyebrow">${esc(pw ? 'New page words' : (r[2] || 'Marketing change'))}</div><p style="margin:6px 0 10px">${esc(r[3] || '')}</p>
     ${pw ? `<details style="margin:8px 0"><summary style="cursor:pointer;font-weight:600;min-height:44px">The listing page story</summary>${p.lede ? `<p style="font-weight:600">${esc(p.lede)}</p>` : ''}${para(p.story)}</details>${p.mls ? `<details style="margin:8px 0"><summary style="cursor:pointer;font-weight:600;min-height:44px">Suggested MLS remarks · ${p.mls.length} characters</summary>${para(p.mls)}<button class="chip" type="button" data-act="mch-copy" data-row="${row}">Copy the MLS remarks</button></details>` : ''}` : (r[6] ? `<p class="small muted">${esc(r[6])}</p>` : '')}
     ${/^https?:\/\//.test(r[5] || '') ? `<a class="btn text small" href="${esc(r[5])}" target="_blank" rel="noopener">See it</a>` : ''}
-    ${ui.mchNot === row ? `<form data-form="mch-redo" data-row="${row}" style="margin-top:8px"><div class="field"><label>What should change?</label><textarea name="note" rows="3" required></textarea></div><div class="chips"><button class="btn" type="submit">Redo it</button><button class="chip" type="button" data-act="mch-notx">Cancel</button></div></form>`
-      : `<div class="chips" style="margin-top:8px"><button class="btn" type="button" data-act="mch-ok" data-row="${row}">${pw ? 'Approve the page words' : 'Approve'}</button><button class="chip" type="button" data-act="mch-not" data-row="${row}">Not quite</button></div>`}</div>`; }).join('')}</div>`;
+    ${ui.mchNot === row ? `<form data-form="mch-redo" data-row="${row}" ${deskMchAttrs(r)} style="margin-top:8px"><div class="field"><label>What should change?</label><textarea name="note" rows="3" required></textarea></div><div class="chips"><button class="btn" type="submit">Redo it</button><button class="chip" type="button" data-act="mch-notx">Cancel</button></div></form>`
+      : `<div class="chips" style="margin-top:8px"><button class="btn" type="button" data-act="mch-ok" data-row="${row}" ${deskMchAttrs(r)}>${pw ? 'Approve the page words' : 'Approve'}</button><button class="chip" type="button" data-act="mch-not" data-row="${row}">Not quite</button></div>`}</div>`; }).join('')}</div>`;
 }
 function followersBlock() {
   const fs = L().followers.filter(f => f.active);
@@ -935,17 +935,17 @@ Object.assign(A, {
 ui.q = ui.q || {};
 function keepQuick(f) { if (!f) return; ['address', 'price', 'beds', 'baths', 'sqft', 'highlights', 'photos', 'seller', 'sellerEmail', 'tone'].forEach(k => { if (f.elements[k]) ui.q[k] = f.elements[k].value; }); ['photosReady', 'launchOk'].forEach(k => { if (f.elements[k]) ui.q[k] = f.elements[k].checked; }); }
 Object.assign(A, {
-  'mch-ok': async el => { const row = +el.dataset.row; el.disabled = true;
-    try { await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!E" + row, values: [['Approved']] }); if ((ui.mchRows || [])[row - 1]) ui.mchRows[row - 1][4] = 'Approved'; toast('Approved. It replaces the old version on the next run.'); render(); }
-    catch (e) { el.disabled = false; toast('Not saved. Try again.'); } },
+  'mch-ok': async el => { const r = (ui.mchRows || [])[+el.dataset.row - 1]; if (!r) return; el.disabled = true;   // R6: by record id and version, the same op as the Office
+    const ref = deskMchRef(el, r), res = await Records.save({ kind: 'mchange', ref, status: 'Approved' }, deskRecHost());
+    if (res.ok) { if (res.same || Records.ref('Marketing changes', r).ver !== ref.ver) liveLoad(true); else deskRecApply([r], res.records, 'Marketing changes'); toast('Approved. It replaces the old version on the next run.'); render(); } else deskRecFailed(res, el); },
   'mch-not': el => { ui.mchNot = +el.dataset.row; render(); },
   'mch-notx': () => { ui.mchNot = null; render(); },
   'mch-copy': async el => { const r = (ui.mchRows || [])[+el.dataset.row - 1] || [], t = mchParts(String(r[6] || '')).mls; try { await navigator.clipboard.writeText(t); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } }
 });
 Object.assign(FORMS, { 'mch-redo': async f => { const row = +f.dataset.row, r = (ui.mchRows || [])[row - 1] || [], w = f.elements.note.value.trim(); if (!w) return; const b = f.querySelector('[type=submit]'); if (b) b.disabled = true;
-  try { await callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!D" + row + ':E' + row, values: [[noFxJs((String(r[3] || '') + ' · Chris: ' + w).replace(/^ · /, '')), 'Redo']] });
-    deskFire('marketing · ' + (r[1] || '') + ' · ' + (r[2] || '') + ': Redo: ' + w); r[4] = 'Redo'; ui.mchNot = null; toast('Got it. I’m redoing it; it comes back here for your OK.'); render(); }
-  catch (e) { if (b) b.disabled = false; toast('Not saved. Try again.'); } } });
+  const res = await Records.save({ kind: 'mchange', ref: deskMchRef(f, r), status: 'Redo', note: w }, deskRecHost());   // R6: by record id and version
+  if (res.ok) { if (res.same || Records.ref('Marketing changes', r).ver !== deskMchRef(f, r).ver) liveLoad(true); else deskRecApply([r], res.records, 'Marketing changes'); { deskFire('marketing · ' + (r[1] || '') + ' · ' + (r[2] || '') + ': Redo: ' + w); } ui.mchNot = null; toast('Got it. I’m redoing it; it comes back here for your OK.'); render(); }
+  else deskRecFailed(res, b); } });
 Object.assign(FORMS, { 'tc-ci': () => { }, 'tc-fix': async f => { const k = f.dataset.k, r = (ui.tcRows || []).find(x => tcKey(x) === k), t = f.elements.note.value.trim(); if (!r || !t) return;
     ui.tcCalls = Object.assign({}, ui.tcCalls, { [k]: 'Change it' }); ui.tcFix = null; render(); if (await liveAppend("'TC feedback'", [liveNow(), r[1], k, 'Change it', noFxJs(t)], 'Got it. Your TC is rewriting it; the new version comes back here.')) deskFire('tc · ' + r[1] + ' · Change it now: ' + t); } });   // no means not yet: the engine queues it, this wakes it now (Chris, Dec 1, 2026)
 Object.assign(FORMS, { 'tc-edit': f => { const b = f.querySelector('[type=submit]'); if (b) { b.disabled = true; b.textContent = 'Saving…'; } tcSaveDesk(f.dataset.k, f.subject.value, f.body.value); } });
@@ -1014,8 +1014,10 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K60' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null)
-    ]).then(r => { ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!R1:R300' }).catch(() => null),   // R6: each record's id, read on its own (an older grid may not have the column)
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!H1:H400" }).catch(() => null)
+    ]).then(r => { if (r[6] && r[13]) Records.withIds(liveRows(r[6]), r[13], 'Offers', false); if (r[12] && r[14]) Records.withIds(liveRows(r[12]), r[14], 'Marketing changes', true); ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -1191,14 +1193,23 @@ function offerCompare(rs, money, esc, soc) {
 function offerAccepted(r) { const st = String(r[9] || ''); return /accept|mutual|pending|under contract/i.test(st) && !/not accepted|unaccepted/i.test(st); }
 function offerWho(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
 function offerRowNo(r) { const i = (ui.offerRows || []).indexOf(r); return i >= 0 ? i + 2 : 0; } // offerRows start at Offers!A2
-async function offerSetStatus(acceptRow) { const k = homeKeyJs(street()), ups = [];
-  (ui.offerRows || []).forEach(r => { if (homeKeyJs(r[1]) !== k || /withdrawn|rejected|expired/i.test(r[9] || '')) return; const n = offerRowNo(r), st = String(r[9] || '');
-    const to = acceptRow ? (n === acceptRow ? 'Accepted' : /^received|^countered/i.test(st) ? 'Not accepted' : st) : (offerAccepted(r) || /not accepted/i.test(st) ? 'Received' : st);
-    if (to !== st) ups.push({ n, r, to }); });
-  await Promise.all(ups.map(u => callTool('Google Sheets', 'update_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!J' + u.n, values: [[u.to]] })));
-  ups.forEach(u => { u.r[9] = u.to; });
-  callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Hub done'!A1", values: [[liveNow(), 'offer-status:' + k, acceptRow ? 'offer accepted' : 'offers reopened', ups.map(u => offerWho(u.r) + ' → ' + u.to).join('; ')]] }).catch(() => {});
-}
+// R6 (Dec 5, 2026): the same record op as the Office. Every offer on this home is found by its record id or exact words and checked
+// against the version this Desk read; nothing is written by row number. Resolves to { ok, records, message }. Accepted is that offer's
+// status only, never mutual acceptance.
+async function offerSetStatus(acceptRow, ver) { const all = ui.offerRows || [], tab = [[]].concat(all), live = Records.offersOn(tab, street()), acc = acceptRow ? all[acceptRow - 2] : null;
+  if (acceptRow && (!acc || (ver && Records.ref('Offers', acc).ver !== ver))) return { ok: false, nowrite: true, changed: true, message: Records.CHANGED };   // that row isn't the offer that was drawn (deskRecFailed loads again)
+  const res = await Records.save({ kind: 'offer', address: street(), accept: acc ? Records.ref('Offers', acc) : null, seen: live.map(i => Records.ref('Offers', tab[i])) }, deskRecHost());
+  if (res.ok && res.same) liveLoad(true);   // saved on the first try but its answer was lost: load the rows as they are now
+  else if (res.ok) deskRecApply(live.map(i => tab[i]), res.records, 'Offers');
+  return res; }
+// The Desk's side of the record op: the engine on office.ranchpnw.com/desk (its adapter sets RANCH_RECORD), the Sheets connector on claude.ai
+function deskRecHost() { return { engine: typeof window !== 'undefined' && typeof window.RANCH_RECORD === 'function' ? window.RANCH_RECORD : null, call: callTool, sheet: LIVE_SHEET, who: String((T().agent && T().agent.name) || '').split(' ')[0], stamp: liveNow }; }
+// a marketing change's button carries the record it was drawn for (id and version), so a refresh can't move the tap to another row
+function deskMchAttrs(r) { const q = Records.ref('Marketing changes', r); return `data-rid="${esc(q.id)}" data-ver="${esc(q.ver)}"`; }
+function deskMchRef(el, r) { return el.dataset.ver ? { id: el.dataset.rid || '', ver: el.dataset.ver } : Records.ref('Marketing changes', r); }
+function deskRecApply(loaded, recs, tab) { const w = Records.TABS[tab].width; (recs || []).forEach((q, k) => { const r = loaded[k]; if (!r || !q) return; for (let i = 0; i < w; i++) r[i] = q.values[i]; if (q.id) r[w] = q.id; }); }
+// A save that didn't go through: say why; a change since this Desk loaded loads the live rows again; the button comes back only when nothing was written
+function deskRecFailed(res, el) { toast(res.message); if (res.changed || res.code === 'same') { liveLoad(true); return; } if (el && (res.nowrite || res.reach) && !res.unsure) el.disabled = false; }
 function offerBlock() {
   if (!isStaff() || !caps.mcp || !ui.live) return '';
   const k = homeKeyJs(street()), rs = (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && !/withdrawn|rejected|expired/i.test(r[9] || ''));
@@ -1215,7 +1226,7 @@ function offerBlock() {
     ${!acc && rs.length > 1 ? `<div style="margin:12px 0 4px">${offerCompare(rs.slice(), money, esc, socCheck)}</div><details style="margin-top:12px"><summary class="small" style="cursor:pointer;font-weight:600">Each offer in full, with its email</summary>` : ''}
     ${(acc ? [acc] : rs).slice().reverse().map(card).join('')}${!acc && rs.length > 1 ? '</details>' : ''}
     ${acc && others.length ? `<details style="margin-top:12px"${ui.offerOthers ? ' open' : ''}><summary class="small" style="cursor:pointer;font-weight:600">${others.length} other offer${others.length > 1 ? 's' : ''} · ${esc(others.map(r => offerWho(r) + ' ' + money(num(r[5]))).join(' · '))} · side by side</summary><div style="margin:12px 0 4px">${offerCompare(rs.slice(), money, esc, socCheck)}</div>${others.slice().reverse().map(card).join('<hr style="border:0;border-top:1px solid var(--line);margin:0">')}</details>` : ''}
-    ${!acc ? `<div class="chips" style="margin:14px 0 0">${rs.map(r => `<button class="chip" data-act="offer-accept" data-r="${offerRowNo(r)}">${ui.offerSure === offerRowNo(r) ? 'Tap again: ' + esc(offerWho(r)) + ' accepted' : esc(offerWho(r)) + ' accepted'}</button>`).join('')}</div><p class="small muted" style="margin:6px 0 0">Once your sellers sign, tap the accepted one. This folds into a summary and the other offers stay saved.</p>` : `<div class="chips" style="margin:12px 0 0"><button class="chip" data-act="offer-reopen">Not accepted after all</button></div>`}
+    ${!acc ? `<div class="chips" style="margin:14px 0 0">${rs.map(r => `<button class="chip" data-act="offer-accept" data-r="${offerRowNo(r)}" data-ver="${esc(Records.ref('Offers', r).ver)}">${ui.offerSure === Records.ref('Offers', r).ver ? 'Tap again: ' + esc(offerWho(r)) + ' accepted' : esc(offerWho(r)) + ' accepted'}</button>`).join('')}</div><p class="small muted" style="margin:6px 0 0">Once your sellers sign, tap the accepted one. This folds into a summary and the other offers stay saved.</p>` : `<div class="chips" style="margin:12px 0 0"><button class="chip" data-act="offer-reopen">Not accepted after all</button></div>`}
     <p class="small muted" style="margin-top:10px">Private to you. The sellers’ portal never shows offers or agent details.</p></div>`;
 }
 /* ---------- TC drafts on the Desk: Gmail drafts the TC made for this listing ("Gmail draft created:" rows in TC shadow, column F = the
@@ -1483,9 +1494,9 @@ Object.assign(A, {
   'offer-mail': async (el) => { const t = el.dataset.t; ui.offerMail = Object.assign({}, ui.offerMail, { [t]: 'loading' }); render();
     try { const g = await callTool('Gmail', 'get_thread', { threadId: t, messageFormat: 'PLAIN_TEXT' }); ui.offerMail[t] = ((g && g.messages) || []).filter(x => !/no-?reply|do-?not-?reply|mailer-daemon|notifications?@/i.test(x.sender || '')); }
     catch (e) { ui.offerMail[t] = { error: (e && e.message) || 'not available' }; } render(); },
-  'offer-accept': async (el) => { const n = +el.dataset.r; if (ui.offerSure !== n) { ui.offerSure = n; return render(); }
-    ui.offerSure = null; try { await offerSetStatus(n); toast('Marked accepted. The other offers stay saved.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } render(); },
-  'offer-reopen': async () => { try { await offerSetStatus(0); toast('Back to comparing offers.'); } catch (e) { toast('Not saved — ' + ((e && e.message) || 'try again') + '.'); } render(); },
+  'offer-accept': async (el) => { const n = +el.dataset.r, v = el.dataset.ver; if (ui.offerSure !== v) { ui.offerSure = v; return render(); }   // the confirm is for the offer as drawn, not a row number
+    ui.offerSure = null; el.disabled = true; const res = await offerSetStatus(n, v); if (res.ok) toast('Marked accepted. The other offers stay saved.'); else deskRecFailed(res, el); render(); },
+  'offer-reopen': async (el) => { el.disabled = true; const res = await offerSetStatus(0); if (res.ok) toast('Back to comparing offers.'); else deskRecFailed(res, el); render(); },
   'tc-edit': (el) => { ui.tcEdit = el.dataset.k; ui.tcSure = null; render(); },
   'tc-editx': () => { ui.tcEdit = null; render(); },
   'tc-retry': (el) => { if ((ui.tcDraft || {})[el.dataset.k] === 'loading') return; if (ui.tcDraft) delete ui.tcDraft[el.dataset.k]; tcDraftFetch(el.dataset.k); render(); },   // a tap, so the shell can ask Chris to allow Gmail

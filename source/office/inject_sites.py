@@ -117,6 +117,7 @@ HOMES_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(sys.a
 vp, rp = os.path.join(HOMES_ROOT, 'source', 'voice.md'), os.path.join(HOMES_ROOT, 'source', 'checks', 'copy_rules.json')
 s = s.replace("/*__VOICE__*/''", json.dumps(open(vp).read() if os.path.exists(vp) else ''), 1)   # Write with me follows Chris's voice guide
 s = s.replace('/*__COPY_RULES__*/{ rules: [] }', json.dumps(json.load(open(rp)) if os.path.exists(rp) else {'rules': []}), 1)   # and the copy checker's rules
+s = s.replace('/*__RECORDS__*/', open(os.path.join(os.path.dirname(sys.argv[2]), '..', 'app', 'src', 'records.js')).read(), 1)   # R6: one record op for the Office and the Desk
 s = s.replace('/*__IMPROVE_UI__*/', open(os.path.join(os.path.dirname(sys.argv[2]), '..', 'app', 'src', 'improve.js')).read(), 1)
 s = s.replace('/*__SOCIAL_UI__*/', open(os.path.join(os.path.dirname(sys.argv[2]), '..', 'app', 'src', 'social.js')).read(), 1)
 open(sys.argv[3], 'w').write(s)

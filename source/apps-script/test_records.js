@@ -344,9 +344,24 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
     const xr = x.load('Offers'), xl = x.tab('Listings'), mine = Records.offersOn(xr, HOME, xl).at;
     const r = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 2), seen: mine.map(i => x.ref('Offers', xr, i)), opId: id() });
     check('identity (engine): accept on E: E’s offers change, W’s offer stays Received', [r.ok, x.tab('Offers').slice(1).map(r0 => r0[2] + ':' + r0[9]).filter(v => /West/.test(v))[0]], [true, 'Practice Buyers (West):Received']);
-    const L3 = [L[0], ['19917 145th St E', 'Bonney Lake', 1, 'Sold'], ['19917 145th St E', 'Bonney Lake (Tehaleh)', 1, 'Active']], r3 = [H, o('19917 145th St E', 'Ben'), o('19917 145th St, Bonney Lake', 'Ana', 'Accepted')];
+    const L3 = [L[0], ['19917 145th St E', 'Bonney Lake', 1, 'Sold'], ['19917 145th St E', 'Bonney Lake', 1, 'Active']], r3 = [H, o('19917 145th St E', 'Ben'), o('19917 145th St, Bonney Lake', 'Ana', 'Accepted')];
     const on3 = Records.offersOn(r3, '19917 145th St E', L3);
     check('identity: one home listed twice (an old Sold row and the new one) is one home, never “more than one listing”', /More than one listing/.test(on3.err || ''), false);
+    const L3b = [L[0], L3[1], ['19917 145th St E', 'Bonney Lake (Tehaleh)', 1, 'Active']];
+    { const T6 = [L[0], ['19917 145th St E', 'Bonney Lake (Tehaleh)', 1, 'Active']], A = s0 => [H, o(s0, 'Zed', 'Accepted')];
+      check('identity (round 6): an offer with a ZIP+4 or USA after a three-word city is still the listing’s', ['19917 145th St E, Bonney Lake (Tehaleh), WA 98391-1234', '19917 145th St E, Bonney Lake Tehaleh WA 98391 USA'].map(v => who(Records.offersOn(A(v), '19917 145th St E', T6), A(v))), ['B (Zed)', 'B (Zed)']);
+      const Lb = [L[0], ['19917 145th St E', '', 1, 'Sold'], T6[1]], Lc = [L[0], ['19917 145th St E', 'Bonney Lake', 1, 'Sold'], T6[1]], full = A('19917 145th St E, Bonney Lake (Tehaleh)');
+      const W6 = '19917 145th St E, Bonney Lake (Tehaleh)';
+      check('identity (round 6): an older row with a blank or shorter city: an offer with the whole city is the listing’s (on a screen that names its city); one with no city, or only the shorter one, is held', [who(Records.offersOn(full, W6, Lb), full), who(Records.offersOn(full, W6, Lc), full), !!Records.offersOn(A('19917 145th St E'), '19917 145th St E', Lb).err, !!Records.offersOn(A('19917 145th St E, Bonney Lake'), '19917 145th St E', Lc).err], ['B (Zed)', 'B (Zed)', true, true]);
+      const Lw = [L[0], ['19917 145th St E', 'Bonney Lake, WA', 1, 'Sold'], ['19917 145th St E', 'Bonney Lake WA 98391', 1, 'Active']], bl = A('19917 145th St E, Bonney Lake');
+      check('identity (round 6): rows whose city differs only by “, WA” or a ZIP are one home', [Records.offersOn(bl, '19917 145th St E', Lw).err || '', who(Records.offersOn(bl, '19917 145th St E', Lw), bl)], ['', 'B (Zed)']);
+      const Lx = [L[0], ['19917 145th St E, Bonney Lake, WA', 'Bonney Lake, WA', 1, 'Active']], Lu = [L[0], ['100 Main St', 'Tacoma', 1, 'Active']], u = A('100 Main St 1201, Tacoma');
+      check('identity (round 6): the City column’s “, WA” repeated in the address cell still reads as that home; a bare unit number is never taken for a ZIP', [who(Records.offersOn(A('19917 145th St E'), '19917 145th St E', Lx), A('19917 145th St E')), Records.offersOn(u, '100 Main St', Lu).at.length, !!Records.offersOn(u, '100 Main St', Lu).err], ['B (Zed)', 0, true]);
+      const Ly = [L[0], ['19917 145th St E, Bonney Lake', 'Bonney Lake, WA 98391', 1, 'Active']];
+      check('identity (round 6): the address cell carrying only the city words of a City column with a ZIP still reads as that home', who(Records.offersOn(A('19917 145th St E'), '19917 145th St E', Ly), A('19917 145th St E')), 'B (Zed)');
+      const Ld = [L[0], T6[1], ['19917 145th St E', '', 1, 'Active']];
+      check('identity (round 6): one home on the market twice, one row without its city: the save asks for the city, never to tell two homes apart', /has no city, so I can’t tell which listing it is/.test(Records.offersOn(A('19917 145th St E, Bonney Lake (Tehaleh)'), '19917 145th St E', Ld).err || ''), true); }
+    check('identity (round 6): the same street written with a different city is never merged by guess: refused, nothing decided', [/More than one listing/.test(Records.offersOn(r3, '19917 145th St E', L3b).err || ''), Records.plan({ kind: 'offer', address: '19917 145th St E', accept: Records.ref('Offers', r3[1]), seen: [Records.ref('Offers', r3[1])] }, { Offers: r3, Listings: L3b }, { who: 'Chris' }).ok], [true, false]);
     check('identity: an offer with the home’s number that fits no listing (no direction) is named and stops the save, never dropped', [who(on3, r3), /Ana/.test(on3.err || '')], ['B (Ben)', true]);
     const p3 = Records.plan({ kind: 'offer', address: '19917 145th St E', accept: Records.ref('Offers', r3[1]), seen: on3.at.map(i => Records.ref('Offers', r3[i])) }, { Offers: r3, Listings: L3 }, { who: 'Chris' });
     check('identity: so a second offer is never accepted while one sits unclear', [p3.ok, p3.code], [false, 'home']);
@@ -438,6 +453,41 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
       x.raw('Listings')[1][1] = 'Bonney Lake'; const before2 = facing(); x.E.call('ripple_'); const mid = facing(); x.E.call('ripple_');
       x.raw('Listings')[1][2] = 655000; x.E.call('ripple_');
       check('city added after a snapshot: no side effect on that pass, one notice; the next real change (a new price) is carried again', [mid.join() === before2.join(), x.tab('What happened').slice(1).filter(r0 => /isn’t the one I tracked last time/.test(r0[2])).length, x.tab('To do').slice(1).some(r0 => /price:4242 practice ln e, bonney lake:655000/.test(r0[4]))], [true, 1, true]);
+    }
+    // round 6 (Dec 5 review, sixth round): a missing city is never borrowed from another listing at the same street, in either row order
+    for (const first of [false, true]) {
+      const T = [HOME, 'Tacoma', 480000, 'Withdrawn', 'Tacoma Owners', 'https://homes.ranchpnw.com/4242t', '', 'TT-TACO0001', '', ''];
+      const x = fresh(d => { d.Listings[1][1] = ''; if (first) d.Listings.splice(1, 0, T); else d.Listings.push(T); }); x.E.call('ripple_');
+      x.raw('Offers').push(['2026-12-04 09:00', HOME + ', Tacoma', 'Practice Buyers (Tacoma)', '', '', 500000, '', '', '', 'Accepted', '', '', '', '', '', '', '', '']);   // clearly the withdrawn Tacoma home's
+      const facing = () => ['Listings', 'Sellers', 'Seller timeline', 'To do', 'Follower notices'].map(t0 => json(x.tab(t0) || [])), before = facing();
+      x.E.call('ripple_'); x.E.call('ripple_');
+      const xr = x.load('Offers'), L0 = x.tab('Listings'), mine = Records.offersOn(xr, HOME, L0);
+      const sv = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 2), seen: mine.at.map(i => x.ref('Offers', xr, i)), opId: id() });
+      const tac = Records.offersOn(xr, HOME + ', Tacoma', L0);
+      check('missing city beside a withdrawn ' + HOME + ' in Tacoma (' + (first ? 'Tacoma row first' : 'Tacoma row last') + '): never one home; the Tacoma offer moves nothing (Listings, Sellers, timeline, To do, followers), Chris told once to fix its address, a save refused with the same ask', [facing().join() === before.join(), x.tab('What happened').slice(1).filter(r0 => /as a whole address/.test(r0[2])).length, /has no city/.test(mine.err), sv.ok, /has no city/.test(sv.reason || '')], [true, 1, true, false, true]);
+      check('… and the Tacoma offer is the Tacoma listing’s only (' + (first ? 'Tacoma row first' : 'Tacoma row last') + '): counted there, never for the city-less one', [tac.at.map(i => xr[i][2]).join(), mine.at.length], ['Practice Buyers (Tacoma)', 0]);
+    }
+    { // one home on the market in two Listings rows, one without its city: Chris is asked for the city, never told it's two homes
+      const x = fresh(d => { d.Listings.push([HOME, '', 650000, 'Ready for review', 'Sam and Alex Sample', '', '', '', '', '']); }); x.E.call('ripple_'); x.E.call('ripple_');
+      const n = x.tab('What happened').slice(1).map(r0 => r0[2]);
+      check('one home, a second row without its city: one notice asking for the city, never “two homes share”', [n.filter(v => /has no city, so I can’t tell it from the other row/.test(v)).length, n.filter(v => /Two homes share/.test(v)).length], [1, 0]); }
+    { // two different homes on the market (E without its city, W in Tacoma): told they share a short address, never that a row lacks its city
+      const x = fresh(d => { d.Listings[1][1] = ''; d.Listings.push(['4242 Practice Ln W', 'Tacoma', 480000, 'Active', '', '', '', '', '', '']); }); x.E.call('ripple_'); x.E.call('ripple_');
+      const n = x.tab('What happened').slice(1).map(r0 => r0[2]);
+      check('E without its city beside W in Tacoma: “two homes share”, never “has no city, so I can’t tell it from the other row”', [n.filter(v => /Two homes share/.test(v)).length, n.filter(v => /can’t tell it from the other row/.test(v)).length], [1, 0]); }
+    { // memory saved while the city still carried ", WA": the same home on the next pass, so an acceptance then still carries everywhere
+      const x = fresh(d => { d.Listings[1][1] = 'Bonney Lake, WA'; });
+      const old = { a: HOME, id: '4242 practice ln e, bonney lake wa', status: 'Ready for review', price: 650000, page: '4242', oh: [], accepted: 0, pending: false, closed: false };
+      x.E.props.ripple = JSON.stringify({ [old.id]: old }); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
+      check('identity saved with “, WA”: no “started fresh” notice, and the acceptance makes the listing Pending on that pass', [x.tab('What happened').slice(1).filter(r0 => /isn’t the one I tracked last time/.test(r0[2])).length, x.tab('Listings')[1][3]], [0, 'Pending']); }
+    { // a city-less offer when the same street was listed in two cities: bound to neither, so the home on the market is held, never moved
+      const x = fresh(d => { d.Listings.push([HOME, 'Tacoma', 480000, 'Sold', 'Tacoma Owners', 'https://homes.ranchpnw.com/4242t', '', 'TT-TACO0001', '', '']); }); x.E.call('ripple_');
+      const facing = () => ['Listings', 'Sellers', 'Seller timeline', 'To do', 'Follower notices'].map(t0 => json(x.tab(t0) || [])), before = facing();
+      x.raw('Offers')[2][9] = 'Accepted';   // Ben's offer reads only "4242 Practice Ln E"
+      x.E.call('ripple_'); x.E.call('ripple_');
+      const xr = x.load('Offers'), mine = Records.offersOn(xr, HOME, x.tab('Listings'));
+      const sv = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 1), seen: [1, 2, 3].map(i => x.ref('Offers', xr, i)), opId: id() });
+      check('city-less offer, same street listed in Bonney Lake (Tehaleh) and Tacoma: never counted for either; nothing moves, Chris told once, a save names the offers and stops', [facing().join() === before.join(), x.tab('What happened').slice(1).filter(r0 => /could be 4242 Practice Ln E or a home listed here before/.test(r0[2])).length, mine.at.length, !!mine.err, sv.ok], [true, 1, 0, true, false]);
     }
     { // a truncated listing address ("4242 Practice", city given) never takes a longer address's rows
       const x = fresh(d => { d.Listings[1][0] = '4242 Practice'; d.Sellers[1][2] = '4242 Practice'; }); x.E.call('ripple_');

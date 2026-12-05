@@ -33,32 +33,37 @@ function recHome_(s) { const m = String(s || '').toLowerCase().replace(/street/g
 function recAccepted_(st) { st = String(st || ''); return /accept|mutual|pending|under contract/i.test(st) && !/not accepted|unaccepted/i.test(st); }
 function recWho_(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
 // Which listing an offer belongs to: the whole address, word for word after the usual short forms (unit, city and direction included),
-// never just the number and street. Listings rows of one home (re-entered, or a city left blank or written longer) are one home. Each
-// offer goes to the one home it fits best; an offer that fits two equally, or none though it has the home's number, is unclear, and a
-// save on that home is refused until the Offers tab says which.
+// never just the number and street. Listings rows are one home only when street address and city agree word for word (", WA" and a
+// ZIP aside); a row with its city left blank or written differently is a separate home, so it never borrows another row's city. Each
+// offer goes to the one home it fits best (its whole street address, then the most city words that agree); an offer that fits two
+// equally (an offer without a city, when the street was listed in two cities), or none though it has the home's number, is unclear,
+// and a save on that home is refused until the Offers tab or the Listings tab says which.
 const REC_SHORT = { street: 'st', avenue: 'ave', av: 'ave', road: 'rd', drive: 'dr', lane: 'ln', court: 'ct', place: 'pl', boulevard: 'blvd', highway: 'hwy', parkway: 'pkwy', terrace: 'ter',
   circle: 'cir', north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', apartment: 'unit', apt: 'unit', suite: 'unit', ste: 'unit', washington: 'wa' };
 function recAddr_(s) { const out = []; String(s || '').toLowerCase().replace(/#/g, ' unit ').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).forEach(w => { if (!w) return; w = REC_SHORT[w] || w;
   if (!(w === 'unit' && out[out.length - 1] === 'unit')) out.push(w); }); return out.join(' '); }
 function recTok_(s) { const a = recAddr_(s); return a ? a.split(' ') : []; }
 function recPre_(x, y) { if (x.length > y.length) return false; for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false; return true; }   // y starts with x
-function recCity_(x, y) { const n = Math.min(x.length, y.length, 2); for (let i = 0; i < n; i++) if (x[i] !== y[i]) return false; return true; }   // a blank city agrees with any
+function recPlace_(c) { return c.filter((w, i) => w !== 'wa' && w !== 'usa' && w !== 'us' && !/^\d{5}$/.test(w) && !(/^\d{4}$/.test(w) && /^\d{5}$/.test(c[i - 1] || ''))); }   // city words only: never the state, a ZIP (or the +4 right after it) or the country
+function recCity_(x, y) { const n = Math.min(x.length, y.length); for (let i = 0; i < n; i++) if (x[i] !== y[i]) return false; return true; }   // a row's city agrees when every word matches as far as the shorter goes; a row without one agrees with any (it then binds only where its street address names one home)
 // the Listings tab (A address, B city, D status) as homes: { a: street address words, c: city words }
 function recHomes_(listings) { const out = [];
-  (listings || []).forEach(r => { r = r || []; let a = recTok_(r[0]); const c = recTok_(r[1]);
+  (listings || []).forEach(r => { r = r || []; let a = recTok_(r[0]); const w = recTok_(r[1]), c = recPlace_(w);
     if (a.length < 2 || /^address$/i.test(String(r[0]).trim()) || /removed/i.test(String(r[3] || ''))) return;
-    if (c.length && a.length > c.length + 1 && recPre_(c, a.slice(a.length - c.length))) a = a.slice(0, a.length - c.length);   // "…, Bonney Lake" written in the address too
-    const h = out.find(x => x.a.join(' ') === a.join(' ') && recCity_(x.c, c)); if (h) { if (c.length > h.c.length) h.c = c; } else out.push({ a: a, c: c }); });
+    [w, c].some(v => v.length && a.length > v.length + 1 && recPre_(v, a.slice(a.length - v.length)) && (a = a.slice(0, a.length - v.length)));   // the city written in the address too, as the City column has it ("…, Bonney Lake, WA") or as its city words
+    if (!out.some(x => x.a.join(' ') === a.join(' ') && x.c.join(' ') === c.join(' '))) out.push({ a: a, c: c }); });   // one home per street address and city exactly: a row without its city is never merged into one with a city (or the other way), so it never borrows one
   return out; }
 // the home an address means: { h }, { amb: [homes] } when more than one fits as well, or {} when none does
 function recOwner_(homes, s) { const t = recTok_(s); if (t.length < 2) return {};
-  const score = homes.map(h => recPre_(h.a, t) && t[h.a.length] !== 'unit' && recCity_(h.c, t.slice(h.a.length).filter(w => w !== 'wa' && !/^\d{5}$/.test(w))) ? 2 + h.a.length : 0);   // the whole street address, then its city if any; a shorter one (no direction or unit) fits nothing
+  const score = homes.map(h => { const c = recPlace_(t.slice(h.a.length));
+    return recPre_(h.a, t) && t[h.a.length] !== 'unit' && recCity_(h.c, c) ? 2 + h.a.length + Math.min(h.c.length, c.length) : 0; });   // the whole street address, then the city words that agree (none when either has no city: a tie, so held); a shorter one (no direction or unit) fits nothing
   const top = Math.max.apply(null, [0].concat(score)), best = homes.filter((h, i) => top && score[i] === top);
   return best.length === 1 ? { h: best[0] } : best.length ? { amb: best } : {}; }
 // the offers that count for a listing (rows: the Offers tab with its header): { at, odd } row indexes, and err when a save must wait
 function recOffersOn_(rows, address, listings) { const homes = recHomes_(listings), want = recOwner_(homes, address);
   if (recTok_(address).length < 2) return { at: [], odd: [], err: 'This doesn’t say which home.' };
-  if (want.amb) return { at: [], odd: [], err: 'More than one listing matches ' + String(address || '').trim() + '. Make the addresses in the Listings tab tell them apart (unit or city), then refresh.' };
+  if (want.amb) return { at: [], odd: [], err: want.amb.some(h => !h.c.length) ? 'A Listings row for ' + String(address || '').trim() + ' has no city, so I can’t tell which listing it is. Add the city (or remove the extra row) in the Listings tab, then refresh.'
+    : 'More than one listing matches ' + String(address || '').trim() + '. Make the addresses in the Listings tab tell them apart (unit or city), then refresh.' };
   const t0 = recTok_(address), longer = want.h ? [] : homes.filter(h => t0.length < h.a.length && recPre_(t0, h.a));   // the screen's address is a shorter form of a listing's
   const L = want.h || { a: t0, c: [] }, all = want.h ? homes : homes.concat([L]), at = [], odd = [];
   if (longer.length) { for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || [], o = r[1] && !/withdrawn|rejected|expired/i.test(String(r[9] || '')) ? recOwner_(homes, r[1]) : {}; if (o.h && longer.indexOf(o.h) >= 0) odd.push(i); }

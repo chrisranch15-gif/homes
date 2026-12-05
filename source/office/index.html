@@ -195,12 +195,20 @@ if (typeof window !== 'undefined' && window.addEventListener) window.addEventLis
   if (e.key === 'ranch.officeKey' && S.officeMode) { S.office = null; doneTick++; if (typeof render === 'function') render(); officeRePing(); } });
 // Asks the engine who this tab is signed in as, when a key is stored but the answer is missing (the key changed in another tab, or a
 // ping failed). Tried again on coming back online, on coming back to the screen and on every quiet refresh until it answers. The answer
-// counts only if the key is still the one it was asked with. A "locked" answer forgets the key and asks for the password.
+// counts only if the key is still the one it was asked with; a key that changed while it waited is asked about next. A "locked" answer
+// asks for the password only if it was about the key still stored (engine() forgets that key itself).
 function officeRePing() { if (!S.officeMode || S.office || !store('officeKey') || officeRePing.busy) return Promise.resolve(false);
   const key = store('officeKey'); officeRePing.busy = true;
-  return engine({ op: 'ping' }).then(p => { if (store('officeKey') !== key || S.office) return false; S.office = p; doneTick++; if (typeof render === 'function') render(); flushDone(); return true; },
-    e => { if (/locked/.test((e && e.message) || '') && typeof unlockSheet === 'function') unlockSheet('Your sign-in changed. Enter your office password to keep going here.'); if (typeof render === 'function') render(); return false; })
-    .finally(() => { officeRePing.busy = false; }); }
+  return engine({ op: 'ping' }).then(p => { if (store('officeKey') !== key || S.office) return false; S.office = p; officeRePing.answered = key; doneTick++;
+      officeSignedIn(); if (typeof render === 'function') render(); flushDone(); return true; },
+    e => { const now = store('officeKey'); if (/locked/.test((e && e.message) || '') && (!now || now === key)) officeAskSignIn('Your sign-in changed. Enter your office password to keep going here.'); if (typeof render === 'function') render(); return false; })
+    .finally(() => { officeRePing.busy = false; const now = store('officeKey'); if (now && now !== key && !S.office) officeRePing(); }); }
+// The password sheet never covers something he has open: then a toast says so, and the sheet opens once his sheet closes.
+function officeAskSignIn(msg) { if (typeof document === 'undefined' || typeof unlockSheet !== 'function') return;
+  const open = document.getElementById('sheet'); if (!open || document.getElementById('keyf')) return unlockSheet(msg);
+  toast('Your office needs your password again. Finish here; the sign-in opens when you close this.'); clearInterval(officeAskSignIn.t);
+  officeAskSignIn.t = setInterval(() => { if (document.getElementById('sheet')) return; clearInterval(officeAskSignIn.t); if (!store('officeKey')) unlockSheet(msg); }, 800); }
+function officeSignedIn() { if (typeof document !== 'undefined' && document.getElementById('keyf') && typeof close === 'function') close(); clearInterval(officeAskSignIn.t); }   // a stale "Sign in" sheet goes once the engine answers
 // doneHash only keeps one sign-in's clears apart from another's on this device: a UI partition, never an authorization boundary.
 // Who may write to the Sheet is decided by the engine and the Sheet's own sign-in.
 function doneHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
@@ -296,7 +304,8 @@ async function flushDone(fresh, kept) {
         await append('Hub done', send.map(r => [r.at, r.id, r.how + ' · op:' + r.op, doneSubj[r.op] || ''])); if (!same()) throw 0;
         have = await doneOps(); if (!same()) throw 0; }
       ok = mine.filter(r => have.has(r.op)).map(r => r.op); }
-    catch (e) { ok = []; if (doneScope() && store('officeKey') !== key) { stopped = true; S.office = null; doneTick++; officeRePing();   // the key changed in another tab: the Sheet wasn't asked; a re-ping retries
+    catch (e) { ok = []; const now = store('officeKey'); if (now && now !== key) { stopped = true;   // the key changed in another tab (checked first: that tab's storage event may already have cleared S.office)
+        if (S.office && officeRePing.answered === now) setTimeout(() => flushDone(), 0); else { S.office = null; doneTick++; officeRePing(); }   // already re-asked for this key: just retry; otherwise ask, and the answer retries
         toast('Your sign-in changed in another tab. ' + (mine.length === 1 ? 'This clear is kept and syncs' : 'These clears are kept and sync') + ' once this tab reconnects.'); }
       else if (!doneScope()) { stopped = true; const held = mine.filter(r => doneMem.includes(r)).length, kept = mine.length - held;   // whatever the error: the sign-in went away (a locked engine throws its own error)
       const k = kept ? (held ? kept + ' kept on this device sync' + (kept === 1 ? 's' : '') + ' after you sign in again.' : kept === 1 ? 'It’s kept on this device and syncs after you sign in again.' : 'They’re kept on this device and sync after you sign in again.') : '';
@@ -2785,7 +2794,7 @@ const ENGINE = 'https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_T
 async function engine(body) {   // a "locked" answer forgets the key and redraws at once, so stale sign-in lines and buttons go
   const key = store('officeKey'); if (!key) throw new Error('locked');
   const r = await fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'office', key }, body)) });
-  const j = await r.json(); if (!j.ok) { if (j.reason === 'locked') { store('officeKey', ''); if (typeof render === 'function') setTimeout(render, 0); } throw new Error(j.reason || 'Engine error'); } return j;
+  const j = await r.json(); if (!j.ok) { if (j.reason === 'locked' && store('officeKey') === key) { store('officeKey', ''); if (typeof render === 'function') setTimeout(render, 0); } throw new Error(j.reason || 'Engine error'); } return j;
 }
 const officeCaps = {
   mcp: { callTool: async (server, name, input) => { if (/Metricool/.test(server)) throw new Error('Metricool opens from its own app.'); return (await engine({ op: 'tool', server, name, input })).result; } },

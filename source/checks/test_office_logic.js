@@ -561,10 +561,10 @@ const clearTests = (async () => {
     if (o.key !== undefined) st['ranch.officeKey'] = o.key; else if (st['ranch.officeKey'] === undefined && !o.artifact) st['ranch.officeKey'] = 'k1';
     const prefixed = (k, v) => store('ranch.' + k, v), del = k => { delete st['ranch.' + k]; }, keys = p => Object.keys(st).filter(k => k.indexOf('ranch.' + p) === 0).map(k => k.slice(6));
     const later = (fn, ms) => { timers.push(ms); if (!ms) setTimeout(fn, 0); return 0; };   // a follow-up run happens; a 60 s retry is only recorded
-    const f = new Function('store', 'storeDel', 'storeKeys', 'append', 'tool', 'toast', 'nowStamp', 'caps', 'navigator', 'setTimeout', 'clearTimeout', 'S', 'SHEET', 'window', 'render', 'engine', 'unlockSheet',
+    const f = new Function('store', 'storeDel', 'storeKeys', 'append', 'tool', 'toast', 'nowStamp', 'caps', 'navigator', 'setTimeout', 'clearTimeout', 'S', 'SHEET', 'window', 'render', 'engine', 'officeAskSignIn', 'officeSignedIn',
       "const DONEQ_MAX = 500, doneMem = [], doneSubj = {}, DONE_TRIES = 2, DONEQ_P = 'doneq.op.'; let doneTick = 0; const doneSeen = [];\nconst esc = s => String(s == null ? '' : s).replace(/[&<>\"']/g, ch => '&#' + ch.charCodeAt(0) + ';');\n" + ['doneHash', 'doneBump', 'donePaused', 'doneWho', 'doneScope', 'doneUnbound', 'doneOwnSheet', 'doneAside', 'doneRead', 'doneMigrate', 'doneEdit', 'doneIds', 'doneQueue', 'doneSave', 'doneDrop', 'donePending', 'doneBlocked', 'markDone', 'markStarted', 'doneLocalList', 'doneLocal', 'doneWrite', 'doneWait', 'donePendingHtml', 'doneRemoveTap', 'doneArr', 'officeRePing'].map(grab).join('\n')
       + '\nasync ' + grab('doneOps') + '\nasync ' + grab('flushDone') + '; return { officeRePing, doneLocalList, doneRemoveTap, doneHash, markDone, markStarted, flushDone, doneBump, doneEdit, donePaused, doneQueue, donePending, donePendingHtml, doneSubj, doneIds, doneOps, doneScope, doneWho };')(
-      prefixed, del, keys, append, tool, t => toasts.push(t), () => '2026-12-04 10:00', caps, nav, later, () => { }, S, o.sheetId || 'P', undefined, () => { }, b => (o.engine || (async () => { throw new Error('offline'); }))(b), m => unlocks.push(m));
+      prefixed, del, keys, append, tool, t => toasts.push(t), () => '2026-12-04 10:00', caps, nav, later, () => { }, S, o.sheetId || 'P', undefined, () => { }, b => (o.engine || (async () => { throw new Error('offline'); }))(b), m => unlocks.push(m), () => { });
     const q = () => Object.keys(st).filter(k => k.indexOf('ranch.doneq.op.') === 0).map(k => { try { return JSON.parse(st[k]); } catch (e) { return { bad: st[k] }; } }).sort((a, b) => (a.t || 0) - (b.t || 0) || (a.op < b.op ? -1 : 1));
     return Object.assign(f, { unlocks, st, sheet, net, toasts, timers, calls, caps, nav, S, q }); };
   const ids = sh => sh.map(r => r[1]), loc = c => JSON.parse(c.st['ranch.done.' + c.doneScope()] || '[]');
@@ -748,7 +748,7 @@ const clearTests = (async () => {
     check('clears: signed in, the second tap removes exactly the other sign-in’s clear and keeps this office’s own', r.q().map(x => x.id), ['own1']);
     const b4 = btn(); r.doneRemoveTap(b4, 'unbound');
     check('clears: with nothing to remove it says so and does not ask for a second tap', [/Nothing left to remove/.test(r.toasts.pop()), b4.dataset.sure, b4.textContent], [true, undefined, '']);
-    check('clears: when the engine says locked, the screen redraws at once (stale lines and buttons go)', /if \(j\.reason === 'locked'\) \{ store\('officeKey', ''\); if \(typeof render === 'function'\) setTimeout\(render, 0\); \}/.test(html), true);
+    check('clears: when the engine says locked, the screen redraws at once (stale lines and buttons go)', /if \(j\.reason === 'locked' && store\('officeKey'\) === key\) \{ store\('officeKey', ''\); if \(typeof render === 'function'\) setTimeout\(render, 0\); \}/.test(html), true);
     check('clears: Send as with nothing left says so', /else \{ render\(\); toast\('Nothing left to send\.'\); \} \}/.test(html), true); }
 
   { // the sign-in goes away while a send waits, and the failure is an ordinary error (a locked engine): still said
@@ -804,6 +804,21 @@ const clearTests = (async () => {
     check('clears: a ping answer for a key that has since changed is not applied', rc.S.office, null);
     const lk = mk({ engine: async () => { throw new Error('locked'); } }); lk.S.office = null; await lk.officeRePing();
     check('clears: a "locked" re-ping asks for the password', lk.unlocks.length, 1);
+    let n1 = 0; const ls = mk({ engine: async () => { if (n1++) return { me: 'agent@example.invalid' }; ls.st['ranch.officeKey'] = 'k-other-tab'; throw new Error('locked'); } }); ls.S.office = null; await ls.officeRePing(); await ticks();
+    check('clears: a stale "locked" (the key changed while it waited) does not ask for the password', ls.unlocks.length, 0);
+    let n2 = 0; const kc = mk({ engine: async () => { n2++; if (n2 === 1) kc.st['ranch.officeKey'] = 'k2'; return { me: 'agent@example.invalid' }; } }); kc.S.office = null; await kc.officeRePing(); await ticks();
+    check('clears: a key change during a ping is asked about once more, and that answer is applied', [n2, !!kc.S.office], [2, true]);
+    check('clears: engine() forgets a key on "locked" only if it is still the key it sent', /if \(j\.reason === 'locked' && store\('officeKey'\) === key\) \{ store\('officeKey', ''\);/.test(html), true);
+    check('clears: the password sheet never covers an open sheet, and a stale one closes once the engine answers', [/function officeAskSignIn[^\n]*\n\s*const open = document\.getElementById\('sheet'\); if \(!open \|\| document\.getElementById\('keyf'\)\) return unlockSheet\(msg\);/.test(html), /function officeSignedIn\(\) \{ if \(typeof document !== 'undefined' && document\.getElementById\('keyf'\)/.test(html)], [true, true]);
+    { // the other tab's storage event lands mid-send and clears S.office before the send's wait ends: still "changed in another tab", never "signed out"
+      const t = mk(); t.net.toolHold = []; const go = t.markDone({ id: 'ev1', subject: 'S' }, 'cleared'); await tick();
+      t.st['ranch.officeKey'] = 'k-other'; t.S.office = null;   // what the storage handler does
+      t.net.toolHold.forEach(f => f()); t.net.toolHold = null; await go;
+      check('clears: key changed and S.office cleared by the storage event mid-send: says the sign-in changed in another tab, not signed out', [t.toasts.some(x => /sign-in changed in another tab/.test(x)), t.toasts.some(x => /signed out/.test(x)), t.q().map(r => r.id)], [true, false, ['ev1']]); }
+    { const a = mk(); a.net.toolHold = []; const go = a.markDone({ id: 'an1', subject: 'S' }, 'cleared'); await tick(); a.st['ranch.officeKey'] = 'k3';
+      a.S.office = { me: 'agent@example.invalid' }; a.officeRePing.answered = 'k3';   // the storage-event re-ping already answered for this key
+      a.net.toolHold.forEach(f => f()); a.net.toolHold = null; await go; await ticks();
+      check('clears: if the re-ping already answered for the new key, the send just retries (no second sign-out of this tab)', [!!a.S.office, ids(a.sheet)], [true, ['an1']]); }
     check('clears: a flush binds to the key it started with', /const key = store\('officeKey'\), same = \(\) => doneScope\(\) === scope && store\('officeKey'\) === key;/.test(html), true);
     check('clears: another tab changing the office key forgets who this tab is signed in as until the engine answers again', /if \(e\.key === 'ranch\.officeKey' && S\.officeMode\) \{ S\.office = null;[^\n]*officeRePing\(\); \} \}\);/.test(html) && /then\(p => \{ if \(store\('officeKey'\) !== key \|\| S\.office\) return false; S\.office = p;/.test(html), true); }
 

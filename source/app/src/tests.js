@@ -443,6 +443,14 @@ var LCTests = (function () {
       && LC.syncStep({ text: 'theirs', rev: 9 }, { rev: 2, text: 'old', pending: true, refused: { reason: 'full' } }, 'mine').act === 'none';   // not retried on its own, not overwritten
     return { pass: ok, detail: 'A full checklist shows its reason with Try again, Copy and Discard; a browser that won’t keep it says so' };
   });
+  test('Desk sync', 'A save with no answer is “checking”, never saved or surely discarded', function (LC) {
+    var s = LC.syncState, u = { op: 'n-x', text: 'mine', base: 3, at: 1 };
+    var ok = s({ rev: 3, pending: true, uncertain: u }) === 'checking' && s({ rev: 3, uncertain: Object.assign({ discard: true }, u) }) === 'checking'
+      && s({ rev: 3, uncertain: u }, 'offline') === 'checking' && s({ rev: 3, pending: true, uncertain: u, conflict: { text: 'x' } }) === 'conflict'
+      && LC.syncStep({ text: 'mine', rev: 4 }, { rev: 3, text: 'old', uncertain: Object.assign({ discard: true }, u) }, 'old').act === 'none'   // its status settles it first; never taken over silently
+      && LC.syncStep({ text: 'old', rev: 3 }, { rev: 3, text: 'old', pending: true, uncertain: u }, 'mine').act === 'push';   // not discarded: sent again with the same save id
+    return { pass: ok, detail: 'After a timeout the label says it may already be on your other devices, and Discard checks before it says so' };
+  });
   test('Desk sync', 'The device holds exactly what the engine keeps', function (LC) {
     var ok = LC.taskLine(' ', '\u0001 Order it') === '[ ] Order it' && LC.taskLine('x', '\u0007\u0007a\u0002b') === '[x] ab'
       && LC.syncClean('a\u0000b\nc') === 'ab\nc' && LC.syncClean('y'.repeat(4100)).length === 4000 && LC.syncClean(null) === '';

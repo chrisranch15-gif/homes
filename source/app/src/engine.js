@@ -259,6 +259,7 @@ var LC = (function () {
     // s: the shared record ({text, rev}) or null; x: this device's sync record or null; here: the value on this device
     here = here || '';
     if (x && x.refused) return { act: 'none' };   // refused for a reason waiting won't fix: stays here until Chris picks try again, copy or discard
+    if (x && x.uncertain && !x.pending) return { act: 'none' };   // discarded here while its save had no answer: settled by the save's status first, never taken over silently
     if (x && (x.pending || (typeof x.text === 'string' && here !== x.text))) return { act: 'push', fresh: !x.pending };   // waiting here, or changed outside a sync
     if (!x) {   // first sync on this device: a value already here is kept; a different (or empty) shared one comes back as a conflict
       if (!s) return here ? { act: 'push', base: 0 } : { act: 'none' };
@@ -269,12 +270,13 @@ var LC = (function () {
     if (!s && x.rev && here) return { act: 'push', base: 0, fresh: true };   // marked saved, but the shared record is gone (a row deleted, the Desk re-bound): send it again
     return { act: 'none' };
   }
-  function syncState(x, hold) {   // what the label says: 'conflict' | 'refused' | 'unsaved' | 'pending' | 'hold' | 'synced' | ''
+  function syncState(x, hold) {   // what the label says: 'conflict' | 'refused' | 'unsaved' | 'checking' | 'pending' | 'hold' | 'synced' | ''
     // (never 'synced' until the shared record confirmed it; never 'pending' when this device couldn't keep it)
     x = x || {};
     if (x.conflict) return 'conflict';
     if (x.refused) return 'refused';
     if (x.unsaved) return 'unsaved';
+    if (x.uncertain) return 'checking';   // sent, no answer: it may already be on the other devices (never 'synced', never a sure 'discarded')
     if (x.pending) return 'pending';
     if (hold) return 'hold';
     return x.rev ? 'synced' : '';

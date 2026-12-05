@@ -1445,13 +1445,26 @@ function deskNote_(d) {
   const me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
   let sh = book_().getSheetByName('Desk notes');   // a read never creates the tab; the first save does
   const rows = () => sh ? sh.getDataRange().getValues().slice(1).map((r, i) => ({ r: r, at: i + 2 })).filter(x => x.r[0] === key) : [];
-  const view = list => { const o = {}; list.forEach(x => { o[x.r[2]] = { text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, saved: x.r[5] ? new Date(x.r[5]).getTime() : 0 }; }); return o; };
+  // each record with the save id that made it, so a Desk can tell its own save from another device's by id, never by its words
+  const view = list => { const o = {}; list.forEach(x => { o[x.r[2]] = { text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, saved: x.r[5] ? new Date(x.r[5]).getTime() : 0, op: String(x.r[7] || '') }; }); return o; };
   // A refusal that waiting won't fix says why (code + reason) and is not a hold, so the Desk stops retrying and never promises it "will sync".
   const refuse = (code, reason) => ({ ok: false, refused: true, code: code, reason: reason });
   const bound = list => { const b = list.find(x => homeKey_(x.r[1]) !== home); if (b) return refuse('home', 'This Desk\u2019s notes belong to another home.');
     const o = list.find(x => x.r[6] && String(x.r[6]).toLowerCase() !== me); return o ? refuse('account', 'These notes were saved under another account.') : null; };
   let list = rows(), wrong = bound(list); if (wrong) return wrong;
   if (d.action === 'get') return { ok: true, notes: view(list) };
+  // Did one save land? Read-only (never creates a tab, writes nothing), with the same Desk, home and account bounds as get. The Desk
+  // asks when a save went unanswered, so it never calls a change discarded that may already be on Chris's other devices.
+  if (d.action === 'status') {
+    const note = String(d.note || ''), op = String(d.opId || '');
+    if (deskNoteKind_(note, '[ ] x')) return refuse('kind', 'That isn\u2019t one of the Desk notes.');
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(op)) return hold('This check has no save id.');
+    const cur = list.find(x => x.r[2] === note), current = view(list)[note] || { text: '', rev: 0, saved: 0 };
+    if (cur && String(cur.r[7]) === op) return { ok: true, committed: true, rev: Number(cur.r[4]) || 0, current: current };
+    const hs = book_().getSheetByName('Desk notes history');   // a version it replaced later, kept with its save id
+    const h = hs ? hs.getDataRange().getValues().slice(1).find(r => r[1] === key && String(r[3]) === note && String(r[8]) === op) : null;
+    return h ? { ok: true, committed: true, rev: Number(h[5]) || 0, current: current } : { ok: true, committed: false, current: current };
+  }
   if (d.action !== 'save') return hold('Unknown note action.');
   const note = String(d.note || ''), base = d.base, op = String(d.opId || '');
   const kind = deskNoteKind_(note, d.text); if (kind) return refuse('kind', kind);

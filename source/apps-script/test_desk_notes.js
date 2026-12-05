@@ -194,5 +194,36 @@ let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
   check('no mail, drafts or outside calls from any note or checklist save', [E.log.mail.length, E.log.drafts.length, E.log.fetches.length], [0, 0, 0]);
   check('only the two Desk notes tabs were added', Object.keys(book.sheets).filter(n => !(n in F.data())).sort(), ['Desk notes', 'Desk notes history']);
 }
+{ // status: did one save land? read-only, bounded like get (Codex, Dec 5, 2026)
+  const { call, tab, book } = fresh();
+  const before = JSON.stringify(Object.keys(book.sheets || {}).sort());
+  const none = call({ action: 'status', note: 'dealNote', opId: 'op-status-0001' });
+  check('status before anything is saved: not committed, empty record, no tab created', [none.ok, none.committed, none.current, tab('Desk notes')], [true, false, { text: '', rev: 0, saved: 0 }, null]);
+  call({ action: 'save', note: 'dealNote', text: 'Landed', base: 0, opId: 'op-status-0001' });
+  const st = call({ action: 'status', note: 'dealNote', opId: 'op-status-0001' });
+  check('status of the save now on the record: committed at its version', [st.ok, st.committed, st.rev, st.current.text, st.current.rev], [true, true, 1, 'Landed', 1]);
+  check('every record carries the save id that made it (get, status, conflict)', [call({ action: 'get' }).notes.dealNote.op, st.current.op, call({ action: 'save', note: 'dealNote', text: 'Older', base: 0, opId: 'op-status-0009' }).current.op], ['op-status-0001', 'op-status-0001', 'op-status-0001']);
+  call({ action: 'save', note: 'dealNote', text: 'From the laptop', base: 1, opId: 'op-status-0002' });
+  const old = call({ action: 'status', note: 'dealNote', opId: 'op-status-0001' });
+  check('status of a save a later one replaced: committed at its version, with the record as it is now', [old.committed, old.rev, old.current.text, old.current.rev], [true, 1, 'From the laptop', 2]);
+  const lost = call({ action: 'status', note: 'dealNote', opId: 'op-status-9999' });
+  check('status of a save that never landed: not committed', [lost.ok, lost.committed, lost.current.rev], [true, false, 2]);
+  check('status of a save for another field doesn’t match by save id alone', call({ action: 'status', note: 'closingNote', opId: 'op-status-0001' }).committed, false);
+  const rows = JSON.stringify(tab('Desk notes')), hist = JSON.stringify(tab('Desk notes history'));
+  call({ action: 'status', note: 'dealNote', opId: 'op-status-0002' });
+  check('status writes nothing', [JSON.stringify(tab('Desk notes')), JSON.stringify(tab('Desk notes history'))], [rows, hist]);
+  check('status needs a save id', [call({ action: 'status', note: 'dealNote', opId: 'x' }).hold, call({ action: 'status', note: 'dealNote' }).hold], [true, true]);
+  const bad = call({ action: 'status', note: 'notANote', opId: 'op-status-0003' });
+  check('status of something that isn’t a Desk note is refused', [bad.ok, bad.code], [false, 'kind']);
+  book.getSheetByName('Desk notes').getRange(2, 7).setValues([['someone.else@practice.invalid']]);
+  const acct = call({ action: 'status', note: 'dealNote', opId: 'op-status-0002' });
+  check('status of notes saved under another account: refused, nothing about them returned', [acct.ok, acct.code, acct.current], [false, 'account', undefined]);
+  const o = fresh(d => d.Listings.push(['5151 Other Practice Way', 'Practice', 1, 'Active', '', '', deskUrl('OtherDeskLink0002'), '', '', '']));
+  const wrongHome = o.call({ action: 'status', address: '5151 Other Practice Way', note: 'dealNote', opId: 'op-status-0001' });
+  check('status for another home is held, like get', [wrongHome.ok, !!wrongHome.hold], [false, true]);
+  const E2 = fresh().E;
+  check('status needs the office password', E2.post({ type: 'office', key: 'nope', op: 'deskNote', action: 'status', desk: DESK, link: LINK, address: HOME, note: 'dealNote', opId: 'op-status-0001' }).reason, 'locked');
+  void before;
+}
 if (fails.length) { console.log('Desk notes (engine): ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Desk notes (engine): all ' + n + ' passed');

@@ -285,7 +285,7 @@ try:
         n14, n15 = 'Practice older edit from a tab closed offline.', 'Practice newer edit, confirmed in another tab.'
         pB = newtab(A); A.route('**/engine', cutsave); pC = newtab(A); save_fast(pC, n14); pC.wait_for_timeout(1500); pC.close(); A.unroute('**/engine')
         write(pB, n15); v15 = note('dealNote')[4]; reopen(pB); cb = conflict(pB); ct = cb.inner_text() if cb.count() else ''
-        check(note('dealNote')[3] == n15 and cb.count() > 0 and 'On all your devices' in ct and 'older edit from another tab on this phone' in ct and ct.index(n15) < ct.index(n14),
+        check(note('dealNote')[3] == n15 and cb.count() > 0 and 'On all your devices' in ct and 'An edit from another tab on this phone, not sent' in ct and ct.index(n15) < ct.index(n14),
               'an older unsent edit from a closed tab doesn’t replace the newer shared note: the newer one stays on screen, the older one is offered and labelled as such')
         cb.locator('[data-act="note-take"]').click(); pB.wait_for_timeout(3000)
         check(note('dealNote')[3] == n14 and note('dealNote')[4] == v15 + 1 and conflict(pB).count() == 0 and synced(pB) and jcount(pB) == 0, 'Use that one sends it from the newer version (v%s), no second choice' % note('dealNote')[4])
@@ -299,6 +299,48 @@ try:
         check(note('dealNote')[3] == n16 and cb.count() > 0 and 'From another tab on this phone' in cb.inner_text() and 'your other device' not in cb.inner_text(), 'a version that came from another tab in this browser is called that, not “your other device” (%s / %s)' % (note('dealNote')[3], cb.inner_text().replace('\n', ' | ') if cb.count() else W(pB)[:200].replace('\n', ' | ')))
         cb.locator('[data-act="note-keep"]').click(); pB.wait_for_timeout(2500); pB.close(); desk(pa)
         check(note('dealNote')[3] == n17 and synced(pa) and jcount(pa) == 0, 'Keep mine everywhere settles it')
+
+        print('4f. A new edit while a choice is up, a snapshot another tab wrote, a newer version from the laptop, a save that never answers')
+        tone = lambda pg: pg.evaluate("() => { const b = document.createElement('button'); b.dataset.act = 'tone'; b.dataset.v = 'celebratory'; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }")
+        in_storage = lambda pg, words: pg.evaluate("w => Object.keys(localStorage).some(k => k.indexOf('lc.op.') === 0 && (localStorage.getItem(k) || '').indexOf(w) >= 0)", words)
+        for case, early in (('S7b', True), ('S7', False)):
+            dr, nw = ['Practice %s draft one.' % case, 'Practice %s draft two.' % case], 'Practice %s newer edit while the choice is up.' % case
+            pO = newtab(A) if early else None
+            A.route('**/engine', cutsave); p1 = newtab(A); p2 = newtab(A)
+            save_fast(p1, dr[0]); p1.wait_for_timeout(1200); save_fast(p2, dr[1]); p2.wait_for_timeout(1500); p1.close(); p2.close(); pa.close()
+            pa = newtab(A); pO = pO or newtab(A)
+            save_fast(pa, nw); pa.wait_for_timeout(1500)
+            check(conflict(pa).count() > 0 and dr[0] in conflict(pa).inner_text() and nw in W(pa) and in_storage(pa, dr[0]), '%s: a new edit while the choice is up keeps the offered draft in the journal' % case)
+            tone(pO); pO.wait_for_timeout(1500); pa.close(); pO.close(); pa = newtab(A)   # another tab, opened %s, writes the whole-Desk snapshot last
+            ct = conflict(pa).inner_text() if conflict(pa).count() else ''
+            check(dr[0] in ct and nw in ct and in_storage(pa, dr[0]), '%s: another tab’s snapshot written last: reopened, the newest edit is on screen and the draft is still offered (%s)' % (case, ct.replace('\n', ' | ')[:160]))
+            conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(1500); online(pa)
+            check(note('dealNote')[3] == nw and synced(pa) and jcount(pa) == 0, '%s: Keep this one sends the newest edit; then the journal is empty' % case)
+        n18, n19, n20, n21 = 'Practice S8 older edit from a closed tab.', 'Practice S8 newer, confirmed here.', 'Practice S8 from the laptop, newer still.', 'Practice S8 an edit here.'
+        A.route('**/engine', cutsave); pC = newtab(A); save_fast(pC, n18); pC.wait_for_timeout(1500); pC.close(); A.unroute('**/engine')
+        write(pa, n19); reopen(pa)
+        check(conflict(pa).count() > 0 and n18 in conflict(pa).inner_text(), 'S8: the closed tab’s edit is offered')
+        desk(pb); write(pb, n20); pa.evaluate("() => window.dispatchEvent(new Event('online'))"); pa.wait_for_timeout(3000)
+        ct = conflict(pa).inner_text() if conflict(pa).count() else ''
+        check(n20 in ct and n18 in ct and jcount(pa) == 1, 'S8: a newer version from the laptop comes onto the screen and the unsent edit is still offered against it (%s)' % ct.replace('\n', ' | ')[:160])
+        save_fast(pa, n21); pa.wait_for_timeout(2000)
+        check(conflict(pa).count() > 0 and n18 in conflict(pa).inner_text() and in_storage(pa, n18) and note('dealNote')[3] == n20, 'S8: an edit here doesn’t silently remove it either; nothing is sent until Chris picks')
+        conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(3000)
+        check(note('dealNote')[3] == n21 and synced(pa) and jcount(pa) == 0, 'S8: Keep this one sends the edit made here')
+        hung = []
+        A.route('**/engine', lambda r: hung.append(r) if is_save(r) else r.continue_())
+        n22 = 'Practice note whose save never answers.'; save_fast(pa, n22); pa.wait_for_timeout(5000)
+        check(len(hung) == 1 and pa.locator('#dealwork [data-act="note-discard"]:visible').count() == 0, 'a save that hasn’t answered yet: no Discard while it is out')
+        pa.wait_for_timeout(30000)
+        dv = pa.locator('#dealwork [data-note-held] [data-act="note-discard"]:visible')
+        check(dv.count() > 0 and pa.locator('#dealwork [data-note-synced]').count() == 0, 'after 30 seconds with no answer: “will sync”, and Discard is back')
+        dv.click(); pa.wait_for_timeout(800)
+        for r in hung:
+            try: r.abort()
+            except Exception: pass
+        A.unroute('**/engine')
+        check(local_note(pa) == n21 and jcount(pa) == 0 and note('dealNote')[3] == n21, 'Discard puts back the shared note; nothing was written')
+        tap('sim-reset'); check(pa.locator('[data-reset-blocked]').count() == 0, 'and Start over is no longer paused'); tap('close')
 
         print('5. Both edit at once: nothing is lost, a choice is shown')
         desk(pa); desk(pb)   # both at the same versions

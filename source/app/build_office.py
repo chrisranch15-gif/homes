@@ -36,8 +36,11 @@ adapter = r'''<script>
   // connection comes back as an answer (never thrown), so the Desk keeps the note on this device and says so.
   window.RANCH_NOTES = function (b) {
     b.type = 'office'; b.key = key; b.op = 'deskNote';
-    return fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(b) })
+    // a request that hangs is given up after 30 s, so the Desk can say "will sync" and send it again later (same save id)
+    var ac = typeof AbortController === 'function' ? new AbortController() : null, timer = ac ? setTimeout(function () { ac.abort(); }, 30000) : null;
+    return fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(b), signal: ac ? ac.signal : undefined })
       .then(function (r) { return r.json(); })
+      .finally(function () { if (timer) clearTimeout(timer); })
       .then(function (j) { if (j && j.reason === 'locked') { try { localStorage.removeItem('ranch.officeKey'); } catch (e) {} location.replace('/?desk=1'); } return j || { ok: false, hold: true }; });
   };
   var mcp = { callTool: function (server, name, input) {

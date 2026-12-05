@@ -738,6 +738,24 @@ try:
         nudge(pa); nudge(pa)
         check(note('dealNote')[3] != wbb and local_note(pa) != wbb and synced(pa) and resk(pa) == 0, 'P2: Keep mine everywhere on it settles B; the discarded words never come back as “Saved across devices”')
 
+        print('4r. A kept choice whose shared record is deleted, or recreated at its version by another save, is retired; Start over isn’t paused for good (review P2)')
+        dvers = lambda: len([h for h in history() if h[3] == 'dealNote'])
+        for how in ('deleted', 'recreated'):
+            b0, wr = note('dealNote')[3], 'Practice kept choice whose shared record is then %s.' % how
+            rop = landed_discard(pa, wr)
+            check(choice_of([pa], wr, b0) is not None and reskey(pa, rop), '%s: a kept choice is up' % how)
+            if how == 'deleted': restart(lambda sh: sh.__setitem__('Desk notes', [sh['Desk notes'][0]] + [r for r in sh['Desk notes'][1:] if r[2] != 'dealNote']))
+            else: restart(lambda sh: [r.__setitem__(7, 'op-recreated-elsewhere-0001') or r.__setitem__(3, 'Practice recreated at the same version.') for r in sh['Desk notes'][1:] if r[2] == 'dealNote'])
+            reopen(pa); nudge(pa); nudge(pa)
+            if conflict(pa).count(): conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
+            check(not reskey(pa, rop) and conflict(pa).count() == 0 and synced(pa) and note('dealNote') and note('dealNote')[3] == local_note(pa) != wr,
+                  '%s: a read after it was kept shows that version is no longer shared: the kept choice is retired, no choice is left, nothing discarded comes back (Sheet: %s)' % (how, (note('dealNote') or [''] * 4)[3][:50]))
+            v0 = dvers()
+            for _ in range(2): reopen(pa); nudge(pa)
+            check(dvers() == v0 and conflict(pa).count() == 0 and synced(pa), '%s: reopened twice: nothing is sent again (%d versions, then %d)' % (how, v0, dvers()))
+            tap('sim-reset'); paused = pa.locator('[data-reset-blocked]').count() > 0; tap('close')
+            check(not paused and resk(pa) == 0, '%s: Start over isn’t paused by it' % how)
+
         print('4j. A choice is named by save id, never by matching words (S13)')
         t8 = 'Practice S13 order the pre-inspection'; add(pa, t8); desk(pb); k8 = item(t8)[2]
         A.route('**/engine', cutsave); tick(pa, t8); row(pa, t8).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(2000)   # the phone, offline: checks it, then removes it

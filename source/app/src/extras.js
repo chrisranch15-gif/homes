@@ -208,29 +208,42 @@ function resDel(op) { try { localStorage.removeItem(RES() + op); } catch (e) { }
 // the kept choice that is exactly this one on screen (same field, save id and version), or null
 function resOf(k, c) { if (!c || c.draft || !c.op) return null; let o = null; try { o = JSON.parse(localStorage.getItem(RES() + c.op)); } catch (e) { }
   return resOk(o) && o.k === k && o.op === c.op && o.theirs.op === c.op && o.theirs.rev === c.rev ? o : null; }
-// Chris decided the choice on screen: only that kept choice goes (never another one for the same field), and the receipt of the
-// discarded save it showed (it landed; he chose)
-function resDone(k, c) { if (!c || c.draft || !c.op) return; if (resOf(k, c)) resDel(c.op);
+// the kept choice this field's choice on screen came from: exactly it, or the one whose replay sent the words that got this choice back
+// (x.resOp, set when it was put on screen: say the shared record was recreated and the engine answered with its own version)
+function resPicked(k, c, x) { const o = resOf(k, c); if (o) return o; if (!c || c.draft || !x || !x.resOp) return null; let r = null;
+  try { r = JSON.parse(localStorage.getItem(RES() + x.resOp)); } catch (e) { } return resOk(r) && r.k === k && r.op === x.resOp ? r : null; }
+// Chris decided the choice on screen: only the kept choice it came from goes (never another one for the same field), and the receipt
+// of the discarded save it showed (it landed; he chose)
+function resDone(k, c, x) { if (!c || c.draft || !c.op) return; const o = resPicked(k, c, x); if (o) resDel(o.op); if (x) delete x.resOp;
   uncAll().filter(u => u.k === k && u.discard && u.op === c.op).forEach(u => uncDrop(u.op)); }
+// words only this device has (not the shared version, not an earlier one, not on screen or already kept) go into the journal as an unsent
+// edit of their own, written directly so no other entry for the field is replaced; true when kept (or nothing to keep)
+function resSave(o, shared) { const k = o.k; if (o.mine === shared || o.mine === String(o.was || '') || syncGet(k) === o.mine || jHas(k, o.mine)) return true;
+  const op = noteOp(), key = JOURNAL + op, body = JSON.stringify({ v: 1, k: k, text: o.mine, base: o.base, op: op, at: Date.now(), tab: JTAB, who: jWho(), link: DESK_LINK_ID });
+  try { localStorage.setItem(key, body); return localStorage.getItem(key) === body; } catch (e) { return false; } }
 function resApply(o, sure) {   // the kept choice on screen: what this device went back to, against the shared version it discarded
   const m = noteMeta(); let x = m[o.k];   // sure: the engine just said that version is still the shared one, so it replaces an older choice
   // already up, or another tab's draft goes first; an older choice from a snapshot gives way to this newer one (it comes after a pick)
-  if (x && x.conflict && (x.conflict.draft || x.conflict.op === o.theirs.op || (!sure && (x.conflict.rev || 0) >= o.theirs.rev))) return;
+  if (x && x.conflict && x.conflict.op === o.theirs.op) { x.resOp = o.op; return; }
+  if (x && x.conflict && (x.conflict.draft || (!sure && (x.conflict.rev || 0) >= o.theirs.rev))) return;
   if (!x) { x = m[o.k] = { rev: 0 }; syncSet(o.k, o.mine); }   // this device's record is gone (another tab's older snapshot, Start over)
   else if (syncGet(o.k) === o.theirs.text || (isTask(o.k) && !LC.taskOf(syncGet(o.k)))) syncSet(o.k, o.mine);   // a snapshot still showing the discarded words follows the discard (a newer edit here is left alone)
   if (syncGet(o.k) === o.theirs.text) return;
-  Object.assign(x, { conflict: { text: o.theirs.text, rev: o.theirs.rev, saved: o.theirs.saved, op: o.theirs.op }, pending: true, op: null, sent: null, rev: Math.min(x.rev || 0, o.base) });
+  Object.assign(x, { conflict: { text: o.theirs.text, rev: o.theirs.rev, saved: o.theirs.saved, op: o.theirs.op }, pending: true, op: null, sent: null, rev: Math.min(x.rev || 0, o.base), resOp: o.op });
 }
 function resReplay(notes, asked) {   // on open (no read yet) and after each read (asked: when that read was sent)
   if (!bindOk()) return;
   resAll().forEach(o => { const s = notes && notes[o.k];
     if (s && s.rev === o.theirs.rev && (!o.theirs.op || s.op === o.theirs.op)) return resApply(o, true);   // still the shared version
-    if (s && s.rev > o.theirs.rev && asked > (o.at || 0)) {   // a read sent after it was kept shows the shared record past it: it can't come back
+    // a read sent after it was kept shows that version is no longer the shared one: past it, gone (a row deleted), or recreated at
+    // that version by another save; it can't come back
+    if (asked > (o.at || 0) && (!s || s.rev > o.theirs.rev || (s.rev === o.theirs.rev && o.theirs.op && s.op !== o.theirs.op))) {
       const k = o.k, x = noteMeta()[k], c = x && x.conflict;
-      // what only this device had (a newer edit here, not an earlier shared version) stays, as an unsent edit offered on the next open
-      if (o.mine !== s.text && o.mine !== String(o.was || '') && syncGet(k) !== o.mine && !jHas(k, o.mine) && !jPut(k, o.mine, o.base, noteOp())) return resApply(o, false);
-      resDel(o.op); if (!(c && !c.draft && c.op === o.theirs.op)) return;
-      x.conflict = null; if (syncGet(k) === String(o.was || '') && x.text === syncGet(k)) Object.assign(x, { pending: false, op: null, sent: null });   // only an earlier shared version here: the newer one is taken
+      if (!resSave(o, s ? s.text : '')) return resApply(o, false);   // what only this device had stays first, as an unsent edit offered on the next open
+      resDel(o.op); if (x && x.resOp === o.op) delete x.resOp; if (!(c && !c.draft && c.op === o.theirs.op)) return;
+      x.conflict = null; if (syncGet(k) === String(o.was || '') && x.text === syncGet(k)) {   // only an earlier shared version here: the newer one is taken
+        Object.assign(x, { pending: false, op: null, sent: null });
+        jAll().forEach(e => { if (e.k === k && e.text === String(o.was || '') && !isOffered(k, e.key)) jDel(e.key); }); }   // and the copies of it this choice sent go (nothing is sent again)
       return;
     }
     resApply(o, false); });   // no read yet, or a read that isn't newer (started before it existed): kept, never collected
@@ -846,8 +859,8 @@ Object.assign(A, {
     if (x.conflict.draft) { const o = x.conflict; x.conflict = null; JOFFER.delete(o.key); x.replaced = [{ text: o.text, at: Date.now() }].concat(x.replaced || []).slice(0, 5); jDrop(k, e => e.key === o.key || e.text === o.text); journalReplay(k, true);   // set aside; a third draft, if any, is offered next
       if (x.conflict) { render(); return; } }
     else { const c = x.conflict, was = { rev: x.rev, op: x.op, sent: x.sent, pending: x.pending }; x.rev = c.rev; x.op = noteOp(); x.conflict = null; x.pending = true; x.sent = syncGet(k);
-      if (jPut(k, x.sent, x.rev, x.op) && keepHere(x, k)) resDone(k, c);   // his pick is kept (journal) before its kept choice goes
-      else if (resOf(k, c)) {   // a kept choice whose pick this phone wouldn't keep: nothing changes, so it can't come back later as an older choice
+      if (jPut(k, x.sent, x.rev, x.op) && keepHere(x, k)) resDone(k, c, x);   // his pick is kept (journal) before its kept choice goes
+      else if (resPicked(k, c, x)) {   // a kept choice whose pick this phone wouldn't keep: nothing changes, so it can't come back later as an older choice
         jDel(JOURNAL + x.op); Object.assign(x, was, { conflict: c, unsaved: false }); saveLocalNow(); render(); toast('Couldn’t record that on this ' + SYNC_DEV + '. Nothing changed; pick again.'); return; } }
     const how = await notePush(k); render(); syncToast(how, k); },
   'task-tick': async el => { const k = el.dataset.v, t = LC.taskOf(syncGet(k)); if (!t || t.state === '-') return render(); syncToast(await syncEdit(k, LC.taskLine(t.state === 'x' ? ' ' : 'x', t.text)), k); },
@@ -871,7 +884,7 @@ Object.assign(A, {
     const t0 = isTask(k) && !x.rev ? LC.taskOf(syncGet(k)) : null;   // a new item: a "removed" line while its save is checked, never an empty one
     if (isTask(k) && !x.rev && (!unsure || !t0)) { delete (L().dealTasks || {})[k]; delete noteMeta()[k]; }
     else { syncSet(k, t0 ? LC.taskLine('-', t0.text) : x.text || ''); Object.assign(x, { pending: false, op: null, sent: null, refused: null, unsaved: false }); }
-    jDrop(k, e => !isOffered(k, e.key)); keepHere(x, k); resDone(k, shown); journalReplay(k, true);   // only what this tab showed; another tab's own unsent edit, if any, is offered next
+    jDrop(k, e => !isOffered(k, e.key)); keepHere(x, k); resDone(k, shown, x); journalReplay(k, true);   // only what this tab showed; another tab's own unsent edit, if any, is offered next
     render(); toast(unsure ? 'Discarded here. It may already have reached your other devices; checking now.' : never ? 'Discarded. It never reached your other devices.' : 'Discarded. Your other devices keep what they had.');
     if (unsure) notesPull(); },
   'notes-retry': async () => { await notesPull(); render(); },
@@ -886,7 +899,7 @@ Object.assign(A, {
       syncToast(await notePush(k), k); render(); return; }
     jDrop(k, e => !isOffered(k, e.key));   // Chris chose the shared version: the drafts this tab showed are set aside (kept in replaced)
     x.replaced = [{ text: syncGet(k), at: Date.now() }].concat(x.replaced || []).slice(0, 5);   // the version set aside stays on this device
-    const c = x.conflict; syncSet(k, c.text); Object.assign(x, { rev: c.rev, text: c.text, at: c.saved, pending: false, op: null, sent: null, conflict: null }); saveLocalNow(); resDone(k, c);   // a lost write here only means the next read takes the same version
+    const c = x.conflict; syncSet(k, c.text); Object.assign(x, { rev: c.rev, text: c.text, at: c.saved, pending: false, op: null, sent: null, conflict: null }); saveLocalNow(); resDone(k, c, x);   // a lost write here only means the next read takes the same version
     dirty = true; scheduleSave(); render(); toast('Using the version from your other device.'); },
 });
 Object.assign(A, {

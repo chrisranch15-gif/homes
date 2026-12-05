@@ -1534,7 +1534,7 @@ function offerCompare(rs, money, esc, soc) {
 function offerAccepted(r) { const st = String(r[9] || ''); return /accept|mutual|pending|under contract/i.test(st) && !/not accepted|unaccepted/i.test(st); }
 function offerWho(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
 function offerRowNo(r) { const i = ((S.sheet && S.sheet.offers) || []).indexOf(r); return i >= 0 ? i + 2 : 0; }   // loaded rows skip the header, so row 0 is Sheet row 2
-function offersSheet(a, openOthers) { offerSeen(a); const l = listings().find(x => x.address === a) || {}, rs = offersFor(a), acc = rs.find(offerAccepted), others = acc ? rs.filter(r => r !== acc) : rs;
+function offersSheet(a, openOthers) { const l = listings().find(x => x.address === a) || {}, rs = offerSeen(a).shown, acc = rs.find(offerAccepted), others = acc ? rs.filter(r => r !== acc) : rs;
   const pick = rs.length && !acc ? `<div class="acts" style="margin-top:12px;flex-wrap:wrap">${rs.map(r => `<button class="pill ghost" data-act="offeraccept" data-a="${esc(a)}" data-r="${offerRowNo(r)}">${esc(offerWho(r))} accepted</button>`).join('')}</div><p class="s" style="margin:6px 2px 0;font-size:13px">Once your sellers sign, tap the accepted one. The comparison folds into a summary, and the other offers stay saved here.</p>` : '';
   const compare = others.length + (acc ? 1 : 0) > 1 ? `<h4 class="mini">Side by side · ${rs.length} offers</h4><div class="group" style="padding:6px 6px 12px">${offerCompare(rs.slice(), money, esc, socCheck)}</div>` : '';
   if (acc) return sheet(`<p class="date">${esc(a)}</p><h3>Accepted offer</h3><p class="s" style="margin:-4px 0 16px">${esc(offerWho(acc))} · ${money(acc[5])}${acc[13] ? ' · closing ' + esc(/^\d{4}-\d\d-\d\d$/.test(acc[13]) ? new Date(acc[13] + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : acc[13]) : ''}. Private to you.</p>
@@ -1550,13 +1550,14 @@ function offersSheet(a, openOthers) { offerSeen(a); const l = listings().find(x 
 // screen read, and written under the engine's lock, never by a row number from the last load. The Hub done line is written by the op.
 // The answer resolves (never throws): { ok, records, message }. Marking one accepted is that offer's status only, not mutual acceptance.
 // What the offers sheet showed, kept from when it was drawn: a tap saves what the screen showed, even after a quiet refresh loaded newer rows.
-// rows: the offers the engine counts for this home (one home key everywhere: hk, recHome_, homeKeyJs); odd: offers listed here under another spelling
+// rows: the offers the engine counts for this listing (Records.offersOn, by its whole address); shown: those plus any that are unclear
+// (they could be this home), in Sheet order; err: why a save must wait (an unclear offer, or two listings that read the same)
 const OFFER_SEEN = {};
-function offerSeen(a) { const all = (S.sheet && S.sheet.offers) || [], tab = [[]].concat(all), live = Records.offersOn(tab, a).map(i => tab[i]), shown = offersFor(a);
-  const odd = shown.filter(r => live.indexOf(r) < 0).concat(live.filter(r => shown.indexOf(r) < 0)).map(r => offerWho(r));
-  return (OFFER_SEEN[a] = { rows: live, seen: live.map(r => Records.ref('Offers', r)), refs: shown.map(r => ({ n: offerRowNo(r), ref: Records.ref('Offers', r), r })), odd }); }
+function offerSeen(a) { const all = (S.sheet && S.sheet.offers) || [], tab = [[]].concat(all), on = Records.offersOn(tab, a, (S.sheet && S.sheet.listings) || []), live = on.at.map(i => tab[i]);
+  const shown = on.at.concat(on.odd || []).sort((x, y) => x - y).map(i => tab[i]);
+  return (OFFER_SEEN[a] = { rows: live, shown, seen: live.map(r => Records.ref('Offers', r)), refs: shown.map(r => ({ n: offerRowNo(r), ref: Records.ref('Offers', r), r })), err: on.err || '' }); }
 async function offerSetStatus(a, acceptRow) { const d = OFFER_SEEN[a] || offerSeen(a), acc = acceptRow ? d.refs.find(p => p.n === acceptRow) : null;
-  if (d.odd.length) return { ok: false, nowrite: true, message: 'The Offers tab has ' + d.odd.join(', ') + ' under a different spelling of this address. Make the addresses match there, then refresh.' };
+  if (d.err) return { ok: false, nowrite: true, message: d.err };   // an offer that could be another listing's: nothing is decided for it
   if (acceptRow && !acc) return { ok: false, nowrite: true, changed: true, message: Records.CHANGED };
   const res = await Records.save({ kind: 'offer', address: a, accept: acc ? acc.ref : null, seen: d.seen }, recHost());
   if (res.ok && !res.same) recApply(d.rows, res.records, 'Offers');

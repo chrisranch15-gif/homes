@@ -31,6 +31,7 @@ function fresh(extra) {
 let op = 0; const id = () => 'op-test-' + String(++op).padStart(6, '0');
 const insertAbove = (x, name, at, row) => x.book.getSheetByName(name).rows.splice(at, 0, row);
 const json = x => JSON.stringify(x);
+const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the offers the engine counts for the practice listing
 
 // 0. One plan, both sides: the block in Code.gs is the very same text the Office and Desk run (source/app/src/records.js)
 {
@@ -48,7 +49,7 @@ const json = x => JSON.stringify(x);
   const src = f => fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8'), ex = src('src/extras.js'), imp = src('src/improve.js'), ad = src('build_office.py'), bd = src('build.py'), app = src('src/app.js');
   check('Desk: no Offers!J or Marketing changes D/E written by row number', [/Offers!J' \+/.test(ex), /'Marketing changes'!(?:D|E)" \+ row/.test(ex)], [false, false]);
   check('Desk: offers and both marketing change taps use Records.save', [/Records\.save\(\{ kind: 'offer'/.test(ex), (ex.match(/Records\.save\(\{ kind: 'mchange'/g) || []).length], [true, 2]);
-  check('Desk: the web Desk reaches the engine’s record op; claude.ai uses the connector', [/window\.RANCH_RECORD = function/.test(ad), /engine: typeof window !== 'undefined' && typeof window\.RANCH_RECORD === 'function' \? window\.RANCH_RECORD : null, call: callTool/.test(ex)], [true, true]);
+  check('Desk: the web Desk reaches the engine’s record op; claude.ai has no engine, so it doesn’t make these writes', [/window\.RANCH_RECORD = function/.test(ad), /engine: typeof window !== 'undefined' && typeof window\.RANCH_RECORD === 'function' \? window\.RANCH_RECORD : null, call: callTool/.test(ex)], [true, true]);
   check('Desk: records.js is built in, before the tests and the app', bd.indexOf("open('src/records.js')") > 0 && bd.indexOf("open('src/records.js')") < bd.indexOf("open('src/tests.js')"), true);
   check('Desk: the improvement loop gets the op', /ImproveUI\.init\(\{ call: callTool, record: req => Records\.save\(req, deskRecHost\(\)\)/.test(app), true);
   check('Improve: review calls, Undo and answers are not written by row number', [/'Improvement review'!J\$\{row\}/.test(imp), /'Improvement review'!N\$\{row\}/.test(imp), /'Seller questions'!G\$\{row\}/.test(imp)], [false, false, false]);
@@ -61,7 +62,7 @@ const json = x => JSON.stringify(x);
 
 // 1. Offers (O12, D15): Mark accepted / Not accepted after all
 { // a normal tap
-  const x = fresh(), rows = x.load('Offers'), seen = Records.offersOn(rows, HOME).map(i => x.ref('Offers', rows, i)), facing = () => ['Seller timeline', 'Listings', 'Sellers'].map(t0 => json(x.tab(t0))), before = facing();
+  const x = fresh(), rows = x.load('Offers'), seen = on(rows).map(i => x.ref('Offers', rows, i)), facing = () => ['Seller timeline', 'Listings', 'Sellers'].map(t0 => json(x.tab(t0))), before = facing();
   check('the home has its three offers (the other home’s offer is not one of them)', seen.length, 3);
   const r = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 2), seen, opId: id() });
   const now = x.tab('Offers');
@@ -70,42 +71,42 @@ const json = x => JSON.stringify(x);
   check('accept: the answer is the records as written, each with its new Record id', r.records.map(q => [q.row, q.values[9], /^rec-[a-z0-9]{16}$/.test(q.id)]), [[2, 'Not accepted', true], [3, 'Accepted', true], [4, 'Not accepted', true]]);
   check('accept: the Record id header is made once, in column R', now[0][17], 'Record id');
   check('accept: the other home’s offer gets no id (only records this save touched)', now[4][17] || '', '');
-  check('accept: Hub done gets the same line the screens used to write', x.tab('Hub done').slice(1).map(r0 => r0.slice(1)), [['offer-status:4242 practice ln', 'offer accepted', 'Ana → Not accepted; Ben → Accepted; Cy → Not accepted']]);
-  check('accept: one “Record saves” row, Saved', x.tab('Record saves').slice(1).map(r0 => [r0[1], r0[2], r0[8]]), [['offer', 'Offers', 'Saved']]);
+  check('accept: Hub done gets the line the screens used to write, tagged with its save id (so it is there once)', x.tab('Hub done').slice(1).map(r0 => [r0[1], r0[2].replace(/ · save:op-test-\d+$/, ''), r0[3], / · save:op-test-\d+$/.test(r0[2])]), [['offer-status:4242 practice ln', 'offer accepted', 'Ana → Not accepted; Ben → Accepted; Cy → Not accepted', true]]);
+  check('accept: one “Record saves” row, done, with its plan (ids, versions before and after, cells)', x.tab('Record saves').slice(1).map(r0 => { const p = JSON.parse(r0[10]); return [r0[1], r0[2], r0[8], p.rows.length, p.rows.every(q => /^rec-/.test(q.id) && /^v/.test(q.old) && /^v/.test(q.new))]; }), [['offer', 'Offers', 'done', 3, true]]);
   check('accept: nothing seller-facing is written by the op (no timeline, listing or seller status)', facing(), before);
   // ripple (rule 22): the engine's next pass carries it, exactly as before
   x.E.call('ripple_'); x.E.call('ripple_');
   check('ripple still sees the accepted offer and marks the listing Pending', x.tab('Listings')[1][3], 'Pending');
   // reopen from the records as written (the screen redraws from the answer)
-  const rows2 = x.load('Offers'), seen2 = Records.offersOn(rows2, HOME).map(i => x.ref('Offers', rows2, i));
+  const rows2 = x.load('Offers'), seen2 = on(rows2).map(i => x.ref('Offers', rows2, i));
   check('the answer’s versions are the Sheet’s versions', r.records.map(q => q.ver), seen2.map(s => s.ver));
   const re = x.call({ kind: 'offer', address: HOME, accept: null, seen: seen2, opId: id() });
   check('reopen: back to comparing', [re.ok, x.tab('Offers').slice(1, 4).map(r0 => r0[9])], [true, ['Received', 'Received', 'Received']]);
   check('reopen: found by id now, so the ids stay put', re.records.map(q => q.id), r.records.map(q => q.id));
 }
 { // a row inserted above between the load and the tap
-  const x = fresh(), rows = x.load('Offers'), seen = Records.offersOn(rows, HOME).map(i => x.ref('Offers', rows, i)), ben = x.ref('Offers', rows, 2);
+  const x = fresh(), rows = x.load('Offers'), seen = on(rows).map(i => x.ref('Offers', rows, i)), ben = x.ref('Offers', rows, 2);
   insertAbove(x, 'Offers', 1, ['2026-11-20 08:00', '500 Elsewhere Ave', 'Someone (Eve)', '', '', 1, '', '', '', 'Received', '', '', '', '', '', '', '']);
   const r = x.call({ kind: 'offer', address: HOME, accept: ben, seen, opId: id() }), now = x.tab('Offers');
   check('inserted above: still Ben (now Sheet row 4) is accepted', [r.ok, now[3][2], now[3][9], r.records.find(q => q.values[9] === 'Accepted').row], [true, 'Practice Buyers (Ben)', 'Accepted', 4]);
   check('inserted above: the inserted row is untouched', now[1].slice(0, 17), ['2026-11-20 08:00', '500 Elsewhere Ave', 'Someone (Eve)', '', '', '1', '', '', '', 'Received', '', '', '', '', '', '', '']);
 }
 { // the record changed between the load and the tap; and a new offer logged since the load
-  const x = fresh(), rows = x.load('Offers'), seen = Records.offersOn(rows, HOME).map(i => x.ref('Offers', rows, i)), ben = x.ref('Offers', rows, 2);
+  const x = fresh(), rows = x.load('Offers'), seen = on(rows).map(i => x.ref('Offers', rows, i)), ben = x.ref('Offers', rows, 2);
   x.raw('Offers')[2][5] = 660000;   // Ben's price corrected in the Sheet
   const before = json(x.tab('Offers')), w0 = x.book.writes, r = x.call({ kind: 'offer', address: HOME, accept: ben, seen, opId: id() });
   check('changed: refused with the plain message, nothing written', [r.ok, r.changed, r.nowrite, r.reason, json(x.tab('Offers')) === before, x.book.writes === w0, x.tab('Record saves')], [false, true, true, CHANGED, true, true, null]);
-  const y = fresh(), rows2 = y.load('Offers'), seen2 = Records.offersOn(rows2, HOME).map(i => y.ref('Offers', rows2, i));
+  const y = fresh(), rows2 = y.load('Offers'), seen2 = on(rows2).map(i => y.ref('Offers', rows2, i));
   y.raw('Offers').push(offer('Dot', 700000));
   const r2 = y.call({ kind: 'offer', address: HOME, accept: y.ref('Offers', rows2, 1), seen: seen2, opId: id() });
   check('a new offer logged since the load: refused (the comparison he saw is out of date)', [r2.ok, r2.changed, y.tab('Offers').slice(1).map(r0 => r0[9]).join()], [false, true, 'Received,Received,Countered,Received,Received']);
-  const z = fresh(), rows3 = z.load('Offers'), seen3 = Records.offersOn(rows3, HOME).map(i => z.ref('Offers', rows3, i));
+  const z = fresh(), rows3 = z.load('Offers'), seen3 = on(rows3).map(i => z.ref('Offers', rows3, i));
   z.raw('Offers')[3][9] = 'Accepted';   // accepted on another device
   const r3 = z.call({ kind: 'offer', address: HOME, accept: z.ref('Offers', rows3, 1), seen: seen3, opId: id() });
   check('another device accepted one meanwhile: refused, never two accepted', [r3.ok, r3.changed, z.tab('Offers').slice(1).filter(r0 => r0[9] === 'Accepted').length], [false, true, 1]);
 }
 { // a double tap or retry writes once
-  const x = fresh(), rows = x.load('Offers'), seen = Records.offersOn(rows, HOME).map(i => x.ref('Offers', rows, i)), o = id();
+  const x = fresh(), rows = x.load('Offers'), seen = on(rows).map(i => x.ref('Offers', rows, i)), o = id();
   const req = { kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 1), seen, opId: o };
   const a = x.call(req), w1 = x.book.writes, b = x.call(req);
   check('retry with the same save id: ok, “same”, nothing written again', [a.ok, b.ok, b.same, x.book.writes === w1, x.tab('Record saves').length - 1, x.tab('Hub done').length - 1], [true, true, true, true, 1, 1]);
@@ -116,14 +117,14 @@ const json = x => JSON.stringify(x);
   check('a second tap with its own save id after the first landed: refused as changed (never a second write)', [d.ok, d.changed, x.book.writes === w1], [false, true, true]);
 }
 { // an engine failure gives an honest answer
-  const x = fresh(), rows = x.load('Offers'), seen = Records.offersOn(rows, HOME).map(i => x.ref('Offers', rows, i));
+  const x = fresh(), rows = x.load('Offers'), seen = on(rows).map(i => x.ref('Offers', rows, i));
   const lock = x.E.ctx.LockService.getScriptLock; x.E.ctx.LockService.getScriptLock = () => ({ tryLock: () => false, releaseLock() {}, hasLock: () => false });
   const busy = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 1), seen, opId: id() }); x.E.ctx.LockService.getScriptLock = lock;
   check('lock busy: not written, says so', [busy.ok, busy.busy, busy.nowrite, x.tab('Offers')[1][9]], [false, true, true, 'Received']);
   const rp = x.book.getSheetByName('Offers').getRange(1, 1).constructor.prototype, sv = rp.setValues;
   rp.setValues = function (v) { if (this.sheet.name === 'Offers' && this.col === 10) return this; return sv.call(this, v); };   // a write the Sheet silently drops
   const lost = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 1), seen, opId: id() }); rp.setValues = sv;
-  check('a write the Sheet didn’t keep: unsure, never “saved”, logged as Check', [lost.ok, lost.unsure, /didn’t show this save back/.test(lost.reason), x.tab('Record saves').slice(-1)[0][8]], [false, true, true, 'Check']);
+  check('a write the Sheet didn’t keep: a conflict, never “saved”; it says so, and What happened lists it for Chris', [lost.ok, lost.unsure, lost.message || lost.reason, x.tab('Record saves').slice(-1)[0][8], /A save didn’t finish/.test(json(x.tab('What happened')))], [false, true, Records.CONFLICT, 'conflict', true]);
   rp.setValues = function () { throw new Error('Service Spreadsheets failed while accessing document'); };
   const thrown = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 1), seen, opId: id() }); rp.setValues = sv;
   check('the Sheet throws mid-save: not ok, the reason comes back (the screens treat it as unsure)', [thrown.ok, /Service Spreadsheets failed/.test(thrown.reason)], [false, true]);
@@ -192,18 +193,18 @@ const json = x => JSON.stringify(x);
   const x = fresh(d => { d['Marketing changes'][0][7] = 'Owner'; });
   check('column H used for something else: refused, nothing written', [x.call({ kind: 'mchange', ref: x.ref('Marketing changes', x.load('Marketing changes'), 1), status: 'Approved', opId: id() }).code, x.tab('Marketing changes')[1][4]], ['setup', 'Ready']);
   const y = fresh(d => d.Offers.push(offer('Ana', 640000)));   // the same offer logged twice
-  const rows = y.load('Offers'), seen = Records.offersOn(rows, HOME).map(i => y.ref('Offers', rows, i));
+  const rows = y.load('Offers'), seen = on(rows).map(i => y.ref('Offers', rows, i));
   const r = y.call({ kind: 'offer', address: HOME, accept: y.ref('Offers', rows, 1), seen, opId: id() });
   check('two identical rows and no ids yet: refused with what to do, nothing written', [r.ok, r.code, /read exactly the same/.test(r.reason), y.tab('Offers').slice(1).map(r0 => r0[9]).join()], [false, 'same', true, 'Received,Received,Countered,Received,Received']);
   const msg = y.E.call('recordIds'); const ids = y.tab('Offers').slice(1).map(r0 => r0[17]);
   check('recordIds gives every row an id once', [/Offers: 5 new ids/.test(msg), new Set(ids).size, ids.every(v => /^rec-/.test(v))], [true, 5, true]);
   check('recordIds again: nothing new', /Offers: 0 new ids/.test(y.E.call('recordIds')), true);
-  const rows2 = y.load('Offers'), seen2 = Records.offersOn(rows2, HOME).map(i => y.ref('Offers', rows2, i));
+  const rows2 = y.load('Offers'), seen2 = on(rows2).map(i => y.ref('Offers', rows2, i));
   const r2 = y.call({ kind: 'offer', address: HOME, accept: y.ref('Offers', rows2, 5), seen: seen2, opId: id() });
   check('with ids, the duplicate can be told apart: the one he tapped is accepted', [r2.ok, y.tab('Offers')[5][9], y.tab('Offers')[1][9]], [true, 'Accepted', 'Not accepted']);
   const z = fresh(); z.E.call('recordIds'); const zr = z.load('Offers'), ben = z.ref('Offers', zr, 2);
   z.raw('Offers').splice(2, 1);   // Ben's offer deleted from the Sheet
-  check('a record that is gone: refused as changed', z.call({ kind: 'offer', address: HOME, accept: ben, seen: Records.offersOn(zr, HOME).map(i => z.ref('Offers', zr, i)), opId: id() }).changed, true);
+  check('a record that is gone: refused as changed', z.call({ kind: 'offer', address: HOME, accept: ben, seen: on(zr).map(i => z.ref('Offers', zr, i)), opId: id() }).changed, true);
   // a blank row is never a record: a screen that lost its row (and sends an empty one) can't land in an empty row of the tab
   const v = fresh(d => d['Marketing changes'].splice(2, 0, ['', '', '', '', '', '', '']));
   const vb = v.call({ kind: 'mchange', ref: Records.ref('Marketing changes', []), status: 'Approved', opId: id() });
@@ -224,7 +225,7 @@ const json = x => JSON.stringify(x);
     const r = x.E.post({ type: 'office', key: KEY, op: 'tool', server, name, input }); return r.ok ? Promise.resolve(r.result) : Promise.reject(new Error(r.reason)); } });
   const host = (x, c, engine) => ({ engine: engine || null, call: (a, b, i) => c.call(a, b, i), sheet: 'P', who: 'Chris', stamp: () => '2026-12-05 10:00' });
   { // engine path: a request that got no answer goes once more with the same save id, and lands once
-    const x = fresh(), rows = x.load('Offers'), seen = Records.offersOn(rows, HOME).map(i => x.ref('Offers', rows, i)); let sent = 0;
+    const x = fresh(), rows = x.load('Offers'), seen = on(rows).map(i => x.ref('Offers', rows, i)); let sent = 0;
     const engine = b => { sent++; const a = x.E.post(Object.assign({ type: 'office', key: KEY }, b)); if (sent === 1) return Promise.reject(new Error('Failed to fetch')); return Promise.resolve(a); };   // the first answer is lost on the way back
     const r = await Records.save({ kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 1), seen }, host(x, conn(x), engine));
     check('engine path: lost answer, sent again with the same save id: ok, “same”, one write', [r.ok, r.same, sent, x.tab('Record saves').length - 1, x.tab('Offers')[1][9]], [true, true, 2, 1, 'Accepted']);
@@ -235,26 +236,113 @@ const json = x => JSON.stringify(x);
     const err = await Records.save({ kind: 'offer', address: HOME, accept: null, seen }, host(x, conn(x), () => Promise.resolve({ ok: false, reason: 'Exceeded maximum execution time' })));
     check('engine path: an engine error mid-save: unsure, with the honest message', [err.ok, err.unsure, err.message], [false, true, 'I couldn\u2019t confirm this saved. Refresh and check it before you tap again.']);
   }
-  { // claude.ai path: a normal tap, a row inserted above, a change since the load, a double tap, a connector failure
-    const x = fresh(), c = conn(x), rows = x.load('Offers'), seen = Records.offersOn(rows, HOME).map(i => x.ref('Offers', rows, i));
-    insertAbove(x, 'Offers', 1, ['2026-11-20 08:00', '500 Elsewhere Ave', 'Someone (Eve)', '', '', 1, '', '', '', 'Received', '', '', '', '', '', '', '']);
-    const r = await Records.save({ kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 2), seen }, host(x, c));
-    check('claude.ai: row inserted above: Ben accepted at his row now, the inserted row untouched', [r.ok, x.tab('Offers')[3][2], x.tab('Offers')[3][9], x.tab('Offers')[1][9]], [true, 'Practice Buyers (Ben)', 'Accepted', 'Received']);
-    check('claude.ai: writes go to the rows as they are now (J3, J4, J5), never the loaded row numbers', c.calls.filter(k => k === 'update_values').length, 3);
-    check('claude.ai: Hub done gets its line', x.tab('Hub done').slice(1).map(r0 => r0[1]), ['offer-status:4242 practice ln']);
-    const y = fresh(), cy = conn(y), rows2 = y.load('Marketing changes'); y.raw('Marketing changes')[1][3] = 'Swap the hero photo, and the second one';
-    const ch = await Records.save({ kind: 'mchange', ref: y.ref('Marketing changes', rows2, 1), status: 'Approved' }, host(y, cy));
-    check('claude.ai: changed since load: refused, no write at all', [ch.ok, ch.message, cy.calls.filter(k => k === 'update_values' || k === 'append_values').length, y.tab('Marketing changes')[1][4]], [false, CHANGED, 0, 'Ready']);
-    const z = fresh(), cz = conn(z), rows3 = z.load('Seller questions'), req = { kind: 'answer', ref: z.ref('Seller questions', rows3, 1), text: 'Tuesday at 10.' };
-    const both = await Promise.all([Records.save(req, host(z, cz)), Records.save(req, host(z, cz))]);
-    check('claude.ai: a double tap sends one save; the second tap is held (“busy”, nothing written)', [both[0].ok, both[1].ok, both[1].code, cz.calls.filter(k => k === 'update_values').length], [true, false, 'inflight', 1]);
-    const again = await Records.save(req, host(z, cz));
-    check('claude.ai: tapping again after it landed (a new save): refused as changed, never a second answer', [again.ok, again.changed, cz.calls.filter(k => k === 'update_values').length], [false, true, 1]);
-    const w = fresh(), cw = conn(w), rows4 = w.load('Improvement review'); cw.fail = name => name === 'update_values';
-    const down = await Records.save({ kind: 'review', ref: w.ref('Improvement review', rows4, 1), call: 'Approve' }, host(w, cw));
-    check('claude.ai: the connector fails on the write: nothing confirmed, nothing written', [down.ok, down.reach, w.tab('Improvement review')[1][9]], [false, true, '']);
-    cw.fail = name => name === 'get_values'; const off = await Records.save({ kind: 'review', ref: w.ref('Improvement review', rows4, 1), call: 'Approve' }, host(w, cw));
-    check('claude.ai: the Sheet can’t be read: nothing written, says so', [off.ok, off.nowrite, /Couldn’t reach your Sheet/.test(off.message)], [false, true, true]);
+  { // claude.ai (no engine, no lock): these writes aren't made there at all; it says where to do them and touches nothing
+    const x = fresh(), c = conn(x), before = x.book.writes, rows = x.load('Offers'), mrows = x.load('Marketing changes'), irows = x.load('Improvement review'), qrows = x.load('Seller questions');
+    const reqs = [{ kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 2), seen: on(rows).map(i => x.ref('Offers', rows, i)) }, { kind: 'mchange', ref: x.ref('Marketing changes', mrows, 1), status: 'Approved' },
+      { kind: 'review', ref: x.ref('Improvement review', irows, 1), call: 'Approve' }, { kind: 'answer', ref: x.ref('Seller questions', qrows, 1), text: 'Tuesday at 10.' }];
+    const got = await Promise.all(reqs.map(q => Records.save(q, host(x, c))));
+    check('claude.ai: every one of these writes says “Open the Office to do this.” and writes nothing (no connector call at all)', [got.map(g => [g.ok, g.message]), c.calls.length, x.book.writes - before],
+      [reqs.map(() => [false, 'Open the Office to do this.']), 0, 0]);
+  }
+  // 7. P1 (Dec 5 review): a save that stops part way is finished exactly once, or held as a conflict; never left half-done
+  { const clean = fresh(), cr = clean.load('Offers'), cseen = on(cr).map(i => clean.ref('Offers', cr, i));
+    const want = (() => { const r = clean.call({ kind: 'offer', address: HOME, accept: clean.ref('Offers', cr, 2), seen: cseen, opId: 'op-fault-000000' }); return [r.ok, clean.tab('Offers').slice(1).map(r0 => r0[9]).join()]; })();
+    const total = (() => { const x = fresh(); let w = 0; x.book.onWrite = () => { w++; }; const rows = x.load('Offers'); x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 2), seen: on(rows).map(i => x.ref('Offers', rows, i)), opId: 'op-fault-000000' }); return w; })();
+    check('faults: a clean accept is the reference (Ben accepted, Ana and Cy not, the other home untouched)', want, [true, 'Not accepted,Accepted,Not accepted,Received']);
+    const kinds = []; let finishedByRetry = 0, finishedByPass = 0, partialHeld = 0;
+    for (let k = 1; k <= total; k++) for (const how of ['retry', 'pass']) {
+      const x = fresh(), rows = x.load('Offers'), req = { kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 2), seen: on(rows).map(i => x.ref('Offers', rows, i)), opId: 'op-fault-' + String(k).padStart(6, '0') };
+      let w = 0; x.book.onWrite = (name) => { if (++w === k) { x.book.onWrite = null; throw new Error('Practice: Sheets stopped after write ' + k + ' (' + name + ')'); } };
+      const first = x.call(req); x.book.onWrite = null;
+      const mid = x.tab('Offers').slice(1).map(r0 => r0[9]).join(), log = x.tab('Record saves'), st = log ? log.slice(-1)[0][8] : '';
+      if (first.ok) { kinds.push('ok@' + k); continue; }
+      if (st === 'pending' && mid !== want[1]) {   // part-written: the queue and ripple must not act on it
+        const held = x.E.call('recHide_', x.book, 'Offers', x.book.getSheetByName('Offers').getDataRange().getValues()).slice(1).filter(r0 => r0.length).map(r0 => r0[2]);
+        if (held.join() === 'Other (Dee)') partialHeld++; else fails.push('faults: write ' + k + ' left a part-written save the queue could read: ' + held.join()); }
+      let after;
+      if (how === 'retry') { after = x.call(req); if (after.ok) finishedByRetry++; }
+      else { x.E.call('recSettle_'); after = { ok: x.tab('Record saves') && x.tab('Record saves').slice(-1)[0][8] === 'done' }; if (after.ok) finishedByPass++; else if (!x.tab('Record saves') || x.tab('Record saves').length < 2) after = x.call(req); }
+      const end = x.tab('Offers').slice(1).map(r0 => r0[9]).join(), hub = x.tab('Hub done').slice(1).filter(r0 => r0[1] === 'offer-status:4242 practice ln').length, saves = (x.tab('Record saves') || [[]]).slice(1);
+      if (!after.ok || end !== want[1] || hub !== 1 || saves.length !== 1 || saves[0][8] !== 'done') fails.push('faults: stopped after write ' + k + ', then ' + how + ': ' + json([after.ok, end, hub, saves.map(r0 => r0[8])]));
+      n++;
+    }
+    check('faults: every stopping point was tried (ids, the log, the intent, each row, the saved mark, the Hub done line, the done mark), by retry and by the next pass', [total, kinds.length], [13, 0]);
+    check('faults: part-written saves existed, and the queue saw none of their records', partialHeld > 0, true);
+    check('faults: all finished exactly once (one Hub done line, one log row, done)', [finishedByRetry, finishedByPass > 0], [total, true]);
+  }
+  { // the same for a one-row save (a seller's answer, with its time): stopped after any write, then retried: answered once, as planned
+    const go = (x, k) => { const q = x.load('Seller questions'); return { kind: 'answer', ref: x.ref('Seller questions', q, 1), text: 'Tuesday at 10.', opId: 'op-ans-' + String(k).padStart(6, '0') }; };
+    const total = (() => { const x = fresh(); let w = 0; x.book.onWrite = () => { w++; }; x.call(go(x, 0)); return w; })(); let good = 0;
+    for (let k = 1; k <= total; k++) { const x = fresh(), req = go(x, k); let w = 0; x.book.onWrite = () => { if (++w === k) { x.book.onWrite = null; throw new Error('Practice: stopped'); } };
+      x.call(req); x.book.onWrite = null; const r2 = x.call(req), row = x.tab('Seller questions')[1], log = x.tab('Record saves').slice(1);
+      if (r2.ok && row[6] === 'Tuesday at 10.' && row[7] === 'Chris' && row[8] === 'Answered' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[-+]\d\d:\d\d$/.test(row[9]) && log.length === 1 && log[0][8] === 'done') good++; else fails.push('answer fault after write ' + k + ': ' + json([r2.ok, row.slice(6, 10), log.map(r0 => r0[8])])); }
+    check('faults (one row): every stopping point, retried with the same save id: answered once, as planned, time stamped with its offset', [good, total > 5], [total, true]);
+  }
+  { // a part-written save whose record then changed by hand: a conflict, nothing more written, held until a later save of it finishes
+    const x = fresh(), rows = x.load('Offers'), req = { kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 2), seen: on(rows).map(i => x.ref('Offers', rows, i)), opId: 'op-conflict-0001' };
+    // stop right after the first status cell is written
+    x.book.onWrite = (name, row) => { if (name === 'Offers' && row > 1) { const v = x.tab('Offers')[row - 1][9]; if (/accepted/i.test(v)) { x.book.onWrite = null; throw new Error('Practice: stopped'); } } };
+    const first = x.call(req); x.book.onWrite = null;
+    const part = x.tab('Offers').slice(1).map(r0 => r0[9]).join();
+    x.raw('Offers')[3][5] = 640001;   // Cy's price corrected by hand in between
+    const again = x.call(req), saves = x.tab('Record saves').slice(1);
+    check('conflict: part-written, then a record changed: the retry stops, writes nothing more, and says so', [first.ok, part !== 'Not accepted,Accepted,Not accepted,Received', again.ok, again.conflict, x.tab('Offers').slice(1).map(r0 => r0[9]).join() === part, saves[0][8]], [false, true, false, true, true, 'conflict']);
+    check('conflict: What happened lists it for Chris; the queue leaves those offers alone', [/A save didn’t finish/.test(json(x.tab('What happened'))), x.E.call('recHide_', x.book, 'Offers', x.book.getSheetByName('Offers').getDataRange().getValues()).slice(1).filter(r0 => r0.length).length], [true, 1]);
+    x.E.call('recSettle_');
+    check('conflict: the next pass leaves it as a conflict (never finishes it over a change)', x.tab('Record saves').slice(1)[0][8], 'conflict');
+    const rows2 = x.load('Offers'), ok2 = x.call({ kind: 'offer', address: HOME, accept: null, seen: on(rows2).map(i => x.ref('Offers', rows2, i)), opId: 'op-conflict-0002' });
+    check('conflict: Chris looks, refreshes and saves again; that save finishes and the records are released', [ok2.ok, x.E.call('recHide_', x.book, 'Offers', x.book.getSheetByName('Offers').getDataRange().getValues()).slice(1).filter(r0 => r0.length).length], [true, 4]);
+  }
+  { // ripple_ and the queue never act on a save still in flight
+    const x = fresh(), rows = x.load('Offers'), req = { kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 2), seen: on(rows).map(i => x.ref('Offers', rows, i)), opId: 'op-held-000001' };
+    x.book.onWrite = (name, row) => { if (name === 'Offers' && row > 1 && /^Accepted$/.test(x.tab('Offers')[row - 1][9])) { x.book.onWrite = null; throw new Error('Practice: stopped'); } };
+    x.call(req); x.book.onWrite = null;
+    const st = x.tab('Record saves').slice(-1)[0][8], ben = x.tab('Offers')[2][9];
+    check('held: Ben’s offer reads Accepted while its save is still pending', [st, ben], ['pending', 'Accepted']);
+    check('held: pageStatus_ and the queue read no accepted offer for this home yet', x.E.call('recHide_', x.book, 'Offers', x.book.getSheetByName('Offers').getDataRange().getValues()).slice(1).filter(r0 => r0.length && /^Accepted$/.test(r0[9])).length, 0);
+  }
+  { // ripple: a home whose offer save is a conflict keeps its last state (never "back on the market" because a save didn't finish)
+    const x = fresh(); x.E.call('recordIds'); x.E.call('ripple_');   // the engine's memory of every home, as it is now
+    const rows = x.load('Offers'), acc = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 2), seen: on(rows).map(i => x.ref('Offers', rows, i)), opId: id() });
+    x.E.call('ripple_'); const pend = [x.tab('Listings')[1][3], x.tab('Seller timeline').filter(r0 => /Mutual acceptance/.test(r0[2])).length];
+    const rows2 = x.load('Offers'), req = { kind: 'offer', address: HOME, accept: null, seen: on(rows2).map(i => x.ref('Offers', rows2, i)), opId: 'op-reopen-00001' };
+    x.book.onWrite = (name, row) => { if (name === 'Offers' && row > 1 && /^Received$/.test(x.tab('Offers')[row - 1][9])) { x.book.onWrite = null; throw new Error('Practice: stopped'); } };
+    x.call(req); x.book.onWrite = null; x.raw('Offers')[3][5] = 630001;   // a part-written "Not accepted after all", then Cy's price edited by hand
+    x.E.call('ripple_');
+    const st = x.tab('Record saves').slice(-1)[0][8], back = x.tab('Seller timeline').filter(r0 => /Back on the market/.test(r0[2])).length;
+    check('ripple: Pending after Accepted (unchanged, owner decision); then a part-written reopen that conflicts: the home stays Pending, no “Back on the market”', [acc.ok, pend, st, x.tab('Listings')[1][3], back], [true, ['Pending', 1], 'conflict', 'Pending', 0]);
+  }
+  { // a save the Sheet keeps refusing: tried each pass; after an hour it's a conflict, listed in What happened (never held silently)
+    const x = fresh(), q = x.load('Seller questions'), req = { kind: 'answer', ref: x.ref('Seller questions', q, 1), text: 'Tuesday at 10.', opId: 'op-stuck-000001' };
+    const rp = x.book.getSheetByName('Seller questions').getRange(1, 1).constructor.prototype, sv = rp.setValues;
+    rp.setValues = function (v) { if (this.sheet.name === 'Seller questions' && this.row > 1) throw new Error('Practice: protected range'); return sv.call(this, v); };
+    const r1 = x.call(req); x.E.call('recSettle_'); const st1 = x.tab('Record saves').slice(-1)[0][8];
+    const log = x.book.getSheetByName('Record saves'), pl = JSON.parse(log.rows[1][10]); pl.t -= 2 * 3600e3; log.rows[1][10] = JSON.stringify(pl);   // two hours later
+    x.E.call('recSettle_'); rp.setValues = sv;
+    check('stuck: a refused write stays pending at first (nothing claimed), then after an hour is a conflict Chris sees', [r1.ok, st1, x.tab('Record saves').slice(-1)[0][8], /kept refusing it/.test(json(x.tab('What happened')))], [false, 'pending', 'conflict', true]);
+  }
+  // 8. P1 (Dec 5 review): which listing an offer belongs to is its whole address, never a short key that two listings share
+  { const L = [['Address', 'City', 'Price', 'Status'], ['4242 Practice Ln E', 'Bonney Lake', 1, 'Active'], ['4242 Practice Ln W', 'Bonney Lake', 1, 'Active'], ['100 Main St', 'Tacoma', 1, 'Active'], ['100 Main St Unit 2', 'Tacoma', 1, 'Active'], ['9 Elm St', 'Tacoma', 1, 'Active'], ['9 Elm St', 'Renton', 1, 'Active']];
+    const H = ['Received', 'Address', 'Buyers', 'Agent', 'Brokerage', 'Price', 'Financing', 'EM', 'Credit', 'Status'], o = (a, w, st) => ['2026-12-01', a, 'B (' + w + ')', '', '', 1, '', '', '', st || 'Received'];
+    const rows = [H, o('4242 Practice Ln E', 'East'), o('4242 Practice Ln W', 'West'), o('4242 Practice Ln E, Bonney Lake WA 98391', 'EastCity'), o('100 Main St', 'Plain'), o('100 Main St #2', 'Unit'), o('100 Main St, Tacoma', 'PlainCity')];
+    const who = (r, rs) => r.at.map(i => (rs || rows)[i][2]).join();
+    check('identity: E and W share the short key, never each other’s offers', [who(Records.offersOn(rows, '4242 Practice Ln E', L)), who(Records.offersOn(rows, '4242 Practice Ln W', L))], ['B (East),B (EastCity)', 'B (West)']);
+    check('identity: a unit is its own listing; "#2" is "Unit 2"', [who(Records.offersOn(rows, '100 Main St', L)), who(Records.offersOn(rows, '100 Main St Unit 2', L))], ['B (Plain),B (PlainCity)', 'B (Unit)']);
+    check('identity: two listings at the same street address in different cities: refused, nothing decided', [!!Records.offersOn(rows, '9 Elm St', L).err, /More than one listing/.test(Records.offersOn(rows, '9 Elm St', L).err)], [true, true]);
+    const rows2 = [H, o('9 Elm St Tacoma', 'T'), o('9 Elm St', 'Unclear')], L2 = [L[0], L[5], L[6]];
+    check('identity: an offer that could be either listing is named and refused', [/Unclear/.test(Records.offersOn(rows2, '9 Elm St Tacoma', L2).err || ''), who(Records.offersOn(rows2, '9 Elm St Tacoma', L2), rows2)], [true, 'B (T)']);
+    // through the engine: accepting East never marks West "Not accepted"
+    const x = fresh(d => { d.Listings.push(['4242 Practice Ln W', 'Bonney Lake (Tehaleh)', 1, 'Active', '', '', '', '', '', '']); d.Offers.push(['2026-12-01 09:00', '4242 Practice Ln W', 'Practice Buyers (West)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '']); });
+    const xr = x.load('Offers'), xl = x.tab('Listings'), mine = Records.offersOn(xr, HOME, xl).at;
+    const r = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 2), seen: mine.map(i => x.ref('Offers', xr, i)), opId: id() });
+    check('identity (engine): accept on E: E’s offers change, W’s offer stays Received', [r.ok, x.tab('Offers').slice(1).map(r0 => r0[2] + ':' + r0[9]).filter(v => /West/.test(v))[0]], [true, 'Practice Buyers (West):Received']);
+    const L3 = [L[0], ['19917 145th St E', 'Bonney Lake', 1, 'Sold'], ['19917 145th St E', 'Bonney Lake (Tehaleh)', 1, 'Active']], r3 = [H, o('19917 145th St E', 'Ben'), o('19917 145th St, Bonney Lake', 'Ana', 'Accepted')];
+    const on3 = Records.offersOn(r3, '19917 145th St E', L3);
+    check('identity: one home listed twice (an old Sold row and the new one) is one home, never “more than one listing”', /More than one listing/.test(on3.err || ''), false);
+    check('identity: an offer with the home’s number that fits no listing (no direction) is named and stops the save, never dropped', [who(on3, r3), /Ana/.test(on3.err || '')], ['B (Ben)', true]);
+    const p3 = Records.plan({ kind: 'offer', address: '19917 145th St E', accept: Records.ref('Offers', r3[1]), seen: on3.at.map(i => Records.ref('Offers', r3[i])) }, { Offers: r3, Listings: L3 }, { who: 'Chris' });
+    check('identity: so a second offer is never accepted while one sits unclear', [p3.ok, p3.code], [false, 'home']);
+    check('identity: versions use JSON, so cells that join the same way read differently', Records.fp(['a␟b', 'c'], 2) !== Records.fp(['a', 'b␟c'], 2), true);
   }
   console.log(n - fails.length + '/' + n + ' record checks');
   if (fails.length) { fails.forEach(f => console.log('FAIL ' + f)); process.exit(1); }

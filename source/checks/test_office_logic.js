@@ -917,11 +917,11 @@ const recordTests = (async () => {
   check('records: the Office build injects the shared module (one op for the Office and the Desk)', [/\/\*__RECORDS__\*\//.test(html), /__RECORDS__/.test(fs.readFileSync(path.join(__dirname, '..', 'office', 'inject_sites.py'), 'utf8'))], [true, true]);
   check('records: no offer status is written by row number any more', /Offers!J' \+/.test(html), false);
   check('records: no marketing change status or note is written by row number', /'Marketing changes'!(?:D|E)" \+ row/.test(html), false);
-  check('records: offerSetStatus uses the record op with every offer on the home, as the offers sheet drew them', [/Records\.save\(\{ kind: 'offer', address: a, accept: acc \? acc\.ref : null, seen: d\.seen \}, recHost\(\)\)/.test(grab('offerSetStatus')), /offersSheet\(a, openOthers\) \{ offerSeen\(a\);/.test(html)], [true, true]);
+  check('records: offerSetStatus uses the record op with every offer on the home, as the offers sheet drew them', [/Records\.save\(\{ kind: 'offer', address: a, accept: acc \? acc\.ref : null, seen: d\.seen \}, recHost\(\)\)/.test(grab('offerSetStatus')), /offersSheet\(a, openOthers\) \{ const l = [^\n]*rs = offerSeen\(a\)\.shown,/.test(html)], [true, true]);
   check('records: Approve and Not quite on a marketing change both use it, with the record each button was drawn for', [(html.match(/Records\.save\(\{ kind: 'mchange', ref, status: /g) || []).length, (html.match(/data-act="mchg" data-row="\$\{i \+ 2\}" \$\{mchRefAttrs\(r\)\}/g) || []).length], [2, 4]);
   // the offers sheet keeps what it drew; an offer listed under another spelling of the address says so instead of failing as "changed" every time
   { const head = ['Received', 'Address', 'Buyers', 'Agent', 'Brokerage', 'Price', 'Financing', 'EM', 'Credit', 'Status'], o = (w, a, st) => ['2026-12-01', a, 'B (' + w + ')', '', '', 1, '', '', '', st || 'Received'];
-    const mk = offers => { const S = { sheet: { offers } }, sent = [];
+    const mk = (offers, listings) => { const S = { sheet: { offers, listings: listings || [] } }, sent = [];
       const hk = new Function('return ' + grab('hk'))(), sameHome = new Function('hk', 'return ' + grab('sameHome'))(hk);
       const offersFor = new Function('S', 'sameHome', 'return ' + grab('offersFor'))(S, sameHome), offerRowNo = new Function('S', 'return ' + grab('offerRowNo'))(S), offerWho = new Function('return ' + grab('offerWho'))();
       const R = Object.assign({}, Records, { save: req => { sent.push(req); return Promise.resolve({ ok: true, records: [] }); } });
@@ -934,7 +934,13 @@ const recordTests = (async () => {
     check('records: after a quiet refresh, the tap still sends the offer the sheet drew (Ben), and the offers it showed', [r1.ok, a.sent[0].accept.ver === ben.ref.ver, a.sent[0].seen.length], [true, true, 2]);
     const b = mk([o('Ana', '19917 145th St E'), o('Ben', '19917 E 145th St')]); b.offerSeen('19917 145th St E');
     const r2 = await b.offerSetStatus('19917 145th St E', 2);
-    check('records: an offer under another spelling of the address: says which one and how to fix it, sends nothing', [r2.ok, r2.nowrite, r2.message, b.sent.length], [false, true, 'The Offers tab has Ben under a different spelling of this address. Make the addresses match there, then refresh.', 0]); }
+    const c = mk([o('Tee', '9 Elm St Tacoma'), o('Ren', '9 Elm St Renton')], [['Address', 'City'], ['9 Elm St', 'Tacoma'], ['9 Elm St', 'Renton']]); c.offerSeen('9 Elm St');
+    const r3 = await c.offerSetStatus('9 Elm St', 2);
+    check('records: two listings at one street address (different cities): says so, sends nothing, never touches the other listing', [r3.ok, /More than one listing/.test(r3.message), c.sent.length], [false, true, 0]);
+    check('records: an offer under another spelling of the address: says which one and how to fix it, sends nothing', [r2.ok, r2.nowrite, r2.message, b.sent.length], [false, true, 'The Offers tab has Ben under an address I can’t match to one listing. Make it match the Listings tab (unit and city too), then refresh.', 0]);
+    const e = mk([o('East', '4242 Practice Ln E'), o('West', '4242 Practice Ln W')], [['Address', 'City'], ['4242 Practice Ln E', 'Bonney Lake'], ['4242 Practice Ln W', 'Bonney Lake']]);
+    const sv = e.offerSeen('4242 Practice Ln E'), r4 = await e.offerSetStatus('4242 Practice Ln E', 2);
+    check('records: E and W share a house number: E’s sheet lists only E’s offer, and its save goes through with only E’s offer', [sv.shown.map(r => r[2]), r4.ok, e.sent[0] && e.sent[0].seen.length], [['B (East)'], true, 1]); }
   check('records: the improvement loop gets the op from the Office', /ImproveUI\.init\(\{ call: tool, record: req => Records\.save\(req, recHost\(\)\)/.test(html), true);
   check('records: the Office reads the Record id columns on their own, never stopping its tabs loading', [/offers: \['Offers', 'Offers!R1:R300'\]/.test(html), /'Marketing changes'!H1:H400/.test(html), /offers: 'Offers!A1:Q300'/.test(html)], [true, true, true]);
   check('records: the Hub done line for offers is written by the op, not the screen', /offer-status:' \+ hk/.test(html), false);
@@ -953,7 +959,7 @@ const recordTests = (async () => {
   // the plan the Office sends for an offer, on a loaded Sheet with a row inserted above since: still the right offer
   { const head = ['Received', 'Address', 'Buyers', 'Agent', 'Brokerage', 'Price', 'Financing', 'EM', 'Credit', 'Status'], o = (w, st) => ['2026-12-01', '19917 145th St E', 'B (' + w + ')', '', '', 1, '', '', '', st || 'Received'];
     const loaded = [head, o('Ana'), o('Ben')], now = [head, ['2026-11-30', '100 Other St', 'X (Zed)', '', '', 1, '', '', '', 'Received'], o('Ana'), o('Ben')];
-    const live = Records.offersOn(loaded, '19917 145th St E'), p = Records.plan({ kind: 'offer', address: '19917 145th St E', accept: Records.ref('Offers', loaded[2]), seen: live.map(i => Records.ref('Offers', loaded[i])) }, { Offers: now }, { who: 'Chris' });
+    const live = Records.offersOn(loaded, '19917 145th St E', []).at, p = Records.plan({ kind: 'offer', address: '19917 145th St E', accept: Records.ref('Offers', loaded[2]), seen: live.map(i => Records.ref('Offers', loaded[i])) }, { Offers: now }, { who: 'Chris' });
     check('records: the plan finds Ben where he is now (row 4), not where he was loaded (row 3)', [p.ok, p.cells.map(c => [c.at + 1, c.value])], [true, [[3, 'Not accepted'], [4, 'Accepted']]]); }
   // lower-risk writes: re-read and match before writing (O33 buyer stage, O25 open house feedback)
   check('records: a buyer’s stage is written to the row found now by code and the stage shown', [/Buyers!E' \+ at/.test(html), /Buyers!E' \+ bb\.row/.test(html), /String\(hits\[0\]\[0\]\[4\] \|\| 'Getting started'\) === bb\.stage/.test(grab('buyerRowNow'))], [true, false, true]);

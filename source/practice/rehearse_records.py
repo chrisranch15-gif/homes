@@ -101,7 +101,7 @@ try:
         offers(pa); n0 = saves(); accept(pa, 'Ben')
         check(status('Ben') == 'Accepted' and status('Ana') == 'Not accepted' and status('Cy') == 'Not accepted' and status('Dot') == 'Received', 'normal tap: Ben accepted, Ana and Cy not accepted, the other home’s offers untouched')
         check(saves() == n0 + 1 and (find('Offers', 2, 'Practice Buyers (Ben)') or [''] * 18)[17].startswith('rec-'), 'one “Record saves” row; Ben’s offer now has its Record id')
-        check(any(r[1] == 'offer-status:4242 practice ln' and r[2] == 'offer accepted' for r in tabrows('Hub done')), 'Hub done has the offer-status line (written by the op, once)')
+        check(sum(1 for r in tabrows('Hub done') if r[1] == 'offer-status:4242 practice ln' and str(r[2]).startswith('offer accepted · save:')) == 1, 'Hub done has the offer-status line exactly once, tagged with its save id (written by the op)')
         check(said(pa, 'Marked accepted'), 'the Office says “Marked accepted”')
         pa.evaluate('() => { close(); render(); }'); pa.wait_for_timeout(400)
         check('Accepted · Ben' in pa.inner_text('#root'), 'rule 22: the Office’s listing row shows “Accepted · Ben” at once, from the answer')

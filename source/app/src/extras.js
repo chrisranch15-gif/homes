@@ -1196,7 +1196,8 @@ function offerRowNo(r) { const i = (ui.offerRows || []).indexOf(r); return i >= 
 // R6 (Dec 5, 2026): the same record op as the Office. Every offer on this home is found by its record id or exact words and checked
 // against the version this Desk read; nothing is written by row number. Resolves to { ok, records, message }. Accepted is that offer's
 // status only, never mutual acceptance.
-async function offerSetStatus(acceptRow, ver) { const all = ui.offerRows || [], tab = [[]].concat(all), live = Records.offersOn(tab, street()), acc = acceptRow ? all[acceptRow - 2] : null;
+async function offerSetStatus(acceptRow, ver) { const all = ui.offerRows || [], tab = [[]].concat(all), on = Records.offersOn(tab, street(), ui.listRows || []), live = on.at, acc = acceptRow ? all[acceptRow - 2] : null;
+  if (on.err) return { ok: false, nowrite: true, message: on.err };   // an address that could be more than one listing: nothing is decided for it
   if (acceptRow && (!acc || (ver && Records.ref('Offers', acc).ver !== ver))) return { ok: false, nowrite: true, changed: true, message: Records.CHANGED };   // that row isn't the offer that was drawn (deskRecFailed loads again)
   const res = await Records.save({ kind: 'offer', address: street(), accept: acc ? Records.ref('Offers', acc) : null, seen: live.map(i => Records.ref('Offers', tab[i])) }, deskRecHost());
   if (res.ok && res.same) liveLoad(true);   // saved on the first try but its answer was lost: load the rows as they are now
@@ -1212,7 +1213,8 @@ function deskRecApply(loaded, recs, tab) { const w = Records.TABS[tab].width; (r
 function deskRecFailed(res, el) { toast(res.message); if (res.changed || res.code === 'same') { liveLoad(true); return; } if (el && (res.nowrite || res.reach) && !res.unsure) el.disabled = false; }
 function offerBlock() {
   if (!isStaff() || !caps.mcp || !ui.live) return '';
-  const k = homeKeyJs(street()), rs = (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && !/withdrawn|rejected|expired/i.test(r[9] || ''));
+  const k = homeKeyJs(street()), tab = [[]].concat(ui.offerRows || []), on = Records.offersOn(tab, street(), ui.listRows || []);   // R6: the listing's own offers, by its whole address
+  const rs = on.at.concat(on.odd || []).sort((x, y) => x - y).map(i => tab[i]);   // plus any that are unclear (could be this home): shown, and a tap says why it can't save yet
   if (!rs.length) return '';
   const acc = rs.find(offerAccepted), others = acc ? rs.filter(r => r !== acc) : rs;
   const num = v => +String(v || '').replace(/[^\d.]/g, '') || 0, $ = v => '$' + Math.round(v).toLocaleString('en-US'), lp = num(V('price'));

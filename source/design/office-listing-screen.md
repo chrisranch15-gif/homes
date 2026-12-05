@@ -87,7 +87,7 @@ version yet:
 | Start jobs now (Launch, Create social posts, social after seller dates, TC asks) | `queueJob` / `fireNow` call the Claude Code Remote connector (`fire_trigger`) | The "To do" row is still written, so the hourly run picks it up; the immediate start fails quietly |
 | AI features: Tell Ranch, offer terms from an email, market stats extraction, inbox summaries | `caps.sample` is Claude itself in claude.ai | Works only when the engine has its own AI key (`p.ai`); otherwise "Needs Claude — open Ranch on claude.ai" |
 | Gmail signature on drafts and sends | The connector adds it | The engine sends without it ("Add your sign-off in the message") |
-| Sellers' email prefilled on "Tell the sellers" (photo day) | Read straight from `Sellers!I` only in the claude.ai copy | The To field starts empty; Chris types it (the portal countdown still updates through the engine) |
+| Sellers' email prefilled on "Tell the sellers" (photo day) | Read straight from `Sellers!I` only in the claude.ai copy | The To field starts empty; Chris types it (the engine sets the portal countdown when Rainier books or moves the shoot; from the Office it is written only when Chris taps Send, Save to drafts or Set photo day, never on open) |
 | Saved Desk work for any listing other than 19917 | The full Desk (`DESK_19917`) is one listing's claude.ai artifact; other listings need `l.desk` | Unchanged; the Desk can't yet open a listing by its permanent ID and keep its saved work |
 
 Recommendation: a primary phone version is fine for the listing screen (everything on it reads the Sheet and built files,

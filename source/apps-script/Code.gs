@@ -1342,6 +1342,52 @@ function officeAi_(prompt, opts) {
   const t = (j.content || []).map(c => c.text || '').join('').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
   return JSON.parse(t);
 }
+/* ---------- Photo day, checked (R7, Dec 5, 2026) ----------
+   The Office's "Tell the sellers" and "Set photo day" set the seller portal countdown (Sellers!G) only on a tap, through this op: the
+   plain photoDay op plus `expect` (the date the Office's screen showed there, '' for blank). It fails closed:
+   - the date must be the home's currently booked shoot (Photo shoots by Key, the last row for the home, as the Office's shoots()
+     reads it): a cancelled, blank, missing, unparseable or ambiguous appointment refuses the write, so a late request can't land;
+   - if the countdown already shows that date, nothing is written;
+   - otherwise it writes only if the countdown still shows `expect`, under the script lock, and reads the cell back.
+   `read: true` is a separate, read-only status query ({ ok, date, shoot }); it never writes, whatever else is sent.
+   Without `expect` the op behaves exactly as before (the Seller checklist's Save date). */
+function photoDayYmd_(v) {
+  if (v instanceof Date) return isNaN(v) ? '' : Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const t = String(v || '').trim(); if (!t) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
+  const x = new Date(t); return isNaN(x) ? '' : Utilities.formatDate(x, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+}
+function photoDayShoot_(home) {   // the day of the home's currently booked shoot, or '' (none, cancelled, blank, unparseable, more than one date)
+  let row = null; if (!home) return '';
+  tab_('Photo shoots', SHOOT_HEADERS).getDataRange().getValues().slice(1).forEach(r => { if (String(r[0] || '') === home) row = r; });
+  if (!row || /cancel/i.test(String(row[2] || ''))) return '';
+  const all = String(row[11] || '').match(/[A-Za-z]+\s+\d{1,2},\s+\d{4}/g) || []; if (all.length !== 1) return '';
+  return photoDayYmd_(new Date(all[0] + ' 12:00'));
+}
+function photoDayIf_(d) {
+  const code = String(d.code || '').toUpperCase(), date = String(d.date || ''), expect = String(d.expect || '');
+  if (!code) return { ok: false, reason: 'Bad request' };
+  if (d.read === true) {   // read-only: what the countdown shows and the booked day, no lock, no write
+    const rows = tab_('Sellers', SELLER_HEADERS).getDataRange().getValues(); let r = null; for (let i = 1; i < rows.length; i++) if (String(rows[i][0]).toUpperCase() === code) { r = rows[i]; break; }
+    if (!r) return { ok: false, reason: 'No seller with that code' };
+    return { ok: true, read: true, date: photoDayYmd_(r[6]), shoot: photoDayShoot_(homeKey_(r[2])) };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || (expect && !/^\d{4}-\d{2}-\d{2}$/.test(expect))) return { ok: false, reason: 'Bad request' };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, reason: 'busy, so try again in a moment', busy: true };
+  try {
+    const sh = tab_('Sellers', SELLER_HEADERS), rows = sh.getDataRange().getValues();
+    let i = 1; for (; i < rows.length; i++) if (String(rows[i][0]).toUpperCase() === code) break;
+    if (i >= rows.length) return { ok: false, reason: 'No seller with that code' };
+    const now = photoDayYmd_(rows[i][6]), shoot = photoDayShoot_(homeKey_(rows[i][2]));
+    if (!shoot || shoot !== date) return { ok: false, reason: shoot ? 'The shoot is booked for a different day now' : 'There’s no booked shoot to hold the date to', stale: true, date: now, shoot: shoot };
+    if (now === date) return { ok: true, date: now, same: true };
+    if (now !== expect) return { ok: false, reason: 'The countdown changed since you opened it', conflict: true, date: now };
+    if (rows[0][6] !== 'Photo day') sh.getRange(1, 7).setValue('Photo day').setFontWeight('bold');
+    sh.getRange(i + 1, 7).setValue(new Date(date + 'T12:00:00')); SpreadsheetApp.flush();
+    const back = photoDayYmd_(sh.getRange(i + 1, 7).getValue());
+    return back === date ? { ok: true, date: back } : { ok: false, reason: 'The Sheet did not keep the date', date: back };
+  } finally { lock.releaseLock(); }
+}
 function officePost_(d) {
   if (!officeOk_(d.key)) return { ok: false, reason: 'locked' };
   if (d && d.op && d.op !== 'ping') freshen_();
@@ -1379,6 +1425,7 @@ function officePost_(d) {
       else if (d.action === 'remove') prepSet_(sel.code, sel.home, clean_(d.key, 40), { from: 'Removed' }, 'Chris');
       return { ok: true, prep: prepView_(sel.code) };
     }
+    if (d.op === 'photoDay' && (d.expect !== undefined || d.read === true)) return photoDayIf_(d);   // the Office's photo day: a checked write or a read-only query (R7)
     if (d.op === 'photoDay') {                               // the date the countdown in the seller portal points at
       const sh = tab_('Sellers', SELLER_HEADERS), rows = sh.getDataRange().getValues(), code = String(d.code || '').toUpperCase();
       if (sh.getRange(1, 7).getValue() !== 'Photo day') sh.getRange(1, 7).setValue('Photo day').setFontWeight('bold');

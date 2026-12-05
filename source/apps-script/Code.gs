@@ -202,7 +202,8 @@ function pageStatus_(page) {
   const ss = book_(), vals = n => { const sh = ss.getSheetByName(n); return sh ? recHide_(ss, n, sh.getDataRange().getValues()).slice(1) : []; };   // R6: held records left alone
   const row = vals('Listings').filter(r => !/removed/i.test(String(r[3] || '')) && String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, '').toLowerCase() === page).pop();
   let stage = 'live', label = '';
-  if (row) { const k = homeKey_(row[0]), st = String(row[3] || ''), idn = recIdentity_(vals('Listings')), mine = s => homeKey_(s) === k && recFits_(idn, k, s);   // R6: this home's own rows only
+  if (row) { const k = homeKey_(row[0]), st = String(row[3] || ''), all = (recIdentity_(vals('Listings'))[k] || {}).all || [], me = recHomes_([row])[0], h = me ? recSame_(all, me) : null,
+      mine = s => !!h && homeKey_(s) === k && recOwner_(all, String(s || '')).h === h;   // R6: only the rows that fit this page's own home best (never a neighbor's)
     const acc = vals('Offers').some(r => mine(r[1]) && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || '')));
     const d = vals('Deals').filter(r => mine(r[1])).pop(), ds = d ? String(d[3] || '') : '';
     if (/sold|closed/i.test(st) || /closed|sold/i.test(ds)) { stage = 'closed'; label = 'Sold'; }
@@ -1645,7 +1646,7 @@ function recSig_(req) { const keep = {}; ['kind', 'address', 'accept', 'seen', '
    A record gets its id the first time one of these saves touches it (the Record id header is added then too, never over anything);
    recordIds() gives every row one at once when Chris runs it. A hand edit landing mid-save is caught by the version checks, not
    prevented. Nothing here sends, drafts or publishes. */
-const REC_LOG_HEADERS = ['When', 'Kind', 'Tab', 'Records', 'What', 'Save id', 'Request', 'By', 'State', 'Updated', 'Plan'];
+const REC_LOG_HEADERS = ['When', 'Kind', 'Tab', 'Records', 'What', 'Save id', 'Request', 'By', 'State', 'Updated', 'Plan', 'Hub done'];
 const REC_LOG_SCAN = 3000;
 function recCol_(n) { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; }
 function recNewId_() { return 'rec-' + String(Utilities.getUuid()).replace(/[^a-z0-9]/gi, '').toLowerCase().slice(0, 16); }
@@ -1667,7 +1668,9 @@ function recLog_(ls) { if (!ls) return []; const last = ls.getLastRow(); if (las
   return ls.getRange(from, 1, last - from + 1, REC_LOG_HEADERS.length).getDisplayValues().map((r, i) => ({ at: from + i, r: r })); }
 // the save log, made the first time (its header is written whenever the tab is empty, even if an earlier try stopped right after making it)
 function recLogTab_(ss) { const sh = ss.getSheetByName('Record saves') || ss.insertSheet('Record saves');
-  if (!sh.getLastRow()) sh.getRange(1, 1, 1, REC_LOG_HEADERS.length).setValues([REC_LOG_HEADERS]); return sh; }
+  if (!sh.getLastRow()) sh.getRange(1, 1, 1, REC_LOG_HEADERS.length).setValues([REC_LOG_HEADERS]);
+  else if (!String(sh.getRange(1, REC_LOG_HEADERS.length).getDisplayValues()[0][0] || '').trim()) sh.getRange(1, REC_LOG_HEADERS.length).setValue(REC_LOG_HEADERS[REC_LOG_HEADERS.length - 1]);   // a log made before its last column
+  return sh; }
 // "Open saves": one row per save not finished yet (Save id, Tab, Records, its row in Record saves). It stays small, so it is read whole.
 const REC_OPEN_HEADERS = ['Save id', 'Tab', 'Records', 'Log row', 'Since'];
 function recOpenTab_(ss) { const sh = ss.getSheetByName('Open saves') || ss.insertSheet('Open saves');
@@ -1721,7 +1724,10 @@ function recFinish_(ss, ls, e) {
   }
   if (state === 'saved') {
     const hub = p.hub ? ss.getSheetByName('Hub done') : null;   // the Office's own log of what was handled; never created here
-    if (hub && !recHubHas_(hub, String(r[5]))) hub.appendRow(["'" + recNow_(), p.hub[0], p.hub[1] + ' · save:' + r[5], p.hub[2]]);
+    // the save's own row says when its Hub done line went in, so it's never added twice however long Hub done grows; the scan of the
+    // newest Hub done rows only covers a stop between the append and that mark (one write apart, under the lock)
+    if (hub && !/^appended=/.test(String(r[11] || ''))) { if (!recHubHas_(hub, String(r[5]))) hub.appendRow(["'" + recNow_(), p.hub[0], p.hub[1] + ' · save:' + r[5], p.hub[2]]);
+      ls.getRange(e.at, 12).setValue("'appended=" + recNow_()); }
     recMark_(ls, e.at, 'done'); state = 'done'; recClose_(ss, String(r[5]));
   }
   return { state: state === 'done' ? 'done' : 'conflict' };
@@ -1955,16 +1961,25 @@ function freshen_() {
   try { ripple_(); } catch (e) { console.log('freshen: ' + e); } finally { lock.releaseLock(); }
 }
 // R6: the short key (number and street) is only where to look; a home is its whole address (directional, unit, city).
-// recIdentity_(Listings rows, header dropped) -> { key: { home, skip: [] } | { amb: 'address; address', quiet } }: amb when two different
-// homes still on the market share the key (a sold or withdrawn neighbor never blocks a new listing; quiet when none is on the market).
+// recIdentity_(Listings rows, header dropped) -> { key: { home, all, skip: [] } | { amb: 'address; address', quiet, all } }: amb when two
+// different homes still on the market share the key (a sold or withdrawn neighbor never blocks a new listing; quiet when none is on the
+// market); home is null when the address can't be read in full. all: every home ever listed under the key, so a row is counted for
+// a home only when that home fits it better than any neighbor, past or present.
 const REC_OFF_MARKET = /sold|closed|expired|withdrawn|cancel/i;
 function recIdentity_(listings) { const by = {}, idn = {};
   (listings || []).forEach(r => { if (!r || !r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]); (by[k] = by[k] || []).push(r.map(v => String(v))); });
-  Object.keys(by).forEach(k => { const on = by[k].filter(r => !REC_OFF_MARKET.test(r[3])), use = on.length ? on : by[k], hs = recHomes_(use);
-    idn[k] = hs.length > 1 ? { amb: use.map(r => r[0] + (r[1] ? ', ' + r[1] : '')).filter((v, i, a) => a.indexOf(v) === i).sort().join('; '), quiet: !on.length } : { home: hs[0] || null, skip: [] }; });
+  Object.keys(by).forEach(k => { const on = by[k].filter(r => !REC_OFF_MARKET.test(r[3])), use = on.length ? on : by[k], hs = recHomes_(use), all = recHomes_(by[k]);
+    idn[k] = hs.length > 1 ? { amb: use.map(r => r[0] + (r[1] ? ', ' + r[1] : '')).filter((v, i, a) => a.indexOf(v) === i).sort().join('; '), quiet: !on.length, all: all }
+      : { home: hs[0] ? recSame_(all, hs[0]) : null, all: all, skip: [] }; });
   return idn; }
-// whether an address under key k is that key's one home (its whole address fits; a ZIP after it is fine)
-function recFits_(idn, k, s) { const d = idn[k]; return !!d && !d.amb && (!d.home || !!recOwner_([d.home], String(s || '')).h); }   // a home whose address can't be read in full: the key alone, as before
+function recSame_(homes, h) { return homes.filter(x => x.a.join(' ') === h.a.join(' ') && recCity_(x.c, h.c))[0] || null; }
+// a home's identity: its whole street address and city, as words ("4242 practice ln e, bonney lake")
+function recHomeId_(h) { return h.a.join(' ') + (h.c.length ? ', ' + h.c.slice(0, 2).join(' ') : ''); }
+// whose an address under key k is: 'yes' when it fits the key's one home better than any other home ever listed under the key (a ZIP
+// after it is fine), 'unsure' when it fits that home and another equally well, 'no' otherwise (and always for a shared key or an
+// address that can't be read in full).
+function recOwn_(idn, k, s) { const d = idn[k]; if (!d || d.amb || !d.home) return 'no'; const w = recOwner_(d.all, String(s || ''));
+  return w.h === d.home ? 'yes' : w.amb && w.amb.indexOf(d.home) >= 0 ? 'unsure' : 'no'; }
 function ripple_() {
   try { recSettle_(); } catch (e) { console.log('recSettle_: ' + e); }   // R6: finish any save that stopped part way (the caller holds the lock)
   const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? recHide_(ss, n, sh.getDataRange().getValues()) : []; };   // and leave held records alone
@@ -1975,43 +1990,60 @@ function ripple_() {
   const now = {}, put = (k, a) => (now[k] = now[k] || { a: a });
   // R6: under a key two different homes on the market share, nothing moves on its own: that key keeps its last state and Chris is told
   // once. A listing row, offer, deal, seller row or timeline line under a key counts for that home only when its whole address fits it.
-  const idn = recIdentity_(get('Listings').slice(1)), fits = (k, s) => recFits_(idn, k, s);
-  const skip = (k, s) => { const l = idn[k] && idn[k].skip; if (l && l.indexOf(String(s)) < 0) l.push(String(s)); };
-  get('Listings').slice(1).forEach(r => { if (!r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]); if (idn[k] && idn[k].home && !fits(k, r[0])) return;   // an old neighbor's row
+  const idn = recIdentity_(get('Listings').slice(1)), own = (k, s) => recOwn_(idn, k, s), fits = (k, s) => own(k, s) === 'yes', withCity = r => r[0] + (r[1] ? ', ' + r[1] : '');
+  const unsure = {}, doubt = (k, s) => { const l = unsure[k] = unsure[k] || []; if (l.indexOf(String(s)) < 0) l.push(String(s)); };   // a row that could be this home or an earlier one
+  const skip = (k, s) => { const l = idn[k] && idn[k].skip; if (!l || recOwner_(idn[k].all, String(s)).h || l.indexOf(String(s)) >= 0) return; l.push(String(s)); };   // another listed home's row (past or present) is just history
+  get('Listings').slice(1).forEach(r => { if (!r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]), w = idn[k] && idn[k].home ? own(k, withCity(r)) : 'yes'; if (w === 'no') return;   // an old neighbor's row
+    if (w === 'unsure') doubt(k, withCity(r));
     const o = put(k, String(r[0]));
     o.status = String(r[3] || ''); o.price = Number(String(r[2] || '').replace(/[^\d.]/g, '')) || 0; o.page = String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, ''); });
   const ohBy = {}, ohLast = {}; get('Open houses').slice(1).forEach(r => { if (r[0]) ohLast[r[0]] = r; });   // latest row per open house: a later "Canceled" row cancels it
   Object.keys(ohLast).forEach(id => { const r = ohLast[id]; if (!/cancel/i.test(String(r[5] || ''))) (ohBy[String(r[1])] = ohBy[String(r[1])] || []).push(String(r[0]) + '|' + r[2] + ' ' + r[3]); });
   Object.values(now).forEach(o => { o.oh = (ohBy[o.page] || []).sort(); });
   get('Offers').slice(1).forEach(r => { if (!r[1]) return; const k = homeKey_(r[1]); if (!now[k]) return;
-    if (/accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || ''))) { if (fits(k, r[1])) now[k].accepted = 1; else skip(k, r[1]); } });
+    if (/accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || ''))) { const w = own(k, r[1]); if (w === 'yes') now[k].accepted = 1; else if (w === 'unsure') doubt(k, r[1]); else skip(k, r[1]); } });
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''), a = r[1] || r[0];
-    if (/closed|sold|pending|contract|mutual/i.test(st) && !fits(k, a)) { if (!/closed|sold/i.test(st)) skip(k, a); return; }   // another home's deal under the same short key (a closed one is just history)
+    const w = /closed|sold|pending|contract|mutual/i.test(st) ? own(k, a) : 'yes';
+    if (w !== 'yes') { if (!/closed|sold/i.test(st)) { if (w === 'unsure') doubt(k, a); else skip(k, a); } return; }   // another home's deal under the same short key (a closed one is just history)
     if (/closed|sold/i.test(st)) now[k].closed = 1; else if (/pending|contract|mutual/i.test(st)) now[k].accepted = 1; });   // one status per home: a deal marked pending counts too
-  get('Sellers').slice(1).forEach(r => { const k = homeKey_(r[2]); if (r[2] && now[k] && !/closed/i.test(String(r[5] || '')) && !fits(k, r[2])) skip(k, r[2]); });
+  get('Sellers').slice(1).forEach(r => { const k = homeKey_(r[2]); if (r[2] && now[k] && !/closed/i.test(String(r[5] || ''))) { const w = own(k, r[2]); if (w === 'unsure') doubt(k, r[2]); else if (w === 'no') skip(k, r[2]); } });
   get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) now[k].appt = String(r[11]); if (/ready|deliver/i.test(r[2])) now[k].photos = 1; });
   Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
-  Object.keys(now).forEach(k => { const d = idn[k]; if (!d) return;   // R6: two homes under one short key: that key stays as it was
-    if (d.amb) now[k] = Object.assign({}, prev[k] || {}, { a: now[k].a, amb: d.quiet ? '' : d.amb, held: 1 }); else if (d.skip.length) now[k].skip = d.skip.slice().sort().join('; '); });
-  { const m = recHeld_(ss).Offers || {}, osh = ss.getSheetByName('Offers');   // R6: a home whose offer save is in flight or a conflict stays as it was, until it's settled
-    if (osh && Object.keys(m).length) osh.getDataRange().getValues().slice(1).forEach(r => { const k = homeKey_(r[1]); if (!m[String(r[REC_TABS.Offers.width] || '').trim()] || !now[k]) return;
-      now[k] = Object.assign({}, prev[k] || {}, { a: now[k].a, amb: now[k].amb, skip: now[k].skip, held: 1 }); }); }
-  if (first) { bigPut_(props, 'ripple', JSON.stringify(now, (key, v) => key === 'amb' || key === 'skip' || key === 'held' ? undefined : v)); return; }   // (shared-key notices still go out on the next pass)
+  // R6: the memory is kept by each home's whole address (recHomeId_), never by the short key, so a home is only ever compared with its
+  // own past. Nothing moves this pass for a key that two homes on the market share, whose address can't be read in full, whose home
+  // changed since the last pass (another home took the short key), or whose offer save is still being finished; Chris is told once.
+  const heldK = {}; { const m = recHeld_(ss).Offers || {}, osh = ss.getSheetByName('Offers');
+    if (osh && Object.keys(m).length) osh.getDataRange().getValues().slice(1).forEach(r => { if (m[String(r[REC_TABS.Offers.width] || '').trim()]) heldK[homeKey_(r[1])] = 1; }); }
+  const snap = {}, pairs = [], notes = [];
+  Object.keys(now).forEach(k => { const d = idn[k] || {}, o = now[k], under = Object.keys(prev).filter(x => prev[x] && prev[x].a && homeKey_(prev[x].a) === k);
+    if (d.amb || !d.home) { under.forEach(x => { snap[x] = prev[x]; });   // everything under this key stays as it was
+      const why = d.amb ? (d.quiet ? '' : d.amb) : 'unreadable ' + o.a, was = (prev['?' + k] || {}).why; snap['?' + k] = { why: why };
+      if (why && why !== was) notes.push([o.a, d.amb ? 'Two homes share a short address (' + d.amb + '), so I’m not moving either one’s status, seller portal, timeline or posts on my own. Update them by hand while both are listed'
+        : 'I can’t read ' + o.a + ' as a whole address (number, street and city), so I’m not moving its status, seller portal, timeline or posts on my own. Fix its address in the Listings tab']);
+      return; }
+    const id = recHomeId_(d.home), hit = prev[id] ? id : under.filter(x => recOwner_(d.all, prev[x].a).h === d.home)[0], p = hit ? prev[hit] : {};   // its own past only, never a neighbor's
+    if (d.skip.length) o.skip = d.skip.slice().sort().join('; ');
+    if (!hit && under.length) { snap[id] = o; notes.push([o.a, 'This listing now uses the short address another home used before (' + under.map(x => prev[x].a).join('; ') + '), so I started fresh for ' + o.a + ' and didn’t move anything for either home this time. Check both homes’ status, seller portal and timeline once']); return; }
+    if (unsure[k]) { const why = unsure[k].slice().sort().join('; '), was = (prev['?u' + k] || {}).why; snap['?u' + k] = { why: why }; snap[id] = Object.assign({}, p, { a: o.a, skip: p.skip });
+      if (why !== was) notes.push([o.a, 'A row under ' + why + ' could be ' + o.a + ' or a home listed here before, so I’m not moving ' + o.a + ' on my own. Add the direction, unit or city to that row so it matches one listing']);
+      return; }
+    if (heldK[k]) { snap[id] = Object.assign({}, p, { a: o.a, skip: p.skip }); return; }   // an offer save still being finished: as it was
+    snap[id] = o; pairs.push({ k: k, id: id, o: o, p: p }); });
+  if (first) { bigPut_(props, 'ripple', JSON.stringify(snap, (key, v) => key === 'skip' || key.charAt(0) === '?' ? undefined : v)); return; }   // (notices still go out on the next pass)
   const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm"), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);
-  Object.keys(now).forEach(k => { const o = now[k], p = prev[k] || {};   // said once, when it starts or changes
-    if (o.amb && o.amb !== p.amb) log(o.a, 'Two homes share a short address (' + o.amb + '), so I’m not moving either one’s status, seller portal, timeline or posts on my own. Update them by hand while both are listed', ['Office and Desk']);
-    if (o.skip && o.skip !== p.skip) log(o.a, 'A row under ' + o.skip + ' (in Offers, Deals or Sellers) doesn’t match this listing’s whole address, so it isn’t counted for ' + o.a + '. If it’s this home’s, make its address match the Listings tab', ['Offers, Deals or Sellers tab']); });
-  const sellers = tab_('Sellers', SELLER_HEADERS), sv = sellers.getDataRange().getValues(), sRow = k => { for (let i = 1; i < sv.length; i++) if (sv[i][2] && homeKey_(sv[i][2]) === k && fits(k, sv[i][2])) return i + 1; return 0; };
-  const listingsSh = ss.getSheetByName('Listings'), lv = listingsSh ? listingsSh.getDataRange().getValues() : [], lRow = k => { for (let i = 1; i < lv.length; i++) if (lv[i][0] && homeKey_(lv[i][0]) === k && !/removed/i.test(lv[i][3]) && fits(k, lv[i][0])) return i + 1; return 0; };
+  notes.forEach(n => log(n[0], n[1], ['Office and Desk']));
+  pairs.forEach(({ o, p }) => { if (o.skip && o.skip !== p.skip) log(o.a, 'A row under ' + o.skip + ' (in Offers, Deals or Sellers) doesn’t match this listing’s whole address, so it isn’t counted for ' + o.a + '. If it’s this home’s, make its address match the Listings tab', ['Offers, Deals or Sellers tab']); });
+  const sellers = tab_('Sellers', SELLER_HEADERS), sv = sellers.getDataRange().getValues(), sRow = k => { for (let i = 1; i < sv.length; i++) if (sv[i][2] && homeKey_(sv[i][2]) === k && fits(k, sv[i][2])) return i + 1; return 0; };   // (a doubtful row held the key above)
+  const listingsSh = ss.getSheetByName('Listings'), lv = listingsSh ? listingsSh.getDataRange().getValues() : [], lRow = k => { for (let i = 1; i < lv.length; i++) if (lv[i][0] && homeKey_(lv[i][0]) === k && !/removed/i.test(lv[i][3]) && fits(k, withCity(lv[i]))) return i + 1; return 0; };
   const tl = tab_('Seller timeline', TIMELINE_HEADERS), tlv = tl.getDataRange().getValues(), hasTl = (a, m) => tlv.some(r => homeKey_(r[1]) === homeKey_(a) && fits(homeKey_(a), r[1]) && new RegExp(m, 'i').test(String(r[2])));
-  Object.keys(now).forEach(k => { const o = now[k], p = prev[k] || {}, a = o.a, sr = sRow(k), lr = lRow(k); if (o.held) { delete o.held; return; }
+  pairs.forEach(({ k, id, o, p }) => { const a = o.a, sr = sRow(k), lr = lRow(k);   // task and notice keys use the home's identity
     if (o.pending && !p.pending && !o.closed) {                                   // offer accepted, or marked pending anywhere
       const where = ['Office and Desk'];
       if (lr && !/pending|contract|sold|closed/i.test(listingsSh.getRange(lr, 4).getValue())) { listingsSh.getRange(lr, 4).setValue('Pending'); where.push('Listings: Pending'); }
       if (sr && !/pending|closed/i.test(sellers.getRange(sr, 6).getValue())) { sellers.getRange(sr, 6).setValue('Pending'); where.push('seller portal: Under contract'); }
       if (!hasTl(a, 'mutual')) { tl.appendRow([new Date(), a, 'Mutual acceptance', '', 'Done']); where.push('seller timeline'); }
-      todo_('marketing', a, 'Public page: mark it under contract', 'page-pending:' + k, seen); where.push('public page queued');
-      if (followerNotice_(a, 'pending:' + k, 'Under contract', a.split(',')[0] + ' is now under contract. Thank you for following it. If you\u2019d like to hear about homes like it, just reply.')) where.push('follower notice ready for your OK');
+      todo_('marketing', a, 'Public page: mark it under contract', 'page-pending:' + id, seen); where.push('public page queued');
+      if (followerNotice_(a, 'pending:' + id, 'Under contract', a.split(',')[0] + ' is now under contract. Thank you for following it. If you\u2019d like to hear about homes like it, just reply.')) where.push('follower notice ready for your OK');
       where.push('contract tracking, under-contract posts and postcard queued');
       log(a, 'Under contract', where);
     }
@@ -2020,7 +2052,7 @@ function ripple_() {
       listingsSh.getRange(lr, 4).setValue('Active'); o.status = 'Active'; o.pending = false;
       if (sr && /pending/i.test(sellers.getRange(sr, 6).getValue())) { sellers.getRange(sr, 6).setValue('Active'); where.push('seller portal: Active'); }
       tl.appendRow([new Date(), a, 'Back on the market', '', 'Done']); where.push('seller timeline');
-      if (followerNotice_(a, 'back:' + k + ':' + today, 'Back on the market', a.split(',')[0] + ' is back on the market. If you\u2019d like to see it, just reply and I\u2019ll set up a time.')) where.push('follower notice ready for your OK');
+      if (followerNotice_(a, 'back:' + id + ':' + today, 'Back on the market', a.split(',')[0] + ' is back on the market. If you\u2019d like to see it, just reply and I\u2019ll set up a time.')) where.push('follower notice ready for your OK');
       log(a, 'Back on the market', where);
     }
     if (o.appt && o.appt !== p.appt) {                                            // Rainier booked or moved the shoot
@@ -2034,8 +2066,8 @@ function ripple_() {
       const where = ['Office and Desk'];
       if (sr) { if (!/^active/i.test(sellers.getRange(sr, 6).getValue())) sellers.getRange(sr, 6).setValue('Active'); if (!sellers.getRange(sr, 5).getValue()) sellers.getRange(sr, 5).setValue(new Date()); where.push('seller portal: Live, day count started'); }
       if (!hasTl(a, 'live|listed|on the market')) { tl.appendRow([new Date(), a, 'Live on the market', '', 'Done']); where.push('seller timeline'); }
-      todo_('social', a, 'Just listed', 'listed:' + k, seen); where.push('just-listed posts queued');
-      if (/tehaleh/i.test(String((get('Listings').slice(1).filter(r => homeKey_(r[0]) === k)[0] || [])[1]) + ' ' + a) && followerNotice_(a, 'alerts:' + k, 'New in Tehaleh', 'A new Tehaleh home just came on the market: ' + a.split(',')[0] + (o.price ? ', offered at $' + o.price.toLocaleString('en-US') : '') + '. If you\u2019d like to see it, just reply and I\u2019ll set up a time.')) where.push('new-listing alert ready for your OK');
+      todo_('social', a, 'Just listed', 'listed:' + id, seen); where.push('just-listed posts queued');
+      if (/tehaleh/i.test(String((get('Listings').slice(1).filter(r => homeKey_(r[0]) === k && fits(k, withCity(r)))[0] || [])[1]) + ' ' + a) && followerNotice_(a, 'alerts:' + id, 'New in Tehaleh', 'A new Tehaleh home just came on the market: ' + a.split(',')[0] + (o.price ? ', offered at $' + o.price.toLocaleString('en-US') : '') + '. If you\u2019d like to see it, just reply and I\u2019ll set up a time.')) where.push('new-listing alert ready for your OK');
       log(a, 'Live on the market', where);
     }
     (p.oh ? (o.oh || []).filter(x => p.oh.indexOf(x) < 0) : []).forEach(x => {   // (the first pass after this change only records them)         // a new open house: pages and portal already read it live
@@ -2045,8 +2077,8 @@ function ripple_() {
       log(a, 'Open house added: ' + when, ['public page', 'seller portal', 'open house invite posts queued']);
     });
     if (o.price && p.price && o.price !== p.price) {                              // price changed in the Sheet, the Office or the Desk
-      todo_('marketing', a, 'New price $' + o.price.toLocaleString('en-US') + ': update the public page, the Desk and the portal; draft new-price posts', 'price:' + k + ':' + o.price, seen);
-      followerNotice_(a, 'price:' + k + ':' + o.price, 'New price', a.split(',')[0] + ' is now offered at $' + o.price.toLocaleString('en-US') + '. If you\u2019d like to see it, just reply and I\u2019ll set up a time.');
+      todo_('marketing', a, 'New price $' + o.price.toLocaleString('en-US') + ': update the public page, the Desk and the portal; draft new-price posts', 'price:' + id + ':' + o.price, seen);
+      followerNotice_(a, 'price:' + id + ':' + o.price, 'New price', a.split(',')[0] + ' is now offered at $' + o.price.toLocaleString('en-US') + '. If you\u2019d like to see it, just reply and I\u2019ll set up a time.');
       log(a, 'New price $' + o.price.toLocaleString('en-US') + ' (was $' + p.price.toLocaleString('en-US') + ')', ['Office and Desk', 'public page, portal and new-price posts queued']);
     }
     if (o.closed && !p.closed) {                                                  // closed
@@ -2054,12 +2086,12 @@ function ripple_() {
       if (lr && !/sold|closed/i.test(listingsSh.getRange(lr, 4).getValue())) { listingsSh.getRange(lr, 4).setValue('Sold'); where.push('Listings: Sold'); }
       if (sr) { if (!/closed/i.test(sellers.getRange(sr, 6).getValue())) sellers.getRange(sr, 6).setValue('Closed'); if (!sellers.getRange(sr, 8).getValue()) sellers.getRange(sr, 8).setValue(new Date()); where.push('seller portal: Closed'); }
       if (!hasTl(a, 'closing|closed')) { tl.appendRow([new Date(), a, 'Closing day', '', 'Done']); where.push('seller timeline'); }
-      todo_('marketing', a, 'Public page: mark it sold', 'page-sold:' + k, seen);
-      followerNotice_(a, 'sold:' + k, 'Sold', a.split(',')[0] + ' has sold. Thank you for following it. If you\u2019d like to hear about homes like it, just reply.'); where.push('public page and just-sold posts queued');
+      todo_('marketing', a, 'Public page: mark it sold', 'page-sold:' + id, seen);
+      followerNotice_(a, 'sold:' + id, 'Sold', a.split(',')[0] + ' has sold. Thank you for following it. If you\u2019d like to hear about homes like it, just reply.'); where.push('public page and just-sold posts queued');
       log(a, 'Closed', where);
     }
   });
-  bigPut_(props, 'ripple', JSON.stringify(now));
+  bigPut_(props, 'ripple', JSON.stringify(snap));
   try { buyerRipple_(ss, log); } catch (e) { console.log('buyer ripple: ' + e); }
 }
 // A buyer's deal moves their portal: under contract -> "Under contract", closed -> "Keys". Status only; any message to them still waits for Chris.

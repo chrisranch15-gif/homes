@@ -4,10 +4,14 @@ values before it ever synced. Covers: save a note and check off an item on the p
 deal; offline edits that stay and sync when the connection returns; edits from both at once (both kept, a choice shown, nothing lost);
 a mismatched Desk binding and another listing refused; the off switch keeping work on the device; device-only values kept on first
 sync; and no outward action (no mail, no drafts, no AI, no seller-facing tab changed).
-Usage: rehearse_desk_sync.py <homes worktree> <new built desk/index.html> <out dir> <live desk/index.html (office repo main)>
+Usage: rehearse_desk_sync.py <homes worktree> <new built desk/index.html> <out dir> <live desk/index.html (office repo main)> <earlier Desk>
+<live desk>: the Desk on office.ranchpnw.com/desk now (it syncs), for the rollback in 8f. <earlier Desk>: a Desk from before this sync,
+which kept notes in its own snapshot (lc.state), for the upgrade and quarantine cases 8d and 8e: office repo 7ebfdb9:desk/index.html.
 The Desk is the 19917 Desk, so the pretend Sheet gets a practice copy of that one Listings row; every note and item is made up."""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
-R, NEW, OUT, LIVE = sys.argv[1:5]; os.makedirs(OUT, exist_ok=True)
+if len(sys.argv) < 6: sys.exit(__doc__)
+R, NEW, OUT, LIVE, EARLIER = sys.argv[1:6]; os.makedirs(OUT, exist_ok=True)
+if 'lc.unc.' in open(EARLIER).read(): sys.exit('8d and 8e need a Desk from before this sync (it keeps notes in lc.state) as the 5th argument')
 PORT = int(os.environ.get("REHEARSE_PORT", "8794")); KEY = 'practice-office-key-0123456789abcdef'; U = 'http://localhost:%d' % PORT
 LINK = 'E6iKnuAbJ77ML5sArMqhEq'; DESKCELL = 'https://claude.ai/artifact/%s#desk' % LINK; ADDR = '19917 145th St E'
 from playwright.sync_api import sync_playwright
@@ -380,11 +384,12 @@ try:
         for r in hung:
             try: r.abort()
             except Exception: pass
-        A.unroute('**/engine'); A.route('**/engine', cutsave); save_fast(pa, n24); pa.wait_for_timeout(1500); online(pa)
+        A.unroute('**/engine'); A.route('**/engine', cutsave); save_fast(pa, n24); pa.wait_for_timeout(1500); A.unroute('**/engine'); online(pa); pa.wait_for_timeout(1500)
         ct = conflict(pa).inner_text() if conflict(pa).count() else ''
-        check(note('dealNote')[3] == n23 and 'Sent earlier from this tab' in ct and 'your other device' not in ct, 'a save from this tab that landed after it timed out is named “Sent earlier from this tab”, not “your other device”')
-        conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)
-        check(note('dealNote')[3] == n24 and synced(pa) and jcount(pa) == 0, 'Keep mine everywhere sends the newer edit')
+        late = [h[4] for h in history() if h[3] == 'dealNote'].count(n23)
+        check(note('dealNote')[3] == n24 and not ct and synced(pa) and jcount(pa) == 0 and late == 1,
+              'N2: this tab’s own save landed after it timed out; the newer edit made here replaces it with no choice to make (the late save is kept once in history: %d) (%s)' % (late, ct.replace('\n', ' | ')[:120]))
+        if conflict(pa).count(): conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)   # (a build without N2 leaves a choice: settle it so the rest can run)
 
         print('4h. Saves with no answer: landed after all, landed late, a reload while checking, discarded before the check')
         def hang_saves():
@@ -871,6 +876,63 @@ try:
             conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
         check(note('dealNote')[3] == x5 and synced(pa) and resk(pa) == 0, 'R11b: his edit is offered and sent with Keep mine, never removed with the kept choice’s copies')
 
+        print('4u. Follow-ups: typed words are never a replay copy; an earlier version isn’t called “not saved”; a discard mark without its receipt does nothing')
+        who_hash = pa.evaluate("""() => { const k = localStorage.getItem('ranch.officeKey') || ''; let h = 2166136261; for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619); return (h >>> 0).toString(36); }""")
+        # U1: a kept choice is up; another tab's draft takes its place; Chris types the earlier words himself, keeps them, and the kept
+        # choice comes back over them: his entry stays untagged, and once the shared note moves on his words are offered, never removed
+        x1, w1 = note('dealNote')[3], 'Practice U1 save discarded but landed.'
+        k1 = landed_discard(pa, w1); nudge(pa)
+        check(choice_of([pa], w1, x1) is not None and reskey(pa, k1), 'U1: a kept choice is up (earlier words on this tab)')
+        d1 = 'Practice U1 draft from another tab.'
+        pa.evaluate("""([d, who, link]) => { const op = 'n-tabu1-' + Date.now().toString(36); localStorage.setItem('lc.op.L-19917.' + op, JSON.stringify({ v: 1, k: 'dealNote', text: d, base: 0, op: op, at: 1, tab: 'tU1', who: who, link: link })); }""", [d1, who_hash, LINK])
+        reopen(pa); ct = ctext(pa)
+        check(d1 in ct and 'Saved in another tab' in ct, 'U1: another tab’s draft is offered in its place (%s)' % ct.replace('\n', ' | ')[:120])
+        A.route('**/engine', lambda r: r.abort() if is_save(r) else r.continue_())
+        save_fast(pa, 'Practice U1 something else.'); pa.wait_for_timeout(1200); save_fast(pa, x1); pa.wait_for_timeout(1200); A.unroute('**/engine')
+        conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)
+        mine1 = [e for e in jentries(pa) if e.get('text') == x1]
+        check(mine1 and not [e for e in mine1 if e.get('res')], 'U1: Keep this one; with the kept choice back on screen, the words Chris typed stay in the journal untagged (%s)' % [bool(e.get('res')) for e in mine1])
+        move_shared('Practice U1 newer words from another device.'); nudge(pa); nudge(pa)
+        for _ in range(3):
+            if not conflict(pa).count(): break
+            conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
+        check(note('dealNote')[3] == x1 and synced(pa) and resk(pa) == 0, 'U1: his words are offered and Keep mine everywhere sends them; they’re never removed with the kept choice')
+
+        # U2: the kept choice is put back after this device's record of the field was lost (another tab's older snapshot): its last
+        # confirmed text is gone. Once the shared note moves on, the earlier version is taken: never “Not saved on this phone”, no choice
+        x2, w2 = note('dealNote')[3], 'Practice U2 save discarded but landed.'
+        k2 = landed_discard(pa, w2); nudge(pa)
+        pa.evaluate("() => { const key = " + NK + "; const s = JSON.parse(localStorage.getItem(key)); delete s.sync.dealNote; localStorage.setItem(key, JSON.stringify(s)); }")
+        reopen(pa); nudge(pa)
+        check(choice_of([pa], w2, x2) is not None and reskey(pa, k2) and local_note(pa) == x2, 'U2: its record lost, the kept choice is put back on open with both versions')
+        move_shared('Practice U2 newer words from another device.'); z2 = note('dealNote')[3]; v0 = dvers()
+        pa.evaluate("() => { window.__unsaved = 0; new MutationObserver(() => { if (document.querySelector('[data-note-unsaved]')) window.__unsaved++; }).observe(document.body, { childList: true, subtree: true }); }")
+        nudge(pa); nudge(pa); seen = pa.evaluate('() => window.__unsaved')
+        check(not seen and conflict(pa).count() == 0 and synced(pa) and local_note(pa) == z2 and not reskey(pa, k2) and dvers() == v0,
+              'U2: the shared note moved on: the newer version is taken, “Not saved on this phone” never shows (%d), no choice, nothing sent (%s)' % (seen, ctext(pa).replace('\n', ' | ')[:120]))
+        reopen(pa); nudge(pa)
+        check(conflict(pa).count() == 0 and synced(pa) and local_note(pa) == z2 and dvers() == v0, 'U2: and it stays that way after a reload')
+
+        # U3: discard marks with no receipt (a cross-tab race leaves one): one whose save no tab holds shows and changes nothing; one on a
+        # save still waiting here is the discard Chris tapped for exactly that edit, so the save is discarded here, never sent again
+        mk = lambda w, op: 'lc.und.L-19917.%s.%s.%s' % (w, LINK, op)
+        pa.evaluate("k => localStorage.setItem(k, '1')", mk(who_hash, 'n-orphan-u3-0001')); v0 = dvers()
+        nudge(pa); tap('sim-reset'); paused = pa.locator('[data-reset-blocked]').count() > 0; tap('close')
+        check(synced(pa) and conflict(pa).count() == 0 and pa.locator('#dealwork [data-note-checking], #dealwork [data-note-unchecked]').count() == 0 and not paused and dvers() == v0,
+              'U3: a discard mark whose save no tab holds shows nothing, hides nothing and doesn’t pause Start over')
+        pa.evaluate("k => localStorage.removeItem(k)", mk(who_hash, 'n-orphan-u3-0001'))
+        u3, b3 = 'Practice U3 save the office held without writing.', note('dealNote')[3]
+        A.route('**/engine', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False, 'hold': True, 'nowrite': True, 'retry': True, 'reason': 'Busy for a moment.'})) if is_save(r) else r.continue_())
+        save_fast(pa, u3); pa.wait_for_timeout(1500); A.unroute('**/engine')
+        op3 = ([e['op'] for e in jentries(pa) if e.get('text') == u3] or [''])[0]
+        check(op3 and ukeys(pa) == 0 and note('dealNote')[3] == b3 and u3 in W(pa), 'U3: the office held it without writing: its receipt is gone, the edit waits on this phone')
+        pa.evaluate("k => localStorage.setItem(k, '1')", mk(who_hash, op3))   # another tab's Discard marked it just as this tab dropped the receipt
+        u3posts = []; A.on('request', lambda r: u3posts.append(r.post_data or '') if '/engine' in r.url else None)
+        nudge(pa); nudge(pa)
+        check(note('dealNote')[3] == b3 and local_note(pa) == b3 and synced(pa) and conflict(pa).count() == 0 and ukeys(pa) == 0 and op3 not in marks(pa) and resk(pa) == 0
+              and not any(op3 in x and '"action":"save"' in x for x in u3posts) and not [e for e in jentries(pa) if e.get('text') == u3],
+              'U3: that save is discarded here, never sent again: the earlier words stay everywhere, its mark and entry are gone, nothing to choose (%s)' % ctext(pa).replace('\n', ' | ')[:120])
+
         print('4j. A choice is named by save id, never by matching words (S13)')
         t8 = 'Practice S13 order the pre-inspection'; add(pa, t8); desk(pb); k8 = item(t8)[2]
         A.route('**/engine', cutsave); tick(pa, t8); row(pa, t8).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(2000)   # the phone, offline: checks it, then removes it
@@ -991,8 +1053,8 @@ try:
         desk(pL); check(pL.locator('#dealwork [data-legacy-locked]').count() == 1 and LEG in pL.evaluate("() => localStorage.getItem('lc.state')"), 'after a reload: still counted only, still in the older Desk’s own storage')
         Lx.close()
 
-        print('8d. Upgrading from the live Desk with a note it never sent, then rolling back')
-        shutil.copy(LIVE, root + '/desk/index.html')
+        print('8d. Upgrading from an earlier Desk with a note it never sent, then rolling back')
+        shutil.copy(EARLIER, root + '/desk/index.html')
         Ux, pu, eu = session(True); uposts = []; Ux.on('request', lambda r: uposts.append(r.post_data or '') if '/engine' in r.url else None)
         def cb(pg): pg.goto(U + '/desk/#closing-book'); pg.reload(); pg.wait_for_timeout(3500)
         def cwrite(pg, text):
@@ -1004,7 +1066,7 @@ try:
             s0 = json.loads(lstate(pg)); return json.dumps([s0.get('noteSync'), [{f: t['listings'].get('L-19917', {}).get(f) for f in ('closingNote', 'homeBookNote', 'dealNote', 'dealTasks')} for t in s0['tenants'].values()]], sort_keys=True)
         u1, u2 = 'Practice UPG closing note the live Desk confirmed.', 'Practice UPG closing note the live Desk never sent.'
         cb(pu); cwrite(pu, u1); Ux.set_offline(True); cwrite(pu, u2); pu.wait_for_timeout(1000); Ux.set_offline(False)
-        check(cnote()[3] == u1 and u2 in lstate(pu), 'on the live Desk: one closing note confirmed, a newer one kept on the phone, not sent')
+        check(cnote()[3] == u1 and u2 in lstate(pu), 'on the earlier Desk: one closing note confirmed, a newer one kept on the phone, not sent')
         was = legacy_part(pu); at = len(uposts)
         shutil.copy(NEW, root + '/desk/index.html')
         Ux.route('**/engine', cutsave); desk(pu); Ux.unroute('**/engine'); nudge(pu)
@@ -1013,12 +1075,12 @@ try:
               'after the upgrade: only the unsent note is counted (the confirmed one isn’t); its words aren’t on the page and there’s nothing to tap')
         check(cnote()[3] == u1 and not any(u2 in x for x in uposts[at:]) and legacy_part(pu) == was, 'nothing is sent, and the earlier Desk’s storage is unchanged')
         v0 = cvers(); desk(pu); check(pu.locator('#dealwork [data-legacy-locked]').count() == 1 and legacy_part(pu) == was, 'after a reload: the same')
-        shutil.copy(LIVE, root + '/desk/index.html'); cb(pu); pu.evaluate("() => window.dispatchEvent(new Event('online'))"); pu.wait_for_timeout(4000); cb(pu)
+        shutil.copy(EARLIER, root + '/desk/index.html'); cb(pu); pu.evaluate("() => window.dispatchEvent(new Event('online'))"); pu.wait_for_timeout(4000); cb(pu)
         bt = pu.inner_text('body'); r0 = cnote()
         check(u2 in bt and r0[3] == u2 and cvers() == v0 + 1 and 'Two versions' not in bt and u1 in [x[4] for x in history() if x[3] == 'closingNote'],
-              'rolled back to the live Desk: it still has its note, sends it, and it lands once (no choice); the confirmed one is in history (v%s)' % r0[4])
+              'rolled back to the earlier Desk: it still has its note, sends it, and it lands once (no choice); the confirmed one is in history (v%s)' % r0[4])
         shutil.copy(NEW, root + '/desk/index.html'); desk(pu); nudge(pu)
-        check(pu.locator('#dealwork [data-legacy-locked]').count() == 0, 'back on this build: the note the live Desk has now sent isn’t counted any more')
+        check(pu.locator('#dealwork [data-legacy-locked]').count() == 0, 'back on this build: the note the earlier Desk has now sent isn’t counted any more')
         Ux.close()
 
         print('8e. What an earlier Desk kept stays counted only, under every sign-in, even one this home now belongs to (P1-1)')
@@ -1065,11 +1127,19 @@ try:
         pg8.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEY); pa.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEY); at8 = len(gseen)
         quarantined(pg8, 'A, this home’s office')
         check(not any(x in q0 for q0 in gseen[at8:] for x in secrets) and lraw(pg8) == was8 and item(LGT) is None, 'A: nothing of them is sent either; the earlier Desk’s storage is unchanged')
-        shutil.copy(LIVE, root + '/desk/index.html'); cb(pg8)
-        check(lraw(pg8) == was8 and LG['closingNote'] in pg8.inner_text('body'), 'rolled back to the live Desk under A: its own copy of all four is still there, and it shows its closing note')
+        shutil.copy(EARLIER, root + '/desk/index.html'); cb(pg8)
+        check(lraw(pg8) == was8 and LG['closingNote'] in pg8.inner_text('body'), 'rolled back to the earlier Desk under A: its own copy of all four is still there, and it shows its closing note')
         shutil.copy(NEW, root + '/desk/index.html'); desk(pg8)
         check(not eg, 'no script errors in the A-to-B session' + (': ' + eg[0][:200] if eg else ''))
         Gx.close()
+
+        print('8f. Rolling back to the live Desk (it already syncs) and forward again')
+        shutil.copy(LIVE, root + '/desk/index.html'); desk(pa); nudge(pa); n0, v0 = note('dealNote')[3], dvers()
+        check(local_note(pa) == n0 and synced(pa) and conflict(pa).count() == 0 and dvers() == v0, 'on the live Desk: the deal note is there, saved across devices; nothing sent again')
+        nl = 'Practice deal note edited on the live Desk during a rollback.'; write(pa, nl)
+        check(note('dealNote')[3] == nl and dvers() == v0 + 1, 'an edit on the live Desk reaches the shared record')
+        shutil.copy(NEW, root + '/desk/index.html'); desk(pa); nudge(pa)
+        check(local_note(pa) == nl and synced(pa) and conflict(pa).count() == 0 and dvers() == v0 + 1, 'forward on this build: the edit is there, saved across devices; nothing sent again')
 
         print('9. No outward action')
         log = json.loads(urllib.request.urlopen(U + '/__practice/log').read())

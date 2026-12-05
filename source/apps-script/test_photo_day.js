@@ -10,7 +10,7 @@ const appt = day => 'Saturday, ' + day + ', 2026 @ 10:00 am';
 function fresh(opts) {
   opts = opts || {};
   const data = F.data(); data.Sellers[1][6] = opts.g === undefined ? '' : opts.g;
-  data['Photo shoots'] = [SHOOT, ['4242', F.HOME, 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', opts.appt === undefined ? appt('December 12') : opts.appt]];
+  data['Photo shoots'] = [SHOOT, ['4242 practice ln', F.HOME, 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', opts.appt === undefined ? appt('December 12') : opts.appt]];
   const book = new Book('P', data);
   const E = loadEngine({ books: { P: book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
   const call = b => E.post(Object.assign({ type: 'office', key: KEY, op: 'photoDay', code: F.CODE }, b));
@@ -45,5 +45,11 @@ function fresh(opts) {
   check('unknown code', call({ code: 'NOPE', date: '2026-12-12', expect: '' }).reason, 'No seller with that code');
   check('a malformed date is refused', call({ date: '12/12/2026', expect: '' }).reason, 'Bad request');
   check('a wrong office password is locked', call({ key: 'nope', date: '2026-12-12', expect: '' }).reason, 'locked'); }
+{ const { call, g, book } = fresh();   // found by Key like ripple_ and the Office; the last row for the home wins, even without an appointment yet
+  book.getSheetByName('Photo shoots').appendRow(['4242 practice ln', '4242 Practice Lane East', 'Ordered', '', '', '', '', '', '', '', '', '']);
+  check('a newer row for the home with no appointment: no booked day to hold it to', [call({ date: '2026-12-20', expect: '' }).ok, g()], [true, '2026-12-20']); }
+{ const { call, g, book } = fresh({ appt: '' });
+  book.getSheetByName('Photo shoots').appendRow(['4242 practice ln', 'different address text', 'Booked', '', '', '', '', '', '', '', '', 'Saturday, December 19, 2026 @ 9:00 am']);
+  check('matched by Key, not the Address text', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

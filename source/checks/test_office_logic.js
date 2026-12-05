@@ -927,7 +927,7 @@ const photoDayTests = (async () => {
   // one shared world: the practice Sheet behind the real engine, and Hub done (what every device reads on load)
   function world(o = {}) {
     const data = F.data(); data.Sellers[1][6] = '';
-    data['Photo shoots'] = [SHOOT, ['4242', A, 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', appt('December 12')]];
+    data['Photo shoots'] = [SHOOT, ['4242 practice ln', A, 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', appt('December 12')]];
     const book = new Book('P', data), E = loadEngine({ books: { P: book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
     const W = { book, E, done: new Map(), writes: [], held: [], oldEngine: !!o.oldEngine, failNext: 0 };
     W.post = b => E.post(Object.assign({ type: 'office', key: KEY }, b));
@@ -967,7 +967,7 @@ const photoDayTests = (async () => {
   // A1 open: no write
   { const W = world(), D = device(W); await D.api.photoTell(A);
     check('photo day A1: opening the sheet makes no engine call and writes nothing', [D.engCalls, W.writes.length, W.g()], [0, 0, '']);
-    check('photo day A1: opening never claims the countdown is set', [/is set to/.test(D.cur.html), /When you send it or save it, their portal countdown moves to this date\./.test(D.cur.html), !!D.el('#ptday')], [false, true, true]); }
+    check('photo day A1: opening never claims the countdown is set', [/is set to/.test(D.cur.html), /Sending or saving this also makes sure their portal countdown shows this date\./.test(D.cur.html), !!D.el('#ptday')], [false, true, true]); }
   // A2 Send: exactly one write, confirmed date shown, the email recorded as sent
   { const W = world(), D = device(W); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
     check('photo day A2: Send makes exactly one write and the Sheet shows the date', [W.writes.length, W.writes[0] && [W.writes[0].date, W.writes[0].expect], W.g()], [1, ['2026-12-12', ''], '2026-12-12']);
@@ -990,7 +990,7 @@ const photoDayTests = (async () => {
     D.cur.isConnected = false; D.cur = null;   // closed by the backdrop
     const R = device(W);   // a reload on this device, or the Office on a second device: both start from the Sheet and Hub done
     check('photo day A5: after a close and reload, Set photo day is still offered (not the email)', R.state(), { told: true, drafted: false, cd: '', needsSet: true });
-    check('photo day A5: Needs you and the listing offer Set photo day, never the email again', [/if \(ps\.needsSet\) return out\.push\([^\n]*data-act="photoset"/.test(html), /if \(ps\.told \|\| ps\.drafted\) return;/.test(html), /pst\.needsSet \? btn\('photoset', 'Set photo day'\) : pst\.told \|\| pst\.drafted \? '' : btn\('phototell'/.test(html), /a === 'photoset'\) photoSet\(x\)/.test(html)], [true, true, true, true]);
+    check('photo day A5: Needs you and the listing offer Set photo day, never the email again', [/if \(ps\.needsSet\) return out\.push\([^\n]*data-act="photoset"/.test(html), /if \(ps\.told\) return;/.test(html), /pst\.needsSet \? btn\('photoset', 'Set photo day'\) : pst\.told \|\| pst\.drafted \? '' : btn\('phototell'/.test(html), /a === 'photoset'\) photoSet\(x\)/.test(html)], [true, true, true, true]);
     await R.api.photoSet(A);
     check('photo day A5: the date-only sheet sends no email and says what it will do', [/no email goes out/.test(R.cur.html), /They have your photo day email/.test(R.cur.html), R.engCalls], [true, true, 0]);
     await R.tap('#psgo'); await tick();
@@ -1045,6 +1045,24 @@ const photoDayTests = (async () => {
     check('photo day B5: lost request, read-back says not set: honest, and Set photo day is offered after a reload', [/no answer yet/.test(D.last()), W.g(), device(W).state().needsSet], [true, '', true]);
     const R = device(W); await R.api.photoSet(A); await R.tap('#psgo'); await tick();
     check('photo day B5: date-only recovery after the timeout writes once, confirmed', [W.g(), R.last()], ['2026-12-12', SET]); }
+  // C1 a date Chris set by hand (Seller checklist Save date) is his choice: never flagged, never replaced without a fresh tap
+  { const W = world(), D = device(W); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    W.post({ op: 'photoDay', code: CODE, date: '2026-12-14' }); W.done.set('photoown:' + CODE + ':2026-12-14', { id: 'photoown' });   // what Save date now does
+    check('photo day C1: a hand-set date is not flagged as "not set"', device(W).state(), { told: true, drafted: false, cd: '2026-12-14', needsSet: false });
+    check('photo day C1: Save date records the hand-set date and updates the local copy', /markDone\(\{ id: 'photoown:' \+ code \+ ':' \+ pd, subject: a \}[^\n]*countdownSaw\(code, pd\)/.test(html), true); }
+  // C2 the countdown changed after this screen opened: the tap is refused with the date it shows now; a second, informed tap replaces it
+  { const W = world(), D = device(W); await D.api.photoTell(A);
+    W.post({ op: 'photoDay', code: CODE, date: '2026-12-14' });   // set elsewhere after this sheet opened
+    await D.tap('#ptday'); await tick();
+    check('photo day C2: refused, nothing written, says what it shows now', [W.g(), D.last()], ['2026-12-14', 'Their portal countdown didn’t update (their countdown was changed to Mon, Dec 14 since you opened this; tap again to replace it). Tap Set photo day to try again.']);
+    await D.tap('#ptday'); await tick();
+    check('photo day C2: the second tap, made knowing, replaces it once', [W.g(), D.last(), W.writes.length], ['2026-12-12', SET, 1]); }
+  // C3 a draft is not "told": Needs you keeps a reminder with Open drafts and I sent it
+  check('photo day C3: Needs you keeps a drafted email visible until it is sent', [/if \(ps\.drafted\) return out\.push\(\{[^\n]*haven’t been told until you send it from Gmail[^\n]*data-act="photosent"/.test(html), /a === 'photosent'\) \{[^\n]*markDone\(\{ id: 'phototell:' \+ hk\(x\)/.test(html)], [true, true]);
+  // C4 the claude.ai copy writes through the same rule as the engine
+  { const decide = new Function(grab('photoDayDecide') + '; return photoDayDecide;')();
+    check('photo day C4: the shared rule (same, stale, conflict, write)', [decide('2026-12-12', '2026-12-12', '2026-12-12', '').same, decide('', '2026-12-19', '2026-12-12', '').stale, decide('2026-12-14', '2026-12-12', '2026-12-12', '').conflict, decide('', '2026-12-12', '2026-12-12', '')], [true, true, true, null]);
+    const e = grab('eng'); check('photo day C4: the claude.ai path uses it, reads back, and never answers ok without the date', [/body\.op === 'photoDay' && body\.expect !== undefined[\s\S]*photoDayDecide\(ymdOf\(sel\[i\]\[6\]\), shoot, date, expect\)[\s\S]*if \(back !== date\) throw[\s\S]*return \{ ok: true, date: back \}/.test(e)], [true]); }
   check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
   check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G300'/.test(html), true);
 })();

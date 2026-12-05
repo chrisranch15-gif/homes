@@ -1345,7 +1345,7 @@ function officeAi_(prompt, opts) {
 /* ---------- Photo day, checked (R7, Dec 5, 2026) ----------
    The Office's "Tell the sellers" sheet sets the seller portal countdown (Sellers!G) only on a tap, through this op. It is the plain
    photoDay op plus `expect` (the date the Office last saw there, '' for blank), and it never lets an old request win:
-   - the date must be the home's current booked shoot (Photo shoots, Appointment), so a late request for a moved shoot is refused;
+   - the date must be the home's current booked shoot (Photo shoots by Key, as ripple_ reads it), so a late request for a moved shoot is refused;
    - if the countdown already shows that date, nothing is written (a retry, or the 15-minute ripple got there first);
    - otherwise it writes only if the countdown still shows `expect`, under the script lock, and reads the cell back.
    Sending date = expect asks "is it set?" without ever writing, which is how the Office checks after a request with no answer.
@@ -1364,8 +1364,8 @@ function photoDayIf_(d) {
     const sh = tab_('Sellers', SELLER_HEADERS), rows = sh.getDataRange().getValues();
     let i = 1; for (; i < rows.length; i++) if (String(rows[i][0]).toUpperCase() === code) break;
     if (i >= rows.length) return { ok: false, reason: 'No seller with that code' };
-    const home = homeKey_(rows[i][2]); let shoot = '';
-    tab_('Photo shoots', SHOOT_HEADERS).getDataRange().getValues().slice(1).forEach(r => { if (r[11] && home && homeKey_(r[1]) === home) { const m = /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(String(r[11])); if (m) shoot = photoDayYmd_(new Date(m[1] + ' 12:00')); } });
+    const home = homeKey_(rows[i][2]); let shoot = '';   // the home's shoot, found as the Office and ripple_ find it: by Key, the last row wins
+    tab_('Photo shoots', SHOOT_HEADERS).getDataRange().getValues().slice(1).forEach(r => { if (home && String(r[0] || '') === home) { const m = /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(String(r[11] || '')); shoot = m ? photoDayYmd_(new Date(m[1] + ' 12:00')) : ''; } });
     const now = photoDayYmd_(rows[i][6]);
     if (now === date) return { ok: true, date: now, same: true };
     if (shoot && shoot !== date) return { ok: false, reason: 'The shoot is booked for a different day now', stale: true, date: now, shoot: shoot };

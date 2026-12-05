@@ -623,6 +623,62 @@ try:
         pS2.close(); nudge(pa)
         check(note('dealNote')[3] == wb and synced(pa), 'race (another tab): Keep mine everywhere makes the discard real')
 
+        print('4p. A discarded save that had landed keeps its choice through a reload mid-check, a failed write and another tab’s snapshot (P1)')
+        resk = lambda pg: pg.evaluate("() => Object.keys(localStorage).filter(k => k.indexOf('lc.res.') === 0).length")
+        stored_choice = lambda pg: ((notes_rec(pg).get('sync') or {}).get('dealNote') or {}).get('conflict') or {}
+        w, wb, tp = 'Practice P1 save discarded, then the page reloads mid-check.', note('dealNote')[3], 'Practice P1 second field still being checked'
+        add(pa, tp)
+        A.route('**/engine', after_send('abort')); save_fast(pa, w); pa.wait_for_timeout(2500); tick(pa, tp); A.unroute('**/engine')
+        wop = uop(pa, w)
+        check(ukeys(pa) == 2 and note('dealNote')[3] == w and item(tp)[3] == '[x] ' + tp, 'P1: two saves on different fields landed with their answers lost: two receipts')
+        A.route('**/engine', hold_status); tapd(pa); pa.wait_for_timeout(700)
+        # from here this tab can't write its notes snapshot (lc.notes), as if it closed before the next write: only what is already kept counts
+        pa.evaluate("() => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.notes.') === 0) throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }")
+        first = [r for r in held_st if wop and wop[0] in (r.request.post_data or '')]
+        if first: held_st.remove(first[0]); first[0].continue_()
+        pa.wait_for_timeout(2000)
+        task_held = [r for r in held_st if '"note":"task-' in (r.request.post_data or '')]
+        check(first and task_held and not uop(pa, w) and resk(pa) == 1 and not marks(pa) or False,
+              'P1: its check answered “landed”: the choice is kept on its own key before its receipt and discard mark go, while the second field’s check is still out')
+        snap_lost = not stored_choice(pa)
+        pa.reload(); pa.wait_for_timeout(3500); pa.wait_for_selector('#dealwork', timeout=15000)   # the page goes away before that loop finishes
+        pg = choice_of([pa], w, wb)
+        check(snap_lost and pg is not None and note('dealNote')[3] == w and local_note(pa) == wb, 'P1: reloaded before the check finished (its next check still out): the choice is on screen, both versions, before anything else answers')
+        A.unroute('**/engine'); release(); nudge(pa)
+        pg = choice_of([pa], w, wb)
+        check(pg is not None and ticked(pa, tp) and ukeys(pa) == 0 and resk(pa) == 1 and note('dealNote')[3] == w, 'P1: once the checks answer, the choice is still there and the other field settles')
+        if pg: conflict(pg).locator('[data-act="note-keep"]').click(); pg.wait_for_timeout(2500)
+        check(note('dealNote')[3] == wb and synced(pa) and resk(pa) == 0, 'P1: Keep mine everywhere makes the discard real and clears the kept choice')
+
+        w2, wb2 = 'Practice P1 save discarded where this phone won’t keep the choice.', note('dealNote')[3]
+        A.route('**/engine', after_send('abort')); save_fast(pa, w2); pa.wait_for_timeout(2500); A.unroute('**/engine')
+        pa.evaluate("() => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.res.') === 0) throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }")
+        tapd(pa); pa.wait_for_timeout(3500)
+        w2op = uop(pa, w2); sc = stored_choice(pa)
+        check(choice_of([pa], w2, wb2) is not None and w2op and w2op[0] in marks(pa) and resk(pa) == 0 and note('dealNote')[3] == w2 and local_note(pa) == wb2 and sc.get('text') == w2,
+              'P1: the choice can’t be kept on its own key: its receipt and discard mark stay, both versions and the choice are on screen and saved')
+        pa.evaluate("() => { Storage.prototype.setItem = window.__keep; }"); reopen(pa)
+        check(choice_of([pa], w2, wb2) is not None and not uop(pa, w2) and resk(pa) == 1 and note('dealNote')[3] == w2, 'P1: reopened with storage working: the kept receipt is checked again, the choice is kept and offered')
+        conflict(pa).locator('[data-act="note-take"]').click(); pa.wait_for_timeout(1500)
+        check(w2 in W(pa) and synced(pa) and resk(pa) == 0 and ukeys(pa) == 0 and conflict(pa).count() == 0, 'P1: Use that version takes the shared one and clears the kept choice')
+        reopen(pa); check(w2 in W(pa) and synced(pa) and conflict(pa).count() == 0, 'P1: and it stays decided after a reload')
+
+        w3, wb3 = 'Practice P1 save discarded while another tab still shows it.', note('dealNote')[3]
+        A.route('**/engine', after_send('abort')); save_fast(pa, w3); pa.wait_for_timeout(2500); A.unroute('**/engine')
+        pO = A.new_page(); pO.on('pageerror', lambda e: ea.append(str(e))); pO.route('**/engine', lambda r: r.abort())   # an older tab that can't reach the office
+        pO.goto(U + '/desk/#desk'); pO.wait_for_timeout(3500); pO.wait_for_selector('#dealwork', timeout=15000)
+        check(w3 in W(pO), 'P1: a second tab still shows the save as waiting')
+        tapd(pa); pa.wait_for_timeout(3500)
+        check(choice_of([pa], w3, wb3) is not None and not uop(pa, w3) and resk(pa) == 1, 'P1: discarded here, it had landed: a choice, kept on its own key, receipt gone')
+        tone(pO); pO.wait_for_timeout(1500); sc = stored_choice(pa)
+        check(not sc and local_note(pa) == w3, 'P1: the second tab then writes its older snapshot over this one (the choice is gone from it)')
+        pO.close(); reopen(pa)
+        check(choice_of([pa], w3, wb3) is not None and note('dealNote')[3] == w3, 'P1: reopened after that: the kept choice is back with both versions, never the discarded words taken silently')
+        nudge(pa)
+        check(choice_of([pa], w3, wb3) is not None and note('dealNote')[3] == w3 and resk(pa) == 1, 'P1: and it stays after the next check, until Chris picks')
+        conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
+        check(note('dealNote')[3] == wb3 and synced(pa) and resk(pa) == 0 and ukeys(pa) == 0, 'P1: Keep mine everywhere settles it everywhere')
+
         print('4j. A choice is named by save id, never by matching words (S13)')
         t8 = 'Practice S13 order the pre-inspection'; add(pa, t8); desk(pb); k8 = item(t8)[2]
         A.route('**/engine', cutsave); tick(pa, t8); row(pa, t8).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(2000)   # the phone, offline: checks it, then removes it

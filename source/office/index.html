@@ -359,12 +359,14 @@ function storeDel(k) { try { localStorage.removeItem('ranch.' + k); } catch (e) 
 function storeKeys(p) { const out = []; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf('ranch.' + p) === 0) out.push(k.slice(6)); } } catch (e) { } return out; }
 function payloadOf(r) { let p = r && (r.payload !== undefined ? r.payload : r); if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) {} } if (p && p.content && Array.isArray(p.content)) { const t = p.content.find(c => c.type === 'text'); if (t) { try { p = JSON.parse(t.text); } catch (e) { p = t.text; } } } return p; }
 async function tool(server, name, input) { if (!caps.mcp) throw new Error('Open Ranch on claude.ai to connect your accounts.');
+  const dl = input && input.deadline; if (dl) { input = Object.assign({}, input); delete input.deadline; }   // a send that must start by then (the photo-day email), checked last thing before Gmail is asked
   if (server === 'Gmail' && !S.officeMode && (name === 'create_draft' || name === 'send_message')) {   // in office mode the engine runs the same check
     const raw = (s, n, x) => caps.mcp.callTool(s, n, x).then(payloadOf);
     let list = [].concat(input.to || [], input.cc || [], input.bcc || []);
     if (input.draftId) { const d = await raw('Gmail', 'get_draft', { draftId: input.draftId }).catch(() => null); const m = (d && d.message) || d || {}; list = [].concat(m.toRecipients || [], m.ccRecipients || [], m.bccRecipients || []); }
     await checkRecipients(raw, list);
   }
+  if (dl && Date.now() > dl) throw new Error('Too late to send it safely, so nothing went.');
   return payloadOf(await caps.mcp.callTool(server, name, input)); }
 // Never a misspelled address (Chris, Nov 30, 2026: "That cannot happen again, ever."). Gmail search previews can drop the
 // dots in an address, so every recipient is checked against full message headers before a draft or send. If his mail holds
@@ -971,7 +973,7 @@ function needs() {
     out.push({ ico: I.phone, t: `Feedback · ${street}`, s: `${r[3] || 'Buyer’s agent'}${r[4] ? ' · ' + r[4] : ''} · showed ${new Date(at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`, acts: `<a class="pill" href="sms:${esc(ph)}?&body=${encodeURIComponent(body)}">Text for feedback</a><a class="pill ghost" href="tel:${esc(ph)}">Call</a><button class="pill ghost" data-act="fbok" data-k="${esc(r[0])}" data-a="${esc(street + ' · ' + (r[3] || 'Agent'))}">Got feedback</button>` });
   });
   listings().forEach(l => { const ps = photoState(l), sh = ps.sh, d = ps.day;
-    if (ps.unsure.length) { const fl = ps.flight.includes(ps.unsure[0]); return out.push({ ico: I.cal || I.doc, t: `Photo day email: check Gmail · ${l.address}`, s: fl ? `It may still be going out to ${l.sellers || 'the sellers'}. If it’s in Sent or Drafts, tell me; if not, I’ll ask again after ${photoAfter(ps.unsure[0])}.` : `I couldn’t confirm whether it went to ${l.sellers || 'the sellers'}. Check Sent and Drafts, then tell me what you found.`, acts: [['sent', 'It went'], ['draft', 'It’s in drafts']].concat(fl ? [] : [['none', 'It didn’t go']]).map(([w, t], i) => `<button class="pill${i ? ' ghost' : ''}" data-act="photocheck" data-a="${esc(l.address)}" data-tx="${esc(ps.unsure[0])}" data-w="${w}">${t}</button>`).join('') }); }
+    if (ps.unsure.length) { const fl = ps.flight.includes(ps.unsure[0]); return out.push({ ico: I.cal || I.doc, t: `Photo day email: check Gmail · ${l.address}`, s: fl ? `It may still be going out to ${l.sellers || 'the sellers'}. If it’s in Sent or Drafts, tell me. If it isn’t, you can tell me it didn’t go ${PHOTO_LIVE[ps.unsure[0]] ? 'once Gmail answers this device' : 'after ' + photoAfter(ps.unsure[0])}.` : `I couldn’t confirm whether it went to ${l.sellers || 'the sellers'}. Check Sent and Drafts, then tell me what you found.`, acts: [['sent', 'It went'], ['draft', 'It’s in drafts']].concat(fl ? [] : [['none', 'It didn’t go']]).map(([w, t], i) => `<button class="pill${i ? ' ghost' : ''}" data-act="photocheck" data-a="${esc(l.address)}" data-tx="${esc(ps.unsure[0])}" data-w="${w}">${t}</button>`).join('') }); }
     if (sh && String(sh.appt || '').trim() && !d && !/ready|deliver|cancel/i.test(sh.status || '')) return out.push({ ico: I.cal || I.doc, t: `Photo day unclear · ${l.address}`, s: `The appointment reads “${String(sh.appt).slice(0, 80)}”, which isn’t one booked day, so I won’t tell ${l.sellers || 'the sellers'} or set their countdown until it is.`, acts: '' });
     if (!sh || !d || /ready|deliver/i.test(sh.status || '') || d < new Date().toLocaleDateString('en-CA')) return;
     if (ps.needsSet) return out.push({ ico: I.cal || I.doc, t: `Portal countdown not set · ${l.address}`, s: `${ps.told ? 'They have your photo day email' : 'Your photo day email is in your Gmail drafts, not sent yet'}, but their countdown ${ps.cd ? 'still shows ' + niceDay(ps.cd) : 'isn’t set'}. Photos ${shootAppt(sh)}.`, acts: `<button class="pill" data-act="photoset" data-a="${esc(l.address)}">Set photo day</button>` });
@@ -1223,7 +1225,7 @@ function photoState(l, fresh) {   // the photo-day email and the countdown, sepa
     if (ids.has('photoabort:' + tx) || ids.has('photonone:' + hkey + ':' + d + ':' + tx) || ids.has('phototell:' + hkey + ':' + d) || ids.has('photodraft:' + hkey + ':' + d)) return;
     unsure.push(tx); unsureDay[tx] = d; if (photoInFlight(tx)) flight.push(tx); });
   return { sh, day, k, told, drafted, unsure, unsureDay, flight, override: told || drafted ? [] : override, cd, own, needsSet: !!(day && l.code && (told || drafted) && cd !== null && cd !== day && !own) }; }
-const PHOTO_FLIGHT = 15 * 60e3, PHOTO_START_MAX = 2 * 60e3, PHOTO_LIVE = {};   // PHOTO_LIVE: sends this device is still waiting on
+const PHOTO_FLIGHT = 15 * 60e3, PHOTO_START_MAX = 2 * 60e3, PHOTO_SEND_BY = 4 * 60e3, PHOTO_LIVE = {};   // Gmail's own call must start by PHOTO_SEND_BY (checked in tool())   // PHOTO_LIVE: sends this device is still waiting on
 function photoTxAt(tx) { const t = parseInt(String(tx || '').slice(1, -5), 36); return isFinite(t) ? t : 0; }   // a tx is 't' + its tap time (base 36) + 5 random characters
 function photoInFlight(tx) { return !!PHOTO_LIVE[tx] || Date.now() - photoTxAt(tx) < PHOTO_FLIGHT; }
 function photoAfter(tx) { return new Date(photoTxAt(tx) + PHOTO_FLIGHT).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
@@ -1275,7 +1277,7 @@ function photoTellDone(how, day, set) {   // the words after a tap: the countdow
   if (set && set.superseded) return done.trim();
   return done + 'Their portal countdown didn’t update' + (set && set.why ? ' (' + set.why + ')' : '') + '. Tap Set photo day to try again.'; }
 const PHOTO_MAIL_WAIT = 90e3, PHOTO_CHECK = 'Check your Gmail Sent and Drafts before sending it again; Needs you keeps this until you tell me what happened.';
-const PHOTO_PRESEND = /^(Wrong address:|Check the address:|Open Ranch on claude\.ai|Couldn’t check|locked$|Your sign-in is being checked)|bounced recently/;   // errors raised before Gmail is asked: nothing went
+const PHOTO_PRESEND = /^(Wrong address:|Check the address:|Open Ranch on claude\.ai|Couldn’t check|locked$|Your sign-in is being checked|Too late to send it safely)|bounced recently/;   // errors raised before Gmail is asked: nothing went
 async function photoTell(a) {
   const l = listings().find(x => x.address === a) || { address: a }, sh = shootFor(a), when = shootAppt(sh), first = String(l.sellers || '').split(/\s+(?:and|&)\s+|,\s*/).map(x => x.split(' ')[0]).filter(Boolean);
   const st = photoState(l), sday = st.day, k = st.k, ident = photoIdent(st.sh);   // ident: the appointment this message describes
@@ -1299,9 +1301,9 @@ async function photoTell(a) {
   const go = async how => { if (busy) return; const f = q('#ptf'), tos = f.to.value.split(/[,;\s]+/).filter(e => /@/.test(e)); if (!tos.length) return toast('Add their email, or copy the text.');
     const b = how === 'send' ? q('#ptgo') : q('#ptdr');
     if (!sure) { sure = true; b.textContent = how === 'send' ? 'Send anyway' : 'Save anyway'; const t = 'You said the last one didn’t go. If it’s in your Sent folder after all, this gives them a second copy. Tap again to go ahead.'; note(t); return toast(t); }
-    const label = b.textContent, tx = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const label = b.textContent, tx = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7).padEnd(5, '0');   // always 5 after the time, so photoTxAt reads it back
     const back = msg => { busy = false; btns(true); b.textContent = label; toast(msg); };
-    const moved = now => { dead = true; busy = false; btns(false); b.textContent = label; const t = bookedDay(now) ? 'The shoot changed to ' + shootAppt(now) + ' since this was written, so nothing was sent. Close this and open Tell the sellers again for the new details.' : 'The shoot isn’t booked any more, so nothing was sent.'; note(t); toast(t); };
+    const moved = now => { dead = true; busy = false; btns(false); b.textContent = label; render(); const t = bookedDay(now) && shootAppt(now) === when ? 'Rainier’s booking for this shoot changed since this was written, so nothing was sent. Close this and open Tell the sellers again to check the details.' : bookedDay(now) ? 'The shoot changed to ' + shootAppt(now) + ' since this was written, so nothing was sent. Close this and open Tell the sellers again for the new details.' : 'The shoot isn’t booked any more, so nothing was sent.'; note(t); toast(t); };
     const fresh = async () => { let now; try { now = await photoShootNow(a); } catch (e) { return { err: true }; } return photoIdent(now) === ident ? { ok: true } : { now }; };   // never the copy on screen
     const NOREAD = 'I couldn’t check the shoot just now, so nothing was sent. Try again in a moment.';
     busy = true; btns(false); b.textContent = how === 'send' ? 'Sending…' : 'Saving…';
@@ -1321,7 +1323,7 @@ async function photoTell(a) {
       const c2 = await fresh(); if (!c2.ok) { abort(c2.err ? 'the shoot couldn’t be checked' : 'the shoot changed'); return c2.err ? back(NOREAD) : moved(c2.now); }   // again, as late as it can be: right before Gmail
       if (Date.now() - photoTxAt(tx) > PHOTO_START_MAX) { abort('it took too long to start'); return back('That took too long to start, so nothing was sent. Try again.'); }   // keeps every send inside its in-flight window
       const outcome = { id: (how === 'send' ? 'phototell:' : 'photodraft:') + k, subject: a }, outHow = (how === 'send' ? 'Sellers told: photos ' : 'Photo day email drafted, not sent: photos ') + when + ' (' + tx + ')';
-      PHOTO_LIVE[tx] = true; const mp = mail(how, { to: tos, subject: 'Your photo day · ' + a, body: f.body.value, orig: f.body.defaultValue, kind: 'client email', aud: 'sellers', home: a });
+      PHOTO_LIVE[tx] = true; const mp = mail(how, { deadline: photoTxAt(tx) + PHOTO_SEND_BY, to: tos, subject: 'Your photo day · ' + a, body: f.body.value, orig: f.body.defaultValue, kind: 'client email', aud: 'sellers', home: a });
       mp.catch(() => { }).then(() => { delete PHOTO_LIVE[tx]; });   // in flight on this device until Gmail answers, however late
       try { await Promise.race([mp, new Promise((_, no) => setTimeout(() => no(new Error('mailwait')), PHOTO_MAIL_WAIT))]); }
       catch (err) {
@@ -1348,7 +1350,7 @@ async function photoTell(a) {
   q('#ptcp').onclick = async () => { try { await navigator.clipboard.writeText(q('#ptb').value); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } };
 }
 async function photoChecked(a, tx, what) {   // Chris checked Gmail after an unconfirmed send: it went, it's a draft, or it didn't go (that one send only)
-  const l = listings().find(x => x.address === a) || { address: a }; let ids; try { ids = await photoHubIds(); } catch (e) { return toast('I couldn’t check your Sheet just now, so nothing was recorded. Try again in a moment.'); }
+  const l = listings().find(x => x.address === a) || { address: a }; let ids; try { ids = await photoHubIds(); } catch (e) { if (what === 'none') return toast('I couldn’t check your Sheet just now, so nothing was recorded. Try again in a moment.'); ids = doneIds(); }   // "didn't go" needs the Sheet; "it went" can sync later
   const st = photoState(l, ids), d = st.unsureDay[tx], k = hk(a) + ':' + d; if (!tx || !d) { render(); return toast('That send isn’t waiting on you any more.'); }   // checked fresh: a stale button never records an outcome
   if (what === 'none' && st.flight.includes(tx)) { render(); return toast('That email may still be going out, so I can’t count it as not sent yet. If it isn’t in Sent or Drafts by ' + photoAfter(tx) + ', tell me then.'); }   // a timeout is never proof
   const ok = await photoRecord(what === 'sent' ? { id: 'phototell:' + k, subject: a } : what === 'draft' ? { id: 'photodraft:' + k, subject: a } : { id: 'photonone:' + k + ':' + tx, subject: a },

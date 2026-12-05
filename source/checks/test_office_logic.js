@@ -1220,6 +1220,7 @@ const photoDayTests = (async () => {
     check('photo day G3: cancelled while the intent was recorded: checked again right before Gmail, nothing sent', [D.mails.length, ids.some(i => /^photointent:/.test(i)), ids.some(i => /^photoabort:/.test(i)), device(W).unsure(), D.last()], [0, true, true, 0, 'The shoot isn’t booked any more, so nothing was sent.']); }
   { const W = world(), D = device(W, { duringIntent: w => w.reschedule('December 19') }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
     check('photo day G3: moved while the intent was recorded: nothing sent', [D.mails.length, device(W).unsure()], [0, 0]); }
+  let G4C = null;
   { const W = world(), D = device(W, { holdMail: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick(); await D.fire(90e3);   // the first send: Gmail hasn't answered
     const B = device(W), tx = B.api.photoState({ address: A, code: CODE }).unsure[0];
     check('photo day G4: a second device sees it in flight: It went / It’s in drafts only', [B.api.photoState({ address: A, code: CODE }).flight, /\[\['sent', 'It went'\], \['draft', 'It’s in drafts'\]\]\.concat\(pst\.flight\.includes\(pst\.unsure\[0\]\) \? \[\] : \[\['none', 'It didn’t go'\]\]\)/.test(html)], [[tx], true]);
@@ -1233,8 +1234,9 @@ const photoDayTests = (async () => {
       check('photo day G4: a new email after that is a warned override', [/you checked Gmail and said it didn’t/.test(C.cur.html), C.el('#ptgo').textContent], [true, 'Send']);
       await C.tap('#ptgo'); await tick();
       check('photo day G4: the first tap only warns and names the risk', [C.mails.length, C.el('#ptgo').textContent, /gives them a second copy/.test(C.last())], [0, 'Send anyway', true]);
-      await C.tap('#ptgo'); await tick(); check('photo day G4: the second tap sends it', [C.mails.length, W.done.has(TELL)], [1, true]); });
+      await C.tap('#ptgo'); await tick(); check('photo day G4: the second tap sends it', [C.mails.length, W.done.has(TELL)], [1, true]); G4C = C; });
     await W.mailGo(); await tick(80);   // the first send's Gmail answers at last
+    check('photo day G4: two emails in all: the first, and the one Chris sent anyway after the warning', D.mails.length + G4C.mails.length, 2);
     const Z = device(W);
     check('photo day G4: the late success is still recorded; nobody is offered it again', [D.mails.length + device(W).mails.length, Z.state().told, Z.unsure(), Z.api.photoState({ address: A, code: CODE }).override], [1, true, 0, []]); }
   { const W = world(), D = device(W, { holdMail: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick(); await D.fire(90e3);
@@ -1255,6 +1257,11 @@ const photoDayTests = (async () => {
     await later(16 * 60e3, () => B.api.photoChecked(A, tx, 'none'));
     check('photo day G7: It didn’t go is checked against a fresh Hub done; a failed read records nothing', [/couldn’t check your Sheet/.test(B.last()), [...W.done.keys()].some(i => /^photonone:/.test(i))], [true, false]);
     W.mailHeld.length = 0; }
+  { const real = Date.now, W = world(), D = device(W, { duringIntent: () => { Date.now = () => real() + 3 * 60e3; } });   // the intent took 3 minutes to record
+    try { await D.api.photoTell(A); await D.tap('#ptgo'); await tick(); } finally { Date.now = real; }
+    check('photo day G8: too long between the tap and Gmail: nothing sent, the abort recorded, nobody left unsure', [D.mails.length, [...W.done.keys()].some(i => /^photoabort:/.test(i)), device(W).unsure(), D.last()], [0, true, 0, 'That took too long to start, so nothing was sent. Try again.']); }
+  check('photo day G8: Gmail itself must start by the deadline, checked last thing in tool(), and a late refusal means nothing went', [/if \(dl && Date\.now\(\) > dl\) throw new Error\('Too late to send it safely, so nothing went\.'\);\n  return payloadOf\(await caps\.mcp\.callTool/.test(html), /deadline: photoTxAt\(tx\) \+ PHOTO_SEND_BY/.test(html), /Too late to send it safely\)/.test(html)], [true, true, true]);
+  check('photo day G9: a tx always has 5 characters after its time', /slice\(2, 7\)\.padEnd\(5, '0'\)/.test(html), true);
   check('photo day F5: a cancelled shoot says cancelled, not unclear', /\/cancel\/i\.test\(sh\.status \|\| ''\) \? ' · cancelled' : !pst\.day/.test(html), true);
   check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
   check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G300'/.test(html), true);

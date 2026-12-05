@@ -67,5 +67,29 @@ function fresh(opts) {
 { const { call, g, book } = fresh({ appt: '' });
   book.getSheetByName('Photo shoots').appendRow(['4242 practice ln', 'different address text', 'Booked', '', '', '', '', '', '', '', '', 'Saturday, December 19, 2026 @ 9:00 am']);
   check('matched by Key, not the Address text', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
+// Round 5: a street key two homes share never lends one home another's shoot (both directions, an older row, Sellers and Listings)
+{ const { call, g, book } = fresh({ appt: '' });   // this home's row has no appointment; a newer row under the same key is another home's booking
+  book.getSheetByName('Photo shoots').appendRow(['4242 practice ln', '4242 Practice Ln W', 'Booked', 'R-7', '', '', '', '', '', '', '', appt('December 12')]);
+  check('another home’s booking under the shared key: refused, nothing written', [call({ date: '2026-12-12', expect: '' }).stale, call({ read: true }).shoot, g()], [true, '', '']); }
+{ const { call, g, book } = fresh();   // this home is booked; an older row under the key is another home's
+  const sh = book.getSheetByName('Photo shoots'), mine = sh.getDataRange().getValues()[1]; sh.getRange(2, 2).setValue('4242 Practice Ln W'); sh.appendRow(mine);
+  check('an older row for another address under the key: fails closed', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
+{ const { call, g, book } = fresh();
+  book.getSheetByName('Listings').appendRow(['4242 Practice Ln W', 'Tacoma', 500000, 'Removed', 'Pat Other', '', '', 'PX-OTHER01', '', '']);
+  check('another listing (even a removed one) shares the street key: fails closed', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
+{ const { call, g, book } = fresh();
+  book.getSheetByName('Sellers').appendRow(['PX-OTHER01', 'Pat Other', '4242 Practice Ln W', '', '', 'Preparing', '', '', 'pat@example.invalid', '']);
+  check('another seller shares the street key: fails closed for both', [call({ date: '2026-12-12', expect: '' }).stale, call({ code: 'PX-OTHER01', date: '2026-12-12', expect: '' }).stale, g()], [true, true, '']); }
+{ const { call, g, book } = fresh();
+  book.getSheetByName('Photo shoots').getRange(2, 2).setValue('4242 Practice Lane East, Bonney Lake, WA 98391');
+  check('the same address written out longer still matches', [call({ date: '2026-12-12', expect: '' }).ok, g()], [true, '2026-12-12']); }
+{ const rip = (collide) => { const f = fresh(), E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
+    if (collide) f.book.getSheetByName('Listings').appendRow(['4242 Practice Ln W', 'Tacoma', 500000, 'Active', 'Pat Other', '', '', 'PX-OTHER01', '', '']);
+    E.call('ripple_'); f.shoot('December 19'); E.call('ripple_');
+    const log = f.book.getSheetByName('What happened'), rows = log ? log.getDataRange().getValues().slice(1).map(r => String(r[2]) + ' | ' + String(r[3])) : [];
+    return { g: f.g(), rows }; };
+  const ok = rip(false), bad = rip(true);
+  check('ripple_: Rainier moves this home’s shoot: its countdown follows', [ok.g, ok.rows.some(r => /Photo shoot moved to .*December 19.*seller portal countdown$/.test(r))], ['2026-12-19', true]);
+  check('ripple_: two homes share the street key: no countdown written, and it says why', [bad.g, bad.rows.some(r => /seller portal countdown not set: check which home this shoot is for/.test(r))], ['', true]); }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

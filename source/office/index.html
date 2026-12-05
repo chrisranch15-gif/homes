@@ -975,6 +975,7 @@ function needs() {
   });
   listings().forEach(l => { const ps = photoState(l), sh = ps.sh, d = ps.day;
     if (ps.unsure.length) { const fl = ps.flight.includes(ps.unsure[0]); return out.push({ ico: I.cal || I.doc, t: `Photo day email: check Gmail · ${l.address}`, s: fl ? `It may still be going out to ${l.sellers || 'the sellers'}. If it’s in Sent or Drafts, tell me. If it isn’t, you can tell me it didn’t go ${PHOTO_LIVE[ps.unsure[0]] ? 'once Gmail answers this device' : 'after ' + photoAfter(ps.unsure[0])}.` : `I couldn’t confirm whether it went to ${l.sellers || 'the sellers'}. Check Sent and Drafts, then tell me what you found.`, acts: [['sent', 'It went'], ['draft', 'It’s in drafts']].concat(fl ? [] : [['none', 'It didn’t go']]).map(([w, t], i) => `<button class="pill${i ? ' ghost' : ''}" data-act="photocheck" data-a="${esc(l.address)}" data-tx="${esc(ps.unsure[0])}" data-w="${w}">${t}</button>`).join('') }); }
+    if (ps.blocked && hk(l.address) && ((S.sheet && S.sheet.shoots) || []).some(r => r && String(r[0] || '') === hk(l.address))) return out.push({ ico: I.alert || I.doc, t: `Photo day needs a look · ${l.address}`, s: ps.blocked, acts: '' });
     if (sh && String(sh.appt || '').trim() && !d && !/ready|deliver|cancel/i.test(sh.status || '')) return out.push({ ico: I.cal || I.doc, t: `Photo day unclear · ${l.address}`, s: `The appointment reads “${String(sh.appt).slice(0, 80)}”, which isn’t one booked day, so I won’t tell ${l.sellers || 'the sellers'} or set their countdown until it is.`, acts: '' });
     if (!sh || !d || /ready|deliver/i.test(sh.status || '') || d < new Date().toLocaleDateString('en-CA')) return;
     if (ps.needsSet) return out.push({ ico: I.cal || I.doc, t: `Portal countdown not set · ${l.address}`, s: `${ps.told ? 'They have your photo day email' : ps.drafted ? 'Your photo day email is in your Gmail drafts, not sent yet' : 'A photo day email for this day was sent or drafted before'}, but their countdown ${ps.cd ? 'still shows ' + niceDay(ps.cd) : 'isn’t set'}. Photos ${shootAppt(sh)}.`, acts: `<button class="pill" data-act="photoset" data-a="${esc(l.address)}">Set photo day</button>` });
@@ -1229,32 +1230,55 @@ function photoHome(l) { return photoHomes(l)[0]; }
 function photoHash(t) { let h = 0x811c9dc5; for (const c of String(t)) { h ^= c.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36); }
 function photoAppt(sh) { const d = bookedDay(sh); if (!d) return ''; const m = /\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b/i.exec(String(sh.appt || ''));   // the appointment as the sellers hear it: its day and time
   return d + '@' + (m ? Number(m[1]) + (m[2] || '00') + m[3].toLowerCase() + 'm' : 'h' + photoHash(String(sh.appt || '').replace(/\s+/g, ' ').trim().toLowerCase())); }
-function photoState(l, fresh) {   // the photo-day email and the countdown, separately, for the appointment booked now
-  const sh = shootFor(l.address), day = bookedDay(sh), appt = photoAppt(sh), homes = photoHomes(l), home = homes[0], k = home + ':' + appt, cd = l.code ? countdownOf(l.code) : null, ids = fresh || doneIds();
-  const has = (p, rest) => homes.some(h => ids.has(p + h + ':' + rest));   // under the code, or the address it had before
-  const told = !!appt && has('phototell:', appt), drafted = !!appt && !told && has('photodraft:', appt), own = cd !== null && ids.has('photoown:' + String(l.code).toUpperCase() + ':' + cd);
-  const old = 'phototell:' + hk(l.address) + ':', legacy = !!day && !told && !drafted && ids.has(old + day);   // before R7: an email for some time that day was sent or drafted
-  let priorOld = false; ids.forEach(i => { i = String(i); if (i.indexOf(old) === 0 && i !== old + day) priorOld = true; });   // ...or for another day: sent or drafted, which isn't known
-  const unsure = [], unsureDay = {}, unsureAppt = {}, flight = [], override = []; let prior = false, priorDraft = false;
-  ids.forEach(i => { i = String(i); homes.forEach(h => {
-    if (appt && i.indexOf('photonone:' + h + ':' + appt + ':') === 0) override.push(i.slice(('photonone:' + h + ':' + appt + ':').length));
-    if (i.indexOf('phototell:' + h + ':') === 0 && i.slice(('phototell:' + h + ':').length) !== appt) prior = true;   // they were sent another time
-    if (i.indexOf('photodraft:' + h + ':') === 0 && i.slice(('photodraft:' + h + ':').length) !== appt) priorDraft = true;   // a draft with another time
-    const pre = 'photointent:' + h + ':'; if (i.indexOf(pre) !== 0) return; const rest = i.slice(pre.length), j = rest.lastIndexOf(':'), ap = rest.slice(0, j), tx = rest.slice(j + 1);   // any appointment: an unconfirmed send stays visible after the shoot moves or passes
-    if (ids.has('photoabort:' + tx) || has('photonone:', ap + ':' + tx) || has('phototell:', ap) || has('photodraft:', ap) || unsureAppt[tx]) return;
-    unsure.push(tx); unsureAppt[tx] = ap; unsureDay[tx] = ap.split('@')[0]; if (photoInFlight(tx)) flight.push(tx); }); });
-  const ov = told || drafted ? [] : [...new Set(override)].sort(), confirm = ov.map(t => 'none:' + t).concat(legacy ? ['older:' + day] : []).join(',');   // what a new email must be confirmed over, exactly
-  return { sh, day, appt, home, k, told, drafted, legacy, prior, priorDraft: priorDraft && !prior, priorOld: priorOld && !prior, unsure, unsureDay, unsureAppt, flight, override: ov, confirm, cd, own, needsSet: !!(day && l.code && (told || drafted || legacy) && cd !== null && cd !== day && !own) }; }
+function photoStreet(t) {   // a street address compared whole: the street line only, usual words shortened, unit kept (the engine's photoStreet_ matches)
+  const ab = { street: 'st', avenue: 'ave', road: 'rd', drive: 'dr', court: 'ct', place: 'pl', lane: 'ln', boulevard: 'blvd', circle: 'cir', terrace: 'ter', highway: 'hwy', parkway: 'pkwy',
+    north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', unit: '#', apt: '#', apartment: '#', suite: '#', ste: '#' };
+  return String(t || '').split(',')[0].toLowerCase().replace(/[a-z]+/g, w => ab[w] || w).replace(/[^a-z0-9#]+/g, ' ').replace(/\s*#\s*/g, ' #').trim(); }
+function photoIdentity(l) {   // this listing's own shoot, or why it can't be told: never another home's booking through a shared street key
+  const k = l && hk(l.address), st = l && photoStreet(l.address), sheet = S.sheet || {}; if (!k || !st) return { why: 'I can’t find this listing, so I won’t send a photo day email or set a countdown.' };
+  const ls = (sheet.listings || []).filter(r => r && r[0] && r[0] !== 'Address' && hk(r[0]) === k);   // every row, removed ones too
+  if (!ls.some(r => photoStreet(r[0]) === st)) return { why: 'I can’t find this listing on your Listings tab, so I won’t send a photo day email or set a countdown.' };
+  const other = ls.map(r => r[0]).concat((sheet.sellers || []).filter(r => r && r[2] && hk(r[2]) === k).map(r => r[2])).find(x => photoStreet(x) !== st);
+  if (other) return { why: `${other} shares this street address on your Sheet, so I can’t tell whose photo shoot is whose. I won’t send a photo day email or set a countdown for either until the addresses differ.` };
+  const rows = (sheet.shoots || []).filter(r => r && String(r[0] || '') === k), bad = rows.find(r => photoStreet(r[1]) !== st);
+  if (bad) return { why: `A photo shoot under this street address is for ${bad[1] ? '“' + String(bad[1]).slice(0, 60) + '”' : 'an address that isn’t written down'}, so I can’t tell whose shoot it is. I won’t send a photo day email or set a countdown until that’s sorted out.` };
+  const r = rows[rows.length - 1]; return { sh: r ? { address: r[1], status: r[2], order: r[3], appt: r[11] || '' } : undefined }; }
+function photoState(l, fresh) {   // the photo-day email and the countdown, separately, for this listing's own appointment booked now
+  const id = photoIdentity(l), sh = id.sh, blocked = id.why || '', day = blocked ? '' : bookedDay(sh), appt = blocked ? '' : photoAppt(sh), homes = photoHomes(l), home = homes[0], k = home + ':' + appt;
+  const cd = l.code ? countdownOf(l.code) : null, ids = fresh || doneIds(), own = cd !== null && ids.has('photoown:' + String(l.code).toUpperCase() + ':' + cd);
+  const outs = [], closed = {}, nones = [], intents = [], oldp = 'phototell:' + hk(l.address) + ':';   // every outcome, per transaction, in the order they happened
+  ids.forEach(i => { i = String(i);
+    if (i.indexOf(oldp) === 0 && /^\d{4}-\d{2}-\d{2}$/.test(i.slice(oldp.length))) outs.push({ kind: 'old', day: i.slice(oldp.length), appt: '', t: 0 });   // before R7: sent or drafted, time unknown, oldest
+    homes.forEach(h => {
+      [['phototell', 'sent'], ['photodraft', 'draft']].forEach(([p, kind]) => { if (i.indexOf(p + ':' + h + ':') !== 0) return; const [ap, tx] = i.slice((p + ':' + h + ':').length).split(':');
+        outs.push({ kind, appt: ap, day: ap.split('@')[0], t: tx ? photoTxAt(tx) : 0, tx: tx || '' }); if (tx) closed[tx] = 1; });
+      const pn = 'photonone:' + h + ':', pi = 'photointent:' + h + ':';
+      if (i.indexOf(pn) === 0) { const r = i.slice(pn.length), j = r.lastIndexOf(':'); nones.push({ appt: r.slice(0, j), tx: r.slice(j + 1) }); closed[r.slice(j + 1)] = 1; }
+      if (i.indexOf(pi) === 0) { const r = i.slice(pi.length), j = r.lastIndexOf(':'); intents.push({ appt: r.slice(0, j), tx: r.slice(j + 1) }); } }); });
+  const last = list => list.reduce((a, o) => !a || o.t >= a.t ? o : a, null), sent = last(outs.filter(o => o.kind !== 'draft')), latest = last(outs);   // the sellers' latest email, and the latest of anything
+  const told = !!appt && !!sent && sent.kind === 'sent' && sent.appt === appt;   // their latest email names this appointment
+  const drafted = !!appt && !told && !!latest && latest.kind === 'draft' && latest.appt === appt;   // the newest thing is a draft for it, not sent yet
+  const legacy = !!day && !told && !drafted && !!sent && sent.kind === 'old' && sent.day === day && latest === sent;
+  const prior = !!appt && !told && !!sent && sent.kind === 'sent' && sent.appt !== appt;   // their latest email names another time: a correction is due
+  const priorOld = !!appt && !told && !legacy && !!sent && sent.kind === 'old' && sent.day !== day;
+  const priorDraft = !!appt && !told && !drafted && !!latest && latest.kind === 'draft' && latest.appt !== appt;   // a newer unsent draft with another time
+  const unsure = [], unsureDay = {}, unsureAppt = {}, flight = [];
+  intents.forEach(o => { if (closed[o.tx] || ids.has('photoabort:' + o.tx) || unsureAppt[o.tx]) return; unsure.push(o.tx); unsureAppt[o.tx] = o.appt; unsureDay[o.tx] = o.appt.split('@')[0]; if (photoInFlight(o.tx)) flight.push(o.tx); });
+  const ov = told || drafted ? [] : [...new Set(nones.filter(o => o.appt === appt && photoTxAt(o.tx) > (sent ? sent.t : -1)).map(o => o.tx))].sort();   // "didn't go" for this appointment since their latest email
+  const confirm = ov.map(t => 'none:' + t).concat(legacy ? ['older:' + day] : []).join(',');   // what a new email must be confirmed over, exactly
+  return { sh, blocked, day, appt, home, k, told, drafted, legacy, prior, priorDraft: priorDraft && !prior, priorOld: priorOld && !prior, unsure, unsureDay, unsureAppt, flight, override: ov, confirm, cd, own, needsSet: !!(day && l.code && (told || drafted || legacy) && cd !== null && cd !== day && !own) }; }
 function photoWarn(st) { return [st.override.length ? 'You said the last one didn’t go. If it’s in your Sent folder after all, this gives them a second copy.' : '',
   st.legacy ? 'My records show a photo day email for ' + niceDay(st.day) + ' was sent or drafted before, but not the time. Send this only if the details changed.' : '', 'Tap again to go ahead.'].filter(Boolean).join(' '); }
 const PHOTO_FLIGHT = 15 * 60e3, PHOTO_START_MAX = 2 * 60e3, PHOTO_SEND_BY = 4 * 60e3, PHOTO_LIVE = {};   // Gmail's own call must start by PHOTO_SEND_BY (checked in tool())   // PHOTO_LIVE: sends this device is still waiting on
 function photoTxAt(tx) { const t = parseInt(String(tx || '').slice(1, -5), 36); return isFinite(t) ? t : 0; }   // a tx is 't' + its tap time (base 36) + 5 random characters
 function photoInFlight(tx) { return !!PHOTO_LIVE[tx] || Date.now() - photoTxAt(tx) < PHOTO_FLIGHT; }
 function photoAfter(tx) { return new Date(photoTxAt(tx) + PHOTO_FLIGHT).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
-function photoIdent(sh) { return sh && bookedDay(sh) ? [String(sh.order || '').trim(), String(sh.appt || '').replace(/\s+/g, ' ').trim()].join(' | ') : ''; }   // the booked appointment the email describes: Rainier's order, date and time
-async function photoShootNow(a) {   // the shoot read fresh from the Sheet; a failed or malformed read throws, never falls back to the copy on screen
-  const r = await getRaw("'Photo shoots'!A1:L200"); if (!Array.isArray(r) || !r.length || String((r[0] || [])[0]).trim() !== 'Key') throw new Error('The Sheet didn’t return Photo shoots.');
-  if (S.sheet) S.sheet.shoots = r.slice(1); return shootFor(a); }
+function photoIdent(sh) { return sh && bookedDay(sh) ? [photoStreet(sh.address), String(sh.order || '').trim(), String(sh.appt || '').replace(/\s+/g, ' ').trim()].join(' | ') : ''; }   // the booked appointment the email describes: whose, Rainier's order, date and time
+async function photoShootNow(a) {   // the shoot, the listings and the sellers read fresh; a failed or malformed read throws, never falls back to the copy on screen
+  const [r, ls, sel] = await Promise.all([getRaw("'Photo shoots'!A1:L200"), getRaw('Listings!A1:J60'), getRaw('Sellers!A1:G300')]), head = (x, h) => Array.isArray(x) && x.length && String((x[0] || [])[0]).trim() === h;
+  if (!head(r, 'Key') || !head(ls, 'Address') || !head(sel, 'Code')) throw new Error('The Sheet didn’t return Photo shoots, Listings and Sellers.');
+  if (S.sheet) { S.sheet.shoots = r.slice(1); S.sheet.listings = ls.slice(1); S.sheet.sellers = sel.slice(1); }
+  return photoIdentity(listings().find(x => x.address === a)); }
 function photoDayDecide(cur, shoot, date, expect) {   // the checked write's rule, the same as the engine's photoDayIf_: null = go ahead and write
   if (!shoot || shoot !== date) return { ok: false, stale: true, reason: shoot ? 'The shoot is booked for a different day now' : 'There’s no booked shoot to hold the date to', date: cur, shoot };
   if (cur === date) return { ok: true, date: cur, same: true };
@@ -1280,7 +1304,8 @@ async function photoDayWrite(code, address, day, base, wait) {   // the one coun
   const n = PHOTO_SEQ[code] = (PHOTO_SEQ[code] || 0) + 1, newest = () => PHOTO_SEQ[code] === n;
   const end = o => { if (!newest()) return { ok: false, superseded: true, why: 'a newer photo day request replaced this one' }; if (o.ok) countdownSaw(code, day); return o; };
   try { const [sel, sh] = await Promise.all([getRaw('Sellers!A1:G300'), getRaw("'Photo shoots'!A1:L200")]); if (S.sheet) { S.sheet.sellers = sel.slice(1); S.sheet.shoots = sh.slice(1); } } catch (e) { }   // fresh facts first; the one local copy follows the Sheet
-  const now = bookedDay(shootFor(address)); if (now !== day) return end({ ok: false, stale: true, shoot: now, why: now ? 'the shoot is booked for ' + niceDay(now) + ' now' : 'the shoot isn’t booked any more' });
+  const id = photoIdentity(listings().find(x => x.address === address)); if (id.why) return end({ ok: false, stale: true, why: id.why.replace(/\.$/, '') });   // never another home's shoot
+  const now = bookedDay(id.sh); if (now !== day) return end({ ok: false, stale: true, shoot: now, why: now ? 'the shoot is booked for ' + niceDay(now) + ' now' : 'the shoot isn’t booked any more' });
   const cur = countdownOf(code); if (base == null) base = cur;
   if (cur !== null && cur !== day && cur !== base) return end({ ok: false, conflict: true, seen: cur, why: 'their countdown was changed to ' + (cur ? niceDay(cur) : 'blank') + ' since you opened this; tap again to replace it' });
   const race = p => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), wait || 20e3))]);
@@ -1301,8 +1326,10 @@ function photoTellDone(how, day, set) {   // the words after a tap: the countdow
 const PHOTO_MAIL_WAIT = 90e3, PHOTO_CHECK = 'Check your Gmail Sent and Drafts before sending it again; Needs you keeps this until you tell me what happened.';
 const PHOTO_PRESEND = /^(Wrong address:|Check the address:|Open Ranch on claude\.ai|Couldn’t check|locked$|Your sign-in is being checked|Too late to send it safely)|bounced recently/;   // errors raised before Gmail is asked: nothing went
 async function photoTell(a) {
-  const l = listings().find(x => x.address === a) || { address: a }, sh = shootFor(a), when = shootAppt(sh), first = String(l.sellers || '').split(/\s+(?:and|&)\s+|,\s*/).map(x => x.split(' ')[0]).filter(Boolean);
+  const l = listings().find(x => x.address === a); if (!l) return toast('I can’t find that listing, so there’s nothing to send.');
+  const sh = photoIdentity(l).sh, when = shootAppt(sh), first = String(l.sellers || '').split(/\s+(?:and|&)\s+|,\s*/).map(x => x.split(' ')[0]).filter(Boolean);
   const st = photoState(l), sday = st.day, k = st.home, ident = photoIdent(st.sh);   // ident: the appointment this message describes; k: one send at a time per listing
+  if (st.blocked) return toast(st.blocked);
   if (!sday) return toast('That shoot isn’t booked right now, so there’s nothing to tell them yet.');
   if (PHOTO_SENDING[k]) return toast('This photo day email is still going out. Give it a moment.');
   if (st.told || st.drafted) return toast(st.told ? 'They already have this photo day email.' : 'This photo day email is already in your Gmail drafts.');
@@ -1325,12 +1352,12 @@ async function photoTell(a) {
     const label = how === 'send' ? 'Send' : 'Save to drafts', tx = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7).padEnd(5, '0');   // always 5 after the time, so photoTxAt reads it back
     const back = msg => { busy = false; btns(true); b.textContent = label; toast(msg); };
     const moved = now => { dead = true; busy = false; btns(false); b.textContent = label; render(); const t = bookedDay(now) && shootAppt(now) === when ? 'Rainier’s booking for this shoot changed since this was written, so nothing was sent. Close this and open Tell the sellers again to check the details.' : bookedDay(now) ? 'The shoot changed to ' + shootAppt(now) + ' since this was written, so nothing was sent. Close this and open Tell the sellers again for the new details.' : 'The shoot isn’t booked any more, so nothing was sent.'; note(t); toast(t); };
-    const fresh = async () => { let now; try { now = await photoShootNow(a); } catch (e) { return { err: true }; } return photoIdent(now) === ident ? { ok: true } : { now }; };   // never the copy on screen
+    const fresh = async () => { let now; try { now = await photoShootNow(a); } catch (e) { return { err: true }; } return now.why ? { blocked: now.why } : photoIdent(now.sh) === ident ? { ok: true } : { now: now.sh }; };   // never the copy on screen, never another home's shoot
     const NOREAD = 'I couldn’t check the shoot just now, so nothing was sent. Try again in a moment.';
     busy = true; btns(false); b.textContent = how === 'send' ? 'Sending…' : 'Saving…';
     if (!photoLock(k, tx)) return back('This photo day email is already going out from another window. Nothing was sent twice.');
     try {
-      const c1 = await fresh(); if (c1.err) return back(NOREAD); if (!c1.ok) return moved(c1.now);   // the appointment checked fresh before anything is recorded
+      const c1 = await fresh(); if (c1.err) return back(NOREAD); if (c1.blocked) { dead = true; busy = false; btns(false); b.textContent = label; note(c1.blocked); return toast(c1.blocked); } if (!c1.ok) return moved(c1.now);   // the appointment checked fresh before anything is recorded
       if (!photoLockMine(k, tx)) return back('This photo day email is already going out from another window. Nothing was sent twice.');
       let ids; try { ids = await photoHubIds(); } catch (e) { return back('I couldn’t check your Sheet first, so nothing was sent. Try again in a moment.'); }
       const pf = photoState(l, ids);
@@ -1344,9 +1371,9 @@ async function photoTell(a) {
         return back('Something changed while this was starting, so nothing was sent. Tap again to check it.'); }   // a "didn't go" or an older record that arrived mid-send is never sent over unconfirmed
       if (!after || after.told || after.drafted || after.unsure.some(t => t !== tx)) { abort(after ? 'another window or device started it at the same moment' : 'the Sheet couldn’t be checked');
         return back(after ? 'Another window or device started this same email at the same moment, so nothing was sent from here. Check Needs you in a moment.' : 'I couldn’t check your Sheet, so nothing was sent. Try again in a moment.'); }
-      const c2 = await fresh(); if (!c2.ok) { abort(c2.err ? 'the shoot couldn’t be checked' : 'the shoot changed'); return c2.err ? back(NOREAD) : moved(c2.now); }   // again, as late as it can be: right before Gmail
+      const c2 = await fresh(); if (!c2.ok) { abort(c2.err ? 'the shoot couldn’t be checked' : c2.blocked ? 'whose shoot it is couldn’t be told' : 'the shoot changed'); if (c2.blocked) { dead = true; busy = false; btns(false); b.textContent = label; note(c2.blocked); return toast(c2.blocked); } return c2.err ? back(NOREAD) : moved(c2.now); }   // again, as late as it can be: right before Gmail
       if (Date.now() - photoTxAt(tx) > PHOTO_START_MAX) { abort('it took too long to start'); return back('That took too long to start, so nothing was sent. Try again.'); }   // keeps every send inside its in-flight window
-      const outcome = { id: (how === 'send' ? 'phototell:' : 'photodraft:') + pf.k, subject: a }, outHow = (how === 'send' ? 'Sellers told: photos ' : 'Photo day email drafted, not sent: photos ') + when + ' (' + tx + ')';
+      const outcome = { id: (how === 'send' ? 'phototell:' : 'photodraft:') + pf.k + ':' + tx, subject: a }, outHow = (how === 'send' ? 'Sellers told: photos ' : 'Photo day email drafted, not sent: photos ') + when + ' (' + tx + ')';
       PHOTO_LIVE[tx] = true; const mp = mail(how, { deadline: photoTxAt(tx) + PHOTO_SEND_BY, to: tos, subject: 'Your photo day · ' + a, body: f.body.value, orig: f.body.defaultValue, kind: 'client email', aud: 'sellers', home: a });
       mp.catch(() => { }).then(() => { delete PHOTO_LIVE[tx]; });   // in flight on this device until Gmail answers, however late
       try { await Promise.race([mp, new Promise((_, no) => setTimeout(() => no(new Error('mailwait')), PHOTO_MAIL_WAIT))]); }
@@ -1374,14 +1401,15 @@ async function photoTell(a) {
   q('#ptcp').onclick = async () => { try { await navigator.clipboard.writeText(q('#ptb').value); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } };
 }
 async function photoChecked(a, tx, what) {   // Chris checked Gmail after an unconfirmed send: it went, it's a draft, or it didn't go (that one send only)
-  const l = listings().find(x => x.address === a) || { address: a }; let ids; try { ids = await photoHubIds(); } catch (e) { if (what === 'none') return toast('I couldn’t check your Sheet just now, so nothing was recorded. Try again in a moment.'); ids = doneIds(); }   // "didn't go" needs the Sheet; "it went" can sync later
+  const l = listings().find(x => x.address === a) || { address: a, code: '' }; let ids; try { ids = await photoHubIds(); } catch (e) { if (what === 'none') return toast('I couldn’t check your Sheet just now, so nothing was recorded. Try again in a moment.'); ids = doneIds(); }   // "didn't go" needs the Sheet; "it went" can sync later
   const st = photoState(l, ids), d = st.unsureDay[tx], k = st.home + ':' + st.unsureAppt[tx]; if (!tx || !d) { render(); return toast('That send isn’t waiting on you any more.'); }   // checked fresh: a stale button never records an outcome
   if (what === 'none' && st.flight.includes(tx)) { render(); return toast('That email may still be going out, so I can’t count it as not sent yet. If it isn’t in Sent or Drafts by ' + photoAfter(tx) + ', tell me then.'); }   // a timeout is never proof
-  const ok = await photoRecord(what === 'sent' ? { id: 'phototell:' + k, subject: a } : what === 'draft' ? { id: 'photodraft:' + k, subject: a } : { id: 'photonone:' + k + ':' + tx, subject: a },
+  const ok = await photoRecord({ id: (what === 'sent' ? 'phototell:' : what === 'draft' ? 'photodraft:' : 'photonone:') + k + ':' + tx, subject: a },   // that one send's outcome
     (what === 'sent' ? 'Sellers told: photos ' : what === 'draft' ? 'Photo day email drafted, not sent: photos ' : 'Photo day email didn’t go (checked in Gmail): photos ') + niceDay(d) + ' (' + tx + ')');
   render(); toast(what === 'none' ? 'Got it. If you send it again, I’ll ask you to check Sent first.' : 'Got it, thanks.' + (ok ? '' : ' It syncs to your other devices shortly.')); }
 async function photoSet(a) {   // date only: the email is handled, the countdown isn't. One tap, no email.
   const l = listings().find(x => x.address === a) || { address: a }, st = photoState(l), day = st.day;
+  if (st.blocked) return toast(st.blocked);
   if (!day || !l.code) return toast('There’s no booked shoot date to set.');
   sheet(`<p class="date">Photos ${esc(shootAppt(st.sh))}</p><h3>Set ${esc(l.sellers || 'the sellers')}’ countdown</h3><p class="s" id="psnote" style="margin:-4px 0 14px">${st.told ? 'They have your photo day email' : st.drafted ? 'Your photo day email is in your Gmail drafts, not sent yet' : st.legacy ? 'A photo day email for this day was sent or drafted before' : 'No photo day email yet'}. Their portal countdown ${st.cd ? 'shows ' + esc(niceDay(st.cd)) : 'isn’t set'}. This sets it to ${esc(niceDay(day))}; no email goes out.</p>
   <div class="acts"><button class="pill" id="psgo" type="button">Set photo day</button><button type="button" class="pill ghost" data-act="close">Not now</button></div>`);
@@ -1830,7 +1858,7 @@ function deskView(a) {
       item(!!l.code, 'Seller portal', l.code ? 'Code ' + esc(l.code) : 'Made when you launch', ''),
       item(has(/title (opened|reviewed)/i), 'Open title', '', has(/title (opened|reviewed)/i) ? '' : btn('title', 'Open title')),
       item(has(/title reviewed/i), 'Review title', has(/title reviewed/i) ? 'Sellers see “Title reviewed”' : 'When the title report is in and looks clean', has(/title opened/i) && !has(/title reviewed/i) ? btn('titlerev', 'Mark reviewed') : ''),
-      item(sk || has(/photo preview (ready|sent)/i), 'Photos', sk || has(/photo preview (ready|sent)/i) ? 'In' : sh && sh.appt ? 'Booked · ' + esc(shootAppt(sh)) + (pst.unsure.length ? ' · email not confirmed: check Gmail' : /cancel/i.test(sh.status || '') ? ' · cancelled' : !pst.day ? ' · not one clear booked day yet' : pst.drafted ? ' · email drafted, not sent' : pst.told ? ' · sellers told' : pst.legacy ? ' · email sent or drafted before (time not recorded)' : pst.prior ? ' · new time, sellers not told yet' : '') : sh ? 'Ordered · waiting for Rainier to confirm' : '', sh && sh.appt ? (pst.unsure.length ? [['sent', 'It went'], ['draft', 'It’s in drafts']].concat(pst.flight.includes(pst.unsure[0]) ? [] : [['none', 'It didn’t go']]).map(([w, t]) => `<button class="pill ghost" data-act="photocheck" data-a="${esc(a)}" data-tx="${esc(pst.unsure[0])}" data-w="${w}">${t}</button>`).join('') : !pst.day ? '' : pst.needsSet ? btn('photoset', 'Set photo day') : pst.told || pst.drafted ? '' : pst.legacy ? btn('phototell', 'Send updated details') : btn('phototell', 'Tell the sellers')) : !sh ? btn('shoot', 'Order photos') : ''),
+      item(sk || has(/photo preview (ready|sent)/i), 'Photos', sk || has(/photo preview (ready|sent)/i) ? 'In' : sh && sh.appt ? 'Booked · ' + esc(shootAppt(sh)) + (pst.unsure.length ? ' · email not confirmed: check Gmail' : pst.blocked ? ' · photo day needs a look: two addresses share this street key' : /cancel/i.test(sh.status || '') ? ' · cancelled' : !pst.day ? ' · not one clear booked day yet' : pst.drafted ? ' · email drafted, not sent' : pst.told ? ' · sellers told' : pst.legacy ? ' · email sent or drafted before (time not recorded)' : pst.prior ? ' · new time, sellers not told yet' : '') : sh ? 'Ordered · waiting for Rainier to confirm' : '', sh && sh.appt ? (pst.unsure.length ? [['sent', 'It went'], ['draft', 'It’s in drafts']].concat(pst.flight.includes(pst.unsure[0]) ? [] : [['none', 'It didn’t go']]).map(([w, t]) => `<button class="pill ghost" data-act="photocheck" data-a="${esc(a)}" data-tx="${esc(pst.unsure[0])}" data-w="${w}">${t}</button>`).join('') : !pst.day ? '' : pst.needsSet ? btn('photoset', 'Set photo day') : pst.told || pst.drafted ? '' : pst.legacy ? btn('phototell', 'Send updated details') : btn('phototell', 'Tell the sellers')) : !sh ? btn('shoot', 'Order photos') : ''),
       item(has(/photo preview (ready|sent)/i), 'Sellers’ photo preview', sk ? '' : 'Made when the photos arrive', ''),
       item(has(/launch ready for your review/i) || stg.key !== 'ready', 'Launch built for your review', '', btn('launch', 'Launch')),
       item(stg.key !== 'ready', 'Approve and go live', 'Send the MLS number when it’s live; everything goes public together', '')],
@@ -2781,7 +2809,7 @@ document.addEventListener('click', async e => {
   else if (a === 'phototell') photoTell(x);
   else if (a === 'photoset') photoSet(x);
   else if (a === 'photocheck') { b.disabled = true; await photoChecked(x, b.dataset.tx || '', b.dataset.w); }
-  else if (a === 'photosent') { const ap = b.dataset.k || '', l = listings().find(z => z.address === x) || { address: x }; if (!ap) return toast('That draft’s photo day isn’t known any more.'); markDone({ id: 'phototell:' + photoHome(l) + ':' + ap, subject: x }, 'Sellers told: photos ' + niceDay(ap.split('@')[0]) + ' (sent from Gmail drafts)'); render(); toast('Marked as sent.'); }
+  else if (a === 'photosent') { const ap = b.dataset.k || '', l = listings().find(z => z.address === x) || { address: x }; if (!ap) return toast('That draft’s photo day isn’t known any more.'); markDone({ id: 'phototell:' + photoHome(l) + ':' + ap + ':t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7).padEnd(5, '0'), subject: x }, 'Sellers told: photos ' + niceDay(ap.split('@')[0]) + ' (sent from Gmail drafts)'); render(); toast('Marked as sent.'); }
   else if (a === 'socfresh') { const n = (String(x).match(/^\d{3,6}/) || [])[0] || ''; b.disabled = true; await freshSocial(x, n); toast('On it. Three fresh posts will show in Needs you to approve.'); render(); if ($('#sheet')) { try { deskView(x); } catch (e) { } } }
   else if (a === 'src') sourceSheet(x);
   else if (a === 'srcnext') { const m = whereFrom().missing[0]; if (m) sourceSheet(m.key); }

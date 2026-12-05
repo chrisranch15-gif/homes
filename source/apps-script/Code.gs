@@ -1345,8 +1345,10 @@ function officeAi_(prompt, opts) {
 /* ---------- Photo day, checked (R7, Dec 5, 2026) ----------
    The Office's "Tell the sellers" and "Set photo day" set the seller portal countdown (Sellers!G) only on a tap, through this op: the
    plain photoDay op plus `expect` (the date the Office's screen showed there, '' for blank). It fails closed:
-   - the date must be the home's currently booked shoot (Photo shoots by Key, the last row for the home, as the Office's shoots()
-     reads it): a cancelled, blank, missing, unparseable or ambiguous appointment refuses the write, so a late request can't land;
+   - the date must be the home's currently booked shoot: Photo shoots rows by Key, and every one of them must be for this seller's
+     street address (photoStreet_), so a street key two homes share never lends one home another's shoot; the last row wins. A
+     cancelled, blank, missing, unparseable or ambiguous appointment, or a Sellers or Listings row for another address with the same
+     street key, refuses the write, so a late request can't land and no seller gets another home's date (ripple_ uses the same rule);
    - if the countdown already shows that date, nothing is written;
    - otherwise it writes only if the countdown still shows `expect`, under the script lock, and reads the cell back.
    `read: true` is a separate, read-only status query ({ ok, date, shoot }); it never writes, whatever else is sent.
@@ -1357,9 +1359,19 @@ function photoDayYmd_(v) {
   if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
   const x = new Date(t); return isNaN(x) ? '' : Utilities.formatDate(x, Session.getScriptTimeZone(), 'yyyy-MM-dd');
 }
-function photoDayShoot_(home) {   // the day of the home's currently booked shoot, or '' (none, cancelled, blank, unparseable, more than one date)
-  let row = null; if (!home) return '';
-  tab_('Photo shoots', SHOOT_HEADERS).getDataRange().getValues().slice(1).forEach(r => { if (String(r[0] || '') === home) row = r; });
+function photoStreet_(s) {   // a street address compared whole: the street line only, usual words shortened, unit kept (the Office's photoStreet matches)
+  const ab = { street: 'st', avenue: 'ave', road: 'rd', drive: 'dr', court: 'ct', place: 'pl', lane: 'ln', boulevard: 'blvd', circle: 'cir', terrace: 'ter', highway: 'hwy', parkway: 'pkwy',
+    north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', unit: '#', apt: '#', apartment: '#', suite: '#', ste: '#' };
+  return String(s || '').split(',')[0].toLowerCase().replace(/[a-z]+/g, w => ab[w] || w).replace(/[^a-z0-9#]+/g, ' ').replace(/\s*#\s*/g, ' #').trim(); }
+function photoDayAmbiguous_(addr) {   // another home on Sellers or Listings shares this street key: whose shoot a row is can't be told
+  const k = homeKey_(addr), st = photoStreet_(addr); if (!k || !st) return true;
+  return ['Sellers', 'Listings'].some(n => { const sh = book_().getSheetByName(n); if (!sh) return false; const c = n === 'Sellers' ? 2 : 0;
+    return sh.getDataRange().getValues().slice(1).some(r => r[c] && homeKey_(r[c]) === k && photoStreet_(r[c]) !== st); }); }
+function photoDayShoot_(addr) {   // the day of this address's currently booked shoot, or '' (none, cancelled, blank, unparseable, more than one date, or not clearly this home's)
+  const home = homeKey_(addr), st = photoStreet_(addr); if (!home || !st || photoDayAmbiguous_(addr)) return '';
+  const rows = tab_('Photo shoots', SHOOT_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[0] || '') === home);
+  if (rows.some(r => photoStreet_(r[1]) !== st)) return '';   // a row for this street key that isn't this address (or names none): fail closed
+  const row = rows[rows.length - 1];
   if (!row || /cancel/i.test(String(row[2] || ''))) return '';
   const all = String(row[11] || '').match(/[A-Za-z]+\s+\d{1,2},\s+\d{4}/g) || []; if (all.length !== 1) return '';
   return photoDayYmd_(new Date(all[0] + ' 12:00'));
@@ -1370,7 +1382,7 @@ function photoDayIf_(d) {
   if (d.read === true) {   // read-only: what the countdown shows and the booked day, no lock, no write
     const rows = tab_('Sellers', SELLER_HEADERS).getDataRange().getValues(); let r = null; for (let i = 1; i < rows.length; i++) if (String(rows[i][0]).toUpperCase() === code) { r = rows[i]; break; }
     if (!r) return { ok: false, reason: 'No seller with that code' };
-    return { ok: true, read: true, date: photoDayYmd_(r[6]), shoot: photoDayShoot_(homeKey_(r[2])) };
+    return { ok: true, read: true, date: photoDayYmd_(r[6]), shoot: photoDayShoot_(r[2]) };
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || (expect && !/^\d{4}-\d{2}-\d{2}$/.test(expect))) return { ok: false, reason: 'Bad request' };
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, reason: 'busy, so try again in a moment', busy: true };
@@ -1378,7 +1390,7 @@ function photoDayIf_(d) {
     const sh = tab_('Sellers', SELLER_HEADERS), rows = sh.getDataRange().getValues();
     let i = 1; for (; i < rows.length; i++) if (String(rows[i][0]).toUpperCase() === code) break;
     if (i >= rows.length) return { ok: false, reason: 'No seller with that code' };
-    const now = photoDayYmd_(rows[i][6]), shoot = photoDayShoot_(homeKey_(rows[i][2]));
+    const now = photoDayYmd_(rows[i][6]), shoot = photoDayShoot_(rows[i][2]);
     if (!shoot || shoot !== date) return { ok: false, reason: shoot ? 'The shoot is booked for a different day now' : 'There’s no booked shoot to hold the date to', stale: true, date: now, shoot: shoot };
     if (now === date) return { ok: true, date: now, same: true };
     if (now !== expect) return { ok: false, reason: 'The countdown changed since you opened it', conflict: true, date: now };
@@ -1735,7 +1747,8 @@ function ripple_() {
     }
     if (o.appt && o.appt !== p.appt) {                                            // Rainier booked or moved the shoot
       const where = ['Office: Tell the sellers'], m = /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(o.appt), d = m ? new Date(m[1] + ' 12:00') : null;
-      if (sr && d && !isNaN(d)) { sellers.getRange(sr, 7).setValue(d); where.push('seller portal countdown'); }
+      const own = sr && d && !isNaN(d) && photoStreet_(sv[sr - 1][2]) === photoStreet_(a) && photoDayShoot_(sv[sr - 1][2]) === Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');   // this seller's own shoot, and no other home shares the street key
+      if (own) { sellers.getRange(sr, 7).setValue(d); where.push('seller portal countdown'); } else if (sr) where.push('seller portal countdown not set: check which home this shoot is for');
       log(a, (p.appt ? 'Photo shoot moved to ' : 'Photos booked for ') + o.appt, where);
     }
     if (o.photos && !p.photos) log(a, 'Photos are in', ['Office: photo preview and launch started', 'Order photos removed']);

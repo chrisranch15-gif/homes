@@ -281,8 +281,10 @@ async function flushDone(fresh, kept) {
         await append('Hub done', send.map(r => [r.at, r.id, r.how + ' · op:' + r.op, doneSubj[r.op] || ''])); if (!same()) throw 0;
         have = await doneOps(); if (!same()) throw 0; }
       ok = mine.filter(r => have.has(r.op)).map(r => r.op); }
-    catch (e) { ok = []; if (!doneScope()) { const one = mine.length === 1, held = mine.every(r => doneMem.includes(r));   // whatever the error: the sign-in went away (a locked engine throws its own error)
-      toast('Your office signed out before ' + (one ? 'this clear' : 'these clears') + ' synced. ' + (held ? (one ? 'It’s held for this visit only, so if it doesn’t sync before you leave, clear it again after you sign in.' : 'They’re held for this visit only, so if they don’t sync before you leave, clear them again after you sign in.') : (one ? 'It’s kept on this device and syncs after you sign in again.' : 'They’re kept on this device and sync after you sign in again.'))); } }
+    catch (e) { ok = []; if (!doneScope()) { const held = mine.filter(r => doneMem.includes(r)).length, kept = mine.length - held;   // whatever the error: the sign-in went away (a locked engine throws its own error)
+      const k = kept ? (held ? kept + ' kept on this device sync' + (kept === 1 ? 's' : '') + ' after you sign in again.' : kept === 1 ? 'It’s kept on this device and syncs after you sign in again.' : 'They’re kept on this device and sync after you sign in again.') : '';
+      const h = held ? (kept ? held + ' held for this visit only: if ' + (held === 1 ? 'it doesn’t' : 'they don’t') + ' sync before you leave, clear ' + (held === 1 ? 'it' : 'them') + ' again after you sign in.' : held === 1 ? 'It’s held for this visit only, so if it doesn’t sync before you leave, clear it again after you sign in.' : 'They’re held for this visit only, so if they don’t sync before you leave, clear them again after you sign in.') : '';
+      toast('Your office signed out before ' + (mine.length === 1 ? 'this clear' : 'these clears') + ' synced. ' + [k, h].filter(Boolean).join(' ')); } }
     finally { flushDone.busy = false; }
     if (ok.length) doneDrop(ok);
   }
@@ -987,7 +989,7 @@ function needs() {
       acts: `${r[3] ? `<a class="pill" href="${esc(r[3])}" target="_blank" rel="noopener">Open the email</a>` : ''}${r[4] ? `<a class="pill ghost" href="${esc(r[4])}" target="_blank" rel="noopener">See their page</a>` : ''}<button class="pill ghost" data-act="pvsent" data-k="${esc(k)}" data-t="${esc(r[1])}">I sent it</button>` }); });
   Object.values(shoots()).forEach(x => { const k = hk(x.address); const when = toDate(x.ready); if (!x.address || pv[k] || !/ready|deliver/i.test(x.status || '') || !when || Date.now() - when > 5 * 864e5) return;   // only fresh deliveries (last 5 days)
     if (!ids.has('pvstart:' + k) && !doneBlocked()) { markStarted({ id: 'pvstart:' + k, subject: x.address }, 'started'); runLaunchNow(x.address, true); }   // start it the moment the Office sees the photos are in
-    out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${x.address}`, s: doneBlocked() ? 'The sellers’ sneak-peek page and email start once you sign in to your office.' : 'Making the sellers’ sneak-peek page and email now. It shows up here in a few minutes.', acts: `<button class="pill ghost" data-act="pvgo" data-a="${esc(x.address)}">Start it again</button>` }); });
+    out.unshift({ ico: I.star || I.mail, t: `Photos are in · ${x.address}`, s: doneBlocked() && !ids.has('pvstart:' + k) ? 'The sellers’ sneak-peek page and email start once you sign in to your office.' : 'Making the sellers’ sneak-peek page and email now. It shows up here in a few minutes.', acts: `<button class="pill ghost" data-act="pvgo" data-a="${esc(x.address)}">Start it again</button>` }); });
   return out;
 }
 
@@ -2465,7 +2467,7 @@ document.addEventListener('click', async e => {
   else if (a === 'socopen') socSheet(b.dataset.k);
   else if (a === 'socnow') { const n = (String(b.dataset.a).match(/^\d{3,6}/) || [b.dataset.a])[0]; runSocialNow(b.dataset.a, b.dataset.m); append('Hub done', [[nowStamp(), 'socnow:' + n + ':' + b.dataset.m, 'asked for ' + b.dataset.m + ' posts', '']]).then(() => loadSheet().then(render)).catch(() => {}); toast('Making them now. They’ll show up here for your OK in a few minutes. Nothing posts until you approve.'); }
   else if (a === 'pvsent') { if (markDone({ id: 'pv:' + b.dataset.k, subject: b.dataset.t }, 'sent') === false) return; append('Marketing', [[nowStamp(), b.dataset.t, 'Photo preview sent', '', '']]).catch(() => { }); render(); toast('Nice. Marked sent.'); }
-  else if (a === 'pvgo') { runLaunchNow(b.dataset.a, true); toast('Started. It shows up here in a few minutes.'); }
+  else if (a === 'pvgo') { if (doneBlocked()) return toast('Sign in to your office first. Nothing was started.'); runLaunchNow(b.dataset.a, true); toast('Started. It shows up here in a few minutes.'); }
   else if (a === 'allup') { S.allUp = !S.allUp; render(); }
   else if (a === 'upkind') { S.upKind = S.upKind === b.dataset.k ? '' : b.dataset.k; render(); }
   else if (a === 'nlater') { if (markDone({ id: b.dataset.k + '@' + new Date().toLocaleDateString('en-CA'), subject: b.dataset.t }, 'later') !== false) { render(); toast('Back tomorrow morning.'); } }

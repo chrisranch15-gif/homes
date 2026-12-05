@@ -757,15 +757,20 @@ const clearTests = (async () => {
     check('clears: signed out with an error mid-send still says it is kept and syncs after sign-in', [e1.toasts.some(t => /signed out before this clear synced\. It’s kept on this device/.test(t)), e1.q().map(x => x.id)], [true, ['lk1']]);
     const e2 = mk(); e2.net.quota = true; e2.net.toolHold = []; const go2 = e2.markDone({ id: 'lk2', subject: 'S' }, 'cleared'); await tick();
     e2.st['ranch.officeKey'] = ''; e2.net.up = false; e2.net.toolHold.forEach(f => f()); e2.net.toolHold = null; await go2;
-    check('clears: a clear held only for this visit says so, never "kept on this device"', [e2.toasts.some(t => /held for this visit only/.test(t)), e2.toasts.some(t => /kept on this device and sync/.test(t))], [true, false]); }
+    check('clears: a clear held only for this visit says so, never "kept on this device"', [e2.toasts.some(t => /held for this visit only/.test(t)), e2.toasts.some(t => /kept on this device and sync/.test(t))], [true, false]);
+    const e3 = mk(); e3.net.up = false; await e3.markDone({ id: 'mx1', subject: 'S' }, 'cleared'); e3.net.up = true; e3.net.quota = true; e3.net.toolHold = []; const go3 = e3.markDone({ id: 'mx2', subject: 'S' }, 'cleared'); await tick();
+    e3.st['ranch.officeKey'] = ''; e3.net.up = false; e3.net.toolHold.forEach(f => f()); e3.net.toolHold = null; await go3;
+    check('clears: one kept and one held, signed out mid-send: each is named for what it is', e3.toasts.some(t => /these clears synced\. 1 kept on this device syncs after you sign in again\. 1 held for this visit only/.test(t)), true); }
 
   { // the screens that clear after their own work say when the clear itself didn't save
     check('clears: decline, bounce fix and follower notice say when the clear did not save', (html.match(/\(cleared \? '' : ' Done, but the clear didn’t save: sign in again to clear it\.'\)/g) || []).length, 3);
     check('clears: a bounce leaves the list only when its clear saved', /if \(cleared\) S\.bounces = /.test(html), true);
-    check('clears: signed out, the photos-are-in card says it starts after sign-in (no "making it now")', /s: doneBlocked\(\) \? 'The sellers’ sneak-peek page and email start once you sign in to your office\.' :/.test(html), true); }
+    check('clears: signed out, the photos-are-in card says it starts after sign-in only if it hasn’t started', /s: doneBlocked\(\) && !ids\.has\('pvstart:' \+ k\) \? 'The sellers’ sneak-peek page and email start once you sign in to your office\.' :/.test(html), true);
+    check('clears: Start it again refuses while signed out instead of saying started', /a === 'pvgo'\) \{ if \(doneBlocked\(\)\) return toast\('Sign in to your office first\. Nothing was started\.'\); runLaunchNow/.test(html), true); }
 
-  { let ok = true; try { new (require('vm').Script)((html.match(/<script>([\s\S]*?)<\/script>/) || [])[1] || ''); } catch (e) { ok = false; }
-    check('office: the whole page script parses (a function test can pass while the page itself is broken)', ok, true); }
+  { const blocks = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].filter(m => !/\bsrc\s*=/i.test(m[1]) && !/type\s*=\s*["']?(?!text\/javascript|module)[a-z]/i.test(m[1])), bad = [];
+    blocks.forEach((m, i) => { try { new (require('vm').Script)(m[2]); } catch (e) { bad.push(i + ': ' + e.message); } });
+    check('office: every inline page script parses (a function test can pass while the page itself is broken)', [blocks.length > 0, bad], [true, []]); }
 
   { // set-aside data is added once, and a stuck device does not keep rebuilding
     const m = mk(); m.st['ranch.doneq'] = '[{"x":1}]'; m.doneQueue(); m.st['ranch.doneq'] = '[{"x":1}]'; m.doneQueue();

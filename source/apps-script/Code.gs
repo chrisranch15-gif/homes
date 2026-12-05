@@ -553,10 +553,13 @@ function syncPhotos() {
     Object.keys(vals).forEach(c => { if (vals[c] !== '' && vals[c] != null) shoots.getRange(r, Number(c) + 1).setValue(vals[c]); });
     shoots.getRange(r, 11).setValue(stamp); return r;
   };
-  const home = (key, addr) => {   // the address a row should carry: '' keeps it. Another home (street, or a city that differs) takes the row and its old appointment is cleared, so no home inherits another's time
-    const r = row[key]; if (!r) return addr; const was = String(shoots.getRange(r, 2).getValue() || ''), c = photoCity_(addr), wc = photoCity_(was);
-    if (photoStreet_(was) === photoStreet_(addr) && (!c || c === wc)) return '';
-    if (photoStreet_(was) !== photoStreet_(addr) || wc) shoots.getRange(r, 12).setValue('');
+  const home = (key, addr, o) => {   // the address a row should carry ('' keeps it), from one Rainier email. o: its order number, page or appointment
+    const r = row[key]; if (!r) return addr; const was = String(shoots.getRange(r, 2).getValue() || ''), c = photoCity_(addr), wc = photoCity_(was), same = photoStreet_(was) === photoStreet_(addr);
+    const replay = same && ((o.order && String(shoots.getRange(r, 4).getValue()) === String(o.order)) || (o.page && String(shoots.getRange(r, 9).getValue()) === o.page) || (o.appt && String(shoots.getRange(r, 12).getValue()).replace(/\s+/g, ' ') === o.appt));
+    if (replay) return wc || !c ? '' : addr;   // the same booking again (each sync reads 45 days): a city on the row, Chris's own included, stays
+    if (same && c && c === wc) return '';
+    if (same && !c) return o.appt && wc ? photoStreetLine_(was) : '';   // a new time that names no city: whose it is isn't known, so the row stops naming one (a "ready" email sets no time)
+    shoots.getRange(r, 12).setValue('');   // another street, another city, or a first city on a row that had none: a booking not shown to be this row's, so no home keeps the old time
     return addr; };
   const msgs = []; GmailApp.search('from:rainierrephoto.com newer_than:45d', 0, 60).forEach(t => t.getMessages().forEach(m => msgs.push(m)));
   msgs.sort((a, b) => a.getDate() - b.getDate());
@@ -574,7 +577,7 @@ function syncPhotos() {
       const pkg = ((/Packages\s+(.+?)\s+\$[\d,]+\.\d\d/.exec(flat) || [])[1] || '').replace(/\s*\*\s*/g, ' \u00b7 ').replace(/^\u00b7\s*/, '').trim();
       const total = (/(?<!SUB-)TOTAL\s*\|?\s*(\$[\d,]+\.\d\d)/.exec(flat) || [])[1] || '';
       const key = homeKey_(addr); const r = row[key], full = am[2] ? addr + ', ' + am[2].trim() + ', WA ' + am[3] : addr;   // the city Rainier names is kept: it tells two homes on one street apart
-      put(key, { 1: home(key, full), 2: r && shoots.getRange(r, 3).getValue() === 'Ready' ? '' : 'Ordered', 3: o[1], 4: pkg.slice(0, 200), 5: total, 6: when, 8: id ? RAINIER + '/d/' + id : '' });
+      put(key, { 1: home(key, full, { order: o[1] }), 2: r && shoots.getRange(r, 3).getValue() === 'Ready' ? '' : 'Ordered', 3: o[1], 4: pkg.slice(0, 200), 5: total, 6: when, 8: id ? RAINIER + '/d/' + id : '' });
       return;
     }
     const appt = /^Appointment Confirmation for (.+)$/i.exec(subj);   // Rainier's booking email: the shoot day and time
@@ -583,12 +586,12 @@ function syncPhotos() {
       if (!at) return;
       const addr = appt[1].trim(), key = homeKey_(addr), r = row[key], st = r ? String(shoots.getRange(r, 3).getValue()) : '';
       if (shoots.getRange(1, 12).getValue() !== 'Appointment') shoots.getRange(1, 12).setValue('Appointment');
-      put(key, { 1: home(key, addr), 2: /ready/i.test(st) ? '' : 'Scheduled', 11: at[1].replace(/\s+/g, ' ') });
+      put(key, { 1: home(key, addr, { appt: at[1].replace(/\s+/g, ' ') }), 2: /ready/i.test(st) ? '' : 'Scheduled', 11: at[1].replace(/\s+/g, ' ') });
       return;
     }
     const ready = /^(.*?)\s+is ready!?$/i.exec(subj);
     if (ready && id) {
-      const addr = ready[1].trim(), key = homeKey_(addr), r = put(key, { 1: home(key, addr), 2: 'Ready', 7: when, 8: RAINIER + '/d/' + id });
+      const addr = ready[1].trim(), key = homeKey_(addr), r = put(key, { 1: home(key, addr, { page: RAINIER + '/d/' + id }), 2: 'Ready', 7: when, 8: RAINIER + '/d/' + id });
       if (String(shoots.getRange(r, 10).getValue()) !== '') return; // already listed, or Rainier asked for a browser
       try {
         const html = UrlFetchApp.fetch(RAINIER + '/h/' + id, { followRedirects: true, muteHttpExceptions: true }).getContentText();
@@ -1364,25 +1367,32 @@ function photoDayYmd_(v) {
   if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
   const x = new Date(t); return isNaN(x) ? '' : Utilities.formatDate(x, Session.getScriptTimeZone(), 'yyyy-MM-dd');
 }
+const PHOTO_UNIT_ = /^\s*(#|unit\b|apt\b|apartment\b|suite\b|ste\b|bldg\b|building\b|lot\b|space\b|spc\b|trlr\b|fl\b|floor\b)/i;   // the part of an address that is inside the home's street address (the Office's PHOTO_UNIT matches)
 function photoStreet_(s) {   // a street address compared whole: the street line only, usual words shortened, unit kept (the Office's photoStreet matches)
   const ab = { street: 'st', avenue: 'ave', road: 'rd', drive: 'dr', court: 'ct', place: 'pl', lane: 'ln', boulevard: 'blvd', circle: 'cir', terrace: 'ter', highway: 'hwy', parkway: 'pkwy',
-    north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', unit: '#', apt: '#', apartment: '#', suite: '#', ste: '#' };
-  const parts = String(s || '').split(','), unit = parts.slice(1).filter(p => /^\s*(#|unit\b|apt\b|apartment\b|suite\b|ste\b)/i.test(p));   // "100 Main St, Unit 2" keeps its unit
+    north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', unit: '#', apt: '#', apartment: '#', suite: '#', ste: '#', building: 'bldg', space: 'spc', floor: 'fl' };
+  const parts = String(s || '').split(','), unit = parts.slice(1).filter(p => PHOTO_UNIT_.test(p));   // "100 Main St, Unit 2" keeps its unit
   return [parts[0]].concat(unit).join(' ').toLowerCase().replace(/[a-z]+/g, w => ab[w] || w).replace(/[^a-z0-9#]+/g, ' ').replace(/\s*#\s*/g, ' #').trim(); }
-function photoCityName_(c) {   // a city compared whole: "Bonney Lake (Tehaleh)", "Bonney Lake, WA 98391" and "bonney lake" match
-  return String(c || '').replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/\d{5}(-\d{4})?/g, ' ').replace(/\b(wa|washington)\b\.?\s*$/, ' ').replace(/[^a-z]+/g, ' ').trim(); }
+function photoStreetLine_(s) { const parts = String(s || '').split(','); return [parts[0]].concat(parts.slice(1).filter(p => PHOTO_UNIT_.test(p))).map(p => p.trim()).join(', '); }   // the address without its city
+function photoCityName_(c) {   // a city compared whole: "Bonney Lake (Tehaleh)", "Bonney Lake, WA 98391" and "bonney lake" match; anything with a number left in it isn't a city
+  const t = String(c || '').replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/\d{5}(-\d{4})?/g, ' ').replace(/\b(wa|washington)\b\.?\s*$/, ' ');
+  return /\d/.test(t) ? '' : t.replace(/[^a-z]+/g, ' ').trim(); }
 function photoCity_(s) {   // the city an address names after its street (and unit), or '' when it names none
-  const parts = String(s || '').split(',').slice(1).filter(p => !/^\s*(#|unit\b|apt\b|apartment\b|suite\b|ste\b)/i.test(p));
+  const parts = String(s || '').split(',').slice(1).filter(p => !PHOTO_UNIT_.test(p));
   for (let i = 0; i < parts.length; i++) { const c = photoCityName_(parts[i]); if (c) return c; } return ''; }
+function photoPage_(v) { return String(v || '').trim().replace(/\/+$/, '').split('/').pop().toLowerCase(); }   // "https://homes.ranchpnw.com/4242" and "4242" are the same page
 function photoDayHome_(addr) {   // the one home (street and city) the Sheet has under this address's street key, or null when it can't be told
   const k = homeKey_(addr); if (!k || !photoStreet_(addr)) return null;
   const vals = n => { const sh = book_().getSheetByName(n); return sh ? sh.getDataRange().getValues().slice(1) : []; }, ls = vals('Listings'), homes = {};
   const city = r => { const a = photoCity_(r[0]), b = photoCityName_(r[1]); return a && b && a !== b ? '' : a || b; };   // Listings: the address's own city, or column B; both and differing tells nothing
   const add = (st, c) => { homes[st && c ? st + '|' + c : '?'] = { st, c }; };
-  ls.forEach(r => { if (r[0] && homeKey_(r[0]) === k) add(photoStreet_(r[0]), city(r)); });
-  vals('Sellers').forEach(r => { if (!r[2] || homeKey_(r[2]) !== k) return;   // a seller is bound to its listing by portal code; its own address must not contradict it
-    const l = ls.find(x => x[7] && r[0] && String(x[7]).toUpperCase() === String(r[0]).toUpperCase()), st = photoStreet_(r[2]), c = photoCity_(r[2]);
-    if (l) add(st === photoStreet_(l[0]) && (!c || c === city(l)) ? st : '', city(l)); else add(st, c); });
+  ls.forEach(r => { if (!r[0] || homeKey_(r[0]) !== k) return; const c = city(r); if (!c && /^removed$/i.test(String(r[3] || ''))) return; add(photoStreet_(r[0]), c); });   // a removed listing with no city can't hold a current booking
+  vals('Sellers').forEach(r => { if (!r[2] || homeKey_(r[2]) !== k) return;   // a seller is bound to its listing by portal code, or else by its listing page; its own address must not contradict it
+    const l = ls.find(x => x[7] && r[0] && String(x[7]).toUpperCase() === String(r[0]).toUpperCase()) || ls.find(x => x[5] && r[3] && photoPage_(x[5]) === photoPage_(r[3]));
+    const st = photoStreet_(r[2]), c = photoCity_(r[2]);
+    if (l) return add(st === photoStreet_(l[0]) && (!c || c === city(l)) ? st : '', city(l));
+    if (!c && (r[7] || /closed|sold/i.test(String(r[5] || '')))) return;   // a closed sale with no city can't hold a current booking
+    add(st, c); });
   const ks = Object.keys(homes); if (ks.length !== 1 || ks[0] === '?') return null;   // none, two homes, or one whose city isn't known
   const h = homes[ks[0]], c = photoCity_(addr); return photoStreet_(addr) === h.st && (!c || c === h.c) ? h : null; }
 function photoDayRows_(addr) {   // this address's Photo shoots rows, or null when whose shoot it is can't be told (another home shares the street key, the city isn't known, or a row under it names another street or city, or none)

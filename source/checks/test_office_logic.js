@@ -921,7 +921,7 @@ const photoDayTests = (async () => {
   const appt = day => 'Saturday, ' + day + ', 2026 @ 10:00 am';
   const later = async (ms, fn) => { const real = Date.now; Date.now = () => real() + ms; try { return await fn(); } finally { Date.now = real; } };   // the clock moved on (past a send's in-flight window)
   const tick = async (n = 40) => { for (let i = 0; i < n; i++) await new Promise(r => setTimeout(r, 0)); };
-  const SRC = [grab('hk'), grab('shootAppt'), grab('shootDate'), grab('bookedDay'), grab('ymdOf'), grab('niceDay'), grab('countdownOf'), grab('countdownSaw'), grab('photoStreet'), grab('photoCityName'), grab('photoCity'), grab('photoIdentity'), grab('photoHomes'), grab('photoHome'), grab('photoHash'), grab('photoAppt'), grab('photoState'), grab('photoWarn'), html.match(/const PHOTO_FLIGHT = [^\n]*\n/)[0], grab('photoTxAt'), grab('photoInFlight'), grab('photoAfter'), grab('photoIdent'), 'async ' + grab('photoShootNow'),
+  const SRC = [grab('hk'), grab('shootAppt'), grab('shootDate'), grab('bookedDay'), grab('ymdOf'), grab('niceDay'), grab('countdownOf'), grab('countdownSaw'), grab('photoUnit'), grab('photoStreet'), grab('photoCityName'), grab('photoCity'), grab('photoPage'), grab('photoIdentity'), grab('photoHomes'), grab('photoHome'), grab('photoHash'), grab('photoAppt'), grab('photoState'), grab('photoWarn'), html.match(/const PHOTO_FLIGHT = [^\n]*\n/)[0], grab('photoTxAt'), grab('photoInFlight'), grab('photoAfter'), grab('photoIdent'), 'async ' + grab('photoShootNow'),
     html.match(/const PHOTO_SEQ = \{\}, PHOTO_SENDING = \{\};/)[0], grab('photoLock'), grab('photoLockMine'), 'async ' + grab('photoSheetIds'), 'async ' + grab('photoHubIds'), html.match(/const PHOTO_RECORD_WAIT = [^\n]*\n/)[0], 'async ' + grab('photoRecord'), grab('photoUnlock'), 'async ' + grab('photoDayWrite'), grab('photoTellDone'), html.match(/const PHOTO_MAIL_WAIT = [^\n]*\n/)[0], html.match(/const PHOTO_PRESEND = [^\n]*\n/)[0], 'async ' + grab('photoTell'), 'async ' + grab('photoChecked'), 'async ' + grab('photoSet')].join('\n');
   const ARGS = ['listings', 'shootFor', 'S', 'getRaw', 'sheet', 'esc', '$', 'eng', 'mail', 'append', 'nowStamp', 'markDone', 'doneIds', 'close', 'render', 'toast', 'navigator', 'setTimeout', 'toDate', 'store', 'storeDel', 'doneBlocked'];
   const toDate = v => { const t = Date.parse(v); return isNaN(t) ? null : t; };
@@ -1391,7 +1391,7 @@ const photoDayTests = (async () => {
     const st = device(W).api.photoState({ address: A, code: CODE });
     check('photo day K3: an uncertain send survives the time moving away and back, and still blocks a new email', [st.unsure.length, st.told], [1, false]); }
   // review of round 5
-  { const op = new Function(grab('photoStreet') + '; return photoStreet')(), Eg = require('../practice/gas_sim').loadEngine({ books: { P: new (require('../practice/gas_sim').Book)('P', require('../practice/fixture').data()) }, props: { SHEET_ID: 'P' }, me: 'a@practice.invalid' });
+  { const op = new Function(grab('photoUnit') + grab('photoStreet') + '; return photoStreet')(), Eg = require('../practice/gas_sim').loadEngine({ books: { P: new (require('../practice/gas_sim').Book)('P', require('../practice/fixture').data()) }, props: { SHEET_ID: 'P' }, me: 'a@practice.invalid' });
     const xs = ['100 Main St, Unit 1, Tacoma, WA 98402', '100 Main St, Unit 2', '100 Main Street #2', '4242 Practice Lane East, Bonney Lake', '12 N 5th Ave, Apt B', '12 North 5th Avenue Apt B', '', null];
     check('photo day J6: the Office reads a street address exactly as the engine does (units after a comma kept)', xs.map(op), xs.map(x => Eg.call('photoStreet_', x)));
     check('photo day J6: two condos at one street address differ', [op(xs[0]) === op(xs[1]), op(xs[1]) === op(xs[2])], [false, true]); }
@@ -1413,7 +1413,7 @@ const photoDayTests = (async () => {
     await D.api.photoTell(A); const r = await D.api.photoDayWrite(CODE, A, '2026-12-12', '');
     check('photo day L1: nothing opens, and the countdown write is refused before the engine', [D.cur, D.mails.length, r.ok, D.engCalls, W.g()], [null, 0, false, 0, '']); }
   { const W = world(); setShoot(W, A + ', Tacoma, WA 98402'); const D = device(W), st = D.api.photoState({ address: A, code: CODE }); await D.api.photoTell(A);
-    check('photo day L2: one listing, a booking that names another city: blocked', [st.day, /is for “4242 Practice Ln E, Tacoma, WA 98402”/.test(st.blocked), D.cur, D.engCalls], ['', true, null, 0]); }
+    check('photo day L2: one listing, a booking that names another city: blocked', [st.day, /^Rainier has a photo shoot here for “4242 Practice Ln E, Tacoma, WA 98402”, but your Listings tab says Bonney Lake/.test(st.blocked), D.cur, D.engCalls], ['', true, null, 0]); }
   { const W = world(); setShoot(W, A); const D = device(W), st = D.api.photoState({ address: A, code: CODE }); await D.api.photoTell(A);
     check('photo day L3: a booking that names no city: blocked, and says how to fix it', [st.day, /doesn’t say which city it’s in.*Add the city to its address on the Photo shoots tab \(for example “4242 Practice Ln E, Bonney Lake”\)/.test(st.blocked), D.cur], ['', true, null]); }
   { const W = world(); W.book.getSheetByName('Listings').getRange(2, 2).setValue(''); const st = device(W).api.photoState({ address: A, code: CODE });
@@ -1424,11 +1424,22 @@ const photoDayTests = (async () => {
     check('photo day L5: a seller row naming another city than its listing: blocked', [st.day, !!st.blocked], ['', true]); }
   { const W = world(), D = device(W); await D.api.photoTell(A); setShoot(W, A + ', Tacoma, WA 98402'); await D.tap('#ptgo'); await tick();
     check('photo day L6: the booking’s city changes while the sheet is open: nothing sent', [D.mails.length, [...W.done.keys()].some(i => /^phototell:/.test(i))], [0, false]); }
-  { const op = new Function(grab('photoCityName') + grab('photoCity') + '; return photoCity')(), opn = new Function(grab('photoCityName') + '; return photoCityName')();
+  { const op = new Function(grab('photoUnit') + grab('photoCityName') + grab('photoCity') + '; return photoCity')(), opn = new Function(grab('photoCityName') + '; return photoCityName')();
     const Eg = require('../practice/gas_sim').loadEngine({ books: { P: new (require('../practice/gas_sim').Book)('P', require('../practice/fixture').data()) }, props: { SHEET_ID: 'P' }, me: 'a@practice.invalid' });
-    const xs = ['4242 Practice Ln E, Bonney Lake, WA 98391', '100 Main St, Unit 2, Tacoma WA 98402', '100 Main St, WA 98402', '100 Main St', '12 N 5th Ave, Apt B, Gig Harbor', '', null], ys = ['Bonney Lake (Tehaleh)', 'Tacoma, WA', 'bonney  lake', '', null];
+    const xs = ['4242 Practice Ln E, Bonney Lake, WA 98391', '100 Main St, Bldg 2, Tacoma', '123 Pine Rd, Lot 5, Graham, WA 98338', '100 Main St, 2nd Floor, Tacoma', '100 Main St, Unit 2, Tacoma WA 98402', '100 Main St, WA 98402', '100 Main St', '12 N 5th Ave, Apt B, Gig Harbor', '', null], ys = ['Bonney Lake (Tehaleh)', 'Tacoma, WA', 'bonney  lake', '', null];
     check('photo day L7: the Office reads a city exactly as the engine does', [xs.map(op), ys.map(opn)], [xs.map(x => Eg.call('photoCity_', x)), ys.map(y => Eg.call('photoCityName_', y))]);
-    check('photo day L7: cities read as expected', [op(xs[0]), op(xs[1]), op(xs[2]), op(xs[3]), opn(ys[0])], ['bonney lake', 'tacoma', '', '', 'bonney lake']); }
+    check('photo day L7: cities read as expected', [op(xs[0]), op(xs[1]), op(xs[2]), op(xs[3]), op(xs[5]), op(xs[6]), opn(ys[0])], ['bonney lake', 'tacoma', 'graham', 'tacoma', '', '', 'bonney lake']); }
+  // review of round 6: ordinary homes still match, and the warnings name the right home
+  { const W = world(); W.book.getSheetByName('Listings').getRange(2, 8).setValue(''); const st = device(W).api.photoState({ address: A, code: '' });
+    check('photo day L8: a listing with no portal code: its seller is bound by the listing page', [st.day, st.blocked], ['2026-12-12', '']); }
+  { const W = world(); W.book.getSheetByName('Sellers').appendRow(['OLD-CODE1', 'Old Owners', A, '', '', 'Closed', '', '2025-03-01', '', '']);
+    W.book.getSheetByName('Listings').appendRow([A, '', 600000, 'Removed', '', '', '', '', '', '']);
+    const D = device(W); check('photo day L8: an old closed seller and a removed listing with no city: not other homes', D.api.photoState({ address: A, code: CODE }).day, '2026-12-12');
+    W.book.getSheetByName('Sellers').appendRow(['OLD-CODE2', 'Someone', A, '', '', 'Preparing', '', '', '', '']);
+    check('photo day L8: an open seller row with no city and no listing: blocked', /I can’t tell which city “4242 Practice Ln E” is in/.test(device(W).api.photoState({ address: A, code: CODE }).blocked), true); }
+  { const W = world(); W.book.getSheetByName('Listings').appendRow([A, 'Tacoma', 500000, 'Active', 'Pat Other', '', '', 'PX-OTHER01', '', '']);
+    const so = device(W).api.photoState({ address: A, code: 'PX-OTHER01', city: 'Tacoma' });
+    check('photo day L9: on the second home at this street, the warning names the first, never itself', /^4242 Practice Ln E, Bonney Lake \(Tehaleh\) shares this street address/.test(so.blocked), true); }
   check('photo day F5: a cancelled shoot says cancelled, not unclear', /\/cancel\/i\.test\(sh\.status \|\| ''\) \? ' · cancelled' : !pst\.day/.test(html), true);
   check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
   check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G'/.test(html), true);

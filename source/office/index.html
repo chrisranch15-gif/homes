@@ -192,7 +192,7 @@ const DONEQ_MAX = 500, doneMem = [], doneSubj = {};
 let doneTick = 0;   // bumps on every change to this device's clears, here or in another tab (storage event), so doneIds rebuilds
 if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('storage', e => { if (!e.key || /^ranch\.(doneq|done\.)/.test(e.key)) doneTick++;
   // the office key changed in another tab: who this tab is signed in as is unknown until the engine says again, so nothing clears or sends meanwhile
-  if (e.key === 'ranch.officeKey' && S.officeMode) { S.office = null; officeRePing.answered = ''; doneTick++; if (typeof render === 'function') render(); officeRePing(); } });
+  if (e.key === 'ranch.officeKey' && S.officeMode) { S.office = null; S.officeKeyOk = ''; doneTick++; if (typeof render === 'function') render(); officeRePing(); } });
 // Asks the engine who this tab is signed in as, when a key is stored but the answer is missing (the key changed in another tab, or a
 // ping failed). Tried again on coming back online, on coming back to the screen and on every quiet refresh until it answers. The answer
 // counts only if the key is still the one it was asked with; a key that changed while it waited is asked about next. A "locked" answer
@@ -201,7 +201,7 @@ function officeRePing() { if (!S.officeMode || S.office || !store('officeKey') |
   const key = store('officeKey'); officeRePing.busy = true;
   return engine({ op: 'ping' }).then(p => { if (store('officeKey') !== key || S.office) return false;
       if (S.officeMode && !caps.mcp) { officeSignedIn(); return officeStart(p, key); }   // this tab never finished opening (offline at open, or still at Sign in): open it now
-      S.office = p; officeRePing.answered = key; doneTick++;
+      S.office = p; S.officeKeyOk = key; doneTick++;
       officeSignedIn(); if (typeof render === 'function') render(); flushDone(); return true; },
     e => { const now = store('officeKey'); if (/locked/.test((e && e.message) || '') && (!now || now === key)) officeAskSignIn('Your sign-in changed. Enter your office password to keep going here.'); if (typeof render === 'function') render(); return false; })
     .finally(() => { officeRePing.busy = false; const now = store('officeKey'); if (now && now !== key && !S.office) officeRePing(); }); }
@@ -212,11 +212,11 @@ function officeAskSignIn(msg) { if (typeof document === 'undefined' || typeof un
   officeAskSignIn.t = setInterval(() => { if (document.getElementById('sheet')) return; clearInterval(officeAskSignIn.t); if (!store('officeKey')) unlockSheet(msg); }, 800); }
 function officeSignedIn() { clearInterval(officeAskSignIn.t); if (typeof document === 'undefined' || typeof close !== 'function') return;   // a password sheet left open is closed only if nothing is typed in it and no sign-in is under way (it focuses its field on open, so focus alone says nothing)
   const f = document.getElementById('keyf'), k = f && f.k; if (!f || unlockSheet.busy) return;
-  if (k && k.value) { if (!f.querySelector('.already')) f.insertAdjacentHTML('afterbegin', '<p class="s already" style="margin:0 0 10px">You’re already signed in here. You can close this.</p>'); return; } close(); }   // a stale "Sign in" sheet goes once the engine answers
+  if (k && k.value) { if (!f.querySelector('.already')) f.insertAdjacentHTML('afterbegin', '<p class="s already" style="margin:0 0 10px">You’re already signed in here. <button type="button" class="pill ghost" data-act="close">Close</button></p>'); return; } close(); }   // a stale "Sign in" sheet goes once the engine answers
 // doneHash only keeps one sign-in's clears apart from another's on this device: a UI partition, never an authorization boundary.
 // Who may write to the Sheet is decided by the engine and the Sheet's own sign-in.
 function doneHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
-function doneWho() { if (!S.officeMode) return caps.mcp ? 'claude.ai' : ''; if (!store('officeKey') || !S.office) return '';   // locked or not signed in: nobody
+function doneWho() { if (!S.officeMode) return caps.mcp ? 'claude.ai' : ''; if (!store('officeKey') || !S.office || store('officeKey') !== S.officeKeyOk) return '';   // locked, not signed in, or a key nobody has checked yet: nobody
   const o = S.office; return String(o.me || (o.emails || [])[0] || '').toLowerCase(); }
 function doneScope() { const who = doneWho(); return who ? doneHash(SHEET + '|' + (S.officeMode ? 'office:' + who : who)) : ''; }   // '' = not signed in
 function doneUnbound(r) { return !r.scope || /^unknown:/.test(r.scope); }
@@ -309,7 +309,7 @@ async function flushDone(fresh, kept) {
         have = await doneOps(); if (!same()) throw 0; }
       ok = mine.filter(r => have.has(r.op)).map(r => r.op); }
     catch (e) { ok = []; const now = store('officeKey'); if (now && now !== key) { stopped = true;   // the key changed in another tab (checked first: that tab's storage event may already have cleared S.office)
-        if (S.office && officeRePing.answered === now) setTimeout(() => flushDone(), 0); else { S.office = null; doneTick++; officeRePing(); }   // already re-asked for this key: just retry; otherwise ask, and the answer retries
+        if (S.office && S.officeKeyOk === now) setTimeout(() => flushDone(), 0); else { S.office = null; doneTick++; officeRePing(); }   // already re-asked for this key: just retry; otherwise ask, and the answer retries
         toast('Your sign-in changed in another tab. ' + (mine.length === 1 ? 'This clear is kept and syncs' : 'These clears are kept and sync') + ' once this tab reconnects.'); }
       else if (!doneScope()) { stopped = true; const held = mine.filter(r => doneMem.includes(r)).length, kept = mine.length - held;   // whatever the error: the sign-in went away (a locked engine throws its own error)
       const k = kept ? (held ? kept + ' kept on this device sync' + (kept === 1 ? 's' : '') + ' after you sign in again.' : kept === 1 ? 'It’s kept on this device and syncs after you sign in again.' : 'They’re kept on this device and sync after you sign in again.') : '';
@@ -2797,6 +2797,7 @@ async function runProposal(i, j, kind, btn) {
 const ENGINE = 'https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_TPJ3DIXYYRiLP7RiNlBvv5HfQMxfy82jS88ihRab7Duu/exec';
 async function engine(body) {   // a "locked" answer forgets the key and redraws at once, so stale sign-in lines and buttons go
   const key = store('officeKey'); if (!key) throw new Error('locked');
+  if (body.op !== 'ping' && key !== S.officeKeyOk) throw new Error('Your sign-in is being checked. Try again in a moment.');   // only a ping may use a key the engine hasn't accepted yet
   const r = await fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'office', key }, body)) });
   const j = await r.json(); if (!j.ok) { if (j.reason === 'locked' && store('officeKey') === key) { store('officeKey', ''); if (typeof render === 'function') setTimeout(render, 0); } throw new Error(j.reason || 'Engine error'); } return j;
 }
@@ -2807,15 +2808,17 @@ const officeCaps = {
 function unlockSheet(msg) {
   sheet(`<p class="date">office.ranchpnw.com</p><h3>Sign in to your office</h3><p class="s" style="margin:-4px 0 14px">${esc(msg || 'Enter your office password. This device remembers it.')}</p>
   <form id="keyf"><div class="field"><label for="kk">Password</label><input id="kk" name="k" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required><input type="text" name="username" value="Chris" autocomplete="username" style="display:none"></div><div class="acts"><button class="pill">Sign in</button></div></form>`);
-  $('#keyf').onsubmit = async e => { e.preventDefault(); if (unlockSheet.busy) return; unlockSheet.busy = true; const key = e.target.k.value.trim(); store('officeKey', key); let p;
+  $('#keyf').onsubmit = async e => { e.preventDefault(); if (unlockSheet.busy) return; const key = e.target.k.value.trim();
+    if (S.office && S.officeKeyOk && store('officeKey') === S.officeKeyOk) { close(); return toast('You’re already signed in here.'); }   // a stale sheet never swaps a working sign-in
+    unlockSheet.busy = true; S.office = null; S.officeKeyOk = ''; doneTick++; store('officeKey', key); let p;   // nothing runs on the old sign-in while the new key is checked
     try { p = await Promise.race([engine({ op: 'ping' }), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 20e3))]); }   // a ping that never settles can't leave Sign in dead
-    catch (err) { unlockSheet.busy = false; return unlockSheet(err.message === 'timeout' ? 'Couldn’t reach your office just now. Check your signal and try again.' : 'That password didn’t work. After 8 wrong tries the office locks for an hour.'); }
+    catch (err) { unlockSheet.busy = false; return unlockSheet(err.message === 'locked' ? 'That password didn’t work. After 8 wrong tries the office locks for an hour.' : 'Couldn’t reach your office just now. Check your signal and try again.'); }
     unlockSheet.busy = false; close(); if (officeStart(p, key)) toast('Welcome back, Chris.'); };
 }
 function officeStart(p, key) {   // everything after a good ping, in one place: the first open, the password sheet, and a re-ping in a tab that never got this far
   if (p && store('officeKey') !== key) { officeRePing(); return false; }   // the key changed while that ping waited: ask again with the new one, bind nothing
   if (p) { if (/desk=1/.test(location.search)) { location.replace('/desk/#desk'); return false; }
-    caps.mcp = officeCaps.mcp; caps.sample = p.ai ? officeCaps.sample : null; S.office = p; officeRePing.answered = key; doneTick++;
+    caps.mcp = officeCaps.mcp; caps.sample = p.ai ? officeCaps.sample : null; S.office = p; S.officeKeyOk = key; doneTick++;
     if (!CALENDARS.length && p.emails) CALENDARS = p.emails; }
   if (officeStart.done) { if (caps.mcp) loadAll(); else render(); return true; }
   officeStart.done = true; S.ready = true;
@@ -2846,7 +2849,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (
   } else {
     if (!store('officeKey')) { S.ready = true; render(); return unlockSheet(); }
     const key = store('officeKey'); let p; try { p = await engine({ op: 'ping' }); }
-    catch (err) { if (S.office && officeStart.done) return;   // a re-ping already opened this tab while the first ping waited
+    catch (err) { if (officeStart.done) return;   // a re-ping already opened this tab while the first ping waited
       S.ready = true; render(); return unlockSheet(err.message === 'locked' ? '' : 'Couldn’t reach your engine: ' + err.message); }
     if (S.office && officeStart.done) return;   // a re-ping already opened this tab while the first ping waited
     return officeStart(p, key);

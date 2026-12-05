@@ -171,6 +171,47 @@ def main():
             check(te.evaluate('() => window.__loads') == 1 and len(listed(te)) > 0 and te.locator('#keyf').count() == 0, 'the password\'s answer opens the tab once (%s Sheet loads)' % te.evaluate('() => window.__loads'))
             check(not e10, 'no script errors in step 10' + ('' if not e10 else ': ' + e10[0][:200]))
             c10.close()
+
+            print('\n11. Two identities: a key nobody has verified never sends, drops or re-files A\'s clears')
+            c11 = b.new_context(viewport={'width': 1280, 'height': 800}); e11 = []; pa = c11.new_page(); pa.on('pageerror', lambda e: e11.append(str(e)))
+            pa.goto('http://localhost:%d/office/' % PORT); pa.wait_for_timeout(1500)
+            pa.fill('#keyf [name=k]', KEY); pa.locator('#keyf').evaluate('f => f.requestSubmit()'); pa.wait_for_timeout(4000)
+            mode = {'v': 'queue'}; heldB, sentB = [], []
+            def gate(route):
+                body = route.request.post_data or ''
+                try: j = json.loads(body)
+                except Exception: j = {}
+                if j.get('key') == 'key-B':
+                    if j.get('op') == 'ping': heldB.append(route)
+                    else: sentB.append(j.get('op')); route.abort()
+                elif mode['v'] == 'queue' and 'append_values' in body: route.abort()   # A has no signal for its clear
+                else: route.continue_()
+            pa.route('**/engine**', gate)
+            idA = listed(pa)[0]
+            pa.locator('[data-act="mdone"][data-id="%s"]' % idA).evaluate('b => b.click()'); pa.wait_for_timeout(1500)
+            qA = lambda: pa.evaluate("() => Object.keys(localStorage).filter(k => k.startsWith('ranch.doneq.op.')).map(k => JSON.parse(localStorage.getItem(k))).map(r => [r.id, r.scope])")
+            q0 = qA(); check([r[0] for r in q0] == [idA], 'A\'s clear waits on this laptop: ' + str(q0))
+            mode['v'] = 'open'
+            kick = "() => { window.dispatchEvent(new Event('online')); document.dispatchEvent(new Event('visibilitychange')); quietRefresh(); }"
+            # a: a stale sheet with B typed in, while A is signed in
+            pa.evaluate('() => unlockSheet()'); pa.fill('#keyf [name=k]', 'key-B'); pa.locator('#keyf').evaluate('f => f.requestSubmit()'); pa.wait_for_timeout(600)
+            check(pa.evaluate("() => localStorage.getItem('ranch.officeKey')") == KEY and not heldB and 'already signed in' in toast(pa), 'a stale sign-in sheet is refused: A stays signed in, B is never tried')
+            # b: another tab wrote B and its storage event hasn't landed here yet
+            pa.evaluate("() => localStorage.setItem('ranch.officeKey', 'key-B')"); pa.evaluate(kick); pa.wait_for_timeout(1500)
+            check(not sentB and qA() == q0 and idA not in hubdone(), 'delayed storage event: online, screen and refresh send nothing under B, and A\'s clear stays as it was')
+            for r in heldB: r.fulfill(status=200, content_type='application/json', body='{"ok":false,"reason":"locked"}')
+            heldB.clear(); pa.evaluate("() => localStorage.setItem('ranch.officeKey', '" + KEY + "')"); pa.wait_for_timeout(300)
+            # c: locked here, then B is entered and its answer is held
+            pa.evaluate("() => { localStorage.setItem('ranch.officeKey', ''); render(); unlockSheet(); }"); pa.wait_for_timeout(300)
+            pa.fill('#keyf [name=k]', 'key-B'); pa.locator('#keyf').evaluate('f => f.requestSubmit()'); pa.wait_for_timeout(500)
+            pa.evaluate(kick); pa.wait_for_timeout(1500)
+            check(len(heldB) == 1 and not sentB and qA() == q0 and idA not in hubdone(), 'B\'s sign-in held: one ping only; nothing else sent under B, A\'s clear untouched and not filed under B')
+            heldB[0].fulfill(status=200, content_type='application/json', body='{"ok":false,"reason":"locked"}'); heldB.clear(); pa.wait_for_timeout(800)
+            check(pa.locator('#keyf').count() == 1 and 'didn’t work' in pa.inner_text('#sheet'), 'B refused: the sheet says the password didn’t work')
+            pa.fill('#keyf [name=k]', KEY); pa.locator('#keyf').evaluate('f => f.requestSubmit()'); pa.wait_for_timeout(4500)
+            check(hubdone().count(idA) == 1 and qA() == [] and not sentB, 'A signs back in: A\'s clear goes up once and the queue is empty')
+            check(not e11, 'no script errors in step 11' + ('' if not e11 else ': ' + e11[0][:200]))
+            c11.close()
             check(not perr and not lerr, 'no script errors in either session' + ('' if not (perr or lerr) else ': ' + (perr + lerr)[0][:200]))
             b.close()
     finally:

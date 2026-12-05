@@ -167,8 +167,8 @@ const canDiscard = k => !INFLIGHT.has(k);
    lands, the old save can never land, so the discard holds everywhere. No timer decides anything. */
 const UNC = () => 'lc.unc.' + LID + '.' + NOTE_BIND.who + '.' + DESK_LINK_ID + '.';
 // A discard is its own key next to the receipt (lc.und.<same>.<save id>), written once and never written "false": no tab, reload or
-// late answer can write an older copy of the receipt over it. It goes only with its receipt, or when the same Discard tap that wrote
-// it couldn't record the rest (Codex, Dec 5, 2026).
+// late answer can write an older copy of the receipt over it. It outlives its receipt (see uncDrop); it goes only when the same Discard
+// tap that wrote it couldn't record the rest, or when Chris picks that very save's landed version (Codex, Dec 5, 2026).
 const UND = () => 'lc.und.' + LID + '.' + NOTE_BIND.who + '.' + DESK_LINK_ID + '.';
 const uncMarked = op => { try { return localStorage.getItem(UND() + op) === '1'; } catch (e) { return false; } };
 function uncMark(op) { try { localStorage.setItem(UND() + op, '1'); return localStorage.getItem(UND() + op) === '1'; } catch (e) { return false; } }
@@ -186,15 +186,16 @@ function uncAll() { const out = []; if (!NOTE_SYNC || !NOTE_BIND.who) return out
 const uncFor = k => uncAll().filter(u => u.k === k);
 function uncPut(u) { const key = UNC() + u.op, body = JSON.stringify({ v: 1, k: u.k, op: u.op, text: u.text, base: u.base, was: String(u.was || ''), at: u.at || Date.now(), discard: false, fence: !!u.fence, stuck: String(u.stuck || '') });
   try { localStorage.setItem(key, body); return localStorage.getItem(key) === body; } catch (e) { return false; } }
-function uncDrop(op) { try { localStorage.removeItem(UNC() + op); localStorage.removeItem(UND() + op); } catch (e) { } }
-// A discard mark whose receipt is gone (another tab's Discard marked it just as this tab dropped the receipt on a definite "not written"
-// answer, or a removal failed) is the discard Chris tapped for exactly that edit: it shows and hides nothing (labels, Start over and the
-// checks read receipts only), and if a tab still holding that save would send it again, it is discarded there instead (notePushNow), and
-// the mark goes with it. A mark whose save no tab holds any more stays, inert: no tab can prove another open tab isn't about to resend it.
+// A receipt ends on its answer; its discard mark doesn't. The mark is Chris's discard of exactly that save (that save id): another open
+// tab may still hold it and send it again, as it is or rebased under a new id, so the mark stays after its receipt is gone and every
+// tab that would send that save discards it instead (notePushNow). It shows and hides nothing (labels, Start over and the checks read
+// receipts only), and it is a few bytes; only the Discard tap that wrote it takes it back, if that tap couldn't record the rest
+// (Codex, Dec 5, 2026).
+function uncDrop(op) { try { localStorage.removeItem(UNC() + op); } catch (e) { } }
 /* ---------- A discarded save that had landed: its choice, kept on its own key (Codex, Dec 5, 2026) ----------
    When a save discarded here turns out to have landed and is still the shared version, Chris gets a choice. That choice is written to
-   lc.res.<listing>.<sign-in>.<Desk link>.<save id> (the field, both versions, their versions and save id), read back, and only then are
-   the save's receipt and discard mark removed; if this phone won't keep it, the receipt stays and the next check offers it again. It is
+   lc.res.<listing>.<sign-in>.<Desk link>.<save id> (the field, both versions, their versions and save id), read back, and only then is
+   the save's receipt removed (its discard mark stays); if this phone won't keep it, the receipt stays and the next check offers it again. It is
    outside any snapshot, so a closed tab, a failed snapshot write or another tab writing an older snapshot can't lose it: it is put back
    on screen when the Desk opens and on every check, until Chris picks on that choice itself, or a read taken after it was kept shows
    the shared record already past it. Each one is retired only by its own identity (save id and version, under this sign-in and Desk
@@ -299,7 +300,7 @@ async function uncSettle() {
         if (mine !== cur.text) {
           const o = { k: u.k, op: u.op, mine: mine, was: u.was, base: u.base, theirs: { text: cur.text, rev: cur.rev, saved: cur.saved, op: cur.op } }, kept = resPut(o);
           resApply(o, true); saveLocalNow();
-          if (!kept) continue;   // this phone wouldn't keep the choice: the receipt and its discard stay, and the next check offers it again
+          if (!kept) continue;   // this phone wouldn't keep the choice: the receipt stays (marked discarded), and the next check offers it again
         } else { if (!x) { x = m[u.k] = { rev: 0 }; syncSet(u.k, mine); } Object.assign(x, { rev: cur.rev, text: cur.text, at: cur.saved }); saveLocalNow(); }
       } else if (!u.discard && !u.fence && x && x.pending && x.op === u.op && syncGet(u.k) === u.text) {   // it landed: confirmed (a later version, if any, comes in with the read below)
         Object.assign(x, { rev: st.rev, text: u.text, pending: false, op: null, sent: null, at: cur.op === u.op ? cur.saved : Date.now() });
@@ -442,7 +443,8 @@ function jDrop(k, test) { jAll().forEach(e => { if (e.k === k && JSEEN.has(e.key
 function journalReplay(only, keep) {   // keep: after a pick, the value on screen stays; anything newer is offered next, never swapped in   // on open (and after a choice): anything the journal holds that the snapshot lost comes back, waiting to send
   if (NOTE_SYNC && !bindOk()) return;   // another sign-in now: nothing replayed onto this page
   const m = noteMeta(), by = {};
-  jAll().forEach(e => { if (!only || e.k === only) (by[e.k] = by[e.k] || []).push(e); });
+  jAll().forEach(e => { if (uncMarked(e.op)) { if (!isOffered(e.k, e.key)) jDel(e.key); return; }   // a save Chris discarded (any tab): never put back or offered
+    if (!only || e.k === only) (by[e.k] = by[e.k] || []).push(e); });
   Object.keys(by).forEach(k => {
     const x = m[k];
     const es = by[k].filter(e => { if (x && !x.pending && (x.rev || 0) > e.base && x.text === e.text) { jDel(e.key); return false; } return true; }).sort((a, b) => a.at - b.at);   // already confirmed
@@ -496,6 +498,18 @@ function sentHere(k, c) {   // 'self': a save this tab sent (perhaps answered la
   const t = (Array.isArray(s.tries) ? s.tries : []).find(t => t && t.op === c.op); return t ? (t.tab === JTAB ? 'self' : 'tab') : ''; }
 function keepHere(x, k) {   // the snapshot (best effort) and, for anything not yet confirmed, the journal entry that must exist
   saveLocalNow(); x.unsaved = !!(x.pending || x.refused || x.conflict) && !jHas(k, syncGet(k)); dirty = true; scheduleSave(); return !x.unsaved; }
+// A save Chris discarded in another tab, held here: its own journal entry goes and the field goes back to the last shared words, unless a
+// newer edit made here is on screen (that edit is his, untouched, and goes out under its own id). The mark stays (another tab may hold it too).
+// While that save's receipt is still open (no definite answer yet) it may already have landed: it says so, a new checklist item stays as
+// a removed line while it is checked (as Discard does), and the check that follows settles it (a landed one comes back as a choice).
+function discardedElsewhere(k, x, newer) { const m = noteMeta(), op = x.op || '', open = !!op && uncFor(k).some(u => u.op === op);
+  if (op) jDel(JOURNAL + op);
+  if (newer) Object.assign(x, { op: null, sent: null });
+  else { const was = syncGet(k), t0 = isTask(k) && !x.rev ? LC.taskOf(was) : null; x.replaced = [{ text: was, at: Date.now() }].concat(x.replaced || []).slice(0, 5);
+    if (isTask(k) && !x.rev && (!open || !t0)) { delete (L().dealTasks || {})[k]; delete m[k]; }
+    else { syncSet(k, t0 ? LC.taskLine('-', t0.text) : x.text || ''); Object.assign(x, { pending: false, op: null, sent: null, unsaved: false, conflict: null }); } }
+  saveLocalNow(); toast(open ? 'Discarded in another tab. It may already have reached your other devices; checking now.' : 'Discarded in another tab. It didn’t reach your other devices.');
+  if (open) setTimeout(() => notesPull(), 0); }
 async function notePushNow(k, again) {   // sends this device's value; keeps it here whatever happens
   if (!bindCheck()) return 'held';
   const m = noteMeta(), x = m[k] || (m[k] = { rev: 0 });
@@ -508,10 +522,7 @@ async function notePushNow(k, again) {   // sends this device's value; keeps it 
     saveLocalNow(); return 'skip'; }
   if (!x.op || x.sent !== text) { x.op = noteOp(); x.sent = text; }   // a save id always goes with exactly one text
   if (x.conflict && x.conflict.draft) return 'conflict';   // two tabs' drafts wait for Chris to pick
-  if (!uncFor(k).some(u => u.op === x.op) && uncMarked(x.op)) {   // discarded in another tab after its last answer ("not written"): never sent again
-    const op0 = x.op; x.replaced = [{ text: text, at: Date.now() }].concat(x.replaced || []).slice(0, 5); jDel(JOURNAL + op0);   // only that save's own entry
-    if (isTask(k) && !x.rev) { delete (L().dealTasks || {})[k]; delete m[k]; } else { syncSet(k, x.text || ''); Object.assign(x, { pending: false, op: null, sent: null, unsaved: false }); }
-    uncUnmark(op0); saveLocalNow(); toast('Discarded in another tab. It never reached your other devices.'); return 'skip'; }
+  if (uncMarked(x.op)) { discardedElsewhere(k, x, false); return 'skip'; }   // Chris discarded exactly this save (in another tab): never sent again, under any id
   // a replay copy: the words a kept choice on screen put back here, sent because of it (an edit typed while it was up clears it first)
   // words an untagged entry already holds (Chris typed them, here or in another tab) are his, never re-tagged as a copy, even when
   // they equal the kept choice's own words and the kept choice is put back on screen over them (follow-up to review, Dec 5, 2026)
@@ -528,6 +539,9 @@ async function notePushNow(k, again) {   // sends this device's value; keeps it 
   if ((r && r.notSent || definite(r, k, text, op)) && !(r && r.ok && uncMarked(op))) uncDrop(op);   // it never left, or the engine's own answer: written, or not written (written but discarded meanwhile in another tab: kept, so the next check offers the choice)
   else uncLater();   // no answer it can trust: it may have landed. Its status is read before it is sent again or called discarded
   if (r && r.reason === 'signin') return 'held';   // another sign-in now: this page's notes are put away, nothing settled
+  // discarded (in another tab) while it was out, and not written: the discard stands; never retried, rebased (N1, N2) or offered as a
+  // choice (written: its receipt stays and the next check offers the choice)
+  if (!(r && r.ok) && uncMarked(op)) { const nw = syncGet(k) !== text; jDel(JOURNAL + op); if (x.op === op) discardedElsewhere(k, x, nw); keepHere(x, k); return nw ? 'held' : 'skip'; }   // (a newer edit typed meanwhile has its own id and stays)
   const same = r && r.conflict && r.current && r.current.text === text && r.current.rev;   // the shared record already holds exactly this: nothing to choose
   const ok = LC.syncConfirmed(r, k, text, op), newer = syncGet(k) !== text;   // edited again while this one was out: that edit still waits
   if (ok || same) { Object.assign(x, { rev: ok ? r.rev : r.current.rev, text: text, pending: newer, op: null, sent: null, conflict: null, refused: null, at: ok ? Date.now() : r.current.saved || Date.now() });
@@ -537,7 +551,7 @@ async function notePushNow(k, again) {   // sends this device's value; keeps it 
     // nothing of anyone's is lost, so it goes again from that version, once, without asking (review N1, Dec 5, 2026)
     Object.assign(x, { rev: r.current.rev, op: null, sent: null }); keepHere(x, k); return notePushNow(k, true); }
   else if (r && r.conflict && !again && !newer && r.current && r.current.op && r.current.op !== op && r.current.rev === base + 1 && (x.rev || 0) === base && sentHere(k, r.current) === 'self'
-    && !uncFor(k).some(u => u.op === r.current.op && u.discard) && !resAll().some(o => o.k === k && o.op === r.current.op)) {
+    && !uncMarked(r.current.op) && !uncFor(k).some(u => u.op === r.current.op && u.discard) && !resAll().some(o => o.k === k && o.op === r.current.op)) {
     // the one version since this edit's own is this tab's own earlier save of the same field (it timed out, then landed): this newer
     // edit replaces it, so it goes again from that version, once, without asking; nothing of anyone else's is in between (review N2)
     Object.assign(x, { rev: r.current.rev, text: r.current.text, at: r.current.saved || Date.now(), op: null, sent: null }); keepHere(x, k); return notePushNow(k, true); }
@@ -935,7 +949,8 @@ Object.assign(A, {
       syncToast(await notePush(k), k); render(); return; }
     jDrop(k, e => !isOffered(k, e.key));   // Chris chose the shared version: the drafts this tab showed are set aside (kept in replaced)
     x.replaced = [{ text: syncGet(k), at: Date.now() }].concat(x.replaced || []).slice(0, 5);   // the version set aside stays on this device
-    const c = x.conflict; syncSet(k, c.text); Object.assign(x, { rev: c.rev, text: c.text, at: c.saved, pending: false, op: null, sent: null, conflict: null }); saveLocalNow(); resDone(k, c, x);   // a lost write here only means the next read takes the same version
+    const c = x.conflict; syncSet(k, c.text); Object.assign(x, { rev: c.rev, text: c.text, at: c.saved, pending: false, op: null, sent: null, conflict: null }); saveLocalNow(); resDone(k, c, x);
+    if (c.op && uncMarked(c.op)) uncUnmark(c.op);   // he chose that very save's landed version: its discard no longer stands   // a lost write here only means the next read takes the same version
     dirty = true; scheduleSave(); render(); toast('Using the version from your other device.'); },
 });
 Object.assign(A, {

@@ -197,9 +197,9 @@ if (typeof window !== 'undefined' && window.addEventListener) window.addEventLis
 // ping failed). Tried again on coming back online, on coming back to the screen and on every quiet refresh until it answers. The answer
 // counts only if the key is still the one it was asked with; a key that changed while it waited is asked about next. A "locked" answer
 // asks for the password only if it was about the key still stored (engine() forgets that key itself).
-function officeRePing() { if (!S.officeMode || S.office || !store('officeKey') || officeRePing.busy || (typeof unlockSheet !== 'undefined' && unlockSheet.busy)) return Promise.resolve(false);   // a password being tried has the floor: its answer opens the tab
+function officeRePing() { if (!S.officeMode || (S.office && store('officeKey') === S.officeKeyOk) || !store('officeKey') || officeRePing.busy || (typeof unlockSheet !== 'undefined' && unlockSheet.busy)) return Promise.resolve(false);   // bound = signed in AND the stored key is the one the engine accepted; a key that moved without a storage event (Back from /desk, a missed event) is checked again. A password being tried has the floor: its answer opens the tab
   const key = store('officeKey'); officeRePing.busy = true;
-  return engine({ op: 'ping' }).then(p => { if (store('officeKey') !== key || S.office) return false;
+  return engine({ op: 'ping' }).then(p => { if (store('officeKey') !== key || (S.office && S.officeKeyOk === store('officeKey'))) return false;
       if (S.officeMode && !caps.mcp) { officeSignedIn(); return officeStart(p, key); }   // this tab never finished opening (offline at open, or still at Sign in): open it now
       S.office = p; S.officeKeyOk = key; doneTick++;
       officeSignedIn(); if (typeof render === 'function') render(); flushDone(); return true; },
@@ -2797,7 +2797,7 @@ async function runProposal(i, j, kind, btn) {
 const ENGINE = 'https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_TPJ3DIXYYRiLP7RiNlBvv5HfQMxfy82jS88ihRab7Duu/exec';
 async function engine(body) {   // a "locked" answer forgets the key and redraws at once, so stale sign-in lines and buttons go
   const key = store('officeKey'); if (!key) throw new Error('locked');
-  if (body.op !== 'ping' && key !== S.officeKeyOk) throw new Error('Your sign-in is being checked. Try again in a moment.');   // only a ping may use a key the engine hasn't accepted yet
+  if (body.op !== 'ping' && key !== S.officeKeyOk) { officeRePing(); throw new Error('Your sign-in is being checked. Try again in a moment.'); }   // only a ping may use a key the engine hasn't accepted yet
   const r = await fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'office', key }, body)) });
   const j = await r.json(); if (!j.ok) { if (j.reason === 'locked' && store('officeKey') === key) { store('officeKey', ''); if (typeof render === 'function') setTimeout(render, 0); } throw new Error(j.reason || 'Engine error'); } return j;
 }

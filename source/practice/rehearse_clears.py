@@ -212,6 +212,24 @@ def main():
             check(hubdone().count(idA) == 1 and qA() == [] and not sentB, 'A signs back in: A\'s clear goes up once and the queue is empty')
             check(not e11, 'no script errors in step 11' + ('' if not e11 else ': ' + e11[0][:200]))
             c11.close()
+
+            print('\n12. Back from the desk: a page that missed the key change checks the new key and keeps working')
+            c12 = b.new_context(viewport={'width': 1280, 'height': 800}); e12 = []; pm = c12.new_page(); pm.on('pageerror', lambda e: e12.append(str(e)))
+            pm.goto('http://localhost:%d/office/' % PORT); pm.wait_for_timeout(1500)
+            pm.fill('#keyf [name=k]', KEY); pm.locator('#keyf').evaluate('f => f.requestSubmit()'); pm.wait_for_timeout(4000)
+            # the restored page: still signed in, its verified key the old one, the new valid key stored by the desk's sign-in
+            stale = "() => { S.officeKeyOk = 'old-key-before-the-desk-sign-in'; }"
+            pm.evaluate(stale); check(pm.evaluate('() => doneScope()') == '', 'the restored page does not act on the unchecked key')
+            pm.evaluate("() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))"); pm.wait_for_timeout(2500)
+            check(pm.evaluate('() => S.officeKeyOk') == KEY and pm.evaluate('() => doneScope()') != '', 'pageshow from the back cache checks the stored key and binds it')
+            pm.evaluate(stale)
+            got = pm.evaluate("() => tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: \"'Hub done'!A1:D1\" }).then(() => 'ok', e => e.message)"); pm.wait_for_timeout(2500)
+            check('being checked' in got and pm.evaluate('() => S.officeKeyOk') == KEY, 'a background call in that state waits, starts the check itself, and the tab binds: ' + got)
+            idM = listed(pm)[0]
+            pm.locator('[data-act="mdone"][data-id="%s"]' % idM).evaluate('b => b.click()'); pm.wait_for_timeout(1500)
+            check(idM in hubdone() and 'being checked' not in toast(pm), 'a clear right after goes up, with no "being checked" message')
+            check(not e12, 'no script errors in step 12' + ('' if not e12 else ': ' + e12[0][:200]))
+            c12.close()
             check(not perr and not lerr, 'no script errors in either session' + ('' if not (perr or lerr) else ': ' + (perr + lerr)[0][:200]))
             b.close()
     finally:

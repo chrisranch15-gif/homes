@@ -239,11 +239,14 @@ try:
         A.unroute('**/engine'); A.route('**/engine', lambda r: r.abort())   # the other sign-in never reaches the engine in this practice
         real_key = pa.evaluate("() => localStorage.getItem('ranch.officeKey')"); pa.evaluate("() => localStorage.setItem('ranch.officeKey', 'practice-other-office-key')")
         reopen(pa); ob = pa.locator('#dealwork [data-orphans]')
-        check(ob.count() > 0 and ob.get_attribute('data-orphans') == '1' and 'under a different sign-in or Desk link' in ob.inner_text() and 'Open the Desk with that sign-in and link' in ob.inner_text()
+        # receipts kept under the first sign-in for saves with no journal entry left (an earlier save whose fate is still unknown) count too, once each
+        ux = pa.evaluate("() => { const ks = Object.keys(localStorage), j = new Set(ks.filter(k => k.indexOf('lc.op.L-19917.') === 0).map(k => k.split('.').pop())); return ks.filter(k => k.indexOf('lc.unc.L-19917.') === 0).map(k => k.split('.').pop()).filter(o => !j.has(o)).length; }")
+        print('   receipts under the first sign-in with no journal entry:', ux)
+        check(ob.count() > 0 and ob.get_attribute('data-orphans') == str(1 + ux) and 'under a different sign-in or Desk link' in ob.inner_text() and 'Open the Desk with that sign-in and link' in ob.inner_text()
               and vs not in ob.inner_text() and pa.locator('[data-act="orphan-copy"], [data-act="orphan-discard"], [data-orphan]').count() == 0 and jcount(pa) == 1,
               'under another sign-in: only a count and how to get it back; no words, no Copy, no Discard, the entry untouched')
         pa.evaluate("() => localStorage.setItem('lc.op.L-19917.op-practice-broken', '{not json')")
-        reopen(pa); check(pa.locator('#dealwork [data-orphans]').get_attribute('data-orphans') == '2' and jcount(pa) == 2, 'an entry that can’t be read is counted too, and left alone')
+        reopen(pa); check(pa.locator('#dealwork [data-orphans]').get_attribute('data-orphans') == str(2 + ux) and jcount(pa) == 2, 'an entry that can’t be read is counted too, and left alone')
         pa.evaluate("k => localStorage.setItem('ranch.officeKey', k)", real_key); A.unroute('**/engine'); A.route('**/engine', cutsave); reopen(pa)
         check(pa.locator('#dealwork [data-orphans]').get_attribute('data-orphans') == '1' and local_note(pa) == vs and vs in W(pa) and pa.locator('#dealwork [data-note-held] [data-act="note-discard"]').count() > 0,
               'back under the first sign-in: the edit is its own again, waiting to send, with Discard; only the unreadable one is still just counted')
@@ -490,6 +493,75 @@ try:
         check(note('dealNote')[3] == g and g in ct and gv in ct and ukeys(pa) == 0, 'P1b: the next check finds it landed: a choice, the Sheet untouched')
         conflict(pa).locator('[data-act="note-take"]').click(); pa.wait_for_timeout(1500)
 
+        print('4l. A discard this phone can’t record changes nothing; a success-shaped answer that doesn’t match is not taken as one')
+        uncs = lambda pg: pg.evaluate("() => Object.keys(localStorage).filter(k => k.indexOf('lc.unc.') === 0).sort().map(k => localStorage.getItem(k))")
+        q = 'Practice P1-2 save whose discard this phone can’t record.'
+        A.route('**/engine', after_send('abort')); save_fast(pa, q); pa.wait_for_timeout(2500); A.unroute('**/engine')
+        u0, j0 = uncs(pa), jcount(pa)
+        check(len(u0) == 1 and note('dealNote')[3] == q and j0 >= 1, 'P1-2: a save landed with its answer lost: one receipt, its journal entry kept')
+        for mode, word in (('throw', 'storage full'), ('readback', 'read-back differs')):
+            pa.evaluate("""m => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.unc.') === 0) { if (m === 'throw') throw new Error('QuotaExceededError'); return s.call(this, k, String(v).replace('"discard":true', '"discard":false').replace('"at":', '"at":1,"x":')); } return s.call(this, k, v); }; }""", mode)
+            pa.locator('#dealwork [data-note-held] [data-act="note-discard"]:visible').click(); pa.wait_for_timeout(800)
+            bt = pa.inner_text('body'); held_ok = pa.locator('#dealwork [data-note-held]').count() > 0; lq = local_note(pa); jn = jcount(pa)
+            pa.evaluate("() => { Storage.prototype.setItem = window.__keep; }")
+            un = uncs(pa)
+            if mode == 'readback':   # the bad write is put back to the receipt as it was
+                pa.evaluate("u => { const o = JSON.parse(u); localStorage.setItem(Object.keys(localStorage).find(k => k.indexOf('lc.unc.') === 0), u); }", u0[0]); un2 = uncs(pa)
+            else: un2 = un
+            check('Couldn’t record that on this phone. Nothing was discarded.' in bt and q in W(pa) and held_ok and lq == q and jn == j0 and un2 == u0 and all('"discard":true' not in x for x in un) and note('dealNote')[3] == q,
+                  'P1-2 (%s): “Couldn’t record that on this phone. Nothing was discarded.”: the edit, its journal entry and its receipt are as they were, still “will sync”' % word)
+        reopen(pa); nudge(pa)
+        check(synced(pa) and note('dealNote')[3] == q and ukeys(pa) == 0, 'P1-2: after a reload its status says it landed: “Saved across devices”, its receipt goes')
+        for bad, word in (({'text': 'Practice wrong words.'}, 'other words'), ({'op': 'op-not-this-one'}, 'another save id'), ({'note': 'homeBookNote'}, 'another field'), (None, 'no record')):
+            w = 'Practice P1-2 save answered ok with %s.' % word; v = vers()
+            def fake_for(bad):
+              def fake(r):
+                if not is_save(r): return r.continue_()
+                r.fetch(); d0 = json.loads(r.request.post_data); rec = {'note': d0.get('note'), 'text': d0.get('text'), 'op': d0.get('opId'), 'rev': 99}
+                body = {'ok': True, 'rev': 99, 'saved': 1}
+                if bad is not None: rec.update(bad); body['record'] = rec
+                r.fulfill(status=200, content_type='application/json', body=json.dumps(body))
+              return fake
+            A.route('**/engine', fake_for(bad)); save_fast(pa, w); pa.wait_for_timeout(2500); A.unroute('**/engine')
+            check(ukeys(pa) == 1 and pa.locator('#dealwork [data-note-synced]').count() == 0 and pa.locator('#dealwork [data-note-held]').count() > 0 and note('dealNote')[3] == w,
+                  'P1-2 (ok with %s): not taken as an answer: its receipt is kept, “will sync”, never “Saved across devices”' % word)
+            nudge(pa)
+            check(synced(pa) and ukeys(pa) == 0 and vers() == v + 1 and note('dealNote')[3] == w, 'P1-2 (ok with %s): the next check reads its status: it landed once, now “Saved across devices”' % word)
+
+        print('4m. Checks the office keeps refusing stop on their own and say so; the same words written back elsewhere need no choice (N4, N1)')
+        stq = []
+        no_status = lambda r: (stq.append(1), r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False, 'hold': True, 'reason': 'Desk notes are turned off.'}))) if '"action":"status"' in (r.request.post_data or '') else (r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False, 'hold': True, 'reason': 'Desk notes are turned off.'})) if is_save(r) else r.continue_())
+        q4, q4b = 'Practice N4 save whose checks the office keeps refusing.', note('dealNote')[3]
+        A.route('**/engine', after_send('abort')); save_fast(pa, q4); pa.wait_for_timeout(2500); A.unroute('**/engine')
+        A.route('**/engine', no_status); pa.locator('#dealwork [data-note-held] [data-act="note-discard"]:visible').click(); pa.wait_for_timeout(2500)
+        for _ in range(3): nudge(pa)
+        un4 = pa.locator('#dealwork [data-note-unchecked]')
+        check(un4.count() > 0 and 'couldn’t confirm' in un4.inner_text() and un4.locator('[data-act="notes-recheck"]').count() > 0 and pa.locator('#dealwork [data-note-synced]').count() == 0,
+              'N4: after three refusals the discard says the office couldn’t confirm it, with Check again; never “synced” and not “checking…” forever')
+        n0 = len(stq); pa.wait_for_timeout(70000)
+        check(len(stq) == n0, 'N4: and it isn’t polled every minute any more (%d checks in 70 s)' % (len(stq) - n0))
+        reopen(pa); check(pa.locator('#dealwork [data-note-unchecked]').count() > 0, 'N4: reopened while the office still refuses: still marked, still with Check again')
+        A.unroute('**/engine'); pa.locator('#dealwork [data-note-unchecked] [data-act="notes-recheck"]').click(); pa.wait_for_timeout(4000)
+        ct = conflict(pa).inner_text() if conflict(pa).count() else ''
+        check(q4 in ct and q4b in ct and pa.locator('#dealwork [data-note-unchecked]').count() == 0, 'N4: Check again, once the office answers: it had landed, so it’s a choice, never undone on its own')
+        conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)
+        check(note('dealNote')[3] == q4b and synced(pa) and ukeys(pa) == 0, 'N4: Keep mine everywhere settles it')
+        q5, q5b = 'Practice N4 save discarded where the office refuses the write-back.', note('dealNote')[3]
+        A.route('**/engine', cutsave); save_fast(pa, q5); pa.wait_for_timeout(2500); A.unroute('**/engine')
+        fq = []
+        rows_no = lambda r: (fq.append(1), r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False, 'refused': True, 'code': 'rows', 'reason': 'The Desk notes tab is full.'}))) if is_save(r) else r.continue_()
+        A.route('**/engine', rows_no); pa.locator('#dealwork [data-note-held] [data-act="note-discard"]:visible').click(); pa.wait_for_timeout(3000)
+        nudge(pa); nudge(pa)
+        check(len(fq) == 1 and pa.locator('#dealwork [data-note-unchecked]').count() > 0 and note('dealNote')[3] == q5b, 'N4: a write-back the office refuses (rows) is tried once, not again on its own; the discard is marked, Check again offered (%d write-backs)' % len(fq))
+        A.unroute('**/engine'); pa.locator('#dealwork [data-note-unchecked] [data-act="notes-recheck"]').click(); pa.wait_for_timeout(4000)
+        check(note('dealNote')[3] == q5b and synced(pa) and ukeys(pa) == 0 and conflict(pa).count() == 0, 'N4: Check again once the office takes it: the discard holds everywhere, “Saved across devices”')
+        desk(pb); r1 = note('dealNote'); same1 = r1[3]
+        restart(lambda s: [r.__setitem__(4, int(r[4]) + 1) or r.__setitem__(7, 'op-elsewhere-n1-0001') for r in s['Desk notes'][1:] if r[2] == 'dealNote'])
+        n1w = 'Practice N1 laptop edit from the words the other device wrote back.'; write(pb, n1w)
+        check(note('dealNote')[3] == n1w and int(note('dealNote')[4]) == int(r1[4]) + 2 and pb.locator('#dealwork [data-note-conflict]').count() == 0 and synced(pb),
+              'N1: the shared record moved on with the same words this edit started from: sent again from that version, no choice')
+        nudge(pa)
+
         print('4j. A choice is named by save id, never by matching words (S13)')
         t8 = 'Practice S13 order the pre-inspection'; add(pa, t8); desk(pb); k8 = item(t8)[2]
         A.route('**/engine', cutsave); tick(pa, t8); row(pa, t8).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(2000)   # the phone, offline: checks it, then removes it
@@ -641,6 +713,63 @@ try:
         check(u2 in bt and r0[3] == u2 and cvers() == v0 + 1 and 'Two versions' not in bt and u1 in [x[4] for x in history() if x[3] == 'closingNote'],
               'rolled back to the live Desk: it still has its note, sends it, and it lands once (no second version, no choice); the confirmed one is in history (v%s)' % r0[4])
         shutil.copy(NEW, root + '/desk/index.html'); Ux.close()
+
+        print('8e. What an earlier Desk kept is count-only until the engine confirms this sign-in for this home (P1-1)')
+        Gx, pg8, eg = session(False); gseen = []
+        Gx.on('request', lambda r: gseen.append((r.url or '') + '\n' + (r.post_data or '')))
+        desk(pg8)
+        LG = {'dealNote': 'Practice LEGACY-P1 deal note, A only.', 'closingNote': 'Practice LEGACY-P1 closing note, A only.', 'homeBookNote': 'Practice LEGACY-P1 home book note, A only.'}
+        LGT = 'Practice LEGACY-P1 checklist item, A only'
+        pg8.evaluate("""([f, t]) => { const s = JSON.parse(localStorage.getItem('lc.state')); Object.values(s.tenants).forEach(x => { const l = x.listings['L-19917']; if (!l) return; Object.assign(l, f); l.dealTasks = Object.assign({}, l.dealTasks || {}, { 'task-legacyp1001': '[ ] ' + t }); }); localStorage.setItem('lc.state', JSON.stringify(s)); }""", [LG, LGT])
+        secrets = list(LG.values()) + [LGT]
+        def lraw(pg):
+            ls = [t0['listings']['L-19917'] for t0 in json.loads(lstate(pg) or '{}').get('tenants', {}).values() if 'L-19917' in t0.get('listings', {})]
+            return json.dumps([[l.get(f) for f in ('dealNote', 'closingNote', 'homeBookNote')] + [(l.get('dealTasks') or {}).get('task-legacyp1001')] for l in ls])
+        was8 = lraw(pg8)
+        check(all(x in was8 for x in secrets), 'an earlier Desk’s storage holds a deal, closing and home book note and a checklist item, never sent')
+        def tapv(pg, act, v): pg.evaluate("([a, v]) => { const b = document.createElement('button'); b.dataset.act = a; b.dataset.v = v; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }", [act, v]); pg.wait_for_timeout(1500)
+        def leaked(pg): return [x for x in secrets if x in pg.evaluate("() => document.documentElement.outerHTML")]
+        restart(lambda s: [r.__setitem__(6, 'https://claude.ai/artifact/AnotherDeskLink0001#desk') for r in s['Listings'][1:] if r[0] == ADDR], props={'OFFICE_KEY': KEYB})
+        pg8.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEYB); at8 = len(gseen)
+        desk(pg8); nudge(pg8)
+        lk = pg8.locator('#dealwork [data-legacy-locked]')
+        check(lk.count() == 1 and lk.get_attribute('data-legacy') == '4' and pg8.locator('[data-legacy-offer]').count() == 0 and not leaked(pg8) and 'Open the Desk for that home while signed in to your office' in lk.inner_text(),
+              'B (a valid sign-in, not this home’s): four kept changes are only counted; none of their words are on the page, no Copy, no Use (%s)' % leaked(pg8))
+        for v in ('dealNote', 'closingNote', 'homeBookNote', 'task-legacyp1001'):
+            for act in ('legacy-copy', 'legacy-use', 'legacy-drop'): tapv(pg8, act, v)
+        bt8 = pg8.inner_text('body')
+        check(not leaked(pg8) and 'didn’t confirm this sign-in for this home' in bt8 and pg8.locator('#dealwork [data-legacy-locked]').count() == 1, 'B: Copy, Use and Discard (forced) each ask the engine first, show no words, send nothing and change nothing')
+        for h in ('#closing-book', '#home-book', '#desk'):
+            pg8.goto(U + '/desk/' + h); pg8.wait_for_timeout(2500)
+            check(not leaked(pg8), 'B: the %s page shows none of them' % h)
+        reopen(pg8); nudge(pg8)
+        check(pg8.locator('#dealwork [data-legacy-locked]').count() == 1 and not leaked(pg8), 'B, re-opened: still count-only')
+        check(not any(x in q0 for q0 in gseen[at8:] for x in secrets) and lraw(pg8) == was8, 'B: no request carries them (%d requests), and the earlier Desk’s storage still holds all four exactly as it was' % len(gseen[at8:]))
+        restart(lambda s: [r.__setitem__(6, DESKCELL) for r in s['Listings'][1:] if r[0] == ADDR], props={'OFFICE_KEY': KEY})
+        pg8.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEY); pa.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEY)
+        desk(pg8); nudge(pg8)
+        lo8 = pg8.locator('#dealwork [data-legacy-offer]')
+        check(lo8.count() == 4 and all(x in pg8.inner_text('#dealwork') for x in secrets) and pg8.locator('[data-legacy-locked]').count() == 0,
+              'signed in as A, this home’s office: once the engine confirms it, all four are shown with Copy, Use this and Discard')
+        pg8.locator('#dealwork [data-legacy-offer="dealNote"] [data-act="legacy-copy"]').click(); pg8.wait_for_timeout(1500)
+        bt8 = pg8.inner_text('body')
+        check('Copied' in bt8 or LG['dealNote'] in pg8.evaluate("() => [...document.querySelectorAll('textarea')].map(t => t.value).join('\\n')"), 'A: Copy gives the deal note')
+        pg8.keyboard.press('Escape'); desk(pg8); nudge(pg8)
+        n3 = 'Practice N3 deal note edited here, not sent yet.'; n3b = note('dealNote')[3]
+        Gx.route('**/engine', cutsave); write(pg8, n3); Gx.unroute('**/engine')
+        pg8.locator('#dealwork [data-legacy-offer="dealNote"] [data-act="legacy-use"]').click(); pg8.wait_for_timeout(2500)
+        check('Finish the other change' in pg8.inner_text('body') and local_note(pg8) == n3 and note('dealNote')[3] == n3b and pg8.locator('#dealwork [data-legacy-offer="dealNote"]').count() == 1,
+              'N3: “Use this” over an edit that hasn’t synced yet changes nothing: the edit stays, the offer stays, nothing is sent')
+        nudge(pg8); check(note('dealNote')[3] == n3, 'N3: and that edit then syncs as usual')
+        pg8.locator('#dealwork [data-legacy-offer="task-legacyp1001"] [data-act="legacy-use"]').click(); pg8.wait_for_timeout(3500)
+        check(item(LGT) is not None and item(LGT)[3] == '[ ] ' + LGT and pg8.locator('#dealwork [data-legacy-offer]').count() == 3 and lraw(pg8) == was8,
+              'A: “Use this” sends the checklist item once under A; the other three stay offered; the earlier Desk’s storage is unchanged')
+        shutil.copy(LIVE, root + '/desk/index.html'); cb(pg8)
+        check(lraw(pg8) == was8 and LG['closingNote'] in pg8.inner_text('body'), 'rolled back to the live Desk under A: its own copy of all four is still there, and it shows its closing note')
+        shutil.copy(NEW, root + '/desk/index.html'); desk(pg8); nudge(pg8)
+        check(pg8.locator('#dealwork [data-legacy-offer]').count() >= 1 and pg8.locator('[data-legacy-locked]').count() == 0, 'back on this build under A: what wasn’t used is still offered')
+        check(not eg, 'no script errors in the A-to-B session' + (': ' + eg[0][:200] if eg else ''))
+        Gx.close()
 
         print('9. No outward action')
         log = json.loads(urllib.request.urlopen(U + '/__practice/log').read())

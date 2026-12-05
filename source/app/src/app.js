@@ -135,7 +135,7 @@ function loadLocal() { try { const s = localStorage.getItem('lc.state'); return 
 async function connect() {
   const got = await Promise.all(['user', 'sample', 'downloads', 'db', 'mcp'].map(n => claude.use(n).catch(() => null)));
   caps.user = got[0]; caps.sample = got[1]; caps.downloads = got[2]; caps.db = got[3]; caps.mcp = got[4];
-  if (!caps.db && NOTE_SYNC) { notesPull(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') notesPull(); }); window.addEventListener('online', () => notesPull()); }   // web Desk: notes and the deal checklist from your other devices; anything waiting here goes when the connection returns
+  if (!caps.db && NOTE_SYNC) { journalReplay(); render(); notesPull(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') notesPull(); }); window.addEventListener('online', () => notesPull()); }   // web Desk: notes and the deal checklist from your other devices; anything waiting here goes when the connection returns
   if (caps.db) {
     const timer = setTimeout(() => {}, 10000);
     remoteUnsub = caps.db.doc('concierge/state').onSnapshot(snap => {

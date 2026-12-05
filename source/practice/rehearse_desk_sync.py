@@ -114,7 +114,7 @@ try:
         n7, n8 = 'Practice quick edit one.', 'Practice quick edit two, right after.'
         save_fast(pa, n7); pa.wait_for_timeout(150); save_fast(pa, n8); pa.wait_for_timeout(60); pa.reload(); pa.wait_for_timeout(4500)
         check(local_note(pa) == n8 and note('dealNote')[3] == n8 and n8 in W(pa) and synced(pa), 'two quick edits then an instant reload: the second one is what the phone and the Sheet hold (Sheet v%s)' % note('dealNote')[4])
-        A.set_offline(True); pa.evaluate("() => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (k === 'lc.state') throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }")
+        A.set_offline(True); pa.evaluate("() => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.') === 0) throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }")
         n9 = 'Practice note this browser refuses to keep.'; save_fast(pa, n9); pa.wait_for_timeout(1500)
         un = pa.locator('#dealwork [data-note-unsaved="dealNote"]')
         check(un.count() > 0 and 'Not saved on this phone' in un.inner_text() and un.locator('[data-act="note-copy"]').count() > 0 and pa.locator('#dealwork [data-note-held]').count() == 0 and n9 in W(pa),
@@ -150,6 +150,29 @@ try:
         check(local_note(pa) == n12 and n12 in W(pa) and pa.locator('#dealwork [data-note-held], #dealwork [data-here-only]').count() > 0, 'the offline edit is still there and still waiting')
         A.set_offline(False); pa.evaluate("() => window.dispatchEvent(new Event('online'))"); pa.wait_for_timeout(3000)
         check(note('dealNote')[3] == n12 and synced(pa), 'back online it is sent; then nothing holds Start over back')
+        print('4c. Two tabs of the Desk in the same browser, saving while offline')
+        jcount = lambda pg: pg.evaluate("() => Object.keys(localStorage).filter(k => k.indexOf('lc.op.') === 0).length")
+        cutsave = lambda r: r.abort() if is_save(r) else r.continue_()
+        pa2 = A.new_page(); pa2.on('pageerror', lambda e: ea.append(str(e))); desk(pa2)
+        A.route('**/engine', cutsave)
+        nA, nB, tB = 'Practice note from tab one.', 'Practice note from tab two.', 'Practice item from tab two'
+        save_fast(pa, nA); pa.wait_for_timeout(300); add(pa2, tB); save_fast(pa2, nB)
+        pa.wait_for_timeout(1500); pa2.wait_for_timeout(1500)   # both tabs' 700 ms whole-Desk saves have fired; the later one wrote over the other
+        check(jcount(pa) >= 3, 'each unsent change has its own journal entry (%d)' % jcount(pa))
+        pa.close(); pa2.close()
+        pa = A.new_page(); pa.on('pageerror', lambda e: ea.append(str(e))); pa.goto(U + '/desk/#desk'); pa.wait_for_timeout(3500); pa.wait_for_selector('#dealwork', timeout=15000)
+        cf = pa.locator('#dealwork [data-note-conflict="dealNote"]')
+        check(cf.count() > 0 and nA in cf.inner_text() and nB in cf.inner_text() and 'another tab' in cf.inner_text(), 'reopened: the two tabs’ different notes are both there, as an explicit choice')
+        check(row(pa, tB).count() > 0 and 'will sync' in row(pa, tB).inner_text(), 'the other tab’s new item is back too, waiting to send')
+        check(note('dealNote')[3] == n12 and item(tB) is None, 'nothing reached the Sheet while saves were failing')
+        j0 = jcount(pa); pa.evaluate("() => { const b = document.createElement('button'); b.dataset.act = 'tone'; b.dataset.v = 'celebratory'; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }"); pa.wait_for_timeout(1500)   # an unrelated change and its whole-Desk save
+        tap('sim-reset'); tap('close'); tap('reset-yes'); tap('close')
+        check(jcount(pa) == j0 and pa.locator('#dealwork [data-note-conflict="dealNote"]').count() > 0, 'an ordinary save and a Start over attempt leave every journal entry in place (%d)' % jcount(pa))
+        A.unroute('**/engine', cutsave); pa.evaluate("() => window.dispatchEvent(new Event('online'))"); pa.wait_for_timeout(3000)
+        check(item(tB) and item(tB)[3] == '[ ] ' + tB and note('dealNote')[3] == n12, 'back online: the item syncs; the note waits for the choice')
+        pa.locator('#dealwork [data-note-conflict="dealNote"] [data-act="note-keep"]').click(); pa.wait_for_timeout(3000)
+        check(note('dealNote')[3] == nB and synced(pa) and jcount(pa) == 0, 'Keep this one sends it; every journal entry is gone once confirmed')
+        tap('sim-reset'); check(pa.locator('[data-reset-blocked]').count() == 0, 'with nothing waiting, Start over is no longer paused'); tap('close')
         t5 = 'Practice item removed offline'; add(pa, t5); k5 = item(t5)[2]
         A.route('**/engine', lambda r: r.abort() if is_save(r) else r.continue_())
         row(pa, t5).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(1500)

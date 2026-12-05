@@ -190,7 +190,10 @@ function doneIds() { const sheet = S.sheet && S.sheet.done, scope = doneScope(),
    office on it ("unknown") is never sent on its own; it waits for a tap: Send as <who> or Remove. */
 const DONEQ_MAX = 500, doneMem = [], doneSubj = {};
 let doneTick = 0;   // bumps on every change to this device's clears, here or in another tab (storage event), so doneIds rebuilds
-if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('storage', e => { if (!e.key || /^ranch\.(doneq|done\.)/.test(e.key)) doneTick++; });
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('storage', e => { if (!e.key || /^ranch\.(doneq|done\.)/.test(e.key)) doneTick++;
+  // the office key changed in another tab: who this tab is signed in as is unknown until the engine says again, so nothing clears or sends meanwhile
+  if (e.key === 'ranch.officeKey' && S.officeMode) { S.office = null; doneTick++; if (typeof render === 'function') render();
+    if (store('officeKey')) engine({ op: 'ping' }).then(p => { S.office = p; doneTick++; render(); flushDone(); }).catch(() => render()); } });
 // doneHash only keeps one sign-in's clears apart from another's on this device: a UI partition, never an authorization boundary.
 // Who may write to the Sheet is decided by the engine and the Sheet's own sign-in.
 function doneHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
@@ -245,7 +248,9 @@ function doneRemoveTap(b, kind) { const scope = doneScope(); if (!scope) { b.rem
   b.dataset.sure = '1'; b.dataset.ops = JSON.stringify(now); b.dataset.scope = scope; b.textContent = 'Tap again to remove ' + now.length; }
 // '' when clears can be made here; otherwise why not, said plainly. Nothing is cleared on cached data with nobody signed in.
 function doneBlocked() { return doneScope() ? '' : S.officeMode ? 'Sign in to your office first. Nothing was cleared.' : 'Reconnect your accounts in Claude first. Nothing was cleared.'; }
-function markDone(m, how) { const no = doneBlocked(); if (no) { toast(no); return false; } doneLocal(m.id); return doneWrite([nowStamp(), m.id, how, m.subject]); }
+// A clear hides its item through its own saved record (or, for this visit only, the record held in memory). The id goes on this
+// list kept on this device only once the Sheet has confirmed it, so a clear the device couldn't keep is never hidden for good after a reload.
+function markDone(m, how) { const no = doneBlocked(); if (no) { toast(no); return false; } return doneWrite([nowStamp(), m.id, how, m.subject]); }
 // "I started this job" markers (launch, fresh posts) are not queued: if the write fails, the job's own start most likely failed too,
 // and another device seeing no marker is what lets it start the job itself.
 function markStarted(m, how) { doneLocal(m.id); append('Hub done', [[nowStamp(), m.id, how, m.subject]]).catch(() => { }); }
@@ -272,7 +277,7 @@ async function doneOps() { const p = await tool('Google Sheets', 'get_values', {
 async function flushDone(fresh, kept) {
   if (flushDone.busy) { if (fresh) (flushDone.fresh = flushDone.fresh || []).push([fresh, kept]); else flushDone.again = true; return false; }   // a fresh clear still gets its word once this run ends
   const scope = doneScope(), { mine } = donePending(); let ok = [];
-  const same = () => doneScope() === scope;   // checked after every wait: a sign-out or a different sign-in stops the run, nothing sent or dropped
+  const key = store('officeKey'), same = () => doneScope() === scope && store('officeKey') === key;   // checked after every wait: a sign-out, a different sign-in or a key changed in another tab stops the run, nothing sent or dropped
   if (mine.length && caps.mcp && scope) {
     flushDone.busy = true;
     try { let have = await doneOps(); if (!same()) throw 0;
@@ -286,7 +291,7 @@ async function flushDone(fresh, kept) {
       const h = held ? (kept ? held + ' held for this visit only: if ' + (held === 1 ? 'it doesn’t' : 'they don’t') + ' sync before you leave, clear ' + (held === 1 ? 'it' : 'them') + ' again after you sign in.' : held === 1 ? 'It’s held for this visit only, so if it doesn’t sync before you leave, clear it again after you sign in.' : 'They’re held for this visit only, so if they don’t sync before you leave, clear them again after you sign in.') : '';
       toast('Your office signed out before ' + (mine.length === 1 ? 'this clear' : 'these clears') + ' synced. ' + [k, h].filter(Boolean).join(' ')); } }
     finally { flushDone.busy = false; }
-    if (ok.length) doneDrop(ok);
+    if (ok.length) { mine.filter(r => ok.includes(r.op)).forEach(r => doneLocal(r.id)); doneDrop(ok); }   // confirmed by the Sheet: remembered here until the next Sheet load shows it
   }
   const left = donePending().mine, earlier = mine.filter(r => ok.includes(r.op) && r.waited).length, freshLeft = fresh && left.some(r => r.op === fresh);
   if (freshLeft) {

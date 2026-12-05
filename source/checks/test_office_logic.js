@@ -576,7 +576,7 @@ const clearTests = (async () => {
 
   c = mk(); c.net.up = false; c.nav.onLine = false;
   await c.markDone({ id: 'm1', subject: 'Private subject' }, 'cleared'); await c.markDone({ id: 'm2', subject: 'Yo' }, 'later');
-  check('clears: offline clear still shows on this device', loc(c), ['m1', 'm2']);
+  check('clears: offline clears still show cleared on this device (through their saved records), and nothing goes on the local list before the Sheet confirms', [c.doneIds().has('m1') && c.doneIds().has('m2'), loc(c)], [true, []]);
   check('clears: offline clears are on the pending list, in order, one key each', [c.q().map(r => [r.id, r.how]), Object.keys(c.st).filter(k => /^ranch\.doneq\.op\./.test(k)).length], [[['m1', 'cleared'], ['m2', 'later']], 2]);
   check('clears: the pending list keeps no email subject', JSON.stringify(c.q()).includes('Private subject'), false);
   check('clears: offline says plainly it has not synced', /back online/.test(c.toasts[0]) && !/synced to/.test(c.toasts[0]), true);
@@ -772,6 +772,28 @@ const clearTests = (async () => {
     blocks.forEach((m, i) => { try { new (require('vm').Script)(m[2]); } catch (e) { bad.push(i + ': ' + e.message); } });
     check('office: every inline page script parses (a function test can pass while the page itself is broken)', [blocks.length > 0, bad], [true, []]); }
 
+  { // P1: a clear the device couldn't keep is never hidden for good after a reload
+    const f = mk(); f.net.up = false; await f.markDone({ id: 'f0', subject: 'S' }, 'cleared'); const sc = f.doneScope(); f.q().forEach(r => delete f.st['ranch.doneq.op.' + r.op]);
+    for (let i = 0; i < 500; i++) f.st['ranch.doneq.op.o' + i] = JSON.stringify({ op: 'o' + i, id: 'f' + i, how: 'cleared', at: 'x', scope: sc, t: i });
+    await f.markDone({ id: 'over', subject: 'S' }, 'cleared');
+    check('clears: queue full and offline: the extra clear hides its item for this visit only', f.doneIds().has('over'), true);
+    const r = mk({ st: f.st, sheet: f.sheet, net: f.net });   // reload, still offline
+    check('clears: after a reload it is visible again (can be cleared again), never hidden by a local list', [r.doneIds().has('over'), loc(r).includes('over')], [false, false]);
+    const g = mk(); g.net.up = false; const realStore = g.st; let failOps = true;
+    const proxy = new Proxy(realStore, { set(t, k, v) { if (failOps && String(k).startsWith('ranch.doneq.op.')) return true; t[k] = v; return true; } });
+    const g2 = mk({ st: proxy, net: g.net }); await g2.markDone({ id: 'sel1', subject: 'S' }, 'cleared');   // the record write is refused; everything else saves
+    const g3 = mk({ st: proxy, net: g.net }); failOps = false;
+    check('clears: record write refused, local list fine: hidden this visit, visible again after a reload', [g2.doneIds().has('sel1'), g3.doneIds().has('sel1'), loc(g3)], [true, false, []]);
+    const h = mk(); await h.markDone({ id: 'ok1', subject: 'S' }, 'cleared');
+    check('clears: once the Sheet confirms a clear, the item stays hidden here until the next Sheet load shows it', [h.doneIds().has('ok1'), loc(h)], [true, ['ok1']]); }
+
+  { // P2: the office key replaced in another tab while a send waits: that run sends nothing more and drops nothing
+    const k = mk(); k.net.toolHold = []; const go = k.markDone({ id: 'ck1', subject: 'S' }, 'cleared'); await tick();
+    k.st['ranch.officeKey'] = 'k-from-another-tab'; k.net.toolHold.forEach(f => f()); k.net.toolHold = null; await go;
+    check('clears: key replaced in shared storage mid-send: nothing appended, the record stays', [k.calls.filter(x => x[0] === 'append').length, k.q().map(r => r.id)], [0, ['ck1']]);
+    check('clears: a flush binds to the key it started with', /const key = store\('officeKey'\), same = \(\) => doneScope\(\) === scope && store\('officeKey'\) === key;/.test(html), true);
+    check('clears: another tab changing the office key forgets who this tab is signed in as until the engine answers again', /if \(e\.key === 'ranch\.officeKey' && S\.officeMode\) \{ S\.office = null;[^\n]*\n\s*if \(store\('officeKey'\)\) engine\(\{ op: 'ping' \}\)\.then\(p => \{ S\.office = p;/.test(html), true); }
+
   { // set-aside data is added once, and a stuck device does not keep rebuilding
     const m = mk(); m.st['ranch.doneq'] = '[{"x":1}]'; m.doneQueue(); m.st['ranch.doneq'] = '[{"x":1}]'; m.doneQueue();
     check('clears: the same unreadable entry is set aside once, not again on every read', m.st['ranch.doneq.bad'], '{"x":1}');
@@ -788,7 +810,7 @@ const clearTests = (async () => {
   c.S.sheet = { done: [['x', 'z9', 'cleared', '']] };
   check('clears: doneIds is rebuilt when the Sheet reloads', [c.doneIds() !== d1, c.doneIds().has('z9')], [true, true]);
   const d2 = c.doneIds(); await c.markDone({ id: 'n9', subject: 'S' }, 'cleared'); check('clears: doneIds is rebuilt when this device clears something', [c.doneIds() !== d2, c.doneIds().has('n9')], [true, true]);
-  check('clears: another tab’s change rebuilds doneIds too (storage event)', /addEventListener\('storage', e => \{ if \(!e\.key \|\| \/\^ranch\\\.\(doneq\|done\\\.\)\/\.test\(e\.key\)\) doneTick\+\+; \}\)/.test(html), true);
+  check('clears: another tab’s change rebuilds doneIds too (storage event)', /addEventListener\('storage', e => \{ if \(!e\.key \|\| \/\^ranch\\\.\(doneq\|done\\\.\)\/\.test\(e\.key\)\) doneTick\+\+;/.test(html), true);
 
   { // the Sheet takes the row but never shows it back: two sends, then it pauses instead of stacking a copy every minute
     const p = mk(); p.net.lose = true; const appends = () => p.calls.filter(x => x[0] === 'append').length;

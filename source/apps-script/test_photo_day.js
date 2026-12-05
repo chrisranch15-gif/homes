@@ -38,7 +38,23 @@ function fresh(opts) {
   const late = call({ date: '2026-12-12', expect: '' });
   check('a late request for the old day never overwrites the newer date', [late.ok, g()], [false, '2026-12-19']); }
 { const { call, g } = fresh({ appt: '' });
-  check('no booked shoot on file: the expect check alone decides', [call({ date: '2026-12-12', expect: '' }).ok, g()], [true, '2026-12-12']); }
+  const r = call({ date: '2026-12-12', expect: '' });
+  check('a blank appointment: fails closed, nothing written', [r.ok, r.stale, r.reason, g()], [false, true, 'There’s no booked shoot to hold the date to', '']); }
+{ const { call, g, book } = fresh();
+  book.getSheetByName('Photo shoots').getRange(2, 3).setValue('Cancelled');
+  check('a cancelled shoot: fails closed, nothing written', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
+{ const { call, g, book } = fresh();
+  book.getSheetByName('Photo shoots').deleteRow ? book.getSheetByName('Photo shoots').deleteRow(2) : book.getSheetByName('Photo shoots').getRange(2, 1).setValue('someone else');
+  check('no shoot row for the home: fails closed, nothing written', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
+{ const { call, g } = fresh({ appt: 'Rainier will confirm' });
+  check('an appointment with no date in it: fails closed', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
+{ const { call, g } = fresh({ appt: 'Saturday, December 12, 2026 or Saturday, December 19, 2026' });
+  check('an appointment naming two dates: fails closed', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
+{ const { call, g } = fresh();
+  check('read: true reports, never writes (even with a date and expect)', [call({ read: true, date: '2026-12-12', expect: '' }), g()], [{ ok: true, read: true, date: '', shoot: '2026-12-12' }, '']);
+  call({ date: '2026-12-12', expect: '' });
+  check('read: true after a write reports the date', call({ read: true }).date, '2026-12-12');
+  check('read: true with no expect never falls through to the unchecked write', [call({ read: true }).read, g()], [true, '2026-12-12']); }
 { const { call, g } = fresh({ g: new Date('2026-12-01T12:00:00-08:00') });
   check('without expect the op is unchanged (Seller checklist Save date): unconditional', [call({ date: '2026-12-20' }), g()], [{ ok: true }, '2026-12-20']); }
 { const { call } = fresh();
@@ -47,7 +63,7 @@ function fresh(opts) {
   check('a wrong office password is locked', call({ key: 'nope', date: '2026-12-12', expect: '' }).reason, 'locked'); }
 { const { call, g, book } = fresh();   // found by Key like ripple_ and the Office; the last row for the home wins, even without an appointment yet
   book.getSheetByName('Photo shoots').appendRow(['4242 practice ln', '4242 Practice Lane East', 'Ordered', '', '', '', '', '', '', '', '', '']);
-  check('a newer row for the home with no appointment: no booked day to hold it to', [call({ date: '2026-12-20', expect: '' }).ok, g()], [true, '2026-12-20']); }
+  check('a newer row for the home with no appointment yet: fails closed, nothing written', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
 { const { call, g, book } = fresh({ appt: '' });
   book.getSheetByName('Photo shoots').appendRow(['4242 practice ln', 'different address text', 'Booked', '', '', '', '', '', '', '', '', 'Saturday, December 19, 2026 @ 9:00 am']);
   check('matched by Key, not the Address text', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }

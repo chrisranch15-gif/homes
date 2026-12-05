@@ -165,7 +165,7 @@ const jOk = e => !!(e && typeof e.k === 'string' && LC.syncKey(e.k) && typeof e.
 function jRaw() { const out = []; try { for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); if (!key || key.indexOf(JOURNAL) !== 0) continue;
     let e = null; try { e = JSON.parse(localStorage.getItem(key)); } catch (err) { } out.push(Object.assign({}, e && typeof e === 'object' ? e : {}, { key, ok: jOk(e), mine: jOk(e) && e.who === jWho() && e.link === DESK_LINK_ID })); } } catch (e) { } return out; }
 const jAll = () => jRaw().filter(e => e.mine);
-// Saved under another sign-in or Desk link, or unreadable: never sent from here, shown to Chris with Copy and Discard (staff only)
+// Saved under another sign-in or Desk link, or unreadable: never read out, sent, copied or deleted from here; only counted (staff only)
 const jOrphans = () => jRaw().filter(e => !e.mine);
 function jPut(k, text, base, op) {   // this edit, durably; then every older entry for this field that this tab has seen is superseded
   const key = JOURNAL + op, body = JSON.stringify({ v: 1, k, text, base: base || 0, op, at: Date.now(), tab: JTAB, who: jWho(), link: DESK_LINK_ID });
@@ -274,17 +274,15 @@ async function syncEdit(k, v) {   // one edit to a synced field: kept here first
 function syncUnsettled() { const m = (DB && DB.noteSync) || {}; return Object.keys(m).filter(k => { const x = m[k]; return !!(x && (x.pending || x.unsaved || x.refused || x.conflict)); }); }
 function resetBlocked() {   // this tab's records AND the journal every tab writes to
   if (!NOTE_SYNC || caps.db) return false;   // sync off (or the artifact's own store): nothing here is waiting to send, and the journal outlives Start over
-  const n = new Set(syncUnsettled().concat(jAll().map(e => e.k))).size + jOrphans().length; if (!n) return false;
+  const n = new Set(syncUnsettled().concat(jAll().map(e => e.k))).size; if (!n) return false;   // another sign-in's entries aren't this session's to clear, and outlive Start over untouched
   sheet(`<h3>Start over is paused</h3><p class="muted" data-reset-blocked>${n === 1 ? 'One of your deal notes or checklist changes hasn’t' : n + ' of your deal notes or checklist changes haven’t'} reached your other devices yet, and starting over on this ${SYNC_DEV} would erase ${n === 1 ? 'it' : 'them'}. They’re under “My deal notes” on the Overview (and the closing and home book notes): copy or discard each one, or pick a version, then start over.</p><button class="btn wide" data-act="close">Back</button>`);
   return true;
 }
-// Changes kept on this device under a different sign-in or Desk link (or that can't be read): never sent from here, never hidden.
-const DEAL_FIELD_NAMES = { dealNote: 'Deal notes', closingNote: 'Closing note', homeBookNote: 'Home book note' };
+// Changes kept on this device under a different sign-in or Desk link (or that can't be read): this session can't prove they're
+// its own, so they're never shown, sent, copied or deleted from here; only counted, with how to get them back (Codex, Dec 5, 2026).
 function orphanBlock() {
-  const os = jOrphans(); if (!os.length) return '';
-  return `<div class="notice noprint" data-orphans style="margin-top:12px"><p class="small" style="margin:0 0 6px"><b>Saved under a different sign-in or Desk link.</b> ${os.length === 1 ? 'This change was' : 'These changes were'} kept on this ${SYNC_DEV} but won’t be sent from here. Copy what you want to keep, then discard.</p>
-    ${os.map(e => { const t = typeof e.text === 'string' ? e.text : '', task = typeof e.k === 'string' && isTask(e.k) && LC.taskOf(t);
-      return `<div data-orphan="${esc(e.key)}" style="margin:6px 0"><p class="small muted" style="margin:0">${esc(task ? 'Checklist item' : DEAL_FIELD_NAMES[e.k] || 'A saved change')}${e.ok ? '' : ' (couldn’t be read in full)'}</p><p class="serif" style="margin:0 0 4px;white-space:pre-wrap">${esc((task ? taskWords(t) : t) || '(empty)')}</p><button type="button" class="btn ghost small" data-act="orphan-copy" data-v="${esc(e.key)}">Copy</button> <button type="button" class="btn ghost small" data-act="orphan-discard" data-v="${esc(e.key)}">Discard</button></div>`; }).join('')}</div>`;
+  const n = jOrphans().length; if (!n) return '';
+  return `<div class="notice noprint" data-orphans="${n}" style="margin-top:12px"><p class="small" style="margin:0">${n === 1 ? '1 change was' : n + ' changes were'} saved on this ${SYNC_DEV} under a different sign-in or Desk link. Open the Desk with that sign-in and link to finish ${n === 1 ? 'it' : 'them'}. ${n === 1 ? 'It stays' : 'They stay'} on this ${SYNC_DEV} until then.</p></div>`;
 }
 const syncToast = (how, k) => toast(how === 'synced' ? 'Saved across devices.' : how === 'conflict' ? 'Two versions, pick one.' : how === 'db' ? 'Saved.' : how === 'here' ? NOTE_HERE_ONLY
   : how === 'unsaved' ? 'Not saved on this ' + SYNC_DEV + '. Copy it so it isn’t lost.' : how === 'refused' ? 'Not synced. ' + (((noteMeta()[k] || {}).refused || {}).reason || '') : 'Saved on this ' + SYNC_DEV + ' · will sync.');
@@ -550,8 +548,6 @@ Object.assign(A, {
     if (Object.values(L().dealTasks || {}).filter(x => !/^\[-\] /.test(x)).length >= DEAL_TASKS_MAX) return toast('Your checklist holds ' + DEAL_TASKS_MAX + ' items. Remove one first.');
     syncToast(await syncEdit(k, LC.taskLine(' ', t.text)), k); },
   'note-retry': async el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x) return; x.refused = null; x.op = noteOp(); x.pending = true; jPut(k, syncGet(k), x.rev || 0, x.op); keepHere(x, k); render(); syncToast(await notePush(k), k); render(); },
-  'orphan-copy': el => { const e = jOrphans().find(o => o.key === el.dataset.v); if (!e) return; const t = typeof e.text === 'string' ? e.text : '', task = typeof e.k === 'string' && isTask(e.k) && LC.taskOf(t); copy(task ? task.text : t); },
-  'orphan-discard': el => { const e = jOrphans().find(o => o.key === el.dataset.v); if (!e) return; jDel(e.key); render(); toast('Discarded from this ' + SYNC_DEV + '.'); },
   'note-copy': el => { const k = el.dataset.v, v = syncGet(k), t = isTask(k) && LC.taskOf(v); copy(t ? t.text : v); },
   'note-discard': el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !(x.refused || x.pending || x.unsaved)) return;   // back to the last version every device agreed on
     x.replaced = [{ text: syncGet(k), at: Date.now() }].concat(x.replaced || []).slice(0, 5);

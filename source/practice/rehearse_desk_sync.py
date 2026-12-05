@@ -226,17 +226,25 @@ try:
         check(len(seen) == 2 and d2 in seen[0] and d1 in seen[0] and d0 in seen[1] and conflict(pa).count() == 0 and local_note(pa) == d2, 'three drafts of one note: each other draft is offered in turn, none comes back silently (%d choices)' % len(seen))
         online(pa)
         check(note('dealNote')[3] == d2 and synced(pa) and jcount(pa) == 0, 'the kept draft is sent; the journal is empty')
-        pa.evaluate("""() => { const pre = 'lc.op.L-19917.';
-            localStorage.setItem(pre + 'op-practice-orphan', JSON.stringify({ v: 1, k: 'dealNote', text: 'Practice note from another sign-in.', base: 0, op: 'op-practice-orphan', at: Date.now(), tab: 'tx', who: 'someoneelse', link: 'AnotherDeskLink0001' }));
-            localStorage.setItem(pre + 'op-practice-broken', '{not json'); }""")
+        # a sign-in switch on the same computer: an unsent edit made under one office key, then the Desk opened under another
+        vs = 'Practice note left waiting under the first sign-in.'
+        A.route('**/engine', cutsave); save_fast(pa, vs); pa.wait_for_timeout(1500)
+        A.unroute('**/engine'); A.route('**/engine', lambda r: r.abort())   # the other sign-in never reaches the engine in this practice
+        real_key = pa.evaluate("() => localStorage.getItem('ranch.officeKey')"); pa.evaluate("() => localStorage.setItem('ranch.officeKey', 'practice-other-office-key')")
         reopen(pa); ob = pa.locator('#dealwork [data-orphans]')
-        check(ob.count() > 0 and 'Saved under a different sign-in or Desk link' in ob.inner_text() and 'Practice note from another sign-in.' in ob.inner_text() and 'couldn’t be read' in ob.inner_text()
-              and pa.locator('#dealwork [data-orphan] [data-act="orphan-copy"]').count() == 2 and pa.locator('#dealwork [data-orphan] [data-act="orphan-discard"]').count() == 2 and note('dealNote')[3] == d2,
-              'entries from another sign-in or Desk link, and one that can’t be read, are shown with Copy and Discard and never sent')
-        tap('sim-reset'); check(pa.locator('[data-reset-blocked]').count() > 0, 'while they are on this phone, Start over is paused'); tap('close')
-        for _ in range(2): pa.locator('#dealwork [data-orphan] [data-act="orphan-discard"]').first.click(); pa.wait_for_timeout(600)
-        check(pa.locator('#dealwork [data-orphans]').count() == 0 and jcount(pa) == 0, 'Discard clears each one')
-        tap('sim-reset'); check(pa.locator('[data-reset-blocked]').count() == 0, 'and then Start over is no longer paused'); tap('close')
+        check(ob.count() > 0 and ob.get_attribute('data-orphans') == '1' and 'under a different sign-in or Desk link' in ob.inner_text() and 'Open the Desk with that sign-in and link' in ob.inner_text()
+              and vs not in ob.inner_text() and pa.locator('[data-act="orphan-copy"], [data-act="orphan-discard"], [data-orphan]').count() == 0 and jcount(pa) == 1,
+              'under another sign-in: only a count and how to get it back; no words, no Copy, no Discard, the entry untouched')
+        pa.evaluate("() => localStorage.setItem('lc.op.L-19917.op-practice-broken', '{not json')")
+        reopen(pa); check(pa.locator('#dealwork [data-orphans]').get_attribute('data-orphans') == '2' and jcount(pa) == 2, 'an entry that can’t be read is counted too, and left alone')
+        pa.evaluate("k => localStorage.setItem('ranch.officeKey', k)", real_key); A.unroute('**/engine'); A.route('**/engine', cutsave); reopen(pa)
+        check(pa.locator('#dealwork [data-orphans]').get_attribute('data-orphans') == '1' and local_note(pa) == vs and vs in W(pa) and pa.locator('#dealwork [data-note-held] [data-act="note-discard"]').count() > 0,
+              'back under the first sign-in: the edit is its own again, waiting to send, with Discard; only the unreadable one is still just counted')
+        tap('sim-reset'); check(pa.locator('[data-reset-blocked]').count() > 0, 'its own waiting edit pauses Start over'); tap('close')
+        online(pa)
+        check(note('dealNote')[3] == vs and synced(pa) and jcount(pa) == 1, 'back online it is sent and confirmed; the unreadable entry is still there, untouched')
+        tap('sim-reset'); check(pa.locator('[data-reset-blocked]').count() == 0 and jcount(pa) == 1, 'an entry this session can’t claim doesn’t pause Start over (the journal outlives a reset)'); tap('close')
+        pa.evaluate("() => localStorage.removeItem('lc.op.L-19917.op-practice-broken')"); desk(pa); d2 = note('dealNote')[3]   # practice cleanup; the shared note is the baseline below
         A.route('**/engine', cutsave)
         v5, t7 = 'Practice note discarded while it waits.', 'Practice item discarded while it waits'
         save_fast(pa, v5); pa.wait_for_timeout(1500); add(pa, t7)

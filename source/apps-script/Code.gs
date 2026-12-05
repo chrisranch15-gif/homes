@@ -1421,7 +1421,7 @@ function deskNoteClean_(t) { return String(t == null ? '' : t).replace(/[\u0000-
 function deskNoteText_(t) { return "'" + deskNoteClean_(t); }
 function deskNoteRead_(t) { return t instanceof Date ? t.toISOString() : String(t == null ? '' : t); }
 function deskNote_(d) {
-  const hold = reason => ({ ok: false, hold: true, reason: reason });
+  const hold = reason => ({ ok: false, hold: true, nowrite: true, reason: reason });   // every hold below comes before any write: the Desk may treat it as not written
   if (PropertiesService.getScriptProperties().getProperty('DESK_NOTES_OFF')) return hold('Desk notes are kept on each device for now.');
   const desk = String(d.desk || ''), link = String(d.link || ''), home = homeKey_(d.address);
   if (!/^L-[A-Za-z0-9-]{1,40}$/.test(desk) || !/^[A-Za-z0-9]{10,40}$/.test(link) || !home) return hold('This save doesn\u2019t say which Desk and home it\u2019s for.');
@@ -1462,7 +1462,9 @@ function deskNote_(d) {
     const cur = list.find(x => x.r[2] === note), current = view(list)[note] || { text: '', rev: 0, saved: 0 };
     if (cur && String(cur.r[7]) === op) return { ok: true, committed: true, rev: Number(cur.r[4]) || 0, current: current };
     const hs = book_().getSheetByName('Desk notes history');   // a version it replaced later, kept with its save id
-    const h = hs ? hs.getDataRange().getValues().slice(1).find(r => r[1] === key && String(r[3]) === note && String(r[8]) === op) : null;
+    // the newest 2,000 history rows only (a Desk asks soon after a save goes unanswered; 2,000 later versions of one Desk's notes would take years)
+    const last = hs ? hs.getLastRow() : 0, from = Math.max(2, last - 1999);
+    const h = last >= 2 ? hs.getRange(from, 1, last - from + 1, 9).getValues().find(r => r[1] === key && String(r[3]) === note && String(r[8]) === op) : null;
     return h ? { ok: true, committed: true, rev: Number(h[5]) || 0, current: current } : { ok: true, committed: false, current: current };
   }
   if (d.action !== 'save') return hold('Unknown note action.');
@@ -1470,7 +1472,7 @@ function deskNote_(d) {
   const kind = deskNoteKind_(note, d.text); if (kind) return refuse('kind', kind);
   if (typeof base !== 'number' || !Number.isInteger(base) || base < 0) return hold('This save doesn\u2019t say which version it was edited from.');
   if (!/^[A-Za-z0-9-]{8,64}$/.test(op)) return hold('This save has no save id.');
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, hold: true, retry: true, reason: 'Busy for a moment.' };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, hold: true, nowrite: true, retry: true, reason: 'Busy for a moment.' };
   try {
     sh = tab_('Desk notes', DESK_NOTE_HEADERS); list = rows(); wrong = bound(list); if (wrong) return wrong;
     const cur = list.find(x => x.r[2] === note), rev = cur ? Number(cur.r[4]) || 0 : 0;
@@ -1490,7 +1492,7 @@ function deskNote_(d) {
     else sh.appendRow(row);
     // read the row back: "saved" only when the Sheet holds this exact note, version, save id and words
     SpreadsheetApp.flush(); const after = rows(), got = rec(after.find(x => x.r[2] === note));
-    if (!got || got.rev !== rev + 1 || got.op !== op || got.text !== deskNoteClean_(d.text)) return { ok: false, hold: true, reason: 'The Sheet didn\u2019t show this save back.', notes: view(after) };
+    if (!got || got.rev !== rev + 1 || got.op !== op || got.text !== deskNoteClean_(d.text)) return { ok: false, hold: true, unsure: true, reason: 'The Sheet didn\u2019t show this save back.', notes: view(after) };   // written, perhaps: not "nowrite"
     return { ok: true, rev: rev + 1, record: got, notes: view(after) };
   } finally { lock.releaseLock(); }
 }

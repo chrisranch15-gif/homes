@@ -45,15 +45,18 @@ adapter = r'''<script>
   function keyHash(k) { var h = 2166136261; for (var i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619); return (h >>> 0).toString(36); }
   window.RANCH_NOTES = function (b) {
     var nk = window.RANCH_NOTES_KEY();
-    if (!nk || (b.who && keyHash(nk) !== b.who)) return Promise.resolve({ ok: false, hold: true, reason: 'signin' });
+    // never sent (so surely not written): no sign-in or another one, or the browser knows it's offline
+    if (!nk || (b.who && keyHash(nk) !== b.who)) return Promise.resolve({ ok: false, hold: true, reason: 'signin', notSent: true });
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve({ ok: false, hold: true, reason: 'offline', notSent: true });
     delete b.who; b.type = 'office'; b.key = nk; b.op = 'deskNote';
     // a request that hangs is given up after 30 s, so the Desk can say "will sync" and send it again later (same save id)
     var ac = typeof AbortController === 'function' ? new AbortController() : null, gaveUp = false, timer = ac ? setTimeout(function () { gaveUp = true; ac.abort(); }, 30000) : null;
     return fetch(ENGINE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(b), signal: ac ? ac.signal : undefined })
       .then(function (r) { return r.json(); })
-      .catch(function (e) { if (gaveUp) return { ok: false, hold: true, reason: 'timeout' }; throw e; })   // no answer in time: it may still have landed
+      // sent, but no answer it can read (none in time, a lost connection, an unreadable reply): it may still have landed
+      .catch(function () { return { ok: false, hold: true, reason: gaveUp ? 'timeout' : 'unknown' }; })
       .finally(function () { if (timer) clearTimeout(timer); })
-      .then(function (j) { if (j && j.reason === 'locked' && !lockedOut(nk)) return { ok: false, hold: true, reason: 'signin' }; return j || { ok: false, hold: true }; });
+      .then(function (j) { if (j && j.reason === 'locked' && !lockedOut(nk)) return { ok: false, hold: true, nowrite: true, reason: 'signin' }; return j || { ok: false, hold: true }; });
   };
   var mcp = { callTool: function (server, name, input) {
     if (/Metricool|Drive/.test(server)) return Promise.reject({ message: server + ' opens from claude.ai for now.' });

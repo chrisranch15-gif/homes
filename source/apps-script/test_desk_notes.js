@@ -75,6 +75,7 @@ let op = 0; const id = () => 'op-practice-' + String(++op).padStart(4, '0');
   call({ action: 'save', note: 'homeBookNote', text: 'Bound to 4242', base: 0, opId: id() });
   const r = call({ action: 'save', address: '5151 Other Practice Way', note: 'homeBookNote', text: 'Wrong home', base: 1, opId: id() });
   check('the same Desk can’t write to another home', [r.ok, !!r.hold, tab('Desk notes')[1][3]], [false, true, 'Bound to 4242']);
+  check('a hold comes before any write, and says so (nowrite), so the Desk may treat it as not written', [r.nowrite, !!r.unsure], [true, false]);
   check('or read another home’s notes under its id', [call({ action: 'get', address: '5151 Other Practice Way' }).ok], [false]);
 }
 { // the very first write: the Desk-to-home tie comes from Listings, never from the request (empty notes tab every time)

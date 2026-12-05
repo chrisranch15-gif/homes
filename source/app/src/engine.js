@@ -276,8 +276,8 @@ var LC = (function () {
     if (x.conflict) return 'conflict';
     if (x.refused) return 'refused';
     if (x.unsaved) return 'unsaved';
-    if (x.uncertain) return 'checking';   // sent, no answer: it may already be on the other devices (never 'synced', never a sure 'discarded')
-    if (x.pending) return 'pending';
+    if (x.pending) return 'pending';   // waiting to send (sent before without a definite answer, perhaps: it goes again with the same save id)
+    if (x.uncertain) return 'checking';   // discarded here while a save of it had no definite answer: it may already be on the other devices
     if (hold) return 'hold';
     return x.rev ? 'synced' : '';
   }

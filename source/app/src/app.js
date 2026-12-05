@@ -1436,7 +1436,7 @@ THIS WEEK: ${E.report(LID).summary}`, { modelTier: 'default', cache: false });
   'sim-outage': () => { E.emit(LID, 'provider.outage', { provider: 'social' }); toast('Social sign-in expired. The next posts will fail safely.'); },
   'sim-price': () => { E.emit(LID, 'price.change.requested', { to: 760000 }); toast('Waiting for you on The Desk.'); location.hash = 'desk'; },
   'sim-reset': () => { if (resetBlocked()) return; sheet(`<h3>Start over?</h3><p class="muted">The demonstration listing returns to “Marketing ready.” Activity, messages and requests are cleared.</p><button class="btn wide" data-act="reset-yes">Start over</button>`); },
-  'reset-yes': () => { if (resetBlocked()) return; closeSheet(); if (typeof sentClear === 'function') sentClear(); const keepCode = L().sellers[0].code, keepOld = DB.legacyNotes; boot(LC.seed()); if (keepOld) DB.legacyNotes = keepOld; L().sellers[0].code = keepCode; testResults = null; ui = Object.assign(ui, { qa: [], editing: null }); dirty = true; scheduleSave(); location.hash = 'desk'; render(); }
+  'reset-yes': () => { if (resetBlocked()) return; closeSheet(); if (typeof sentClear === 'function') sentClear(); const keepCode = L().sellers[0].code; boot(LC.seed()); L().sellers[0].code = keepCode; testResults = null; ui = Object.assign(ui, { qa: [], editing: null }); dirty = true; scheduleSave(); location.hash = 'desk'; render(); }
 };
 document.addEventListener('click', e => {
   const out = e.target.closest('[data-out]');

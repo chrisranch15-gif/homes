@@ -955,7 +955,7 @@ const photoDayTests = (async () => {
       return new Promise((res, rej) => W.held.push(() => { try { res(run()); } catch (e) { rej(e); } })); };
     const timer = (fn, ms) => { if (ms >= 20e3) D.timeouts.push(fn); else setTimeout(fn, ms); };
     D.api = new Function(...ARGS, SRC + '; return { photoTell, photoSet, photoState, photoDayWrite };')(
-      () => [{ address: A, sellers: 'Sam and Alex Sample', code: CODE }], () => ({ appt: W.appt(), status: 'Booked' }), D.S, async range => rows(range), sheet,
+      () => [{ address: A, sellers: 'Sam and Alex Sample', code: o.noCode ? '' : CODE }], () => ({ appt: W.appt(), status: 'Booked' }), D.S, async range => rows(range), sheet,
       s => String(s == null ? '' : s), q => q === '#sheet' ? D.cur : null, eng, async (how) => { D.mails.push(how); if (o.mailFail && D.mails.length === 1) throw new Error('Gmail is busy'); return {}; },
       async () => { }, () => 'now', m => { W.done.set(m.id, m); }, () => new Set(W.done.keys()), close, () => { }, t => D.toasts.push(t), { clipboard: { writeText: async () => { } } }, timer, toDate);
     D.el = s => D.cur && D.cur.els[s]; D.tap = async s => { D.cur.els[s].onclick(); }; D.last = () => D.toasts.slice(-1)[0];
@@ -1063,6 +1063,32 @@ const photoDayTests = (async () => {
   { const decide = new Function(grab('photoDayDecide') + '; return photoDayDecide;')();
     check('photo day C4: the shared rule (same, stale, conflict, write)', [decide('2026-12-12', '2026-12-12', '2026-12-12', '').same, decide('', '2026-12-19', '2026-12-12', '').stale, decide('2026-12-14', '2026-12-12', '2026-12-12', '').conflict, decide('', '2026-12-12', '2026-12-12', '')], [true, true, true, null]);
     const e = grab('eng'); check('photo day C4: the claude.ai path uses it, reads back, and never answers ok without the date', [/body\.op === 'photoDay' && body\.expect !== undefined[\s\S]*photoDayDecide\(ymdOf\(sel\[i\]\[6\]\), shoot, date, expect\)[\s\S]*if \(back !== date\) throw[\s\S]*return \{ ok: true, date: back \}/.test(e)], [true]); }
+  // C5 a hand-set date stays on Send or Save; only an explicit Set photo day replaces it
+  { const W = world(); W.post({ op: 'photoDay', code: CODE, date: '2026-12-14' }); W.done.set('photoown:' + CODE + ':2026-12-14', { id: 'photoown' });
+    const D = device(W); await D.api.photoTell(A);
+    check('photo day C5: the sheet says the hand-set date stays', /Their portal countdown stays on Mon, Dec 14, as you set it; Set photo day changes it to this date\./.test(D.cur.html), true);
+    await D.tap('#ptgo'); await tick();
+    check('photo day C5: Send leaves the hand-set date and says so', [W.writes.length, W.g(), D.last(), D.cur], [0, '2026-12-14', 'Sent. Their portal countdown stays on Mon, Dec 14, as you set it.', null]);
+    const E2 = device(W); await E2.api.photoTell(A); await E2.tap('#ptday'); await tick();
+    check('photo day C5: Set photo day replaces it when Chris asks', [W.g(), E2.last()], ['2026-12-12', SET]); }
+  { const W = world(); W.done.set('photoown:' + CODE + ':', { id: 'photoown' }); W.done.set(TELL, { id: TELL });
+    check('photo day C5: a date cleared by hand is his choice too: not flagged', device(W).state().needsSet, false);
+    check('photo day C5: Save date records a blank as well', /markDone\(\{ id: 'photoown:' \+ code \+ ':' \+ pd, subject: a \}, pd \?/.test(html), true); }
+  // C6 the engine refuses because the countdown changed between the read and the write: the next tap knows the new date and replaces it
+  { const W = world(), D = device(W, { hold: true }); await D.api.photoTell(A); await D.tap('#ptday'); await tick();
+    W.post({ op: 'photoDay', code: CODE, date: '2026-12-14' }); await W.release();
+    check('photo day C6: refused by the engine, says what it shows now', [W.g(), /changed to Mon, Dec 14 since you opened this/.test(D.last())], ['2026-12-14', true]);
+    const p = D.tap('#ptday'); await tick(); await W.release(); await p;
+    check('photo day C6: the next tap replaces it', [W.g(), D.last()], ['2026-12-12', SET]); }
+  // C7 I sent it records the day the draft was for, carried on the button
+  check('photo day C7: I sent it records the drafted day, never today’s guess', [/data-act="photosent" data-a="\$\{esc\(l\.address\)\}" data-d="\$\{esc\(d\)\}"/.test(html), /a === 'photosent'\) \{ const d = b\.dataset\.d \|\| ''; if \(!d\) return toast/.test(html)], [true, true]);
+  // C8 no email address, and no seller portal
+  { const W = world(), D = device(W, { to: '' }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    check('photo day C8: no email address: no send, no write', [D.mails.length, D.engCalls, D.last()], [0, 0, 'Add their email, or copy the text.']); }
+  { const W = world(), D = device(W, { noCode: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    check('photo day C8: no seller portal: no countdown line or button, no write, plain toast', [/countdown|ptday/.test(D.cur ? D.cur.html : D.boxes[0].html), D.engCalls, W.g(), D.last()], [false, 0, '', 'Sent.']); }
+  // C9 the claude.ai copy writes a date the Sheet reads as that day (M/D/YYYY)
+  check('photo day C9: the claude.ai path writes M/D/YYYY, not a bare ISO date', /values: \[\[\+date\.slice\(5, 7\) \+ '\/' \+ \+date\.slice\(8, 10\) \+ '\/' \+ date\.slice\(0, 4\)\]\]/.test(grab('eng')), true);
   check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
   check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G300'/.test(html), true);
 })();

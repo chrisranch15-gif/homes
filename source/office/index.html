@@ -1177,20 +1177,29 @@ async function freshSocial(address, num) { queueJob('social', address, 'Fresh po
   markStarted({ id: 'socfresh:' + num + ':' + new Date().toLocaleDateString('en-CA'), subject: address }, 'Fresh social posts asked'); }
 function shootAppt(sh) { if (!sh || !sh.appt) return ''; const m = /([A-Za-z]+),\s+([A-Za-z]+)\s+(\d{1,2}),\s+\d{4}\s*@\s*(\d{1,2}:\d{2}\s*[ap]m)/i.exec(sh.appt); return m ? `${m[1].slice(0, 3)}, ${m[2].slice(0, 3)} ${m[3]} at ${m[4].replace(/\s+/, ' ')}` : sh.appt; }
 function shootDate(sh) { const m = sh && /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(sh.appt || ''); const t = m ? Date.parse(m[1]) : NaN; return isNaN(t) ? '' : new Date(t).toLocaleDateString('en-CA'); }
+function photoTellDone(how, day, set) {   // the toast after Send or Save: it names the countdown date only when the engine confirmed the write
+  const done = how === 'send' ? 'Sent.' : 'Saved to your Gmail drafts.';
+  if (!day) return done;
+  if (set && set.ok) return done + ' Their portal countdown is set to ' + new Date(day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + '.';
+  return done + ' Their portal countdown didn’t update' + (set && set.why ? ' (' + set.why + ')' : '') + '. Set it with Save date in Seller checklist & home facts.'; }
 async function photoTell(a) {
   const l = listings().find(x => x.address === a) || { address: a }, sh = shootFor(a), when = shootAppt(sh), first = String(l.sellers || '').split(/\s+(?:and|&)\s+|,\s*/).map(x => x.split(' ')[0]).filter(Boolean);
   const hi = first.length ? 'Hi ' + (first.length > 1 ? first.slice(0, -1).join(', ') + ' and ' + first.slice(-1) : first[0]) + ',' : 'Hi there,';
   const body = [hi, '', `Your photos are scheduled for ${when.replace(' at ', ' at ')}. Plan on about an hour.`, '', 'Before then: lights on, blinds open, counters clear, cars out of the driveway, and pets out if you can.' + (l.code ? ' Your checklist in the portal has the rest.' : ''), '', 'I’m so excited for this one!'].join('\n');
-  let to = [];
+  const day = l.code ? shootDate(sh) : '';   // the portal countdown date: written once, by the Send or Save tap below, never by opening (R7)
+  let to = [], busy = false;
   if (!S.officeMode && l.code) { try { const r = await getRaw('Sellers!A1:I300'), row = r.find(x => String(x[0] || '').toUpperCase() === String(l.code).toUpperCase()); to = row ? String(row[8] || '').split(/[,;\s]+/).filter(e => /@/.test(e)) : []; } catch (e) { } }
-  sheet(`<p class="date">Photos ${esc(when)}</p><h3>Tell ${esc(l.sellers || 'the sellers')}</h3><p class="s" style="margin:-4px 0 14px">${l.code ? 'Their portal countdown is set to this date. ' : ''}Edit anything, then send it or save it to your drafts.</p>
+  sheet(`<p class="date">Photos ${esc(when)}</p><h3>Tell ${esc(l.sellers || 'the sellers')}</h3><p class="s" style="margin:-4px 0 14px">${day ? 'When you send it or save it, their portal countdown moves to this date. ' : ''}Edit anything, then send it or save it to your drafts.</p>
   <form id="ptf"><div class="field"><label for="ptto">To</label><input id="ptto" name="to" value="${esc(to.join(', '))}" placeholder="Their email"></div><div class="field"><label for="ptb">Message</label><textarea id="ptb" name="body" rows="9" style="min-height:200px">${esc(body)}</textarea></div>
   <div class="acts"><button class="pill" id="ptgo" type="button">Send</button><button type="button" class="pill ghost" id="ptdr">Save to drafts</button><button type="button" class="pill ghost" id="ptcp">Copy text</button></div></form>`);
-  if (l.code && shootDate(sh)) eng({ op: 'photoDay', code: l.code, date: shootDate(sh) }).catch(() => { });
-  const go = async how => { const f = $('#ptf'), tos = f.to.value.split(/[,;\s]+/).filter(e => /@/.test(e)); if (!tos.length) return toast('Add their email, or copy the text.');
-    const b = how === 'send' ? $('#ptgo') : $('#ptdr'); b.disabled = true; b.textContent = how === 'send' ? 'Sending…' : 'Saving…';
-    try { await mail(how, { to: tos, subject: 'Your photo day · ' + a, body: f.body.value, orig: f.body.defaultValue, kind: 'client email', aud: 'sellers', home: a }); try { await append('Marketing', [[nowStamp(), a, how === 'send' ? 'Photo day sent to the sellers' : 'Photo day email drafted', when, '']]); } catch (e) { } markDone({ id: 'phototell:' + hk(a) + ':' + shootDate(sh), subject: a }, 'Sellers told: photos ' + when); close(); render(); toast(how === 'send' ? 'Sent.' : 'Saved to your Gmail drafts.'); }
-    catch (err) { b.disabled = false; b.textContent = how === 'send' ? 'Send' : 'Save to drafts'; toast('Not saved. ' + (err.message || 'Try again.')); } };
+  const go = async how => { if (busy) return; const f = $('#ptf'), tos = f.to.value.split(/[,;\s]+/).filter(e => /@/.test(e)); if (!tos.length) return toast('Add their email, or copy the text.');
+    const b = how === 'send' ? $('#ptgo') : $('#ptdr'); busy = true; b.disabled = true; b.textContent = how === 'send' ? 'Sending…' : 'Saving…';
+    try { await mail(how, { to: tos, subject: 'Your photo day · ' + a, body: f.body.value, orig: f.body.defaultValue, kind: 'client email', aud: 'sellers', home: a }); }
+    catch (err) { busy = false; b.disabled = false; b.textContent = how === 'send' ? 'Send' : 'Save to drafts'; return toast('Not saved. ' + (err.message || 'Try again.')); }
+    let set = { ok: false, why: '' };   // the email went: now the one countdown write, and it only counts once the engine says ok
+    if (day) { try { const r = await eng({ op: 'photoDay', code: l.code, date: day }); set = r && r.ok ? { ok: true } : { ok: false, why: (r && r.reason) || '' }; } catch (e) { set = { ok: false, why: e.message || '' }; } }
+    try { await append('Marketing', [[nowStamp(), a, how === 'send' ? 'Photo day sent to the sellers' : 'Photo day email drafted', when, '']]); } catch (e) { }
+    markDone({ id: 'phototell:' + hk(a) + ':' + shootDate(sh), subject: a }, 'Sellers told: photos ' + when); close(); render(); toast(photoTellDone(how, day, set)); };
   $('#ptgo').onclick = () => go('send'); $('#ptdr').onclick = () => go('draft');
   $('#ptcp').onclick = async () => { try { await navigator.clipboard.writeText($('#ptb').value); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } };
 }

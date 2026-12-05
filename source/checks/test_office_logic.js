@@ -910,7 +910,52 @@ const clearTests = (async () => {
   check('clears: the Sheet load, coming online, coming back to the screen and Try now all flush', [/if \(out\.done\) flushDone\(\)/.test(html), /addEventListener\('online', \(\) => \{ officeRePing\(\); if \(caps\.mcp\) flushDone\(\)/.test(html), /visible' && caps\.mcp\) flushDone\(\)/.test(html), /a === 'donesync'[^\n]*flushDone\(\)/.test(html)], [true, true, true, true]);
   check('clears: nothing adopts an unbound clear on its own any more', /doneAdopt/.test(html), false);
 })();
-Promise.all([inboxTests, clearTests]).then(() => {
+// 8. R7 (SAVES O16): the photo-day email sheet writes the seller's portal countdown (Sellers!G, engine op photoDay) only on a Send or
+//    Save tap, exactly once, and only says the date is set after the engine confirmed it. Opening, closing, Copy text: no write.
+const photoDayTests = (async () => {
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  const PT = new Function('listings', 'shootFor', 'S', 'getRaw', 'sheet', 'esc', '$', 'eng', 'mail', 'append', 'nowStamp', 'markDone', 'hk', 'close', 'render', 'toast', 'navigator',
+    [grab('shootAppt'), grab('shootDate'), grab('photoTellDone'), 'async ' + grab('photoTell')].join('\n') + '; return { photoTell, photoTellDone };');
+  const mk = (o = {}) => {
+    const w = { engs: [], mails: [], toasts: [], html: '', closed: 0, appends: 0 };
+    const el = { '#ptf': { to: { value: o.to == null ? 'pat@example.com' : o.to }, body: { value: 'Hi', defaultValue: 'Hi' } }, '#ptgo': { textContent: 'Send' }, '#ptdr': { textContent: 'Save to drafts' }, '#ptcp': {}, '#ptb': { value: 'Hi' } };
+    const listing = { address: '4242 Practice Ln E', sellers: 'Pat and Sam Practice', code: o.noCode ? '' : 'PRAC42' };
+    const engFn = async b => { w.engs.push(b); if (o.engThrow) throw new Error(o.engThrow); return o.engReply || { ok: true }; };
+    const mailFn = async (how, m) => { w.mails.push(how); if (o.mailFail && w.mails.length === 1) throw new Error('Gmail is busy'); return {}; };
+    w.api = PT(() => [listing], () => ({ appt: 'Saturday, December 12, 2026 @ 10:00 am' }), { officeMode: true }, async () => [], h => { w.html = h; },
+      s => String(s), q => el[q], engFn, mailFn, async () => { w.appends++; }, () => 'now', () => { }, s => s, () => { w.closed++; }, () => { }, t => w.toasts.push(t),
+      { clipboard: { writeText: async () => { } } });
+    w.el = el; w.open = () => w.api.photoTell(listing.address); w.writes = () => w.engs.filter(b => b.op === 'photoDay'); return w;
+  };
+  let w = mk(); await w.open();
+  check('photo day: opening the sheet writes nothing', [w.engs.length, w.mails.length], [0, 0]);
+  check('photo day: opening never claims the countdown is set', /is set to/.test(w.html), false);
+  check('photo day: the sheet says the tap moves the countdown', /When you send it or save it, their portal countdown moves to this date\./.test(w.html), true);
+  w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
+  check('photo day: Send writes the date exactly once', w.writes(), [{ op: 'photoDay', code: 'PRAC42', date: '2026-12-12' }]);
+  check('photo day: Send shows the confirmed date', w.toasts.slice(-1)[0], 'Sent. Their portal countdown is set to Sat, Dec 12.');
+  w = mk(); await w.open(); w.el['#ptdr'].onclick(); await tick(); await tick(); await tick();
+  check('photo day: Save to drafts writes once and shows the confirmed date', [w.writes().length, w.mails, w.toasts.slice(-1)[0]], [1, ['draft'], 'Saved to your Gmail drafts. Their portal countdown is set to Sat, Dec 12.']);
+  w = mk(); await w.open(); w.el['#ptgo'].onclick(); w.el['#ptdr'].onclick(); w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
+  check('photo day: quick double taps still send once and write once', [w.mails.length, w.writes().length], [1, 1]);
+  w = mk(); await w.open(); await w.el['#ptcp'].onclick(); await tick();
+  check('photo day: Copy text, then closing the sheet: no write', [w.engs.length, w.mails.length], [0, 0]);
+  w = mk({ engThrow: 'No seller with that code' }); await w.open(); w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
+  check('photo day: engine failure is said honestly, with no "set" claim', [w.writes().length, w.toasts.slice(-1)[0]], [1, 'Sent. Their portal countdown didn’t update (No seller with that code). Set it with Save date in Seller checklist & home facts.']);
+  w = mk({ engReply: { ok: false, reason: 'Engine error' } }); await w.open(); w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
+  check('photo day: an engine answer without ok is not a "set"', /is set to/.test(w.toasts.slice(-1)[0]), false);
+  w = mk({ mailFail: true }); await w.open(); w.el['#ptgo'].onclick(); await tick(); await tick();
+  check('photo day: email not sent: no write, the button comes back', [w.writes().length, w.toasts.slice(-1)[0], w.el['#ptgo'].disabled, w.el['#ptgo'].textContent, w.closed], [0, 'Not saved. Gmail is busy', false, 'Send', 0]);
+  w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
+  check('photo day: trying again after a failed send writes once', [w.mails.length, w.writes().length], [2, 1]);
+  w = mk({ to: '' }); await w.open(); w.el['#ptgo'].onclick(); await tick();
+  check('photo day: no email address: no send, no write', [w.mails.length, w.engs.length, w.toasts.slice(-1)[0]], [0, 0, 'Add their email, or copy the text.']);
+  w = mk({ noCode: true }); await w.open(); w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
+  check('photo day: no seller portal: no countdown line, no write, plain toast', [/countdown/.test(w.html), w.engs.length, w.toasts.slice(-1)[0]], [false, 0, 'Sent.']);
+  check('photo day: photoTell has no write before the tap handler', /eng\(/.test(grab('photoTell').split('const go = ')[0]), false);
+  check('photo day: photoTell is still what the Tell the sellers button opens', /a === 'phototell'\) photoTell\(x\)/.test(html), true);
+})();
+Promise.all([inboxTests, clearTests, photoDayTests]).then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Office logic: all ' + checks + ' passed');
 });

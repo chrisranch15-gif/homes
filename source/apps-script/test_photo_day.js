@@ -91,5 +91,18 @@ function fresh(opts) {
   const ok = rip(false), bad = rip(true);
   check('ripple_: Rainier moves this home’s shoot: its countdown follows', [ok.g, ok.rows.some(r => /Photo shoot moved to .*December 19.*seller portal countdown$/.test(r))], ['2026-12-19', true]);
   check('ripple_: two homes share the street key: no countdown written, and it says why', [bad.g, bad.rows.some(r => /seller portal countdown not set: check which home this shoot is for/.test(r))], ['', true]); }
+// Review of round 5: units after a comma, Rainier booking another home under the same key, and why a countdown wasn't set
+{ const E = loadEngine({ books: { P: new Book('P', F.data()) }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' }), ps = x => E.call('photoStreet_', x);
+  check('photoStreet_: a unit after a comma is kept, so two condos differ', [ps('100 Main St, Unit 1, Tacoma, WA 98402') === ps('100 Main St, Unit 2, Tacoma'), ps('100 Main St, Unit 2, Tacoma'), ps('100 Main Street #2')], [false, '100 main st #2', '100 main st #2']); }
+{ const sync = addr => { const f = fresh({ appt: '' }), msg = { getSubject: () => 'Appointment Confirmation for ' + addr, getPlainBody: () => 'Appointment Date & Time Saturday, December 19, 2026 @ 10:00 am', getBody: () => '', getDate: () => new Date('2026-12-01T10:00:00-08:00') };
+    const E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid', gmail: { search: () => [{ getMessages: () => [msg] }], getAliases: () => [] } });
+    E.call('syncPhotos'); const r = f.book.getSheetByName('Photo shoots').getDataRange().getValues()[1]; return { addr: r[1], appt: r[11], read: f.call({ read: true }).shoot }; };
+  const other = sync('4242 Practice Ln W, Bonney Lake, WA 98391'), same = sync('4242 Practice Ln East, Bonney Lake, WA 98391');
+  check('syncPhotos: Rainier books another home under the same street key: the row names that home, and this one fails closed', [other.addr, other.read], ['4242 Practice Ln W, Bonney Lake, WA 98391', '']);
+  check('syncPhotos: the same home written out (city, "East") keeps its address and its day', [same.addr, same.read], [F.HOME, '2026-12-19']); }
+{ const f = fresh(), E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
+  E.call('ripple_'); f.book.getSheetByName('Photo shoots').getRange(2, 12).setValue('Saturday, December 19, 2026 @ 10:00 am (moved from December 12, 2026)'); E.call('ripple_');
+  const rows = f.book.getSheetByName('What happened').getDataRange().getValues().slice(1).map(r => String(r[3]));
+  check('ripple_: one home, a day that isn’t clear: says so, not "which home"', [f.g(), rows.some(r => /the shoot day isn’t clear/.test(r)), rows.some(r => /which home/.test(r))], ['', true, false]); }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

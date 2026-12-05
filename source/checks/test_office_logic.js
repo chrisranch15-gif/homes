@@ -1191,7 +1191,7 @@ const photoDayTests = (async () => {
   { const W = world(), D = device(W, { mailFail: 'connection reset' }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
     W.reschedule('December 19'); const B = device(W), tx = B.api.photoState({ address: A, code: CODE }).unsure[0];
     check('photo day E7: an unconfirmed send stays visible after the shoot moves', [B.unsure(), B.api.photoState({ address: A, code: CODE }).unsureDay[tx]], [1, '2026-12-12']);
-    check('photo day E7: Needs you shows it before the date filters, so it outlives the shoot day', /if \(ps\.unsure\.length\) \{ const fl[^\n]*\n(?:[^\n]*\n){2}\s*if \(!sh \|\| !d \|\|/.test(html), true);
+    check('photo day E7: Needs you shows it before the date filters, so it outlives the shoot day', /if \(ps\.unsure\.length\) \{ const fl[^\n]*\n(?:[^\n]*\n){3}\s*if \(!sh \|\| !d \|\|/.test(html), true);
     await B.api.photoChecked(A, tx, 'sent');
     check('photo day E7: It went records the day that email was for', [W.has(TELL), device(W).unsure()], [true, 0]); }
   { const W = world(), D = device(W, { hubFail: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
@@ -1390,9 +1390,23 @@ const photoDayTests = (async () => {
     W.book.getSheetByName('Photo shoots').getRange(2, 12).setValue(at2()); W.reschedule('December 12');
     const st = device(W).api.photoState({ address: A, code: CODE });
     check('photo day K3: an uncertain send survives the time moving away and back, and still blocks a new email', [st.unsure.length, st.told], [1, false]); }
+  // review of round 5
+  { const op = new Function(grab('photoStreet') + '; return photoStreet')(), Eg = require('../practice/gas_sim').loadEngine({ books: { P: new (require('../practice/gas_sim').Book)('P', require('../practice/fixture').data()) }, props: { SHEET_ID: 'P' }, me: 'a@practice.invalid' });
+    const xs = ['100 Main St, Unit 1, Tacoma, WA 98402', '100 Main St, Unit 2', '100 Main Street #2', '4242 Practice Lane East, Bonney Lake', '12 N 5th Ave, Apt B', '12 North 5th Avenue Apt B', '', null];
+    check('photo day J6: the Office reads a street address exactly as the engine does (units after a comma kept)', xs.map(op), xs.map(x => Eg.call('photoStreet_', x)));
+    check('photo day J6: two condos at one street address differ', [op(xs[0]) === op(xs[1]), op(xs[1]) === op(xs[2])], [false, true]); }
+  { const W = world(); W.book.getSheetByName('Photo shoots').getRange(2, 2).setValue(A + ', Unit 2, Bonney Lake, WA 98391');
+    const st = device(W).api.photoState({ address: A, code: CODE });
+    check('photo day J6: a shoot for a unit at this street address isn’t this home’s', [st.day, /is for “4242 Practice Ln E, Unit 2/.test(st.blocked)], ['', true]); }
+  check('photo day J7: Needs you flags a blocked shoot only while it is still coming up, and the listing shows why instead of the other home’s time', [/!\/ready\|deliver\|cancel\/i\.test\(kr\[2\] \|\| ''\) && \(!kd \|\| kd >= new Date\(\)\.toLocaleDateString\('en-CA'\)\)\) return out\.push\(\{ ico: I\.alert \|\| I\.doc, t: `Photo day needs a look/.test(html), /sh && sh\.appt && pst\.blocked \? 'Photo day needs a look · ' \+ esc\(pst\.blocked\)/.test(html)], [true, true]);
+  { const W = world(); W.done.set(OLD, { id: OLD }); W.reschedule('December 19');
+    const D = device(W); await D.api.photoTell(A); if (D.cur) await D.tap('#ptdr'); await tick();   // an old day-only record for Dec 12, then a draft for Dec 19
+    check('photo day K4: the newer draft is saved', [D.mails.length, device(W).api.photoState({ address: A, code: CODE }).drafted], [1, true]);
+    await later(60e3, async () => { W.reschedule('December 12'); const st = device(W).api.photoState({ address: A, code: CODE });
+      check('photo day K4: back to the old record’s day after a newer draft: the old record still counts (Chris confirms first)', [st.legacy, st.confirm, st.told], [true, 'older:2026-12-12', false]); }); }
   check('photo day F5: a cancelled shoot says cancelled, not unclear', /\/cancel\/i\.test\(sh\.status \|\| ''\) \? ' · cancelled' : !pst\.day/.test(html), true);
   check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
-  check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G300'/.test(html), true);
+  check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G'/.test(html), true);
 })();
 Promise.all([inboxTests, clearTests, photoDayTests]).then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }

@@ -577,8 +577,9 @@ function syncPhotos() {
       const at = /Appointment Date\s*(?:&|&amp;|and)\s*Time\s*([A-Za-z]+,\s+[A-Za-z]+\s+\d{1,2},\s+\d{4}\s*@\s*\d{1,2}:\d{2}\s*[ap]m)/i.exec(body.replace(/\s+/g, ' '));
       if (!at) return;
       const addr = appt[1].trim(), key = homeKey_(addr), r = row[key], st = r ? String(shoots.getRange(r, 3).getValue()) : '';
+      // another home under the same street key: its address goes on the row, so the first home's photo day fails closed
       if (shoots.getRange(1, 12).getValue() !== 'Appointment') shoots.getRange(1, 12).setValue('Appointment');
-      put(key, { 1: r ? '' : addr, 2: /ready/i.test(st) ? '' : 'Scheduled', 11: at[1].replace(/\s+/g, ' ') });
+      put(key, { 1: r && photoStreet_(shoots.getRange(r, 2).getValue()) === photoStreet_(addr) ? '' : addr, 2: /ready/i.test(st) ? '' : 'Scheduled', 11: at[1].replace(/\s+/g, ' ') });
       return;
     }
     const ready = /^(.*?)\s+is ready!?$/i.exec(subj);
@@ -1362,15 +1363,18 @@ function photoDayYmd_(v) {
 function photoStreet_(s) {   // a street address compared whole: the street line only, usual words shortened, unit kept (the Office's photoStreet matches)
   const ab = { street: 'st', avenue: 'ave', road: 'rd', drive: 'dr', court: 'ct', place: 'pl', lane: 'ln', boulevard: 'blvd', circle: 'cir', terrace: 'ter', highway: 'hwy', parkway: 'pkwy',
     north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', unit: '#', apt: '#', apartment: '#', suite: '#', ste: '#' };
-  return String(s || '').split(',')[0].toLowerCase().replace(/[a-z]+/g, w => ab[w] || w).replace(/[^a-z0-9#]+/g, ' ').replace(/\s*#\s*/g, ' #').trim(); }
+  const parts = String(s || '').split(','), unit = parts.slice(1).filter(p => /^\s*(#|unit\b|apt\b|apartment\b|suite\b|ste\b)/i.test(p));   // "100 Main St, Unit 2" keeps its unit
+  return [parts[0]].concat(unit).join(' ').toLowerCase().replace(/[a-z]+/g, w => ab[w] || w).replace(/[^a-z0-9#]+/g, ' ').replace(/\s*#\s*/g, ' #').trim(); }
 function photoDayAmbiguous_(addr) {   // another home on Sellers or Listings shares this street key: whose shoot a row is can't be told
   const k = homeKey_(addr), st = photoStreet_(addr); if (!k || !st) return true;
   return ['Sellers', 'Listings'].some(n => { const sh = book_().getSheetByName(n); if (!sh) return false; const c = n === 'Sellers' ? 2 : 0;
     return sh.getDataRange().getValues().slice(1).some(r => r[c] && homeKey_(r[c]) === k && photoStreet_(r[c]) !== st); }); }
-function photoDayShoot_(addr) {   // the day of this address's currently booked shoot, or '' (none, cancelled, blank, unparseable, more than one date, or not clearly this home's)
-  const home = homeKey_(addr), st = photoStreet_(addr); if (!home || !st || photoDayAmbiguous_(addr)) return '';
+function photoDayRows_(addr) {   // this address's Photo shoots rows, or null when whose shoot it is can't be told (another home shares the street key, or a row under it names another address or none)
+  const home = homeKey_(addr), st = photoStreet_(addr); if (!home || !st || photoDayAmbiguous_(addr)) return null;
   const rows = tab_('Photo shoots', SHOOT_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[0] || '') === home);
-  if (rows.some(r => photoStreet_(r[1]) !== st)) return '';   // a row for this street key that isn't this address (or names none): fail closed
+  return rows.some(r => photoStreet_(r[1]) !== st) ? null : rows; }
+function photoDayShoot_(addr) {   // the day of this address's currently booked shoot, or '' (none, cancelled, blank, unparseable, more than one date, or not clearly this home's)
+  const rows = photoDayRows_(addr); if (!rows) return '';
   const row = rows[rows.length - 1];
   if (!row || /cancel/i.test(String(row[2] || ''))) return '';
   const all = String(row[11] || '').match(/[A-Za-z]+\s+\d{1,2},\s+\d{4}/g) || []; if (all.length !== 1) return '';
@@ -1747,8 +1751,9 @@ function ripple_() {
     }
     if (o.appt && o.appt !== p.appt) {                                            // Rainier booked or moved the shoot
       const where = ['Office: Tell the sellers'], m = /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(o.appt), d = m ? new Date(m[1] + ' 12:00') : null;
-      const own = sr && d && !isNaN(d) && photoStreet_(sv[sr - 1][2]) === photoStreet_(a) && photoDayShoot_(sv[sr - 1][2]) === Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');   // this seller's own shoot, and no other home shares the street key
-      if (own) { sellers.getRange(sr, 7).setValue(d); where.push('seller portal countdown'); } else if (sr) where.push('seller portal countdown not set: check which home this shoot is for');
+      const mine = sr && photoStreet_(sv[sr - 1][2]) === photoStreet_(a) && !!photoDayRows_(sv[sr - 1][2]);   // this seller's own shoot, and no other home shares the street key
+      const own = mine && d && !isNaN(d) && photoDayShoot_(sv[sr - 1][2]) === Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+      if (own) { sellers.getRange(sr, 7).setValue(d); where.push('seller portal countdown'); } else if (sr) where.push(mine ? 'seller portal countdown not set: the shoot day isn’t clear, check the Photo shoots tab' : 'seller portal countdown not set: check which home this shoot is for');
       log(a, (p.appt ? 'Photo shoot moved to ' : 'Photos booked for ') + o.appt, where);
     }
     if (o.photos && !p.photos) log(a, 'Photos are in', ['Office: photo preview and launch started', 'Order photos removed']);

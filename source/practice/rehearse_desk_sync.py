@@ -122,6 +122,34 @@ try:
         pa.evaluate("() => { Storage.prototype.setItem = window.__keep; }"); A.set_offline(False); pa.wait_for_timeout(2500)   # coming back online sends it on its own
         if un.count(): un.locator('[data-act="note-retry"]').click(); pa.wait_for_timeout(3000)
         check(note('dealNote')[3] == n9 and synced(pa) and local_note(pa) == n9, 'storage back and connected: it is kept here and sent')
+        held = []
+        def hold2(r):
+            if is_save(r): held.append(r)
+            else: r.continue_()
+        A.route('**/engine', hold2)
+        pa.evaluate("() => { window.__toasts = []; new MutationObserver(m => m.forEach(x => x.addedNodes.forEach(n => { if (n.classList && n.classList.contains('toast')) window.__toasts.push(n.textContent); }))).observe(document.body, { childList: true }); }")
+        n10, n11 = 'Practice edit whose answer comes back late.', 'Practice newer edit made while the first was out.'
+        save_fast(pa, n10); pa.wait_for_timeout(400); save_fast(pa, n11); pa.wait_for_timeout(400)
+        check(len(held) == 1, 'one save at a time: the newer edit waits for the first answer')
+        held.pop(0).continue_(); pa.wait_for_timeout(1500)
+        toasts = pa.evaluate('() => window.__toasts')
+        check(note('dealNote')[3] == n10 and len(held) == 1 and not any('Saved across devices' in x for x in toasts) and any('will sync' in x for x in toasts)
+              and pa.locator('#dealwork [data-note-held]').count() > 0 and pa.locator('#dealwork [data-note-synced]').count() == 0 and n11 in W(pa),
+              'the first answer lands while the newer edit is still out: the toast and the field both say “will sync”, never “Saved across devices” (%s)' % toasts)
+        held.pop(0).continue_(); A.unroute('**/engine', hold2); pa.wait_for_timeout(2500)
+        check(note('dealNote')[3] == n11 and synced(pa), 'when the newer edit lands, then it reads “Saved across devices”')
+        v = note('dealNote')[4]; pa.evaluate("() => window.dispatchEvent(new Event('online'))"); pa.wait_for_timeout(2000)
+        check(note('dealNote')[4] == v, 'nothing already shared is saved again (no extra version)')
+        A.set_offline(True); n12 = 'Practice note written offline, then Start over tapped.'; save_fast(pa, n12); pa.wait_for_timeout(800)
+        def tap(act): pa.evaluate("a => { const b = document.createElement('button'); b.dataset.act = a; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }", act); pa.wait_for_timeout(500)
+        tap('sim-reset'); blk = pa.locator('[data-reset-blocked]')
+        check(blk.count() > 0 and 'Try again, Copy or Discard' in blk.inner_text(), 'Start over with an offline edit waiting: paused, says why and points to Try again, Copy or Discard')
+        tap('close'); tap('reset-yes'); pa.wait_for_timeout(300)
+        check(pa.locator('[data-reset-blocked]').count() > 0, 'and the confirm step itself is guarded too')
+        tap('close'); pa.goto(U + '/desk/#desk'); pa.wait_for_timeout(2500)
+        check(local_note(pa) == n12 and n12 in W(pa) and pa.locator('#dealwork [data-note-held], #dealwork [data-here-only]').count() > 0, 'the offline edit is still there and still waiting')
+        A.set_offline(False); pa.evaluate("() => window.dispatchEvent(new Event('online'))"); pa.wait_for_timeout(3000)
+        check(note('dealNote')[3] == n12 and synced(pa), 'back online it is sent; then nothing holds Start over back')
         t5 = 'Practice item removed offline'; add(pa, t5); k5 = item(t5)[2]
         A.route('**/engine', lambda r: r.abort() if is_save(r) else r.continue_())
         row(pa, t5).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(1500)

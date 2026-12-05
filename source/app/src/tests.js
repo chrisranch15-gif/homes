@@ -443,6 +443,11 @@ var LCTests = (function () {
       && LC.syncStep({ text: 'theirs', rev: 9 }, { rev: 2, text: 'old', pending: true, refused: { reason: 'full' } }, 'mine').act === 'none';   // not retried on its own, not overwritten
     return { pass: ok, detail: 'A full checklist shows its reason with Try again, Copy and Discard; a browser that won’t keep it says so' };
   });
+  test('Desk sync', 'The device holds exactly what the engine keeps', function (LC) {
+    var ok = LC.taskLine(' ', '\u0001 Order it') === '[ ] Order it' && LC.taskLine('x', '\u0007\u0007a\u0002b') === '[x] ab'
+      && LC.syncClean('a\u0000b\nc') === 'ab\nc' && LC.syncClean('y'.repeat(4100)).length === 4000 && LC.syncClean(null) === '';
+    return { pass: ok, detail: 'Control characters come out before trimming (never “[ ]  text”); notes are cut at 4,000 as the Sheet keeps them' };
+  });
   test('Desk sync', 'Saved only when the engine gives back the record it holds', function (LC) {
     var c = LC.syncConfirmed, r = function (o) { return { ok: true, rev: 4, record: Object.assign({ note: 'dealNote', text: 'Hi', rev: 4, op: 'n-1' }, o) }; };
     var ok = c(r({}), 'dealNote', 'Hi', 'n-1') && !c(r({ text: 'Other' }), 'dealNote', 'Hi', 'n-1') && !c(r({ op: 'n-2' }), 'dealNote', 'Hi', 'n-1')

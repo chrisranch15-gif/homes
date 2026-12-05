@@ -1434,8 +1434,8 @@ THIS WEEK: ${E.report(LID).summary}`, { modelTier: 'default', cache: false });
   'sim-report': () => { const r = E.emit(LID, 'weekly.tick'); toast(L().outbox.filter(m => m.kind === 'send.seller_report').length > 1 ? 'Sent.' : 'Sent once — run again and it won’t repeat.'); },
   'sim-outage': () => { E.emit(LID, 'provider.outage', { provider: 'social' }); toast('Social sign-in expired. The next posts will fail safely.'); },
   'sim-price': () => { E.emit(LID, 'price.change.requested', { to: 760000 }); toast('Waiting for you on The Desk.'); location.hash = 'desk'; },
-  'sim-reset': () => { sheet(`<h3>Start over?</h3><p class="muted">The demonstration listing returns to “Marketing ready.” Activity, messages and requests are cleared.</p><button class="btn wide" data-act="reset-yes">Start over</button>`); },
-  'reset-yes': () => { closeSheet(); const keepCode = L().sellers[0].code; boot(LC.seed()); L().sellers[0].code = keepCode; testResults = null; ui = Object.assign(ui, { qa: [], editing: null }); dirty = true; scheduleSave(); location.hash = 'desk'; render(); }
+  'sim-reset': () => { if (resetBlocked()) return; sheet(`<h3>Start over?</h3><p class="muted">The demonstration listing returns to “Marketing ready.” Activity, messages and requests are cleared.</p><button class="btn wide" data-act="reset-yes">Start over</button>`); },
+  'reset-yes': () => { if (resetBlocked()) return; closeSheet(); const keepCode = L().sellers[0].code; boot(LC.seed()); L().sellers[0].code = keepCode; testResults = null; ui = Object.assign(ui, { qa: [], editing: null }); dirty = true; scheduleSave(); location.hash = 'desk'; render(); }
 };
 document.addEventListener('click', e => {
   const out = e.target.closest('[data-out]');

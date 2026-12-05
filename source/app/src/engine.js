@@ -251,7 +251,9 @@ var LC = (function () {
      A checklist item travels as one marked line: "[ ] text" open, "[x] text" done, "[-] text" removed (kept, never deleted). */
   var SYNC_NOTES = ['closingNote', 'homeBookNote', 'dealNote'], TASK_KEY = /^task-[a-z0-9]{6,24}$/;
   function syncKey(k) { return SYNC_NOTES.indexOf(k) >= 0 || TASK_KEY.test(String(k)); }
-  function taskLine(state, text) { return '[' + (state === 'x' || state === '-' ? state : ' ') + '] ' + String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200); }
+  var CTRL = /[\u0000-\u0008\u000b-\u001f]/g;
+  function syncClean(t) { return String(t == null ? '' : t).replace(CTRL, '').slice(0, 4000); }   // exactly what the engine keeps (deskNoteClean_)
+  function taskLine(state, text) { return '[' + (state === 'x' || state === '-' ? state : ' ') + '] ' + String(text || '').replace(CTRL, '').replace(/\s+/g, ' ').trim().slice(0, 200); }   // control characters out before trimming, so the words always start right after the mark
   function taskOf(line) { var m = /^\[([ x-])\] (.*)$/.exec(String(line || '')); return m ? { state: m[1], text: m[2] } : null; }
   function syncStep(s, x, here) {   // what one synced field does when the Desk opens. Never drops what this device holds.
     // s: the shared record ({text, rev}) or null; x: this device's sync record or null; here: the value on this device
@@ -1123,6 +1125,6 @@ var LC = (function () {
 
   return { TALKERS: TALKERS, POLICY_WORDS: POLICY_WORDS, ADJUSTABLE: ADJUSTABLE, LOCKED: LOCKED, KIND_WORDS: KIND_WORDS, TENANTS: TENANTS, MEDIA: MEDIA, STATES: STATES, SPINE: SPINE, SEED_FACTS: SEED_FACTS, BLOCKED_PHRASES: BLOCKED_PHRASES, SAVES: SAVES,
     seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone, dictateInsert: dictateInsert, dictateHeard: dictateHeard, dictateMode: dictateMode,
-    syncKey: syncKey, taskLine: taskLine, taskOf: taskOf, syncStep: syncStep, syncState: syncState, syncConfirmed: syncConfirmed };
+    syncKey: syncKey, taskLine: taskLine, taskOf: taskOf, syncStep: syncStep, syncState: syncState, syncConfirmed: syncConfirmed, syncClean: syncClean };
 })();
 if (typeof module !== 'undefined') module.exports = LC;

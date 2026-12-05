@@ -1446,31 +1446,32 @@ function deskNote_(d) {
   let sh = book_().getSheetByName('Desk notes');   // a read never creates the tab; the first save does
   const rows = () => sh ? sh.getDataRange().getValues().slice(1).map((r, i) => ({ r: r, at: i + 2 })).filter(x => x.r[0] === key) : [];
   const view = list => { const o = {}; list.forEach(x => { o[x.r[2]] = { text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, saved: x.r[5] ? new Date(x.r[5]).getTime() : 0 }; }); return o; };
-  const bound = list => { const b = list.find(x => homeKey_(x.r[1]) !== home); if (b) return 'This Desk\u2019s notes belong to another home.';
-    const o = list.find(x => x.r[6] && String(x.r[6]).toLowerCase() !== me); return o ? 'These notes were saved under another account.' : ''; };
-  let list = rows(), wrong = bound(list); if (wrong) return hold(wrong);
+  // A refusal that waiting won't fix says why (code + reason) and is not a hold, so the Desk stops retrying and never promises it "will sync".
+  const refuse = (code, reason) => ({ ok: false, refused: true, code: code, reason: reason });
+  const bound = list => { const b = list.find(x => homeKey_(x.r[1]) !== home); if (b) return refuse('home', 'This Desk\u2019s notes belong to another home.');
+    const o = list.find(x => x.r[6] && String(x.r[6]).toLowerCase() !== me); return o ? refuse('account', 'These notes were saved under another account.') : null; };
+  let list = rows(), wrong = bound(list); if (wrong) return wrong;
   if (d.action === 'get') return { ok: true, notes: view(list) };
   if (d.action !== 'save') return hold('Unknown note action.');
   const note = String(d.note || ''), base = d.base, op = String(d.opId || '');
-  const kind = deskNoteKind_(note, d.text); if (kind) return hold(kind);
+  const kind = deskNoteKind_(note, d.text); if (kind) return refuse('kind', kind);
   if (typeof base !== 'number' || !Number.isInteger(base) || base < 0) return hold('This save doesn\u2019t say which version it was edited from.');
   if (!/^[A-Za-z0-9-]{8,64}$/.test(op)) return hold('This save has no save id.');
   const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, hold: true, retry: true, reason: 'Busy for a moment.' };
   try {
-    sh = tab_('Desk notes', DESK_NOTE_HEADERS); list = rows(); wrong = bound(list); if (wrong) return hold(wrong);
+    sh = tab_('Desk notes', DESK_NOTE_HEADERS); list = rows(); wrong = bound(list); if (wrong) return wrong;
     const cur = list.find(x => x.r[2] === note), rev = cur ? Number(cur.r[4]) || 0 : 0;
-    // A refusal that waiting won't fix says why (code + reason) and is not a hold, so the Desk never promises it "will sync".
-    const refuse = (code, reason) => ({ ok: false, refused: true, code: code, reason: reason });
+    // a retry of a save that already landed: same save id AND same words (a reused id with different words is a new edit, checked below)
+    const rec = x => x && { note: String(x.r[2]), text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, op: String(x.r[7]) };   // the record as the Sheet holds it
+    if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, record: rec(cur), notes: view(list) };
+    // an edit from an older version is a choice for Chris first, before any limit (a stale restore gets "two versions", not "full")
+    if (base !== rev) return { ok: false, conflict: true, current: view(list)[note] || { text: '', rev: 0, saved: 0 }, notes: view(list) };
     const removed = t => /^\[-\] /.test(t);
     if (DESK_TASK_KEY.test(note)) { const ts = list.filter(x => DESK_TASK_KEY.test(String(x.r[2]))), text = deskNoteClean_(d.text);
       if (!cur && ts.length >= DESK_TASK_ROWS) return refuse('rows', 'This checklist has kept ' + DESK_TASK_ROWS + ' items, removed ones included, so it can\u2019t take a new one.');
       // the 80 open-or-done limit counts a new item AND a removed item brought back, never the one being changed
       if (!removed(text) && (!cur || removed(deskNoteRead_(cur.r[3]))) && ts.filter(x => x !== cur && !removed(deskNoteRead_(x.r[3]))).length >= DESK_TASK_MAX)
         return refuse('full', 'Your checklist already holds ' + DESK_TASK_MAX + ' items. Remove one first.'); }
-    // a retry of a save that already landed: same save id AND same words (a reused id with different words is a new edit, checked below)
-    const rec = x => x && { note: String(x.r[2]), text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, op: String(x.r[7]) };   // the record as the Sheet holds it
-    if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, record: rec(cur), notes: view(list) };
-    if (base !== rev) return { ok: false, conflict: true, current: view(list)[note] || { text: '', rev: 0, saved: 0 }, notes: view(list) };
     const row = [key, listed[0][0], note, deskNoteText_(d.text), rev + 1, new Date(), me, op];
     if (cur) { tab_('Desk notes history', DESK_NOTE_HISTORY).appendRow([new Date(), cur.r[0], cur.r[1], cur.r[2], deskNoteText_(deskNoteRead_(cur.r[3])), cur.r[4], cur.r[5], cur.r[6], cur.r[7]]); sh.getRange(cur.at, 1, 1, 8).setValues([row]); }
     else sh.appendRow(row);

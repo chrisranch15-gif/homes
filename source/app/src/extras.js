@@ -153,7 +153,9 @@ function keepHere(x) { const ok = saveLocalNow(); x.unsaved = !ok && !!(x.pendin
 async function notePushNow(k) {   // sends this device's value; keeps it here whatever happens
   const m = noteMeta(), x = m[k] || (m[k] = { rev: 0 });
   if (x.refused) return 'refused';   // waits for Chris: try again, copy or discard
-  const text = syncGet(k);
+  const raw = syncGet(k), text = LC.syncClean(raw);
+  if (text !== raw) { syncSet(k, text); if (raw.length > 4000) toast('That note was over 4,000 characters, so only the first 4,000 are kept.'); }   // whatever path sends it (an edit, an open, a retry), the device holds what the engine keeps
+  if (!x.pending && x.rev && !x.conflict && x.text === text) return x.unsaved ? 'unsaved' : 'synced';   // already the shared version: no second save, no new version
   if (!x.op || x.sent !== text) { x.op = noteOp(); x.sent = text; }   // a save id always goes with exactly one text
   const op = x.op; x.pending = true; keepHere(x);
   const r = await noteReq({ action: 'save', note: k, text: text, base: x.rev || 0, opId: op });
@@ -163,7 +165,9 @@ async function notePushNow(k) {   // sends this device's value; keeps it here wh
   else if (r && r.conflict) x.conflict = r.current || { text: '', rev: 0 };
   else if (r && r.refused) x.refused = { code: String(r.code || ''), reason: String(r.reason || 'Your other devices didn’t take this change.') };
   keepHere(x);
-  return ok || same ? (x.unsaved ? 'unsaved' : 'synced') : x.unsaved ? 'unsaved' : r && r.conflict ? 'conflict' : x.refused ? 'refused' : 'held';
+  // an earlier version landed, but a newer edit on screen is still waiting: say so, never "saved across devices"
+  if (ok || same) return x.unsaved ? 'unsaved' : newer ? 'held' : 'synced';
+  return x.unsaved ? 'unsaved' : r && r.conflict ? 'conflict' : x.refused ? 'refused' : 'held';
 }
 async function notesPull() {   // on open, on coming back to the front and when the connection returns: other devices' changes, then anything waiting here
   if (!NOTE_SYNC || !E || notesPull.busy) return;
@@ -208,12 +212,22 @@ function noteStuck(k, x, st) {
     <button class="btn small" data-act="note-retry" data-v="${k}">Try again</button> <button class="btn ghost small" data-act="note-copy" data-v="${k}">Copy</button>${st === 'refused' ? ` <button class="btn ghost small" data-act="note-discard" data-v="${k}">Discard this change</button>` : ''}</div>`;
 }
 async function syncEdit(k, v) {   // one edit to a synced field: kept here first (written and read back), then sent; the answer decides the words
-  v = String(v || '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, 4000);   // what the engine keeps (deskNoteClean_), so both hold the same words
+  const raw = String(v || '').replace(/[\u0000-\u0008\u000b-\u001f]/g, ''), notes = !isTask(k), full = notes ? raw.trim() : raw;   // control characters out, then trimmed
+  v = LC.syncClean(full);   // what the engine keeps (deskNoteClean_), so both hold the same words
+  if (v.length < full.length) toast('That note was over 4,000 characters, so only the first 4,000 are kept.');
   syncSet(k, v);
   if (!NOTE_SYNC || caps.db) { dirty = true; scheduleSave(); render(); return caps.db ? 'db' : 'here'; }
   const x = noteMeta()[k] || (noteMeta()[k] = { rev: 0 });
   Object.assign(x, { op: noteOp(), sent: v, pending: true, conflict: null, refused: null }); keepHere(x); render();   // the edit and its "send this" are both on the device before any request
   const how = await notePush(k); render(); return how;
+}
+// Start over replaces this device's Desk, sync records included, so it waits while any deal note or checklist change hasn't reached
+// the shared record: waiting to send, not kept by this browser, refused or two versions (Codex, Dec 4, 2026).
+function syncUnsettled() { const m = (DB && DB.noteSync) || {}; return Object.keys(m).filter(k => { const x = m[k]; return !!(x && (x.pending || x.unsaved || x.refused || x.conflict)); }); }
+function resetBlocked() {
+  const n = syncUnsettled().length; if (!n) return false;
+  sheet(`<h3>Start over is paused</h3><p class="muted" data-reset-blocked>${n === 1 ? 'One of your deal notes or checklist changes hasn’t' : n + ' of your deal notes or checklist changes haven’t'} reached your other devices yet, and starting over on this ${SYNC_DEV} would erase ${n === 1 ? 'it' : 'them'}. Next to each one, use Try again, Copy or Discard (or pick a version), then start over.</p><button class="btn wide" data-act="close">Back</button>`);
+  return true;
 }
 const syncToast = (how, k) => toast(how === 'synced' ? 'Saved across devices.' : how === 'conflict' ? 'Two versions, pick one.' : how === 'db' ? 'Saved.' : how === 'here' ? NOTE_HERE_ONLY
   : how === 'unsaved' ? 'Not saved on this ' + SYNC_DEV + '. Copy it so it isn’t lost.' : how === 'refused' ? 'Not synced. ' + (((noteMeta()[k] || {}).refused || {}).reason || '') : 'Saved on this ' + SYNC_DEV + ' · will sync.');
@@ -338,7 +352,7 @@ function closingBook() {
   return bookShell('CLOSING BOOK', `${preview ? `<div class="banner noprint" style="text-align:center">Preview — your seller sees this once the home is under contract. It fills in as the sale unfolds.</div>` : ''}
   <section class="bcover">${img('front-dusk', '', 'loading="eager"')}<div class="scrim"></div><div class="c"><div class="eyebrow" style="color:#D9C2A0">The story of a sale</div><h1>${esc(street())}</h1><p>${esc(V('community'))} · Bonney Lake, Washington${closed ? ' · ' + fmtDay(closed.at) : ''}</p></div></section>
   <section class="bsec narrow"><div class="eyebrow">A note from ${esc(T().agent.name.split(' ')[0])}</div>
-    ${staff && ui.editing === 'closing-note' ? `<form data-form="book-note" data-k="closingNote" class="noprint"><div class="field"><textarea name="text" data-dictate rows="5">${esc(note)}</textarea></div><button class="btn">Save note</button>${noteLabel('closingNote')}</form>`
+    ${staff && ui.editing === 'closing-note' ? `<form data-form="book-note" data-k="closingNote" class="noprint"><div class="field"><textarea name="text" data-dictate rows="5" maxlength="4000" aria-label="Closing note">${esc(note)}</textarea></div><button class="btn">Save note</button>${noteLabel('closingNote')}</form>`
     : `<p class="serif bnote">${esc(note)}</p><p class="small muted">— ${esc(T().agent.name)}</p>${staff ? '<button class="btn text small noprint" data-act="edit" data-v="closing-note">Edit note</button>' + noteLabel('closingNote', 'noprint') : ''}`}</section>
   <section class="bsec narrow"><div class="eyebrow">By the numbers</div><div class="bnums">${nums.map(([v, k]) => `<div><div class="v">${Number(v).toLocaleString()}</div><div class="k">${k}</div></div>`).join('')}${dom ? `<div><div class="v">${dom}</div><div class="k">days from launch to contract</div></div>` : ''}</div>
     <p class="small muted">Counted by your own listing’s site and signs. Zillow and Redfin views aren’t included — there’s no legitimate feed, so we never estimate them.</p></section>
@@ -364,7 +378,7 @@ function homeBook() {
   return bookShell('HOME BOOK', `${preview && staff ? `<div class="banner noprint" style="text-align:center">Preview — the new owners get this at closing with a private link${l.homeBook ? ' (' + esc(l.homeBook.code) + ')' : ''}, after you approve it.</div>` : ''}
   <section class="bcover">${img('great-room', '', 'loading="eager"')}<div class="scrim"></div><div class="c"><div class="eyebrow" style="color:#D9C2A0">Your home book</div><h1>Welcome to ${esc(street())}</h1><p>${esc(V('community'))} · Bonney Lake, Washington</p></div></section>
   <section class="bsec narrow"><div class="eyebrow">From ${esc(T().agent.name.split(' ')[0])}</div>
-    ${staff && ui.editing === 'home-note' ? `<form data-form="book-note" data-k="homeBookNote" class="noprint"><div class="field"><textarea name="text" data-dictate rows="5">${esc(note)}</textarea></div><button class="btn">Save note</button>${noteLabel('homeBookNote')}</form>`
+    ${staff && ui.editing === 'home-note' ? `<form data-form="book-note" data-k="homeBookNote" class="noprint"><div class="field"><textarea name="text" data-dictate rows="5" maxlength="4000" aria-label="Home book note">${esc(note)}</textarea></div><button class="btn">Save note</button>${noteLabel('homeBookNote')}</form>`
     : `<p class="serif bnote">${esc(note)}</p>${staff ? '<button class="btn text small noprint" data-act="edit" data-v="home-note">Edit note</button>' + noteLabel('homeBookNote', 'noprint') : ''}`}</section>
   <section class="bsec narrow"><div class="eyebrow">Your home at a glance</div><div class="bfacts">${facts.map(f => `<div><div class="k">${esc(f.label)}</div><div>${esc(f.value)}</div></div>`).join('')}</div>
     <p class="small muted">From the verified listing record. Confirm details against your inspection report and disclosures.</p></section>
@@ -523,7 +537,7 @@ Object.assign(FORMS, {
     sheet(`<div class="eyebrow">You’re following</div><h3>${r.existing ? 'Welcome back.' : 'Done. We’ll tell you the moment anything changes.'}</h3>${SITE ? `<p class="muted">We’ll email ${esc(c.email)} the moment the price, an open house or the status changes. Reply STOP any time.</p><button class="btn wide" data-act="close">Back to the home</button>` : `<p class="muted">Your personal link is your sign-in — no password. Code <b>${esc(r.follower.code)}</b>.</p><a class="btn wide" href="#following">Open my homes</a>`}`); },
   'follow-login': f => { try { E.followerView(LID, f.code.value.trim()); session.follower = f.code.value.trim().toUpperCase(); ui.followError = false; keepSession(); } catch (e) { ui.followError = true; } render(); },
   'book-login': f => { try { E.homeBook(LID, f.code.value.trim()); session.book = f.code.value.trim().toUpperCase(); ui.bookError = false; keepSession(); } catch (e) { ui.bookError = true; } render(); },
-  'book-note': async f => { const k = f.dataset.k; if (NOTE_FIELDS.indexOf(k) < 0) return; ui.editing = null; syncToast(await syncEdit(k, f.elements.text.value.trim()), k); },
+  'book-note': async f => { const k = f.dataset.k; if (NOTE_FIELDS.indexOf(k) < 0) return; ui.editing = null; syncToast(await syncEdit(k, f.elements.text.value), k); },
   'task-add': async f => { const v = f.elements.text.value.replace(/\s+/g, ' ').trim(); if (!v) return;
     if (Object.values(L().dealTasks || {}).filter(t => !/^\[-\] /.test(t)).length >= DEAL_TASKS_MAX) return toast('Your checklist holds ' + DEAL_TASKS_MAX + ' items. Remove one first.');
     const k = 'task-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); syncToast(await syncEdit(k, LC.taskLine(' ', v)), k); },

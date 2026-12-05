@@ -756,6 +756,56 @@ try:
             tap('sim-reset'); paused = pa.locator('[data-reset-blocked]').count() > 0; tap('close')
             check(not paused and resk(pa) == 0, '%s: Start over isn’t paused by it' % how)
 
+        print('4s. Retiring a kept choice removes only the journal entries its own replay wrote, never another tab’s edit with the same words; superseded words aren’t brought back (Codex P1, review R9)')
+        jentries = lambda pg: pg.evaluate("() => Object.keys(localStorage).filter(k => k.indexOf('lc.op.') === 0).map(k => { let e = {}; try { e = JSON.parse(localStorage.getItem(k)) || {}; } catch (x) { } return Object.assign(e, { key: k }); })")
+        def move_shared(words):   # the shared record moves on elsewhere (another device), one version up
+            restart(lambda sh: [r.__setitem__(3, words) or r.__setitem__(4, int(r[4]) + 1) or r.__setitem__(7, 'op-moved-elsewhere-%d' % int(r[4])) for r in sh['Desk notes'][1:] if r[2] == 'dealNote'])
+        x0, wk = note('dealNote')[3], 'Practice kept choice, then the shared note moves on and another tab edits back to the earlier words.'
+        kop = landed_discard(pa, wk)
+        check(choice_of([pa], wk, x0) is not None and reskey(pa, kop), 'Codex: a kept choice is up (earlier words X on this tab)')
+        move_shared('Practice Z from another device.'); zrev = int(note('dealNote')[4])
+        bkey = pa.evaluate("""([x, base, link]) => { const k = localStorage.getItem('ranch.officeKey') || ''; let h = 2166136261; for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619);
+          const op = 'n-tabb-' + Date.now().toString(36), key = 'lc.op.L-19917.' + op;
+          localStorage.setItem(key, JSON.stringify({ v: 1, k: 'dealNote', text: x, base: base, op: op, at: Date.now(), tab: 'tB', who: (h >>> 0).toString(36), link: link })); return key; }""", [x0, zrev, LINK])
+        nudge(pa); nudge(pa)   # this tab reads Z and retires its kept choice; it never saw tab B's entry
+        bsurv = [e for e in jentries(pa) if e['key'] == bkey]
+        check(not reskey(pa, kop) and len(bsurv) == 1 and bsurv[0].get('text') == x0 and bsurv[0].get('base') == zrev,
+              'Codex: the kept choice is retired, and tab B’s own edit (same words, newer base, never seen here) is still in the journal')
+        pB = newtab(A); nudge(pB)   # tab B comes back
+        r = note('dealNote')
+        check(r[3] == x0 and int(r[4]) == zrev + 1 and not [e for e in jentries(pB) if e['key'] == bkey] and pB.locator('#dealwork [data-note-conflict]').count() == 0,
+              'Codex: tab B reopened: its edit is sent from the version it was made on (v%s → v%s), nothing to choose' % (zrev, r[4]))
+        pB.close(); reopen(pa); nudge(pa)
+        check(synced(pa) and local_note(pa) == x0 and resk(pa) == 0, 'Codex: this tab then shows B’s words as saved across devices')
+
+        e1, e2, w9, b9 = 'Practice R9 newer edit E made while the check was out.', 'Practice R9 edit E2 that replaces E here.', 'Practice R9 save discarded but landed.', note('dealNote')[3]
+        A.route('**/engine', after_send('abort')); save_fast(pa, w9); pa.wait_for_timeout(2500); A.unroute('**/engine')
+        held9 = []
+        def h9(r):
+            pd = r.request.post_data or ''
+            if '"action":"status"' in pd: held9.append(r); return
+            if is_save(r): return r.abort()
+            r.continue_()
+        A.route('**/engine', h9); tapd(pa); pa.wait_for_timeout(800); save_fast(pa, e1); pa.wait_for_timeout(1500)
+        first9 = [r for r in held9 if '"opId":"' in (r.request.post_data or '') and (uop(pa, w9) or ['?'])[0] in (r.request.post_data or '')]
+        if first9: held9.remove(first9[0]); first9[0].continue_()
+        pa.wait_for_timeout(2000); r9 = [json.loads(pa.evaluate("k => localStorage.getItem(k)", k)) for k in pa.evaluate("() => Object.keys(localStorage).filter(k => k.indexOf('lc.res.') === 0)")]
+        check(any(o.get('mine') == e1 for o in r9), 'R9: the discarded save had landed: its choice is kept with this tab’s newer edit E as “mine”')
+        save_fast(pa, e2); pa.wait_for_timeout(1500)   # Chris replaces E here with E2 (kept in the journal)
+        move_shared('Practice R9 Z from another device.')
+        A.unroute('**/engine')
+        for r in held9:
+            try: r.continue_()
+            except Exception: pass
+        held9.clear(); nudge(pa); nudge(pa)
+        check(not [e for e in jentries(pa) if e.get('text') == e1], 'R9: once the shared note moves on, the superseded E isn’t written back into the journal')
+        reopen(pa); ct = ctext(pa)
+        check(e1 not in ct and 'Saved in another tab' not in ct, 'R9: reopened, E is never offered as “Saved in another tab” (%s)' % ct.replace('\n', ' | ')[:120])
+        for _ in range(3):
+            if not conflict(pa).count(): break
+            conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
+        check(note('dealNote')[3] == e2 and synced(pa) and resk(pa) == 0, 'R9: Keep sends E2, the edit Chris made last')
+
         print('4j. A choice is named by save id, never by matching words (S13)')
         t8 = 'Practice S13 order the pre-inspection'; add(pa, t8); desk(pb); k8 = item(t8)[2]
         A.route('**/engine', cutsave); tick(pa, t8); row(pa, t8).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(2000)   # the phone, offline: checks it, then removes it

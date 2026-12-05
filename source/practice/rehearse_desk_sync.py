@@ -325,6 +325,8 @@ try:
         check(n20 in ct and n18 in ct and jcount(pa) == 1, 'S8: a newer version from the laptop comes onto the screen and the unsent edit is still offered against it (%s)' % ct.replace('\n', ' | ')[:160])
         save_fast(pa, n21); pa.wait_for_timeout(2000)
         check(conflict(pa).count() > 0 and n18 in conflict(pa).inner_text() and in_storage(pa, n18) and note('dealNote')[3] == n20, 'S8: an edit here doesn’t silently remove it either; nothing is sent until Chris picks')
+        reopen(pa); ct = conflict(pa).inner_text() if conflict(pa).count() else ''
+        check('Saved in this tab, not sent yet' in ct and 'On all your devices' not in ct and n21 in ct and n18 in ct, 'S8: the edit here is labelled “not sent yet”, never “On all your devices”, also after a reload')
         conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(3000)
         check(note('dealNote')[3] == n21 and synced(pa) and jcount(pa) == 0, 'S8: Keep this one sends the edit made here')
         hung = []
@@ -341,6 +343,30 @@ try:
         A.unroute('**/engine')
         check(local_note(pa) == n21 and jcount(pa) == 0 and note('dealNote')[3] == n21, 'Discard puts back the shared note; nothing was written')
         tap('sim-reset'); check(pa.locator('[data-reset-blocked]').count() == 0, 'and Start over is no longer paused'); tap('close')
+        print('4g. A pick isn’t replaced by another tab’s newer edit; a late answer to this tab’s own save is named truthfully')
+        d12 = ['Practice S12 draft one.', 'Practice S12 draft two.']; e12 = 'Practice S12 edit in a second tab.'
+        A.route('**/engine', cutsave); p1 = newtab(A); p2 = newtab(A)
+        save_fast(p1, d12[0]); p1.wait_for_timeout(1200); save_fast(p2, d12[1]); p2.wait_for_timeout(1500); p1.close(); p2.close(); pa.close()
+        pa = newtab(A); pB = newtab(A); save_fast(pB, e12); pB.wait_for_timeout(1500); pB.close()
+        conflict(pa).locator('[data-act="note-take"]').click(); pa.wait_for_timeout(1500)
+        ct = conflict(pa).inner_text() if conflict(pa).count() else ''
+        check(ct.index(d12[0]) < ct.index('Saved in another tab') < ct.index(e12) if (d12[0] in ct and e12 in ct and 'Saved in another tab' in ct) else False,
+              'Use that one keeps the picked draft on screen; the other tab’s newer edit is offered next, labelled as another tab’s (%s)' % ct.replace('\n', ' | ')[:200])
+        conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(1500); online(pa)
+        check(note('dealNote')[3] == d12[0] and synced(pa) and jcount(pa) == 0, 'Keep this one then sends the picked draft; the journal is empty')
+        hung = []
+        A.route('**/engine', lambda r: hung.append(r) if is_save(r) else r.continue_())
+        n23, n24 = 'Practice S11b save answered late.', 'Practice S11b newer edit before the resend.'
+        save_fast(pa, n23); pa.wait_for_timeout(33000)
+        urllib.request.urlopen(urllib.request.Request(hung[0].request.url, data=hung[0].request.post_data.encode(), headers={'Content-Type': 'text/plain;charset=utf-8'})).read()   # the engine gets it after all
+        for r in hung:
+            try: r.abort()
+            except Exception: pass
+        A.unroute('**/engine'); A.route('**/engine', cutsave); save_fast(pa, n24); pa.wait_for_timeout(1500); online(pa)
+        ct = conflict(pa).inner_text() if conflict(pa).count() else ''
+        check(note('dealNote')[3] == n23 and 'Sent earlier from this tab' in ct and 'your other device' not in ct, 'a save from this tab that landed after it timed out is named “Sent earlier from this tab”, not “your other device”')
+        conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)
+        check(note('dealNote')[3] == n24 and synced(pa) and jcount(pa) == 0, 'Keep mine everywhere sends the newer edit')
 
         print('5. Both edit at once: nothing is lost, a choice is shown')
         desk(pa); desk(pb)   # both at the same versions

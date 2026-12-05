@@ -52,20 +52,23 @@ function recHomes_(listings) { const out = [];
   return out; }
 // the home an address means: { h }, { amb: [homes] } when more than one fits as well, or {} when none does
 function recOwner_(homes, s) { const t = recTok_(s); if (t.length < 2) return {};
-  const score = homes.map(h => recPre_(h.a, t) ? (t[h.a.length] === 'unit' || !recCity_(h.c, t.slice(h.a.length).filter(w => w !== 'wa' && !/^\d{5}$/.test(w))) ? 0 : 2 + h.a.length)   // the whole street address, then its city if any
-    : recPre_(t, h.a) ? 1 : 0);                                                                                                       // shorter (no direction, say): the weakest fit
+  const score = homes.map(h => recPre_(h.a, t) && t[h.a.length] !== 'unit' && recCity_(h.c, t.slice(h.a.length).filter(w => w !== 'wa' && !/^\d{5}$/.test(w))) ? 2 + h.a.length : 0);   // the whole street address, then its city if any; a shorter one (no direction or unit) fits nothing
   const top = Math.max.apply(null, [0].concat(score)), best = homes.filter((h, i) => top && score[i] === top);
   return best.length === 1 ? { h: best[0] } : best.length ? { amb: best } : {}; }
 // the offers that count for a listing (rows: the Offers tab with its header): { at, odd } row indexes, and err when a save must wait
 function recOffersOn_(rows, address, listings) { const homes = recHomes_(listings), want = recOwner_(homes, address);
   if (recTok_(address).length < 2) return { at: [], odd: [], err: 'This doesn’t say which home.' };
   if (want.amb) return { at: [], odd: [], err: 'More than one listing matches ' + String(address || '').trim() + '. Make the addresses in the Listings tab tell them apart (unit or city), then refresh.' };
-  const L = want.h || { a: recTok_(address), c: [] }, all = want.h ? homes : homes.concat([L]), at = [], odd = [];
+  const t0 = recTok_(address), longer = want.h ? [] : homes.filter(h => t0.length < h.a.length && recPre_(t0, h.a));   // the screen's address is a shorter form of a listing's
+  const L = want.h || { a: t0, c: [] }, all = want.h ? homes : homes.concat([L]), at = [], odd = [];
+  if (longer.length) { for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || [], o = r[1] && !/withdrawn|rejected|expired/i.test(String(r[9] || '')) ? recOwner_(homes, r[1]) : {}; if (o.h && longer.indexOf(o.h) >= 0) odd.push(i); }
+    return { at: [], odd: odd, err: 'The Listings tab has ' + String(address || '').trim() + ' with more to its address (direction or unit). Use the whole address here, then refresh.' }; }
   for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || []; if (!r[1] || /withdrawn|rejected|expired/i.test(String(r[9] || ''))) continue;
     const o = recOwner_(all, r[1]);
     if (o.h === L) at.push(i);
     else if (o.amb ? o.amb.indexOf(L) >= 0 : !o.h && recTok_(r[1])[0] === L.a[0]) odd.push(i); }   // could be this home, or has its number and fits none
-  return { at: at, odd: odd, err: odd.length ? 'The Offers tab has ' + odd.map(i => recWho_(rows[i])).join(', ') + ' under an address I can’t match to one listing. Make it match the Listings tab (unit and city too), then refresh.' : '' }; }
+  return { at: at, odd: odd, err: odd.length ? 'The Offers tab has ' + odd.map(i => recWho_(rows[i])).join(', ') + ' under an address I can’t match to one listing. Make it match the Listings tab (unit and city too), then refresh.'
+    : want.h && !want.h.c.length ? 'Add the city for ' + String(address || '').trim() + ' in the Listings tab, then refresh.' : '' }; }   // a listing without its city isn't a whole address: shown, never saved
 // Find the record a screen means. By id when it has one; otherwise the one row whose words are exactly what the screen read.
 function recFind_(tab, rows, ref) {
   const t = REC_TABS[tab]; if (!t || !ref || typeof ref.ver !== 'string' || typeof ref.id !== 'string') return { err: 'changed' };

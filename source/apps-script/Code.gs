@@ -202,7 +202,7 @@ function pageStatus_(page) {
   const ss = book_(), vals = n => { const sh = ss.getSheetByName(n); return sh ? recHide_(ss, n, sh.getDataRange().getValues()).slice(1) : []; };   // R6: held records left alone
   const row = vals('Listings').filter(r => !/removed/i.test(String(r[3] || '')) && String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, '').toLowerCase() === page).pop();
   let stage = 'live', label = '';
-  if (row) { const k = homeKey_(row[0]), st = String(row[3] || ''), all = (recIdentity_(vals('Listings'))[k] || {}).all || [], me = recHomes_([row])[0], h = me ? recSame_(all, me) : null,
+  if (row) { const k = homeKey_(row[0]), st = String(row[3] || ''), all = (recIdentity_(vals('Listings'))[k] || {}).all || [], me = recHomes_([row])[0], h = (x => x && x.c.length ? x : null)(me && recSame_(all, me)),
       mine = s => !!h && homeKey_(s) === k && recOwner_(all, String(s || '')).h === h;   // R6: only the rows that fit this page's own home best (never a neighbor's)
     const acc = vals('Offers').some(r => mine(r[1]) && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || '')));
     const d = vals('Deals').filter(r => mine(r[1])).pop(), ds = d ? String(d[3] || '') : '';
@@ -1550,20 +1550,23 @@ function recHomes_(listings) { const out = [];
   return out; }
 // the home an address means: { h }, { amb: [homes] } when more than one fits as well, or {} when none does
 function recOwner_(homes, s) { const t = recTok_(s); if (t.length < 2) return {};
-  const score = homes.map(h => recPre_(h.a, t) ? (t[h.a.length] === 'unit' || !recCity_(h.c, t.slice(h.a.length).filter(w => w !== 'wa' && !/^\d{5}$/.test(w))) ? 0 : 2 + h.a.length)   // the whole street address, then its city if any
-    : recPre_(t, h.a) ? 1 : 0);                                                                                                       // shorter (no direction, say): the weakest fit
+  const score = homes.map(h => recPre_(h.a, t) && t[h.a.length] !== 'unit' && recCity_(h.c, t.slice(h.a.length).filter(w => w !== 'wa' && !/^\d{5}$/.test(w))) ? 2 + h.a.length : 0);   // the whole street address, then its city if any; a shorter one (no direction or unit) fits nothing
   const top = Math.max.apply(null, [0].concat(score)), best = homes.filter((h, i) => top && score[i] === top);
   return best.length === 1 ? { h: best[0] } : best.length ? { amb: best } : {}; }
 // the offers that count for a listing (rows: the Offers tab with its header): { at, odd } row indexes, and err when a save must wait
 function recOffersOn_(rows, address, listings) { const homes = recHomes_(listings), want = recOwner_(homes, address);
   if (recTok_(address).length < 2) return { at: [], odd: [], err: 'This doesn’t say which home.' };
   if (want.amb) return { at: [], odd: [], err: 'More than one listing matches ' + String(address || '').trim() + '. Make the addresses in the Listings tab tell them apart (unit or city), then refresh.' };
-  const L = want.h || { a: recTok_(address), c: [] }, all = want.h ? homes : homes.concat([L]), at = [], odd = [];
+  const t0 = recTok_(address), longer = want.h ? [] : homes.filter(h => t0.length < h.a.length && recPre_(t0, h.a));   // the screen's address is a shorter form of a listing's
+  const L = want.h || { a: t0, c: [] }, all = want.h ? homes : homes.concat([L]), at = [], odd = [];
+  if (longer.length) { for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || [], o = r[1] && !/withdrawn|rejected|expired/i.test(String(r[9] || '')) ? recOwner_(homes, r[1]) : {}; if (o.h && longer.indexOf(o.h) >= 0) odd.push(i); }
+    return { at: [], odd: odd, err: 'The Listings tab has ' + String(address || '').trim() + ' with more to its address (direction or unit). Use the whole address here, then refresh.' }; }
   for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || []; if (!r[1] || /withdrawn|rejected|expired/i.test(String(r[9] || ''))) continue;
     const o = recOwner_(all, r[1]);
     if (o.h === L) at.push(i);
     else if (o.amb ? o.amb.indexOf(L) >= 0 : !o.h && recTok_(r[1])[0] === L.a[0]) odd.push(i); }   // could be this home, or has its number and fits none
-  return { at: at, odd: odd, err: odd.length ? 'The Offers tab has ' + odd.map(i => recWho_(rows[i])).join(', ') + ' under an address I can’t match to one listing. Make it match the Listings tab (unit and city too), then refresh.' : '' }; }
+  return { at: at, odd: odd, err: odd.length ? 'The Offers tab has ' + odd.map(i => recWho_(rows[i])).join(', ') + ' under an address I can’t match to one listing. Make it match the Listings tab (unit and city too), then refresh.'
+    : want.h && !want.h.c.length ? 'Add the city for ' + String(address || '').trim() + ' in the Listings tab, then refresh.' : '' }; }   // a listing without its city isn't a whole address: shown, never saved
 // Find the record a screen means. By id when it has one; otherwise the one row whose words are exactly what the screen read.
 function recFind_(tab, rows, ref) {
   const t = REC_TABS[tab]; if (!t || !ref || typeof ref.ver !== 'string' || typeof ref.id !== 'string') return { err: 'changed' };
@@ -1698,7 +1701,7 @@ function recWriteRow_(sh, row, cells) { const runs = [];
     if (r && r.col + r.v.length === c[0]) r.v.push(v); else runs.push({ col: c[0], v: [v] }); });
   runs.forEach(r => sh.getRange(row, r.col, 1, r.v.length).setValues([r.v])); }
 // whether Hub done already has this save's line (its How ends "· save:<save id>")
-function recHubHas_(hub, op) { const last = hub.getLastRow(); if (last < 2 || hub.getLastColumn() < 3) return false; const from = Math.max(2, last - REC_LOG_SCAN + 1);
+function recHubHas_(hub, op, whole) { const last = hub.getLastRow(); if (last < 2 || hub.getLastColumn() < 3) return false; const from = whole ? 2 : Math.max(2, last - REC_LOG_SCAN + 1);
   return hub.getRange(from, 3, last - from + 1, 1).getDisplayValues().some(r => String(r[0]).slice(-(op.length + 5)) === 'save:' + op); }
 // a save that couldn't finish: said where Chris looks (What happened, in the Office and the Desk)
 function recNotice_(ss, r, p, why) {
@@ -1724,9 +1727,12 @@ function recFinish_(ss, ls, e) {
   }
   if (state === 'saved') {
     const hub = p.hub ? ss.getSheetByName('Hub done') : null;   // the Office's own log of what was handled; never created here
-    // the save's own row says when its Hub done line went in, so it's never added twice however long Hub done grows; the scan of the
-    // newest Hub done rows only covers a stop between the append and that mark (one write apart, under the lock)
-    if (hub && !/^appended=/.test(String(r[11] || ''))) { if (!recHubHas_(hub, String(r[5]))) hub.appendRow(["'" + recNow_(), p.hub[0], p.hub[1] + ' · save:' + r[5], p.hub[2]]);
+    // the save's own row says where its Hub done line is: 'appending=' is written before the append and 'appended=' after it. Blank:
+    // never tried, so append. 'appended=': there, never again. 'appending=': it stopped in between, so the whole Hub done tab is searched
+    // for this save's line (only then, however long Hub done has grown) before anything is appended.
+    const mark = String(r[11] || '');
+    if (hub && !/^appended=/.test(mark)) {
+      if (!(/^appending=/.test(mark) && recHubHas_(hub, String(r[5]), true))) { ls.getRange(e.at, 12).setValue("'appending=" + recNow_()); SpreadsheetApp.flush(); hub.appendRow(["'" + recNow_(), p.hub[0], p.hub[1] + ' · save:' + r[5], p.hub[2]]); }
       ls.getRange(e.at, 12).setValue("'appended=" + recNow_()); }
     recMark_(ls, e.at, 'done'); state = 'done'; recClose_(ss, String(r[5]));
   }
@@ -1963,23 +1969,31 @@ function freshen_() {
 // R6: the short key (number and street) is only where to look; a home is its whole address (directional, unit, city).
 // recIdentity_(Listings rows, header dropped) -> { key: { home, all, skip: [] } | { amb: 'address; address', quiet, all } }: amb when two
 // different homes still on the market share the key (a sold or withdrawn neighbor never blocks a new listing; quiet when none is on the
-// market); home is null when the address can't be read in full. all: every home ever listed under the key, so a row is counted for
-// a home only when that home fits it better than any neighbor, past or present.
+// market); home is null when the address can't be read in full (a listing needs its city: a street address alone is never a whole
+// one, even when it's the only listing there). all: every home ever listed under the key, so a row is counted for a home only when
+// that home fits it better than any neighbor, past or present.
 const REC_OFF_MARKET = /sold|closed|expired|withdrawn|cancel/i;
 function recIdentity_(listings) { const by = {}, idn = {};
   (listings || []).forEach(r => { if (!r || !r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]); (by[k] = by[k] || []).push(r.map(v => String(v))); });
   Object.keys(by).forEach(k => { const on = by[k].filter(r => !REC_OFF_MARKET.test(r[3])), use = on.length ? on : by[k], hs = recHomes_(use), all = recHomes_(by[k]);
     idn[k] = hs.length > 1 ? { amb: use.map(r => r[0] + (r[1] ? ', ' + r[1] : '')).filter((v, i, a) => a.indexOf(v) === i).sort().join('; '), quiet: !on.length, all: all }
-      : { home: hs[0] ? recSame_(all, hs[0]) : null, all: all, skip: [] }; });
+      : { home: (h => h && h.c.length ? h : null)(hs[0] && recSame_(all, hs[0])), quiet: !on.length, all: all, skip: [] }; });   // the city may come from any of its rows
   return idn; }
 function recSame_(homes, h) { return homes.filter(x => x.a.join(' ') === h.a.join(' ') && recCity_(x.c, h.c))[0] || null; }
-// a home's identity: its whole street address and city, as words ("4242 practice ln e, bonney lake")
-function recHomeId_(h) { return h.a.join(' ') + (h.c.length ? ', ' + h.c.slice(0, 2).join(' ') : ''); }
-// whose an address under key k is: 'yes' when it fits the key's one home better than any other home ever listed under the key (a ZIP
-// after it is fine), 'unsure' when it fits that home and another equally well, 'no' otherwise (and always for a shared key or an
-// address that can't be read in full).
+// a home's identity: its whole street address and its whole city, as words ("4242 practice ln e, bonney lake tehaleh"); a home has
+// one only once its listing has a city (recIdentity_), and a change to either is a different identity
+function recHomeId_(h) { return h.a.join(' ') + ', ' + h.c.join(' '); }
+// whose an address under key k is: 'yes' when it has the key's one home's whole street address (a city after it must agree; a ZIP is
+// fine) and fits no other home ever listed under the key as well; 'unsure' when it fits that home and another equally well, or is a
+// shorter form of it (no direction or unit): never counted, never ignored; 'no' otherwise (and always for a shared key or a home
+// without a whole address).
 function recOwn_(idn, k, s) { const d = idn[k]; if (!d || d.amb || !d.home) return 'no'; const w = recOwner_(d.all, String(s || ''));
-  return w.h === d.home ? 'yes' : w.amb && w.amb.indexOf(d.home) >= 0 ? 'unsure' : 'no'; }
+  if (w.h === d.home) return 'yes';
+  return (w.amb && w.amb.indexOf(d.home) >= 0) || (!w.h && recShort_(d.home, s)) ? 'unsure' : 'no'; }
+// whether an address is a shorter form of a home's (its street words cut short, before any direction or unit), with or without a city
+// or ZIP after it that agrees: "4242 Practice Ln" or "4242 Practice Ln, Bonney Lake" for 4242 Practice Ln E
+function recShort_(h, s) { const t = recTok_(s); let j = 0; while (j < t.length && j < h.a.length && t[j] === h.a[j]) j++;
+  return j >= 2 && j < h.a.length && recCity_(h.c, t.slice(j).filter(w => w !== 'wa' && !/^\d{5}$/.test(w))); }
 function ripple_() {
   try { recSettle_(); } catch (e) { console.log('recSettle_: ' + e); }   // R6: finish any save that stopped part way (the caller holds the lock)
   const ss = book_(), get = n => { const sh = ss.getSheetByName(n); return sh ? recHide_(ss, n, sh.getDataRange().getValues()) : []; };   // and leave held records alone
@@ -2017,17 +2031,22 @@ function ripple_() {
   const snap = {}, pairs = [], notes = [];
   Object.keys(now).forEach(k => { const d = idn[k] || {}, o = now[k], under = Object.keys(prev).filter(x => prev[x] && prev[x].a && homeKey_(prev[x].a) === k);
     if (d.amb || !d.home) { under.forEach(x => { snap[x] = prev[x]; });   // everything under this key stays as it was
-      const why = d.amb ? (d.quiet ? '' : d.amb) : 'unreadable ' + o.a, was = (prev['?' + k] || {}).why; snap['?' + k] = { why: why };
-      if (why && why !== was) notes.push([o.a, d.amb ? 'Two homes share a short address (' + d.amb + '), so I’m not moving either one’s status, seller portal, timeline or posts on my own. Update them by hand while both are listed'
+      const why = d.quiet ? 'quiet' : d.amb ? d.amb : 'unreadable ' + o.a, was = (prev['?' + k] || {}).why; snap['?' + k] = { why: why };
+      if (why !== 'quiet' && why !== was) notes.push([o.a, d.amb ? 'Two homes share a short address (' + d.amb + '), so I’m not moving either one’s status, seller portal, timeline or posts on my own. Update them by hand while both are listed'
         : 'I can’t read ' + o.a + ' as a whole address (number, street and city), so I’m not moving its status, seller portal, timeline or posts on my own. Fix its address in the Listings tab']);
       return; }
-    const id = recHomeId_(d.home), hit = prev[id] ? id : under.filter(x => recOwner_(d.all, prev[x].a).h === d.home)[0], p = hit ? prev[hit] : {};   // its own past only, never a neighbor's
-    if (d.skip.length) o.skip = d.skip.slice().sort().join('; ');
-    if (!hit && under.length) { snap[id] = o; notes.push([o.a, 'This listing now uses the short address another home used before (' + under.map(x => prev[x].a).join('; ') + '), so I started fresh for ' + o.a + ' and didn’t move anything for either home this time. Check both homes’ status, seller portal and timeline once']); return; }
-    if (unsure[k]) { const why = unsure[k].slice().sort().join('; '), was = (prev['?u' + k] || {}).why; snap['?u' + k] = { why: why }; snap[id] = Object.assign({}, p, { a: o.a, skip: p.skip });
+    // its own past only: the entry with this exact identity, or (once, from the memory before identities) the one entry whose address is
+    // this home's whole street address. Never a neighbor's, a shorter address's, or this home's under an earlier city.
+    const id = recHomeId_(d.home), hit = prev[id] ? id : under.filter(x => !prev[x].id && recOwner_(d.all, prev[x].a).h === d.home)[0], p = hit ? prev[hit] : {};
+    o.id = id; if (d.skip.length) o.skip = d.skip.slice().sort().join('; ');
+    if (hit && !p.id) { snap[id] = o; return; }   // memory from before identities (counted by the short key): this pass only records the home, so nothing moves on the switch-over
+    const before = (prev['?' + k] || {}).why;   // last pass this key had no home I could read in full (no city, say)
+    if (!hit && (under.length || (before && before !== 'quiet'))) { snap[id] = o;
+      notes.push([o.a, 'The listing at this address isn’t the one I tracked last time (' + (under.map(x => prev[x].id || prev[x].a).join('; ') || 'an address without its city') + '), so I started fresh for ' + id + ' and didn’t move anything this time. Check its status, seller portal and timeline once, and any earlier home’s too']); return; }
+    if (unsure[k]) { const why = unsure[k].slice().sort().join('; '), was = (prev['?u' + k] || {}).why; snap['?u' + k] = { why: why }; snap[id] = Object.assign({}, p, { a: o.a, id: id, skip: p.skip });
       if (why !== was) notes.push([o.a, 'A row under ' + why + ' could be ' + o.a + ' or a home listed here before, so I’m not moving ' + o.a + ' on my own. Add the direction, unit or city to that row so it matches one listing']);
       return; }
-    if (heldK[k]) { snap[id] = Object.assign({}, p, { a: o.a, skip: p.skip }); return; }   // an offer save still being finished: as it was
+    if (heldK[k]) { snap[id] = Object.assign({}, p, { a: o.a, id: id, skip: p.skip }); return; }   // an offer save still being finished: as it was
     snap[id] = o; pairs.push({ k: k, id: id, o: o, p: p }); });
   if (first) { bigPut_(props, 'ripple', JSON.stringify(snap, (key, v) => key === 'skip' || key.charAt(0) === '?' ? undefined : v)); return; }   // (notices still go out on the next pass)
   const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm"), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);

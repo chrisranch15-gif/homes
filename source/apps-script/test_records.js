@@ -271,7 +271,7 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
       if (!after.ok || end !== want[1] || hub !== 1 || saves.length !== 1 || saves[0][8] !== 'done' || (x.tab('Open saves') || [[]]).length > 1) fails.push('faults: stopped after write ' + k + ', then ' + how + ': ' + json([after.ok, end, hub, saves.map(r0 => r0[8])]));
       n++;
     }
-    check('faults: every stopping point was tried (ids, the Open saves listing, the log, the intent, each row, the saved mark, the Hub done line and its mark, the done mark), by retry and by the next pass', [total, kinds.length], [19, 0]);
+    check('faults: every stopping point was tried (ids, the Open saves listing, the log, the intent, each row, the saved mark, the Hub done marks either side of its line, the done mark), by retry and by the next pass', [total, kinds.length], [20, 0]);
     check('faults: part-written saves existed, and the queue saw none of their records', partialHeld > 0, true);
     check('faults: all finished exactly once (one Hub done line, one log row, done)', [finishedByRetry, finishedByPass > 0], [total, true]);
   }
@@ -380,7 +380,7 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
     x.E.call('ripple_');
     const sel = x.tab('Sellers').slice(1).map(r0 => r0[2] + ':' + r0[5]), tl = x.tab('Seller timeline').slice(1).filter(r0 => /Mutual acceptance/.test(r0[2])).map(r0 => r0[1]);
     check('identity through ripple: E’s own acceptance moves E’s listing and E’s seller row, never W’s', [r.ok, x.tab('Listings')[1][3], sel.filter(v => /Ln W/.test(v))[0], sel.filter(v => /Ln E/.test(v))[0]], [true, 'Pending', '4242 Practice Ln W:Closed', '4242 Practice Ln E:Pending']);
-    check('identity through ripple: E gets its own Mutual acceptance line (W’s line doesn’t stand in for it), and E’s page task is queued', [tl.sort(), x.tab('To do').slice(1).some(r0 => r0[4] === 'marketing|page-pending:4242 practice ln e, bonney lake')], [[HOME, '4242 Practice Ln W'], true]);
+    check('identity through ripple: E gets its own Mutual acceptance line (W’s line doesn’t stand in for it), and E’s page task is queued', [tl.sort(), x.tab('To do').slice(1).some(r0 => r0[4] === 'marketing|page-pending:4242 practice ln e, bonney lake tehaleh')], [[HOME, '4242 Practice Ln W'], true]);
   }
   { // a sold neighbor under the same short key never blocks the home on the market; a seller row with a ZIP is still this home's; the public page agrees
     const W = '4242 Practice Ln W';
@@ -409,24 +409,55 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
     { const { x, a } = seq('Pending');   // B comes in already marked Pending (no accepted offer of its own)
       x.E.call('ripple_');
       const wl = x.tab('Listings').slice(1).filter(r0 => r0[0] === W)[0][3], back = x.tab('Seller timeline').slice(1).filter(r0 => /Back on the market/.test(r0[2])).length;
-      check('sequence: A accepted, then off market; B listed Pending under the same short key: never “back on the market” from A’s past; Chris told once', [a, wl, back, x.tab('What happened').slice(1).filter(r0 => /another home used before/.test(r0[2])).length], ['Pending', 'Pending', 0, 1]); }
+      check('sequence: A accepted, then off market; B listed Pending under the same short key: never “back on the market” from A’s past; Chris told once', [a, wl, back, x.tab('What happened').slice(1).filter(r0 => /isn’t the one I tracked last time/.test(r0[2])).length], ['Pending', 'Pending', 0, 1]); }
     { const { x } = seq('Active');
       const xr = x.load('Offers'), wOn = Records.offersOn(xr, W, x.tab('Listings')).at;
       const r = x.call({ kind: 'offer', address: W, accept: x.ref('Offers', xr, wOn[0]), seen: wOn.map(i => x.ref('Offers', xr, i)), opId: id() });
       x.E.call('ripple_');   // B's own acceptance: a real transition, never hidden by A's past
       const wl = x.tab('Listings').slice(1).filter(r0 => r0[0] === W)[0][3], ws = x.tab('Sellers').slice(1).filter(r0 => r0[2] === W)[0][5], refs = x.tab('To do').slice(1).map(r0 => r0[4]).filter(v => /page-pending/.test(v)).sort();
-      check('sequence: B listed, then its own offer accepted: B goes Pending everywhere, with its own page task (task keys are each home’s whole address)', [r.ok, wl, ws, refs], [true, 'Pending', 'Pending', ['marketing|page-pending:4242 practice ln e, bonney lake', 'marketing|page-pending:4242 practice ln w, bonney lake']]); }
+      check('sequence: B listed, then its own offer accepted: B goes Pending everywhere, with its own page task (task keys are each home’s whole address)', [r.ok, wl, ws, refs], [true, 'Pending', 'Pending', ['marketing|page-pending:4242 practice ln e, bonney lake tehaleh', 'marketing|page-pending:4242 practice ln w, bonney lake tehaleh']]); }
     { // a home whose address only adds to an earlier one's ("… Unit 2") never inherits that home's past
       const x = fresh(); x.E.call('ripple_');
       const xr = x.load('Offers'); x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 2), seen: on(xr).map(i => x.ref('Offers', xr, i)), opId: id() }); x.E.call('ripple_');
       x.raw('Listings')[1][3] = 'Withdrawn'; x.raw('Listings').push([HOME + ' Unit 2', 'Bonney Lake (Tehaleh)', 410000, 'Active', 'Unit Owners', 'https://homes.ranchpnw.com/4242u2', '', 'UU-UNIT0002', '', '']);
       x.E.call('ripple_');
-      check('sequence: “' + HOME + ' Unit 2” after ' + HOME + ': a new home, told once, never compared with ' + HOME + '’s past', x.tab('What happened').slice(1).filter(r0 => /another home used before/.test(r0[2]) && /Unit 2/.test(r0[1])).length, 1); }
-    { // an accepted offer that fit this home alone, then a sold neighbor is added and it could be either: held, never “back on the market”
+      check('sequence: “' + HOME + ' Unit 2” after ' + HOME + ': a new home, told once, never compared with ' + HOME + '’s past', x.tab('What happened').slice(1).filter(r0 => /isn’t the one I tracked last time/.test(r0[2]) && /Unit 2/.test(r0[1])).length, 1); }
+    { // an accepted offer written without the direction (a shorter address): never counted for the home, never ignored: the home is held, Chris told once
       const x = fresh(d => { d.Offers[2][1] = '4242 Practice Ln'; }); x.E.call('ripple_'); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
       const p0 = x.tab('Listings')[1][3]; x.raw('Listings').push([W, 'Bonney Lake (Tehaleh)', 590000, 'Sold', 'West Owners', 'https://homes.ranchpnw.com/4242w', '', 'WW-WEST0001', '', '']);
       x.E.call('ripple_'); x.E.call('ripple_');
-      check('doubt: a row that now could be two homes holds the listing (still Pending, no “Back on the market”), told once', [p0, x.tab('Listings')[1][3], x.tab('Seller timeline').slice(1).filter(r0 => /Back on the market/.test(r0[2])).length, x.tab('What happened').slice(1).filter(r0 => /could be 4242 Practice Ln E or a home listed here before/.test(r0[2])).length], ['Pending', 'Pending', 0, 1]); }
+      check('doubt: an accepted offer at “4242 Practice Ln” (no direction) never makes E pending, and a sold W added later changes nothing; told once', [p0, x.tab('Listings')[1][3], x.tab('Seller timeline').slice(1).filter(r0 => /Back on the market|Mutual acceptance/.test(r0[2])).length, x.tab('What happened').slice(1).filter(r0 => /could be 4242 Practice Ln E or a home listed here before/.test(r0[2])).length], ['Ready for review', 'Ready for review', 0, 1]); }
+    { // a listing without its city isn't a whole address: nothing under it moves, even for the only listing there, and an offer can't be saved
+      const x = fresh(d => { d.Listings[1][1] = ''; }); x.E.call('ripple_');
+      x.raw('Offers').push(['2026-12-04 09:00', '4242 Practice Ln E, Tacoma', 'Practice Buyers (Tacoma)', '', '', 500000, '', '', '', 'Accepted', '', '', '', '', '', '', '', '']);   // a different home in another city
+      const facing = () => ['Listings', 'Sellers', 'Seller timeline', 'To do'].map(t0 => json(x.tab(t0))), before = facing();
+      x.E.call('ripple_'); x.E.call('ripple_');
+      const xr = x.load('Offers'), sv = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 2), seen: [1, 2, 3].map(i => x.ref('Offers', xr, i)), opId: id() });
+      check('missing city: another city’s accepted offer moves nothing for the listing (Listings, Sellers, timeline, To do), told once, and a save asks for the city', [facing().join() === before.join(), x.tab('What happened').slice(1).filter(r0 => /as a whole address/.test(r0[2])).length, sv.ok, sv.reason], [true, 1, false, 'Add the city for 4242 Practice Ln E in the Listings tab, then refresh.']);
+      // the city is added later: that is a new identity. The pass that sees it moves nothing and says so once; tracking then resumes
+      x.raw('Listings')[1][1] = 'Bonney Lake'; const before2 = facing(); x.E.call('ripple_'); const mid = facing(); x.E.call('ripple_');
+      x.raw('Listings')[1][2] = 655000; x.E.call('ripple_');
+      check('city added after a snapshot: no side effect on that pass, one notice; the next real change (a new price) is carried again', [mid.join() === before2.join(), x.tab('What happened').slice(1).filter(r0 => /isn’t the one I tracked last time/.test(r0[2])).length, x.tab('To do').slice(1).some(r0 => /price:4242 practice ln e, bonney lake:655000/.test(r0[4]))], [true, 1, true]);
+    }
+    { // a truncated listing address ("4242 Practice", city given) never takes a longer address's rows
+      const x = fresh(d => { d.Listings[1][0] = '4242 Practice'; d.Sellers[1][2] = '4242 Practice'; }); x.E.call('ripple_');
+      x.raw('Offers')[2][9] = 'Accepted';   // Ben's offer is at 4242 Practice Ln E
+      const before = ['Listings', 'Sellers', 'Seller timeline'].map(t0 => json(x.tab(t0))); x.E.call('ripple_');
+      const on4 = Records.offersOn(x.load('Offers'), '4242 Practice', x.tab('Listings'));
+      check('truncated address: 4242 Practice Ln E’s accepted offer never makes “4242 Practice” pending, and a save there names it instead of guessing', [['Listings', 'Sellers', 'Seller timeline'].map(t0 => json(x.tab(t0))).join() === before.join(), on4.at.length, /has Ana, Ben, Cy under an address/.test(on4.err)], [true, 0, true]);
+    }
+    { // the switch-over from the memory kept by short key (main): that pass only records each home, never a false "Back on the market"
+      const x = fresh(d => { d.Listings[1][3] = 'Pending'; d.Offers[2][1] = '4242 Practice Ln E, Tehaleh'; d.Offers[2][9] = 'Accepted'; });
+      x.E.props.ripple = JSON.stringify({ '4242 practice ln': { a: HOME, status: 'Pending', price: 650000, page: '4242', oh: [], accepted: 1, pending: true, closed: false } });
+      x.E.call('ripple_'); x.E.call('ripple_');
+      check('switch-over: an offer main counted by short key no longer counts; the home stays Pending, no “Back on the market”, no follower notice', [x.tab('Listings')[1][3], x.tab('Seller timeline').slice(1).filter(r0 => /Back on the market/.test(r0[2])).length, (x.tab('Follower notices') || [[]]).length - 1], ['Pending', 0, 0]); }
+    { // a shorter address that carries a city ("4242 Practice Ln, Bonney Lake") is held like one without, never ignored
+      const x = fresh(d => { d.Offers[2][1] = '4242 Practice Ln, Bonney Lake'; }); x.E.call('ripple_'); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
+      check('shorter address with a city: never counted, held and told once', [x.tab('Listings')[1][3], x.tab('What happened').slice(1).filter(r0 => /could be 4242 Practice Ln E or a home listed here before/.test(r0[2])).length], ['Ready for review', 1]); }
+    { // the screens: a listing without its city still shows its offers (a save says what to add); a screen address shorter than the listing's names the fix
+      const L0 = F.data().Listings; L0[1][1] = ''; const rows = fresh().load('Offers');
+      const a = Records.offersOn(rows, HOME, L0), b = Records.offersOn(rows, '4242 Practice Ln', F.data().Listings);
+      check('screens: no city: offers still listed, the save asks for the city; a shorter screen address: offers listed, the save names the fix', [a.at.length, a.err, b.at.length + b.odd.length, /with more to its address/.test(b.err)], [3, 'Add the city for 4242 Practice Ln E in the Listings tab, then refresh.', 3, true]); }
     { // both page slugs: the sold A page and the active B page each read only their own offers and deals
       const x = fresh(d => { d.Listings[1][3] = 'Sold'; d.Offers[2][9] = 'Accepted'; d.Listings.push([W, 'Bonney Lake (Tehaleh)', 610000, 'Active', 'West Owners', 'https://homes.ranchpnw.com/4242w', '', 'WW-WEST0001', '', '']); });
       const before = [x.E.call('pageStatus_', '4242').label, x.E.call('pageStatus_', '4242w').label];
@@ -484,6 +515,16 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
     for (let i = 0; i < 3100; i++) hr.push(['2026-12-05 09:00', 'thread-' + i, 'handled', 'x']);
     x.E.call('recSettle_');
     check('Hub done rollover: stopped after the line and its mark; 3,100 Hub done rows later the pass finishes it without a second line', [st, x.tab('Record saves')[1][8], x.tab('Hub done').filter(r0 => / · save:op-hubroll-00001$/.test(r0[2])).length], ['saved', 'done', 1]);
+  }
+  for (const where of ['after the append', 'before the append']) { // the gap around the Hub done line: a stop there, 3,100 Hub done rows, then the retry: one line
+    const x = fresh(), rows = x.load('Offers'), req = { kind: 'offer', address: HOME, accept: x.ref('Offers', rows, 2), seen: on(rows).map(i => x.ref('Offers', rows, i)), opId: 'op-hubgap-' + (where[0] === 'a' ? 'after1' : 'befor1') };
+    x.book.onWrite = where[0] === 'a' ? (name, row) => { if (name === 'Hub done' && row > 1) { x.book.onWrite = null; throw new Error('Practice: stopped'); } }
+      : (name, row) => { if (name === 'Record saves' && row > 1 && /^appending=/.test(x.tab('Record saves')[row - 1][11] || '')) { x.book.onWrite = null; throw new Error('Practice: stopped'); } };
+    x.call(req); x.book.onWrite = null;
+    const mark = x.tab('Record saves')[1][11], hr = x.raw('Hub done');
+    for (let i = 0; i < 3100; i++) hr.push(['2026-12-05 09:00', 'thread-' + i, 'handled', 'x']);
+    const again = x.call(req);
+    check('Hub done gap (' + where + '): stopped with “appending”, 3,100 rows later the retry finds what is there: exactly one line, done', [/^appending=/.test(mark), again.ok, x.tab('Hub done').filter(r0 => r0[2].endsWith(' · save:' + req.opId)).length, x.tab('Record saves')[1][8], /^appended=/.test(x.tab('Record saves')[1][11])], [true, true, 1, 'done', true]);
   }
   console.log(n - fails.length + '/' + n + ' record checks');
   if (fails.length) { fails.forEach(f => console.log('FAIL ' + f)); process.exit(1); }

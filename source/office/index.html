@@ -971,7 +971,7 @@ function needs() {
     out.push({ ico: I.phone, t: `Feedback · ${street}`, s: `${r[3] || 'Buyer’s agent'}${r[4] ? ' · ' + r[4] : ''} · showed ${new Date(at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`, acts: `<a class="pill" href="sms:${esc(ph)}?&body=${encodeURIComponent(body)}">Text for feedback</a><a class="pill ghost" href="tel:${esc(ph)}">Call</a><button class="pill ghost" data-act="fbok" data-k="${esc(r[0])}" data-a="${esc(street + ' · ' + (r[3] || 'Agent'))}">Got feedback</button>` });
   });
   listings().forEach(l => { const sh = shootFor(l.address), d = shootDate(sh); if (!sh || !d || /ready|deliver/i.test(sh.status || '') || d < new Date().toLocaleDateString('en-CA') || doneIds().has('phototell:' + hk(l.address) + ':' + d)) return;
-    out.push({ ico: I.cal || I.doc, t: `Photos booked · ${l.address}`, s: `${shootAppt(sh)}. Tell ${l.sellers || 'the sellers'}; their portal countdown updates too.`, acts: `<button class="pill" data-act="phototell" data-a="${esc(l.address)}">Tell the sellers</button>` }); });
+    out.push({ ico: I.cal || I.doc, t: `Photos booked · ${l.address}`, s: `${shootAppt(sh)}. Tell ${l.sellers || 'the sellers'}; their portal countdown moves when you send it.`, acts: `<button class="pill" data-act="phototell" data-a="${esc(l.address)}">Tell the sellers</button>` }); });
   listings().filter(l => /active|coming/i.test(l.status || '')).forEach(l => { const num = (String(l.address).match(/^\d{3,6}/) || [])[0] || ''; if (!num || socialAsked(num)) return;
     const lp = lastPosted(l.address), newest = setsFor(num)[0], madeT = newest ? Date.parse(newest.made || '') || 0 : 0, quiet = Math.floor((Date.now() - Math.max(lp, madeT)) / 864e5);
     if ((lp || madeT) && quiet >= 10) out.push({ ico: I.star || I.doc, t: `No new posts in ${quiet} days · ${l.address}`, s: lp ? `Last posted ${shortDay(lp)}. I’ll make three fresh posts with new angles and photos for you to approve.` : 'I’ll make three fresh posts with new angles and photos for you to approve.', acts: `<button class="pill" data-act="socfresh" data-a="${esc(l.address)}">Create social posts</button>` }); });
@@ -1177,30 +1177,40 @@ async function freshSocial(address, num) { queueJob('social', address, 'Fresh po
   markStarted({ id: 'socfresh:' + num + ':' + new Date().toLocaleDateString('en-CA'), subject: address }, 'Fresh social posts asked'); }
 function shootAppt(sh) { if (!sh || !sh.appt) return ''; const m = /([A-Za-z]+),\s+([A-Za-z]+)\s+(\d{1,2}),\s+\d{4}\s*@\s*(\d{1,2}:\d{2}\s*[ap]m)/i.exec(sh.appt); return m ? `${m[1].slice(0, 3)}, ${m[2].slice(0, 3)} ${m[3]} at ${m[4].replace(/\s+/, ' ')}` : sh.appt; }
 function shootDate(sh) { const m = sh && /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(sh.appt || ''); const t = m ? Date.parse(m[1]) : NaN; return isNaN(t) ? '' : new Date(t).toLocaleDateString('en-CA'); }
-function photoTellDone(how, day, set) {   // the toast after Send or Save: it names the countdown date only when the engine confirmed the write
-  const done = how === 'send' ? 'Sent.' : 'Saved to your Gmail drafts.';
-  if (!day) return done;
-  if (set && set.ok) return done + ' Their portal countdown is set to ' + new Date(day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + '.';
-  return done + ' Their portal countdown didn’t update' + (set && set.why ? ' (' + set.why + ')' : '') + '. Set it with Save date in Seller checklist & home facts.'; }
+function photoTellDone(how, day, set) {   // the words after a tap: they name the countdown date only once the engine confirmed the write
+  const done = how === 'send' ? 'Sent. ' : how === 'draft' ? 'Saved to your Gmail drafts. ' : '';
+  if (!day) return done.trim();
+  if (set && set.ok) return done + 'Their portal countdown is set to ' + new Date(day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + '.';
+  return done + 'Their portal countdown didn’t update' + (set && set.why ? ' (' + set.why + ')' : '') + '. Tap Set photo day to try again.'; }
 async function photoTell(a) {
   const l = listings().find(x => x.address === a) || { address: a }, sh = shootFor(a), when = shootAppt(sh), first = String(l.sellers || '').split(/\s+(?:and|&)\s+|,\s*/).map(x => x.split(' ')[0]).filter(Boolean);
   const hi = first.length ? 'Hi ' + (first.length > 1 ? first.slice(0, -1).join(', ') + ' and ' + first.slice(-1) : first[0]) + ',' : 'Hi there,';
   const body = [hi, '', `Your photos are scheduled for ${when.replace(' at ', ' at ')}. Plan on about an hour.`, '', 'Before then: lights on, blinds open, counters clear, cars out of the driveway, and pets out if you can.' + (l.code ? ' Your checklist in the portal has the rest.' : ''), '', 'I’m so excited for this one!'].join('\n');
-  const day = l.code ? shootDate(sh) : '';   // the portal countdown date: written once, by the Send or Save tap below, never by opening (R7)
-  let to = [], busy = false;
+  const day = l.code ? shootDate(sh) : '';   // the portal countdown date: written only by a tap below (Send, Save to drafts or Set photo day), never by opening (R7)
+  let to = [], busy = false, sent = false, setDone = false;
   if (!S.officeMode && l.code) { try { const r = await getRaw('Sellers!A1:I300'), row = r.find(x => String(x[0] || '').toUpperCase() === String(l.code).toUpperCase()); to = row ? String(row[8] || '').split(/[,;\s]+/).filter(e => /@/.test(e)) : []; } catch (e) { } }
-  sheet(`<p class="date">Photos ${esc(when)}</p><h3>Tell ${esc(l.sellers || 'the sellers')}</h3><p class="s" style="margin:-4px 0 14px">${day ? 'When you send it or save it, their portal countdown moves to this date. ' : ''}Edit anything, then send it or save it to your drafts.</p>
+  sheet(`<p class="date">Photos ${esc(when)}</p><h3>Tell ${esc(l.sellers || 'the sellers')}</h3><p class="s" id="ptnote" style="margin:-4px 0 14px">${day ? 'When you send it or save it, their portal countdown moves to this date. ' : ''}Edit anything, then send it or save it to your drafts.</p>
   <form id="ptf"><div class="field"><label for="ptto">To</label><input id="ptto" name="to" value="${esc(to.join(', '))}" placeholder="Their email"></div><div class="field"><label for="ptb">Message</label><textarea id="ptb" name="body" rows="9" style="min-height:200px">${esc(body)}</textarea></div>
-  <div class="acts"><button class="pill" id="ptgo" type="button">Send</button><button type="button" class="pill ghost" id="ptdr">Save to drafts</button><button type="button" class="pill ghost" id="ptcp">Copy text</button></div></form>`);
+  <div class="acts"><button class="pill" id="ptgo" type="button">Send</button><button type="button" class="pill ghost" id="ptdr">Save to drafts</button>${day ? '<button type="button" class="pill ghost" id="ptday">Set photo day</button>' : ''}<button type="button" class="pill ghost" id="ptcp">Copy text</button></div></form>`);
+  const btns = on => { [['#ptgo', !sent], ['#ptdr', !sent], ['#ptday', !setDone]].forEach(([q, can]) => { const x = $(q); if (x) x.disabled = !(on && can); }); };
+  const setDay = async () => {   // the one countdown write: it counts only when the engine says ok, and a call with no answer stops waiting after 20 seconds
+    if (setDone) return { ok: true };
+    try { const r = await Promise.race([eng({ op: 'photoDay', code: l.code, date: day }), new Promise((_, no) => setTimeout(() => no(new Error('no answer yet, so check it in a minute')), 20e3))]);
+      if (r && r.ok) { setDone = true; return { ok: true }; } return { ok: false, why: (r && r.reason) || '' }; }
+    catch (e) { return { ok: false, why: e.message || '' }; } };
   const go = async how => { if (busy) return; const f = $('#ptf'), tos = f.to.value.split(/[,;\s]+/).filter(e => /@/.test(e)); if (!tos.length) return toast('Add their email, or copy the text.');
-    const b = how === 'send' ? $('#ptgo') : $('#ptdr'); busy = true; b.disabled = true; b.textContent = how === 'send' ? 'Sending…' : 'Saving…';
+    const b = how === 'send' ? $('#ptgo') : $('#ptdr'); busy = true; btns(false); b.textContent = how === 'send' ? 'Sending…' : 'Saving…';
     try { await mail(how, { to: tos, subject: 'Your photo day · ' + a, body: f.body.value, orig: f.body.defaultValue, kind: 'client email', aud: 'sellers', home: a }); }
-    catch (err) { busy = false; b.disabled = false; b.textContent = how === 'send' ? 'Send' : 'Save to drafts'; return toast('Not saved. ' + (err.message || 'Try again.')); }
-    let set = { ok: false, why: '' };   // the email went: now the one countdown write, and it only counts once the engine says ok
-    if (day) { try { const r = await eng({ op: 'photoDay', code: l.code, date: day }); set = r && r.ok ? { ok: true } : { ok: false, why: (r && r.reason) || '' }; } catch (e) { set = { ok: false, why: e.message || '' }; } }
+    catch (err) { busy = false; btns(true); b.textContent = how === 'send' ? 'Send' : 'Save to drafts'; return toast('Not saved. ' + (err.message || 'Try again.')); }
+    sent = true; markDone({ id: 'phototell:' + hk(a) + ':' + shootDate(sh), subject: a }, 'Sellers told: photos ' + when);   // the email went: it is never offered twice, whatever the countdown does
     try { await append('Marketing', [[nowStamp(), a, how === 'send' ? 'Photo day sent to the sellers' : 'Photo day email drafted', when, '']]); } catch (e) { }
-    markDone({ id: 'phototell:' + hk(a) + ':' + shootDate(sh), subject: a }, 'Sellers told: photos ' + when); close(); render(); toast(photoTellDone(how, day, set)); };
+    const set = day ? await setDay() : { ok: false }, line = photoTellDone(how, day, set); busy = false; render();
+    if (day && !set.ok) { b.textContent = how === 'send' ? 'Sent' : 'Saved'; const n = $('#ptnote'); if (n) n.textContent = line; btns(true); return toast(line); }   // stays open with Set photo day to retry
+    close(); toast(line); };
   $('#ptgo').onclick = () => go('send'); $('#ptdr').onclick = () => go('draft');
+  if ($('#ptday')) $('#ptday').onclick = async () => { if (busy || setDone) return; const x = $('#ptday'); busy = true; btns(false); x.textContent = 'Setting…';
+    const set = await setDay(), line = photoTellDone('set', day, set); busy = false; x.textContent = set.ok ? 'Photo day set' : 'Set photo day'; btns(true);
+    const n = $('#ptnote'); if (n) n.textContent = set.ok ? line + (sent ? '' : ' Edit anything, then send it or save it to your drafts.') : line; toast(line); };
   $('#ptcp').onclick = async () => { try { await navigator.clipboard.writeText($('#ptb').value); toast('Copied.'); } catch (e) { toast('Select the text to copy it.'); } };
 }
 

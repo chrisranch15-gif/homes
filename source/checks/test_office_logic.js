@@ -910,49 +910,74 @@ const clearTests = (async () => {
   check('clears: the Sheet load, coming online, coming back to the screen and Try now all flush', [/if \(out\.done\) flushDone\(\)/.test(html), /addEventListener\('online', \(\) => \{ officeRePing\(\); if \(caps\.mcp\) flushDone\(\)/.test(html), /visible' && caps\.mcp\) flushDone\(\)/.test(html), /a === 'donesync'[^\n]*flushDone\(\)/.test(html)], [true, true, true, true]);
   check('clears: nothing adopts an unbound clear on its own any more', /doneAdopt/.test(html), false);
 })();
-// 8. R7 (SAVES O16): the photo-day email sheet writes the seller's portal countdown (Sellers!G, engine op photoDay) only on a Send or
-//    Save tap, exactly once, and only says the date is set after the engine confirmed it. Opening, closing, Copy text: no write.
+// 8. R7 (SAVES O16): the photo-day email sheet writes the seller's portal countdown (Sellers!G, engine op photoDay) only on a tap
+//    (Send, Save to drafts or Set photo day), once, and only says the date is set after the engine confirmed it. Opening, closing
+//    and Copy text write nothing. After a send, a failed or stalled write keeps the sheet open with Set photo day to retry.
 const photoDayTests = (async () => {
-  const tick = () => new Promise(r => setTimeout(r, 0));
-  const PT = new Function('listings', 'shootFor', 'S', 'getRaw', 'sheet', 'esc', '$', 'eng', 'mail', 'append', 'nowStamp', 'markDone', 'hk', 'close', 'render', 'toast', 'navigator',
+  const tick = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise(r => setTimeout(r, 0)); };
+  const PT = new Function('listings', 'shootFor', 'S', 'getRaw', 'sheet', 'esc', '$', 'eng', 'mail', 'append', 'nowStamp', 'markDone', 'hk', 'close', 'render', 'toast', 'navigator', 'setTimeout',
     [grab('shootAppt'), grab('shootDate'), grab('photoTellDone'), 'async ' + grab('photoTell')].join('\n') + '; return { photoTell, photoTellDone };');
   const mk = (o = {}) => {
-    const w = { engs: [], mails: [], toasts: [], html: '', closed: 0, appends: 0 };
-    const el = { '#ptf': { to: { value: o.to == null ? 'pat@example.com' : o.to }, body: { value: 'Hi', defaultValue: 'Hi' } }, '#ptgo': { textContent: 'Send' }, '#ptdr': { textContent: 'Save to drafts' }, '#ptcp': {}, '#ptb': { value: 'Hi' } };
+    const w = { engs: [], mails: [], toasts: [], dones: [], html: '', closed: 0 };
     const listing = { address: '4242 Practice Ln E', sellers: 'Pat and Sam Practice', code: o.noCode ? '' : 'PRAC42' };
-    const engFn = async b => { w.engs.push(b); if (o.engThrow) throw new Error(o.engThrow); return o.engReply || { ok: true }; };
-    const mailFn = async (how, m) => { w.mails.push(how); if (o.mailFail && w.mails.length === 1) throw new Error('Gmail is busy'); return {}; };
+    const el = { '#ptf': { to: { value: o.to == null ? 'pat@example.com' : o.to }, body: { value: 'Hi', defaultValue: 'Hi' } }, '#ptgo': { textContent: 'Send' }, '#ptdr': { textContent: 'Save to drafts' }, '#ptcp': {}, '#ptb': { value: 'Hi' }, '#ptnote': { textContent: '' } };
+    if (!o.noCode) el['#ptday'] = { textContent: 'Set photo day' };
+    let engN = 0;
+    const engFn = b => { w.engs.push(b); engN++; if (o.hang && engN === 1) return new Promise(() => { }); if (o.engThrow && engN === 1) return Promise.reject(new Error(o.engThrow)); return Promise.resolve(o.engReply && engN === 1 ? o.engReply : { ok: true }); };
+    const mailFn = async how => { w.mails.push(how); if (o.mailFail && w.mails.length === 1) throw new Error('Gmail is busy'); return {}; };
+    const timer = (fn, ms) => { if (o.hang) setTimeout(fn, 0); };   // the 20-second wait, made instant when the engine never answers
     w.api = PT(() => [listing], () => ({ appt: 'Saturday, December 12, 2026 @ 10:00 am' }), { officeMode: true }, async () => [], h => { w.html = h; },
-      s => String(s), q => el[q], engFn, mailFn, async () => { w.appends++; }, () => 'now', () => { }, s => s, () => { w.closed++; }, () => { }, t => w.toasts.push(t),
-      { clipboard: { writeText: async () => { } } });
-    w.el = el; w.open = () => w.api.photoTell(listing.address); w.writes = () => w.engs.filter(b => b.op === 'photoDay'); return w;
+      s => String(s), q => el[q], engFn, mailFn, async () => { }, () => 'now', m => { w.dones.push(m.id); }, s => s, () => { w.closed++; }, () => { }, t => w.toasts.push(t),
+      { clipboard: { writeText: async () => { } } }, timer);
+    w.el = el; w.open = () => w.api.photoTell(listing.address); w.writes = () => w.engs.filter(b => b.op === 'photoDay'); w.last = () => w.toasts.slice(-1)[0]; return w;
   };
+  const SET = 'Their portal countdown is set to Sat, Dec 12.';
+  // open: no write, no claim
   let w = mk(); await w.open();
   check('photo day: opening the sheet writes nothing', [w.engs.length, w.mails.length], [0, 0]);
   check('photo day: opening never claims the countdown is set', /is set to/.test(w.html), false);
-  check('photo day: the sheet says the tap moves the countdown', /When you send it or save it, their portal countdown moves to this date\./.test(w.html), true);
-  w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
+  check('photo day: the sheet says the tap moves the countdown, and offers Set photo day', [/When you send it or save it, their portal countdown moves to this date\./.test(w.html), /id="ptday">Set photo day</.test(w.html)], [true, true]);
+  // Send or Save: exactly one write, confirmed date shown
+  w.el['#ptgo'].onclick(); await tick();
   check('photo day: Send writes the date exactly once', w.writes(), [{ op: 'photoDay', code: 'PRAC42', date: '2026-12-12' }]);
-  check('photo day: Send shows the confirmed date', w.toasts.slice(-1)[0], 'Sent. Their portal countdown is set to Sat, Dec 12.');
-  w = mk(); await w.open(); w.el['#ptdr'].onclick(); await tick(); await tick(); await tick();
-  check('photo day: Save to drafts writes once and shows the confirmed date', [w.writes().length, w.mails, w.toasts.slice(-1)[0]], [1, ['draft'], 'Saved to your Gmail drafts. Their portal countdown is set to Sat, Dec 12.']);
-  w = mk(); await w.open(); w.el['#ptgo'].onclick(); w.el['#ptdr'].onclick(); w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
-  check('photo day: quick double taps still send once and write once', [w.mails.length, w.writes().length], [1, 1]);
+  check('photo day: Send shows the confirmed date and closes', [w.last(), w.closed], ['Sent. ' + SET, 1]);
+  w = mk(); await w.open(); w.el['#ptdr'].onclick(); await tick();
+  check('photo day: Save to drafts writes once and shows the confirmed date', [w.writes().length, w.mails, w.last()], [1, ['draft'], 'Saved to your Gmail drafts. ' + SET]);
+  w = mk(); await w.open(); w.el['#ptgo'].onclick(); w.el['#ptdr'].onclick(); w.el['#ptday'].onclick(); w.el['#ptgo'].onclick(); await tick();
+  check('photo day: quick taps on every button still send once and write once', [w.mails.length, w.writes().length], [1, 1]);
+  w = mk(); await w.open(); w.el['#ptgo'].onclick();
+  check('photo day: while sending, Send, Save and Set photo day are all disabled', [w.el['#ptgo'].disabled, w.el['#ptdr'].disabled, w.el['#ptday'].disabled], [true, true, true]); await tick();
+  // Set photo day on its own (the Copy text path): one write, confirmed, and a later Send does not write again
+  w = mk(); await w.open(); await w.el['#ptcp'].onclick(); w.el['#ptday'].onclick(); await tick();
+  check('photo day: Copy text writes nothing; Set photo day writes once and shows the date', [w.writes().length, w.last(), w.el['#ptday'].textContent, w.el['#ptday'].disabled, w.closed], [1, SET, 'Photo day set', true, 0]);
+  w.el['#ptgo'].onclick(); await tick();
+  check('photo day: Send after Set photo day does not write a second time', [w.mails.length, w.writes().length, w.last()], [1, 1, 'Sent. ' + SET]);
+  // cancel or close: no write
   w = mk(); await w.open(); await w.el['#ptcp'].onclick(); await tick();
   check('photo day: Copy text, then closing the sheet: no write', [w.engs.length, w.mails.length], [0, 0]);
-  w = mk({ engThrow: 'No seller with that code' }); await w.open(); w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
-  check('photo day: engine failure is said honestly, with no "set" claim', [w.writes().length, w.toasts.slice(-1)[0]], [1, 'Sent. Their portal countdown didn’t update (No seller with that code). Set it with Save date in Seller checklist & home facts.']);
-  w = mk({ engReply: { ok: false, reason: 'Engine error' } }); await w.open(); w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
-  check('photo day: an engine answer without ok is not a "set"', /is set to/.test(w.toasts.slice(-1)[0]), false);
-  w = mk({ mailFail: true }); await w.open(); w.el['#ptgo'].onclick(); await tick(); await tick();
-  check('photo day: email not sent: no write, the button comes back', [w.writes().length, w.toasts.slice(-1)[0], w.el['#ptgo'].disabled, w.el['#ptgo'].textContent, w.closed], [0, 'Not saved. Gmail is busy', false, 'Send', 0]);
-  w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
+  // engine failure: honest words, no "set" claim, the sheet stays open to retry, the email is not offered twice
+  w = mk({ engThrow: 'No seller with that code' }); await w.open(); w.el['#ptgo'].onclick(); await tick();
+  const FAIL = 'Sent. Their portal countdown didn’t update (No seller with that code). Tap Set photo day to try again.';
+  check('photo day: engine failure is said honestly, with no "set" claim', [w.writes().length, w.last(), w.el['#ptnote'].textContent], [1, FAIL, FAIL]);
+  check('photo day: after a failed write the email is marked done, Send stays off, Set photo day stays on', [w.dones, w.closed, w.el['#ptgo'].disabled, w.el['#ptdr'].disabled, w.el['#ptday'].disabled], [['phototell:4242 Practice Ln E:2026-12-12'], 0, true, true, false]);
+  w.el['#ptday'].onclick(); await tick();
+  check('photo day: Set photo day retries once and then says it is set', [w.writes().length, w.mails.length, w.last()], [2, 1, SET]);
+  w = mk({ engReply: { ok: false, reason: 'Engine error' } }); await w.open(); w.el['#ptgo'].onclick(); await tick();
+  check('photo day: an engine answer without ok is not a "set"', [/is set to/.test(w.last()), /didn’t update \(Engine error\)/.test(w.last())], [false, true]);
+  w = mk({ hang: true }); await w.open(); w.el['#ptgo'].onclick(); await tick(6);
+  check('photo day: an engine call that never answers stops waiting, says so, and the email is still marked done', [/is set to/.test(w.last()), /didn’t update \(no answer yet/.test(w.last()), w.dones.length, w.el['#ptgo'].textContent], [false, true, 1, 'Sent']);
+  w = mk({ engThrow: 'Engine error' }); await w.open(); w.el['#ptday'].onclick(); await tick();
+  check('photo day: Set photo day failing on its own: honest, Send still available', [w.last(), w.el['#ptgo'].disabled, w.el['#ptday'].textContent], ['Their portal countdown didn’t update (Engine error). Tap Set photo day to try again.', false, 'Set photo day']);
+  // the email itself fails: no write, nothing marked
+  w = mk({ mailFail: true }); await w.open(); w.el['#ptgo'].onclick(); await tick();
+  check('photo day: email not sent: no write, nothing marked done, the buttons come back', [w.writes().length, w.dones.length, w.last(), w.el['#ptgo'].disabled, w.el['#ptdr'].disabled, w.el['#ptgo'].textContent, w.closed], [0, 0, 'Not saved. Gmail is busy', false, false, 'Send', 0]);
+  w.el['#ptgo'].onclick(); await tick();
   check('photo day: trying again after a failed send writes once', [w.mails.length, w.writes().length], [2, 1]);
   w = mk({ to: '' }); await w.open(); w.el['#ptgo'].onclick(); await tick();
-  check('photo day: no email address: no send, no write', [w.mails.length, w.engs.length, w.toasts.slice(-1)[0]], [0, 0, 'Add their email, or copy the text.']);
-  w = mk({ noCode: true }); await w.open(); w.el['#ptgo'].onclick(); await tick(); await tick(); await tick();
-  check('photo day: no seller portal: no countdown line, no write, plain toast', [/countdown/.test(w.html), w.engs.length, w.toasts.slice(-1)[0]], [false, 0, 'Sent.']);
-  check('photo day: photoTell has no write before the tap handler', /eng\(/.test(grab('photoTell').split('const go = ')[0]), false);
+  check('photo day: no email address: no send, no write', [w.mails.length, w.engs.length, w.last()], [0, 0, 'Add their email, or copy the text.']);
+  w = mk({ noCode: true }); await w.open(); w.el['#ptgo'].onclick(); await tick();
+  check('photo day: no seller portal: no countdown line or button, no write, plain toast', [/countdown|ptday/.test(w.html), w.engs.length, w.last()], [false, 0, 'Sent.']);
+  check('photo day: photoTell has no write before the tap handlers', /eng\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
   check('photo day: photoTell is still what the Tell the sellers button opens', /a === 'phototell'\) photoTell\(x\)/.test(html), true);
 })();
 Promise.all([inboxTests, clearTests, photoDayTests]).then(() => {

@@ -157,29 +157,38 @@ function notePush(k) {   // one save at a time per field, so a quick second edit
    stale snapshot; two tabs' different drafts of one field become an explicit choice); dropped only once the engine confirms the
    save, or when Chris picks or discards. Ordinary saves and Start over never touch it. */
 const JOURNAL = 'lc.op.' + LID + '.', JTAB = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+// The entries this tab has seen: written itself, or brought back on open. A newer edit or a confirmation supersedes all of them,
+// whichever tab or page load wrote them; an entry this tab has never seen (another tab's own unsent edit) is never dropped by it.
+const JSEEN = new Set();
 function jWho() { let k = ''; try { k = localStorage.getItem('ranch.officeKey') || ''; } catch (e) { } let h = 2166136261; for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619); return (h >>> 0).toString(36); }   // which office this device signed in to (a partition, not a lock)
-function jAll(any) { const out = []; try { for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); if (!key || key.indexOf(JOURNAL) !== 0) continue;
-    try { const e = JSON.parse(localStorage.getItem(key)); if (e && e.k && e.op && (any || (e.who === jWho() && e.link === DESK_LINK_ID))) out.push(Object.assign(e, { key })); } catch (err) { } } } catch (e) { } return out; }
-function jPut(k, text, base, op) {   // this edit, durably; a newer edit from this same tab replaces its own older entry (never another tab's)
+const jOk = e => !!(e && typeof e.k === 'string' && LC.syncKey(e.k) && typeof e.op === 'string' && e.op && typeof e.text === 'string' && Number.isInteger(e.base) && e.base >= 0 && typeof e.at === 'number' && isFinite(e.at));
+function jRaw() { const out = []; try { for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); if (!key || key.indexOf(JOURNAL) !== 0) continue;
+    let e = null; try { e = JSON.parse(localStorage.getItem(key)); } catch (err) { } out.push(Object.assign({}, e && typeof e === 'object' ? e : {}, { key, ok: jOk(e), mine: jOk(e) && e.who === jWho() && e.link === DESK_LINK_ID })); } } catch (e) { } return out; }
+const jAll = () => jRaw().filter(e => e.mine);
+// Saved under another sign-in or Desk link, or unreadable: never sent from here, shown to Chris with Copy and Discard (staff only)
+const jOrphans = () => jRaw().filter(e => !e.mine);
+function jPut(k, text, base, op) {   // this edit, durably; then every older entry for this field that this tab has seen is superseded
   const key = JOURNAL + op, body = JSON.stringify({ v: 1, k, text, base: base || 0, op, at: Date.now(), tab: JTAB, who: jWho(), link: DESK_LINK_ID });
   try { localStorage.setItem(key, body); if (localStorage.getItem(key) !== body) return false; } catch (e) { return false; }
-  jAll().forEach(e => { if (e.k === k && e.tab === JTAB && e.op !== op) jDel(e.key); }); return true;
+  JSEEN.add(key); jAll().forEach(e => { if (e.k === k && e.key !== key && JSEEN.has(e.key)) jDel(e.key); }); return true;
 }
-function jDel(key) { try { localStorage.removeItem(key); } catch (e) { } }
+function jDel(key) { try { localStorage.removeItem(key); } catch (e) { } JSEEN.delete(key); }
 const jHas = (k, text) => jAll().some(e => e.k === k && e.text === text);
-function jDrop(k, test) { jAll().forEach(e => { if (e.k === k && test(e)) jDel(e.key); }); }
-function journalReplay() {   // on open: anything the journal holds that the snapshot lost comes back, waiting to send
+function jDrop(k, test) { jAll().forEach(e => { if (e.k === k && JSEEN.has(e.key) && test(e)) jDel(e.key); }); }   // only ever entries this tab has seen
+function journalReplay(only) {   // on open (and after a choice): anything the journal holds that the snapshot lost comes back, waiting to send
   const m = noteMeta(), by = {};
-  jAll().forEach(e => { if (LC.syncKey(e.k)) (by[e.k] = by[e.k] || []).push(e); });
+  jAll().forEach(e => { if (!only || e.k === only) (by[e.k] = by[e.k] || []).push(e); });
   Object.keys(by).forEach(k => {
     const x = m[k];
     const es = by[k].filter(e => { if (x && !x.pending && (x.rev || 0) > e.base && x.text === e.text) { jDel(e.key); return false; } return true; }).sort((a, b) => a.at - b.at);   // already confirmed
     if (!es.length) return;
+    if (x && x.conflict && x.conflict.draft) return;   // a choice is already on screen; the next one is offered after it
     const last = es[es.length - 1], other = es.filter(e => e.text !== last.text).pop();
+    JSEEN.add(last.key); es.forEach(e => { if (e.text === last.text) JSEEN.add(e.key); });   // the same words, seen; a different draft is only seen once it is offered
     if (!(x && x.pending && x.op === last.op && syncGet(k) === last.text)) {
       syncSet(k, last.text); m[k] = Object.assign(x || { rev: 0 }, { pending: true, op: last.op, sent: last.text, rev: last.base, refused: null, conflict: x && x.conflict && !x.conflict.draft ? x.conflict : null });
     }
-    if (other) m[k].conflict = { draft: true, text: other.text, op: other.op, base: other.base, saved: other.at, rev: 0 };   // two tabs, two drafts: Chris picks, nothing dropped
+    if (other) { JSEEN.add(other.key); m[k].conflict = { draft: true, text: other.text, op: other.op, base: other.base, saved: other.at, rev: 0, key: other.key }; }   // two drafts: Chris picks, nothing dropped; a third waits its turn
   });
   saveLocalNow();
 }
@@ -198,7 +207,7 @@ async function notePushNow(k) {   // sends this device's value; keeps it here wh
   const same = r && r.conflict && r.current && r.current.text === text && r.current.rev;   // the shared record already holds exactly this: nothing to choose
   const ok = LC.syncConfirmed(r, k, text, op), newer = syncGet(k) !== text;   // edited again while this one was out: that edit still waits
   if (ok || same) { Object.assign(x, { rev: ok ? r.rev : r.current.rev, text: text, pending: newer, op: null, sent: null, conflict: null, refused: null, at: ok ? Date.now() : r.current.saved || Date.now() });
-    jDrop(k, e => e.op === op || e.text === text); }   // confirmed: its journal entry can go
+    const now = syncGet(k); jDrop(k, e => !newer || e.text !== now); }   // confirmed: every entry this tab has seen for it goes, except a newer edit still waiting
   else if (r && r.conflict) x.conflict = r.current || { text: '', rev: 0 };
   else if (r && r.refused) x.refused = { code: String(r.code || ''), reason: String(r.reason || 'Your other devices didn’t take this change.') };
   keepHere(x, k);
@@ -238,7 +247,7 @@ function noteLabel(k, cls) {
   if (st === 'conflict') return noteChoice(k, x);
   if (st === 'refused' || st === 'unsaved') return noteStuck(k, x, st);
   if (st === 'hold') return `<p class="small muted ${cls || ''}" data-here-only>Saved on this ${SYNC_DEV}. Your other devices can’t be reached right now.</p>`;
-  if (st === 'pending') return `<p class="small muted ${cls || ''}" data-note-held>Saved on this ${SYNC_DEV} · will sync</p>`;
+  if (st === 'pending') return `<p class="small muted ${cls || ''}" data-note-held>Saved on this ${SYNC_DEV} · will sync <button type="button" class="btn text small" data-act="note-discard" data-v="${k}">Discard this change</button></p>`;
   return st === 'synced' ? `<p class="small muted ${cls || ''}" data-note-synced>Saved across devices</p>` : '';
 }
 // A change that can't sync for a reason waiting won't fix (the checklist is full), or that this browser couldn't keep: the reason, and
@@ -246,7 +255,7 @@ function noteLabel(k, cls) {
 function noteStuck(k, x, st) {
   const why = st === 'refused' ? `<b>Not synced.</b> ${esc(x.refused.reason)} It’s still on this ${SYNC_DEV}.` : `<b>Not saved on this ${SYNC_DEV}.</b> This browser wouldn’t keep it, and it hasn’t reached your other devices yet. Copy it so it isn’t lost.`;
   return `<div class="notice noprint" data-note-${st}="${k}" style="margin-top:10px"><p class="small" style="margin:0 0 8px">${why}</p>
-    <button class="btn small" data-act="note-retry" data-v="${k}">Try again</button> <button class="btn ghost small" data-act="note-copy" data-v="${k}">Copy</button>${st === 'refused' ? ` <button class="btn ghost small" data-act="note-discard" data-v="${k}">Discard this change</button>` : ''}</div>`;
+    <button class="btn small" data-act="note-retry" data-v="${k}">Try again</button> <button class="btn ghost small" data-act="note-copy" data-v="${k}">Copy</button> <button class="btn ghost small" data-act="note-discard" data-v="${k}">Discard this change</button></div>`;
 }
 async function syncEdit(k, v) {   // one edit to a synced field: kept here first (written and read back), then sent; the answer decides the words
   const raw = String(v || '').replace(/[\u0000-\u0008\u000b-\u001f]/g, ''), notes = !isTask(k), full = notes ? raw.trim() : raw;   // control characters out, then trimmed
@@ -264,9 +273,18 @@ async function syncEdit(k, v) {   // one edit to a synced field: kept here first
 // the shared record: waiting to send, not kept by this browser, refused or two versions (Codex, Dec 4, 2026).
 function syncUnsettled() { const m = (DB && DB.noteSync) || {}; return Object.keys(m).filter(k => { const x = m[k]; return !!(x && (x.pending || x.unsaved || x.refused || x.conflict)); }); }
 function resetBlocked() {   // this tab's records AND the journal every tab writes to
-  const n = new Set(syncUnsettled().concat(jAll(true).map(e => e.k))).size; if (!n) return false;
-  sheet(`<h3>Start over is paused</h3><p class="muted" data-reset-blocked>${n === 1 ? 'One of your deal notes or checklist changes hasn’t' : n + ' of your deal notes or checklist changes haven’t'} reached your other devices yet, and starting over on this ${SYNC_DEV} would erase ${n === 1 ? 'it' : 'them'}. Next to each one, use Try again, Copy or Discard (or pick a version), then start over.</p><button class="btn wide" data-act="close">Back</button>`);
+  if (!NOTE_SYNC || caps.db) return false;   // sync off (or the artifact's own store): nothing here is waiting to send, and the journal outlives Start over
+  const n = new Set(syncUnsettled().concat(jAll().map(e => e.k))).size + jOrphans().length; if (!n) return false;
+  sheet(`<h3>Start over is paused</h3><p class="muted" data-reset-blocked>${n === 1 ? 'One of your deal notes or checklist changes hasn’t' : n + ' of your deal notes or checklist changes haven’t'} reached your other devices yet, and starting over on this ${SYNC_DEV} would erase ${n === 1 ? 'it' : 'them'}. They’re under “My deal notes” on the Overview (and the closing and home book notes): copy or discard each one, or pick a version, then start over.</p><button class="btn wide" data-act="close">Back</button>`);
   return true;
+}
+// Changes kept on this device under a different sign-in or Desk link (or that can't be read): never sent from here, never hidden.
+const DEAL_FIELD_NAMES = { dealNote: 'Deal notes', closingNote: 'Closing note', homeBookNote: 'Home book note' };
+function orphanBlock() {
+  const os = jOrphans(); if (!os.length) return '';
+  return `<div class="notice noprint" data-orphans style="margin-top:12px"><p class="small" style="margin:0 0 6px"><b>Saved under a different sign-in or Desk link.</b> ${os.length === 1 ? 'This change was' : 'These changes were'} kept on this ${SYNC_DEV} but won’t be sent from here. Copy what you want to keep, then discard.</p>
+    ${os.map(e => { const t = typeof e.text === 'string' ? e.text : '', task = typeof e.k === 'string' && isTask(e.k) && LC.taskOf(t);
+      return `<div data-orphan="${esc(e.key)}" style="margin:6px 0"><p class="small muted" style="margin:0">${esc(task ? 'Checklist item' : DEAL_FIELD_NAMES[e.k] || 'A saved change')}${e.ok ? '' : ' (couldn’t be read in full)'}</p><p class="serif" style="margin:0 0 4px;white-space:pre-wrap">${esc((task ? taskWords(t) : t) || '(empty)')}</p><button type="button" class="btn ghost small" data-act="orphan-copy" data-v="${esc(e.key)}">Copy</button> <button type="button" class="btn ghost small" data-act="orphan-discard" data-v="${esc(e.key)}">Discard</button></div>`; }).join('')}</div>`;
 }
 const syncToast = (how, k) => toast(how === 'synced' ? 'Saved across devices.' : how === 'conflict' ? 'Two versions, pick one.' : how === 'db' ? 'Saved.' : how === 'here' ? NOTE_HERE_ONLY
   : how === 'unsaved' ? 'Not saved on this ' + SYNC_DEV + '. Copy it so it isn’t lost.' : how === 'refused' ? 'Not synced. ' + (((noteMeta()[k] || {}).refused || {}).reason || '') : 'Saved on this ' + SYNC_DEV + ' · will sync.');
@@ -292,9 +310,9 @@ function dealWorkBlock() {   // the web Desk only: on claude.ai the Desk's saved
     ${ui.editing === 'deal-note' ? `<form data-form="book-note" data-k="dealNote" style="margin-top:10px"><div class="field"><textarea name="text" data-dictate rows="5" maxlength="4000" aria-label="Deal notes">${esc(note)}</textarea></div><button class="btn">Save note</button> <button type="button" class="btn text small" data-act="edit" data-v="">Cancel</button>${noteLabel('dealNote')}</form>`
       : `<p class="small" style="margin:8px 0 0;white-space:pre-wrap" data-deal-note>${note ? esc(note) : '<span class="muted">No notes yet.</span>'}</p><button class="btn text small" data-act="edit" data-v="deal-note">${note ? 'Edit notes' : 'Add a note'}</button>${noteLabel('dealNote')}`}
     <div class="small" style="font-weight:600;margin:16px 0 4px">Checklist</div>
-    ${items.map(([k, t]) => `<div data-task="${k}" data-sync="${st(k)}"><div style="display:flex;align-items:flex-start;gap:8px"><label class="check" style="flex:1;margin:6px 0;${t.state === 'x' ? 'opacity:.6' : ''}"><input type="checkbox" data-act="task-tick" data-v="${k}" ${t.state === 'x' ? 'checked' : ''} ${t.state === '-' ? 'disabled' : ''}> <span>${line(k, t)}</span></label>${t.state !== '-' ? `<button type="button" class="btn text small" data-act="task-rm" data-v="${k}" aria-label="Remove ${esc(t.text)}">Remove</button>` : `<button type="button" class="btn text small" data-act="task-undo" data-v="${k}" aria-label="Undo removing ${esc(t.text)}">Undo</button>`}</div>${st(k) === 'conflict' ? noteChoice(k, m[k]) : st(k) === 'refused' || st(k) === 'unsaved' ? noteStuck(k, m[k], st(k)) : ''}</div>`).join('') || '<p class="small muted" style="margin:4px 0">Nothing on your list yet.</p>'}
+    ${items.map(([k, t]) => `<div data-task="${k}" data-sync="${st(k)}"><div style="display:flex;align-items:flex-start;gap:8px"><label class="check" style="flex:1;margin:6px 0;${t.state === 'x' ? 'opacity:.6' : ''}"><input type="checkbox" data-act="task-tick" data-v="${k}" ${t.state === 'x' ? 'checked' : ''} ${t.state === '-' ? 'disabled' : ''}> <span>${line(k, t)}</span></label>${t.state !== '-' ? `<button type="button" class="btn text small" data-act="task-rm" data-v="${k}" aria-label="Remove ${esc(t.text)}">Remove</button>` : `<button type="button" class="btn text small" data-act="task-undo" data-v="${k}" aria-label="Undo removing ${esc(t.text)}">Undo</button>`}</div>${st(k) === 'conflict' ? noteChoice(k, m[k]) : st(k) === 'refused' || st(k) === 'unsaved' ? noteStuck(k, m[k], st(k)) : (m[k] || {}).pending ? `<button type="button" class="btn text small" data-act="note-discard" data-v="${k}" style="margin:0 0 4px 26px">Discard this change</button>` : ''}</div>`).join('') || '<p class="small muted" style="margin:4px 0">Nothing on your list yet.</p>'}
     <form data-form="task-add" style="display:flex;gap:8px;margin-top:8px"><input name="text" maxlength="200" placeholder="Add an item, e.g. order the appraisal" aria-label="New checklist item" style="flex:1;min-width:0" required><button class="btn small">Add</button></form>
-    ${foot}</div>`;
+    ${orphanBlock()}${foot}</div>`;
 }
 /* ============================================================
    FOLLOW THIS HOME (buyers) · personal link is the sign-in
@@ -522,7 +540,8 @@ document.addEventListener('keydown', e => {
 });
 Object.assign(A, {
   'note-keep': async el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict) return;
-    if (x.conflict.draft) { const o = x.conflict; x.conflict = null; x.replaced = [{ text: o.text, at: Date.now() }].concat(x.replaced || []).slice(0, 5); jDrop(k, e => e.op === o.op || e.text === o.text); }   // the other tab's draft set aside
+    if (x.conflict.draft) { const o = x.conflict; x.conflict = null; x.replaced = [{ text: o.text, at: Date.now() }].concat(x.replaced || []).slice(0, 5); jDrop(k, e => e.key === o.key || e.text === o.text); journalReplay(k);   // set aside; a third draft, if any, is offered next
+      if (x.conflict) { render(); return; } }
     else { x.rev = x.conflict.rev; x.op = noteOp(); x.conflict = null; }
     const how = await notePush(k); render(); syncToast(how, k); },
   'task-tick': async el => { const k = el.dataset.v, t = LC.taskOf(syncGet(k)); if (!t || t.state === '-') return render(); syncToast(await syncEdit(k, LC.taskLine(t.state === 'x' ? ' ' : 'x', t.text)), k); },
@@ -531,17 +550,21 @@ Object.assign(A, {
     if (Object.values(L().dealTasks || {}).filter(x => !/^\[-\] /.test(x)).length >= DEAL_TASKS_MAX) return toast('Your checklist holds ' + DEAL_TASKS_MAX + ' items. Remove one first.');
     syncToast(await syncEdit(k, LC.taskLine(' ', t.text)), k); },
   'note-retry': async el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x) return; x.refused = null; x.op = noteOp(); x.pending = true; jPut(k, syncGet(k), x.rev || 0, x.op); keepHere(x, k); render(); syncToast(await notePush(k), k); render(); },
+  'orphan-copy': el => { const e = jOrphans().find(o => o.key === el.dataset.v); if (!e) return; const t = typeof e.text === 'string' ? e.text : '', task = typeof e.k === 'string' && isTask(e.k) && LC.taskOf(t); copy(task ? task.text : t); },
+  'orphan-discard': el => { const e = jOrphans().find(o => o.key === el.dataset.v); if (!e) return; jDel(e.key); render(); toast('Discarded from this ' + SYNC_DEV + '.'); },
   'note-copy': el => { const k = el.dataset.v, v = syncGet(k), t = isTask(k) && LC.taskOf(v); copy(t ? t.text : v); },
-  'note-discard': el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.refused) return;   // back to the last version every device agreed on
+  'note-discard': el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !(x.refused || x.pending || x.unsaved)) return;   // back to the last version every device agreed on
     x.replaced = [{ text: syncGet(k), at: Date.now() }].concat(x.replaced || []).slice(0, 5);
-    if (isTask(k) && !x.rev) { delete (L().dealTasks || {})[k]; delete noteMeta()[k]; } else { syncSet(k, x.text || ''); Object.assign(x, { pending: false, op: null, sent: null, refused: null }); }
-    jDrop(k, () => true); keepHere(x, k); render(); toast('Discarded. Your other devices keep what they had.'); },
+    if (isTask(k) && !x.rev) { delete (L().dealTasks || {})[k]; delete noteMeta()[k]; } else { syncSet(k, x.text || ''); Object.assign(x, { pending: false, op: null, sent: null, refused: null, unsaved: false }); }
+    jDrop(k, () => true); keepHere(x, k); journalReplay(k);   // only what this tab showed; another tab's own unsent edit, if any, is offered next
+    render(); toast('Discarded. Your other devices keep what they had.'); },
   'notes-retry': async () => { await notesPull(); render(); },
   'note-take': async el => { const k = el.dataset.v, x = noteMeta()[k]; if (!x || !x.conflict || !(x.conflict.rev || x.conflict.draft)) return;
     if (x.conflict.draft) { const o = x.conflict, mine = syncGet(k); x.replaced = [{ text: mine, at: Date.now() }].concat(x.replaced || []).slice(0, 5);
-      syncSet(k, o.text); Object.assign(x, { conflict: null, op: o.op, sent: o.text, rev: o.base || 0, pending: true }); jDrop(k, e => e.text === mine && e.op !== o.op); keepHere(x, k); render();
+      syncSet(k, o.text); Object.assign(x, { conflict: null, op: o.op, sent: o.text, rev: o.base || 0, pending: true }); jDrop(k, e => e.text === mine && e.key !== o.key); journalReplay(k); keepHere(x, k); render();
+      if (x.conflict) return;
       syncToast(await notePush(k), k); render(); return; }
-    jDrop(k, () => true);   // Chris chose the shared version: this device's waiting draft is set aside (kept in replaced)
+    jDrop(k, () => true);   // Chris chose the shared version: the drafts this tab showed are set aside (kept in replaced)
     x.replaced = [{ text: syncGet(k), at: Date.now() }].concat(x.replaced || []).slice(0, 5);   // the version set aside stays on this device
     syncSet(k, x.conflict.text); Object.assign(x, { rev: x.conflict.rev, text: x.conflict.text, at: x.conflict.saved, pending: false, op: null, sent: null, conflict: null }); dirty = true; scheduleSave(); render(); toast('Using the version from your other device.'); },
 });

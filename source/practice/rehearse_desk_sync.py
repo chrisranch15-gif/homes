@@ -143,7 +143,7 @@ try:
         A.set_offline(True); n12 = 'Practice note written offline, then Start over tapped.'; save_fast(pa, n12); pa.wait_for_timeout(800)
         def tap(act): pa.evaluate("a => { const b = document.createElement('button'); b.dataset.act = a; b.hidden = true; document.body.appendChild(b); b.click(); b.remove(); }", act); pa.wait_for_timeout(500)
         tap('sim-reset'); blk = pa.locator('[data-reset-blocked]')
-        check(blk.count() > 0 and 'Try again, Copy or Discard' in blk.inner_text(), 'Start over with an offline edit waiting: paused, says why and points to Try again, Copy or Discard')
+        check(blk.count() > 0 and 'copy or discard each one' in blk.inner_text(), 'Start over with an offline edit waiting: paused, says why and where to copy or discard it')
         tap('close'); tap('reset-yes'); pa.wait_for_timeout(300)
         check(pa.locator('[data-reset-blocked]').count() > 0, 'and the confirm step itself is guarded too')
         tap('close'); pa.goto(U + '/desk/#desk'); pa.wait_for_timeout(2500)
@@ -195,6 +195,61 @@ try:
         check(row(pa, t6).locator('[data-note-refused]').count() > 0 and item(t6) is None, 'after a reload it still shows the refusal and nothing was sent again on its own')
         A.unroute('**/engine'); row(pa, t6).locator('[data-act="note-discard"]').click(); pa.wait_for_timeout(800)
         check(row(pa, t6).count() == 0 and item(t6) is None and synced(pa), 'Discard takes it off this phone; the Sheet never had it')
+
+        print('4d. Reloads between offline edits, a third draft, entries from another sign-in, Discard while waiting, a snapshot that won’t save')
+        conflict = lambda pg: pg.locator('#dealwork [data-note-conflict="dealNote"]')
+        def online(pg): A.unroute('**/engine'); pg.evaluate("() => window.dispatchEvent(new Event('online'))"); pg.wait_for_timeout(3000)
+        def reopen(pg): pg.reload(); pg.wait_for_timeout(3500); pg.wait_for_selector('#dealwork', timeout=15000)
+        A.route('**/engine', cutsave)
+        v1, v2 = 'Practice note v1, saved offline.', 'Practice note v2, saved offline after a reload.'
+        save_fast(pa, v1); pa.wait_for_timeout(1500); reopen(pa); save_fast(pa, v2); pa.wait_for_timeout(1500)
+        check(jcount(pa) == 1 and conflict(pa).count() == 0, 'save offline, reload, save again: the newer edit supersedes the one this tab brought back (%d entry)' % jcount(pa))
+        online(pa)
+        check(note('dealNote')[3] == v2 and synced(pa) and jcount(pa) == 0, 'back online: v2 is sent and confirmed, and no journal entry is left')
+        reopen(pa)
+        check(local_note(pa) == v2 and v2 in W(pa) and conflict(pa).count() == 0 and synced(pa), 'reopened: still v2, no choice, nothing reverts to v1')
+        A.route('**/engine', cutsave)
+        v3, v4 = 'Practice note v3, edit then reload.', 'Practice note v4, edit then reload again.'
+        save_fast(pa, v3); pa.wait_for_timeout(1500); reopen(pa); save_fast(pa, v4); pa.wait_for_timeout(1500); reopen(pa)
+        check(conflict(pa).count() == 0 and local_note(pa) == v4 and v4 in W(pa) and pa.locator('#dealwork [data-note-held]').count() > 0 and jcount(pa) == 1, 'edit, reload, edit, reload, all offline: no fake “another tab” choice, v4 waits to send')
+        online(pa)
+        check(note('dealNote')[3] == v4 and synced(pa) and jcount(pa) == 0, 'back online: v4 is the shared note')
+        A.route('**/engine', cutsave)
+        d0, d1, d2 = 'Practice draft one.', 'Practice draft two.', 'Practice draft three.'
+        save_fast(pa, d0); pa.wait_for_timeout(1500)
+        pa.evaluate("""([a, b]) => { const key = Object.keys(localStorage).find(k => k.indexOf('lc.op.') === 0), e = JSON.parse(localStorage.getItem(key)), pre = key.slice(0, key.lastIndexOf('.') + 1);
+            [a, b].forEach((t, i) => localStorage.setItem(pre + 'op-practice-draft-' + i, JSON.stringify(Object.assign({}, e, { text: t, op: 'op-practice-draft-' + i, at: e.at + 1000 * (i + 1), tab: 'tother' + i })))); }""", [d1, d2])
+        reopen(pa); seen = []
+        for _ in range(3):
+            if conflict(pa).count() == 0: break
+            seen.append(conflict(pa).inner_text()); conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(1200)
+        check(len(seen) == 2 and d2 in seen[0] and d1 in seen[0] and d0 in seen[1] and conflict(pa).count() == 0 and local_note(pa) == d2, 'three drafts of one note: each other draft is offered in turn, none comes back silently (%d choices)' % len(seen))
+        online(pa)
+        check(note('dealNote')[3] == d2 and synced(pa) and jcount(pa) == 0, 'the kept draft is sent; the journal is empty')
+        pa.evaluate("""() => { const pre = 'lc.op.L-19917.';
+            localStorage.setItem(pre + 'op-practice-orphan', JSON.stringify({ v: 1, k: 'dealNote', text: 'Practice note from another sign-in.', base: 0, op: 'op-practice-orphan', at: Date.now(), tab: 'tx', who: 'someoneelse', link: 'AnotherDeskLink0001' }));
+            localStorage.setItem(pre + 'op-practice-broken', '{not json'); }""")
+        reopen(pa); ob = pa.locator('#dealwork [data-orphans]')
+        check(ob.count() > 0 and 'Saved under a different sign-in or Desk link' in ob.inner_text() and 'Practice note from another sign-in.' in ob.inner_text() and 'couldn’t be read' in ob.inner_text()
+              and pa.locator('#dealwork [data-orphan] [data-act="orphan-copy"]').count() == 2 and pa.locator('#dealwork [data-orphan] [data-act="orphan-discard"]').count() == 2 and note('dealNote')[3] == d2,
+              'entries from another sign-in or Desk link, and one that can’t be read, are shown with Copy and Discard and never sent')
+        tap('sim-reset'); check(pa.locator('[data-reset-blocked]').count() > 0, 'while they are on this phone, Start over is paused'); tap('close')
+        for _ in range(2): pa.locator('#dealwork [data-orphan] [data-act="orphan-discard"]').first.click(); pa.wait_for_timeout(600)
+        check(pa.locator('#dealwork [data-orphans]').count() == 0 and jcount(pa) == 0, 'Discard clears each one')
+        tap('sim-reset'); check(pa.locator('[data-reset-blocked]').count() == 0, 'and then Start over is no longer paused'); tap('close')
+        A.route('**/engine', cutsave)
+        v5, t7 = 'Practice note discarded while it waits.', 'Practice item discarded while it waits'
+        save_fast(pa, v5); pa.wait_for_timeout(1500); add(pa, t7)
+        hd = pa.locator('#dealwork [data-note-held] [data-act="note-discard"]')
+        check(hd.count() > 0 and row(pa, t7).locator('[data-act="note-discard"]').count() > 0, 'a change waiting to send has its own Discard (the note and the new item)')
+        hd.click(); pa.wait_for_timeout(800); row(pa, t7).locator('[data-act="note-discard"]').click(); pa.wait_for_timeout(800)
+        check(local_note(pa) == d2 and row(pa, t7).count() == 0 and jcount(pa) == 0 and pa.locator('#dealwork [data-note-held]').count() == 0, 'Discard puts back the shared note, takes the item off, and leaves no journal entry')
+        tap('sim-reset'); check(pa.locator('[data-reset-blocked]').count() == 0, 'with nothing waiting, Start over goes ahead'); tap('close')
+        pa.evaluate("() => { const s = Storage.prototype.setItem; window.__keep2 = s; Storage.prototype.setItem = function (k, v) { if (k === 'lc.state') throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }")
+        v6 = 'Practice note the snapshot refuses but the journal keeps.'; save_fast(pa, v6); pa.wait_for_timeout(1500)
+        check(pa.locator('#dealwork [data-note-held]').count() > 0 and pa.locator('#dealwork [data-note-unsaved]').count() == 0 and jcount(pa) == 1, 'the whole-Desk save fails but the journal keeps the edit: “will sync”, not “Not saved”')
+        pa.evaluate("() => { Storage.prototype.setItem = window.__keep2; }"); online(pa)
+        check(note('dealNote')[3] == v6 and synced(pa) and jcount(pa) == 0, 'back online it is sent and confirmed')
 
         print('5. Both edit at once: nothing is lost, a choice is shown')
         desk(pa); desk(pb)   # both at the same versions

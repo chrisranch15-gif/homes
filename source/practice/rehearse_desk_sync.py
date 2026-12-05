@@ -8,7 +8,7 @@ Usage: rehearse_desk_sync.py <homes worktree> <new built desk/index.html> <out d
 The Desk is the 19917 Desk, so the pretend Sheet gets a practice copy of that one Listings row; every note and item is made up."""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 R, NEW, OUT = sys.argv[1:4]; os.makedirs(OUT, exist_ok=True)
-PORT = 8794; KEY = 'practice-office-key-0123456789abcdef'; U = 'http://localhost:%d' % PORT
+PORT = int(os.environ.get("REHEARSE_PORT", "8794")); KEY = 'practice-office-key-0123456789abcdef'; U = 'http://localhost:%d' % PORT
 LINK = 'E6iKnuAbJ77ML5sArMqhEq'; DESKCELL = 'https://claude.ai/artifact/%s#desk' % LINK; ADDR = '19917 145th St E'
 from playwright.sync_api import sync_playwright
 res = []
@@ -258,6 +258,47 @@ try:
         check(pa.locator('#dealwork [data-note-held]').count() > 0 and pa.locator('#dealwork [data-note-unsaved]').count() == 0 and jcount(pa) == 1, 'the whole-Desk save fails but the journal keeps the edit: “will sync”, not “Not saved”')
         pa.evaluate("() => { Storage.prototype.setItem = window.__keep2; }"); online(pa)
         check(note('dealNote')[3] == v6 and synced(pa) and jcount(pa) == 0, 'back online it is sent and confirmed')
+
+        print('4e. A choice that survives a reload, an older edit from a closed tab, Discard while a save is out, another tab here')
+        def newtab(ctx):
+            pg = ctx.new_page(); pg.on('pageerror', lambda e: ea.append(str(e))); pg.goto(U + '/desk/#desk'); pg.wait_for_timeout(3500); pg.wait_for_selector('#dealwork', timeout=15000); return pg
+        for act, pick in (('note-keep', 1), ('note-take', 0)):
+            dr = ['Practice draft from tab one (%s).' % act, 'Practice draft from tab two (%s).' % act]
+            A.route('**/engine', cutsave); p1 = newtab(A); p2 = newtab(A)
+            save_fast(p1, dr[0]); p1.wait_for_timeout(1200); save_fast(p2, dr[1]); p2.wait_for_timeout(1500)
+            p1.close(); p2.close(); pa.close(); pa = newtab(A); reopen(pa)
+            check(conflict(pa).count() > 0 and dr[0] in conflict(pa).inner_text() and dr[1] in conflict(pa).inner_text(), 'two tabs’ drafts, then a reload with the choice on screen: the choice is still there (%s)' % act)
+            conflict(pa).locator('[data-act="%s"]' % act).click(); pa.wait_for_timeout(1500)
+            check(conflict(pa).count() == 0 and jcount(pa) == 1, 'one tap settles it: the choice doesn’t come back and one entry is left to send (%d)' % jcount(pa))
+            reopen(pa); check(conflict(pa).count() == 0 and dr[pick] in W(pa), 'and after another reload there is still no choice')
+            online(pa); check(note('dealNote')[3] == dr[pick] and synced(pa) and jcount(pa) == 0, 'back online the picked draft is the shared note, and the journal is empty')
+        held.clear(); A.route('**/engine', hold2)
+        n13 = 'Practice note whose save is out when Discard would be tapped.'; save_fast(pa, n13); pa.wait_for_timeout(800)
+        check(len(held) == 1 and pa.locator('#dealwork [data-note-held]').count() > 0 and pa.locator('#dealwork [data-act="note-discard"][data-v="dealNote"]:visible').count() == 0, 'while its save is out, the change offers no Discard')
+        held.pop(0).continue_(); pa.wait_for_timeout(2000)
+        check(note('dealNote')[3] == n13 and synced(pa) and pa.locator('#dealwork [data-act="note-discard"]').count() == 0, 'the answer lands: “Saved across devices”, and the Sheet has it')
+        t8 = 'Practice item whose save is out'
+        pa.fill('#dealwork form[data-form="task-add"] input[name=text]', t8); pa.locator('#dealwork form[data-form="task-add"] button').click(); pa.wait_for_timeout(800)
+        check(len(held) == 1 and row(pa, t8).count() > 0 and row(pa, t8).locator('[data-act="note-discard"]:visible').count() == 0, 'a new checklist item whose save is out offers no Discard either')
+        held.pop(0).continue_(); pa.wait_for_timeout(2000); A.unroute('**/engine', hold2)
+        check(item(t8) and item(t8)[3] == '[ ] ' + t8 and synced(pa), 'and once answered it is on the shared list, saved across devices')
+        n14, n15 = 'Practice older edit from a tab closed offline.', 'Practice newer edit, confirmed in another tab.'
+        pB = newtab(A); A.route('**/engine', cutsave); pC = newtab(A); save_fast(pC, n14); pC.wait_for_timeout(1500); pC.close(); A.unroute('**/engine')
+        write(pB, n15); v15 = note('dealNote')[4]; reopen(pB); cb = conflict(pB); ct = cb.inner_text() if cb.count() else ''
+        check(note('dealNote')[3] == n15 and cb.count() > 0 and 'On all your devices' in ct and 'older edit from another tab on this phone' in ct and ct.index(n15) < ct.index(n14),
+              'an older unsent edit from a closed tab doesn’t replace the newer shared note: the newer one stays on screen, the older one is offered and labelled as such')
+        cb.locator('[data-act="note-take"]').click(); pB.wait_for_timeout(3000)
+        check(note('dealNote')[3] == n14 and note('dealNote')[4] == v15 + 1 and conflict(pB).count() == 0 and synced(pB) and jcount(pB) == 0, 'Use that one sends it from the newer version (v%s), no second choice' % note('dealNote')[4])
+        pB.close(); desk(pa)   # the first tab catches up first, so the only difference below is the one this case makes
+        n16, n17 = 'Practice note v1 in the first tab.', 'Practice note v2 in a second tab that saw v1.'
+        A.route('**/engine', cutsave); save_fast(pa, n16); pa.wait_for_timeout(1500)
+        pB = newtab(A); save_fast(pB, n17); pB.wait_for_timeout(1500); A.unroute('**/engine')
+        pa.evaluate("() => window.dispatchEvent(new Event('online'))"); pa.wait_for_timeout(2500)
+        pB.evaluate("() => window.dispatchEvent(new Event('online'))"); pB.wait_for_timeout(2500)
+        cb = conflict(pB)
+        check(note('dealNote')[3] == n16 and cb.count() > 0 and 'From another tab on this phone' in cb.inner_text() and 'your other device' not in cb.inner_text(), 'a version that came from another tab in this browser is called that, not “your other device” (%s / %s)' % (note('dealNote')[3], cb.inner_text().replace('\n', ' | ') if cb.count() else W(pB)[:200].replace('\n', ' | ')))
+        cb.locator('[data-act="note-keep"]').click(); pB.wait_for_timeout(2500); pB.close(); desk(pa)
+        check(note('dealNote')[3] == n17 and synced(pa) and jcount(pa) == 0, 'Keep mine everywhere settles it')
 
         print('5. Both edit at once: nothing is lost, a choice is shown')
         desk(pa); desk(pb)   # both at the same versions

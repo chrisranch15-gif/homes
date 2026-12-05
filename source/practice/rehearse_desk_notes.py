@@ -1,11 +1,11 @@
 """Practice only: Desk notes on every signed-in device (office.ranchpnw.com/desk), against the practice engine and a pretend Sheet.
 Two signed-in browser sessions stand in for a phone and a laptop. Covers: save, refresh, second device, a conflict and how it's
-settled, a save while the engine can't be reached, a note written here before sync existed, and rolling back to today's Desk.
-Usage: rehearse_desk_notes.py <homes worktree> <new built desk/index.html> <current live desk/index.html> <out dir>
+settled, a save while the engine can't be reached, and rolling back to the live Desk (which already syncs these notes) and forward again.
+Usage: REHEARSE_PORT=<port> rehearse_desk_notes.py <homes worktree> <new built desk/index.html> <current live desk/index.html> <out dir>
 The Desk is the 19917 Desk, so the pretend Sheet gets a practice copy of that one Listings row; every note's text is made up."""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 R, NEW, OLD, OUT = sys.argv[1:5]; os.makedirs(OUT, exist_ok=True)
-PORT = 8793; KEY = 'practice-office-key-0123456789abcdef'; U = 'http://localhost:%d' % PORT
+PORT = int(os.environ.get('REHEARSE_PORT', '8793')); KEY = 'practice-office-key-0123456789abcdef'; U = 'http://localhost:%d' % PORT
 from playwright.sync_api import sync_playwright
 res = []
 def check(ok, what): print(('ok   ' if ok else 'FAIL ') + what); res.append(bool(ok))
@@ -84,21 +84,28 @@ try:
         A.unroute('**/engine', cut); pa.reload(); pa.wait_for_timeout(4000)
         check(notes()['homeBookNote'][3] == n4 and pa.locator('[data-note-synced]').count() > 0, 'when the engine is back, the next open sends it (version %s)' % notes()['homeBookNote'][4])
         book(pb); check(n4 in body(pb), 'and the laptop sees it')
-        print('6. Roll back to today’s Desk, then forward again')
+        # The Desk to roll back to is the live one (office.ranchpnw.com/desk), which already syncs these notes (since Dec 5, 2026): a
+        # rollback must keep every note on the shared record, and nothing written in either build may be lost or land twice.
+        print('6. Roll back to the live Desk, then forward again')
         desk(OLD); pa.reload(); pa.wait_for_timeout(3500); pa.goto(U + '/desk/#home-book'); pa.wait_for_timeout(3000)
-        check(n4 in body(pa) and pa.locator('[data-here-only]').count() > 0, 'today’s Desk still opens with the note on this device and its “this device only” label')
+        check(n4 in body(pa) and pa.locator('[data-note-synced]').count() > 0, 'the live Desk opens with the note, saved across devices')
         n5 = 'Practice note edited in the older Desk.'; write(pa, n5)
-        check(notes()['homeBookNote'][3] == n4, 'the older Desk writes nothing to the Sheet')
-        desk(NEW); pa.reload(); pa.wait_for_timeout(4000)
-        check(notes()['homeBookNote'][3] == n5, 'back on the new Desk, the edit made during the rollback is sent, not lost')
-        print('7. A note written on a device before sync, and a different note already saved')
-        desk(OLD); C, pc, ec = session(); book(pc)   # this device has only ever had today's Desk
-        n6 = 'Practice note written on a third device before sync existed.'; write(pc, n6)
-        desk(NEW); book(pc); shot(pc, '7-existing-note.png')
-        check(n6 in body(pc) and pc.locator('[data-note-conflict]').count() > 0 and notes()['homeBookNote'][3] == n5, 'its own note is kept and offered next to the saved one; nothing is overwritten')
+        check(notes()['homeBookNote'][3] == n5, 'an edit in the older Desk reaches the shared record too (version %s)' % notes()['homeBookNote'][4])
+        v5 = len(history()); desk(NEW); pa.reload(); pa.wait_for_timeout(4000)
+        check(n5 in body(pa) and pa.locator('[data-note-synced]').count() > 0 and pa.locator('[data-note-conflict]').count() == 0 and notes()['homeBookNote'][3] == n5 and len(history()) == v5,
+              'back on the new Desk, the edit made during the rollback is there, saved across devices, and nothing is sent again')
+        print('7. An edit made in the older Desk with no connection, while another device saved a different note')
+        desk(OLD); C, pc, ec = session(); book(pc)   # a third device, on the older Desk
+        cutc = lambda r: r.abort(); C.route('**/engine', cutc)
+        n6 = 'Practice note written on a third device in the older Desk, offline.'; write(pc, n6)
+        check(n6 in body(pc) and pc.locator('[data-note-held]').count() > 0 and notes()['homeBookNote'][3] == n5, 'the older Desk keeps it on that device, marked as not on other devices yet')
+        n6b = 'Practice note saved on the phone meanwhile.'; write(pa, n6b)
+        desk(NEW); C.unroute('**/engine', cutc); book(pc); shot(pc, '7-existing-note.png')
+        check(n6 in body(pc) and pc.locator('[data-note-conflict]').count() > 0 and n6b in pc.inner_text('[data-note-conflict]') and notes()['homeBookNote'][3] == n6b,
+              'forward on the new Desk: its own note is kept and offered next to the saved one; nothing is overwritten')
         pc.locator('[data-act="note-take"]').click(); pc.wait_for_timeout(800)
-        check(n5 in body(pc) and pc.locator('[data-note-conflict]').count() == 0, '“Use that version” takes the saved note')
-        print('8. A save lands but its answer is lost; the note is changed in the older Desk before the next open')
+        check(n6b in body(pc) and pc.locator('[data-note-conflict]').count() == 0, '“Use that version” takes the saved note')
+        print('8. A save lands but its answer is lost; the older Desk checks it before changing the note')
         def lose(r):   # the engine gets the save and writes it; the phone never hears back
             if 'deskNote' in (r.request.post_data or '') and '"save"' in (r.request.post_data or ''): r.fetch(); r.abort()
             else: r.continue_()
@@ -107,12 +114,11 @@ try:
         A.unroute('**/engine', lose)
         check(notes()['homeBookNote'][3] == n7 and pa.locator('[data-note-held]').count() > 0, 'the Sheet has it; the phone still marks it as not yet on other devices')
         desk(OLD); pa.reload(); pa.wait_for_timeout(3500); pa.goto(U + '/desk/#home-book'); pa.wait_for_timeout(3000)
-        n8 = 'Practice note changed in the older Desk while that save was unanswered.'; write(pa, n8)
+        n8 = 'Practice note changed in the older Desk after that save was unanswered.'; write(pa, n8)
         desk(NEW); book(pa); shot(pa, '8-lost-answer.png')
-        check(n8 in body(pa) and notes()['homeBookNote'][3] == n7 and pa.locator('[data-note-synced]').count() == 0, 'the changed note is never marked as on every device while the Sheet has the other one')
-        check(pa.locator('[data-note-conflict]').count() > 0 and n7 in pa.inner_text('[data-note-conflict]'), 'it is offered as a choice next to the saved one')
-        pa.locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)
-        check(notes()['homeBookNote'][3] == n8, '“Keep mine everywhere” sends the changed note')
+        check(n8 in body(pa) and notes()['homeBookNote'][3] == n8 and pa.locator('[data-note-synced]').count() > 0 and pa.locator('[data-note-conflict]').count() == 0,
+              'the older Desk checked the lost answer first, then sent the change; forward again, it is saved across devices')
+        check([r[4] for r in history()].count(n7) == 1, 'the save whose answer was lost landed exactly once')
         errs = ea + eb + ec
         check(not errs, 'no script errors in any session' + (': ' + errs[0][:200] if errs else ''))
         ops = json.loads(urllib.request.urlopen(U + '/__practice/log').read())['ops']

@@ -1342,6 +1342,40 @@ function officeAi_(prompt, opts) {
   const t = (j.content || []).map(c => c.text || '').join('').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
   return JSON.parse(t);
 }
+/* ---------- Photo day, checked (R7, Dec 5, 2026) ----------
+   The Office's "Tell the sellers" sheet sets the seller portal countdown (Sellers!G) only on a tap, through this op. It is the plain
+   photoDay op plus `expect` (the date the Office last saw there, '' for blank), and it never lets an old request win:
+   - the date must be the home's current booked shoot (Photo shoots, Appointment), so a late request for a moved shoot is refused;
+   - if the countdown already shows that date, nothing is written (a retry, or the 15-minute ripple got there first);
+   - otherwise it writes only if the countdown still shows `expect`, under the script lock, and reads the cell back.
+   Sending date = expect asks "is it set?" without ever writing, which is how the Office checks after a request with no answer.
+   Without `expect` the op behaves exactly as before (the Seller checklist's Save date). Returns { ok, date } or { ok: false, reason, date }. */
+function photoDayYmd_(v) {
+  if (v instanceof Date) return isNaN(v) ? '' : Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const t = String(v || '').trim(); if (!t) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
+  const x = new Date(t); return isNaN(x) ? '' : Utilities.formatDate(x, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+}
+function photoDayIf_(d) {
+  const code = String(d.code || '').toUpperCase(), date = String(d.date || ''), expect = String(d.expect || '');
+  if (!code || !/^\d{4}-\d{2}-\d{2}$/.test(date) || (expect && !/^\d{4}-\d{2}-\d{2}$/.test(expect))) return { ok: false, reason: 'Bad request' };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, reason: 'busy, so try again in a moment', busy: true };
+  try {
+    const sh = tab_('Sellers', SELLER_HEADERS), rows = sh.getDataRange().getValues();
+    let i = 1; for (; i < rows.length; i++) if (String(rows[i][0]).toUpperCase() === code) break;
+    if (i >= rows.length) return { ok: false, reason: 'No seller with that code' };
+    const home = homeKey_(rows[i][2]); let shoot = '';
+    tab_('Photo shoots', SHOOT_HEADERS).getDataRange().getValues().slice(1).forEach(r => { if (r[11] && home && homeKey_(r[1]) === home) { const m = /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(String(r[11])); if (m) shoot = photoDayYmd_(new Date(m[1] + ' 12:00')); } });
+    const now = photoDayYmd_(rows[i][6]);
+    if (now === date) return { ok: true, date: now, same: true };
+    if (shoot && shoot !== date) return { ok: false, reason: 'The shoot is booked for a different day now', stale: true, date: now, shoot: shoot };
+    if (now !== expect) return { ok: false, reason: 'The countdown changed since you opened it', conflict: true, date: now };
+    if (rows[0][6] !== 'Photo day') sh.getRange(1, 7).setValue('Photo day').setFontWeight('bold');
+    sh.getRange(i + 1, 7).setValue(new Date(date + 'T12:00:00')); SpreadsheetApp.flush();
+    const back = photoDayYmd_(sh.getRange(i + 1, 7).getValue());
+    return back === date ? { ok: true, date: back } : { ok: false, reason: 'The Sheet did not keep the date', date: back };
+  } finally { lock.releaseLock(); }
+}
 function officePost_(d) {
   if (!officeOk_(d.key)) return { ok: false, reason: 'locked' };
   if (d && d.op && d.op !== 'ping') freshen_();
@@ -1379,6 +1413,7 @@ function officePost_(d) {
       else if (d.action === 'remove') prepSet_(sel.code, sel.home, clean_(d.key, 40), { from: 'Removed' }, 'Chris');
       return { ok: true, prep: prepView_(sel.code) };
     }
+    if (d.op === 'photoDay' && d.expect !== undefined) return photoDayIf_(d);   // the Office's photo-day email: a checked write (R7)
     if (d.op === 'photoDay') {                               // the date the countdown in the seller portal points at
       const sh = tab_('Sellers', SELLER_HEADERS), rows = sh.getDataRange().getValues(), code = String(d.code || '').toUpperCase();
       if (sh.getRange(1, 7).getValue() !== 'Photo day') sh.getRange(1, 7).setValue('Photo day').setFontWeight('bold');

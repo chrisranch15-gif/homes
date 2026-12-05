@@ -236,7 +236,7 @@ const FULL = { key: '4242', address: '4242 Practice Ln E', city: 'Practice', pag
     listings: () => [L], stageOf: () => ({ key: 'live', label: 'Live' }), shootFor: () => null, S: { sheet: { marketing: [], docs: [], listings: [[HOME, 'Practice', 650000, 'Active']] }, codeSure: null }, deals: () => [], CALENDARS: [], toDate: v => { const t = Date.parse(v); return isNaN(t) ? null : t; },
     hk: new Function(grab('hk') + '; return hk;')(), offersFor: () => [['', HOME, 'Buyer', '', '', 640000]], offerAccepted: () => false, offerWho: () => 'Buyer',
     SocialUI: undefined, setsFor: () => [], lastPosted: () => 0, shortDay: () => '', esc: s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
-    doneIds: () => new Set(), shootAppt: () => '', shootDate: () => '', socialAsked: () => false, money: n => '$' + n, STAGES: [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Under contract'], ['closed', 'Closed']],
+    doneIds: () => new Set(), photoState: () => ({ told: false, drafted: false, needsSet: false }), shootAppt: () => '', shootDate: () => '', socialAsked: () => false, money: n => '$' + n, STAGES: [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Under contract'], ['closed', 'Closed']],
     shadowRows: () => [], dueAt: () => 0, upNext: () => [], upCard: () => '', SIGN_SETS: {}, DESK_19917: 'https://office.ranchpnw.com/desk/#desk', dcSection: () => '',
     ohList: () => [], whatChanged: () => '', socLabel: () => '', ASSET_BASE: '', whereFrom: () => ({ missing: [] }), I: { chev: '' }, $: () => null,
     ImproveUI: { questionsFor: () => [{ r: ['', '', '', '', 'When is the open house?', '', '', '', 'For Chris'] }] },
@@ -910,75 +910,143 @@ const clearTests = (async () => {
   check('clears: the Sheet load, coming online, coming back to the screen and Try now all flush', [/if \(out\.done\) flushDone\(\)/.test(html), /addEventListener\('online', \(\) => \{ officeRePing\(\); if \(caps\.mcp\) flushDone\(\)/.test(html), /visible' && caps\.mcp\) flushDone\(\)/.test(html), /a === 'donesync'[^\n]*flushDone\(\)/.test(html)], [true, true, true, true]);
   check('clears: nothing adopts an unbound clear on its own any more', /doneAdopt/.test(html), false);
 })();
-// 8. R7 (SAVES O16): the photo-day email sheet writes the seller's portal countdown (Sellers!G, engine op photoDay) only on a tap
-//    (Send, Save to drafts or Set photo day), once, and only says the date is set after the engine confirmed it. Opening, closing
-//    and Copy text write nothing. After a send, a failed or stalled write keeps the sheet open with Set photo day to retry.
+// 8. R7 (SAVES O16): the seller portal countdown (Sellers!G) is written only by a tap (Send, Save to drafts, Set photo day), through
+//    the real engine (Code.gs in the practice simulator, fictional listing, nothing live). The email and the countdown are separate
+//    outcomes; a countdown that didn't take shows as Set photo day after a close, a reload or on another device; every update stays
+//    with the sheet that started it; and an old or late request never overwrites a newer date.
 const photoDayTests = (async () => {
-  const tick = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise(r => setTimeout(r, 0)); };
-  const PT = new Function('listings', 'shootFor', 'S', 'getRaw', 'sheet', 'esc', '$', 'eng', 'mail', 'append', 'nowStamp', 'markDone', 'hk', 'close', 'render', 'toast', 'navigator', 'setTimeout',
-    [grab('shootAppt'), grab('shootDate'), grab('photoTellDone'), 'async ' + grab('photoTell')].join('\n') + '; return { photoTell, photoTellDone };');
-  const mk = (o = {}) => {
-    const w = { engs: [], mails: [], toasts: [], dones: [], html: '', closed: 0 };
-    const listing = { address: '4242 Practice Ln E', sellers: 'Pat and Sam Practice', code: o.noCode ? '' : 'PRAC42' };
-    const el = { '#ptf': { to: { value: o.to == null ? 'pat@example.com' : o.to }, body: { value: 'Hi', defaultValue: 'Hi' } }, '#ptgo': { textContent: 'Send' }, '#ptdr': { textContent: 'Save to drafts' }, '#ptcp': {}, '#ptb': { value: 'Hi' }, '#ptnote': { textContent: '' } };
-    if (!o.noCode) el['#ptday'] = { textContent: 'Set photo day' };
-    let engN = 0;
-    const engFn = b => { w.engs.push(b); engN++; if (o.hang && engN === 1) return new Promise(() => { }); if (o.engThrow && engN === 1) return Promise.reject(new Error(o.engThrow)); return Promise.resolve(o.engReply && engN === 1 ? o.engReply : { ok: true }); };
-    const mailFn = async how => { w.mails.push(how); if (o.mailFail && w.mails.length === 1) throw new Error('Gmail is busy'); return {}; };
-    const timer = (fn, ms) => { if (o.hang) setTimeout(fn, 0); };   // the 20-second wait, made instant when the engine never answers
-    w.api = PT(() => [listing], () => ({ appt: 'Saturday, December 12, 2026 @ 10:00 am' }), { officeMode: true }, async () => [], h => { w.html = h; },
-      s => String(s), q => el[q], engFn, mailFn, async () => { }, () => 'now', m => { w.dones.push(m.id); }, s => s, () => { w.closed++; }, () => { }, t => w.toasts.push(t),
-      { clipboard: { writeText: async () => { } } }, timer);
-    w.el = el; w.open = () => w.api.photoTell(listing.address); w.writes = () => w.engs.filter(b => b.op === 'photoDay'); w.last = () => w.toasts.slice(-1)[0]; return w;
-  };
-  const SET = 'Their portal countdown is set to Sat, Dec 12.';
-  // open: no write, no claim
-  let w = mk(); await w.open();
-  check('photo day: opening the sheet writes nothing', [w.engs.length, w.mails.length], [0, 0]);
-  check('photo day: opening never claims the countdown is set', /is set to/.test(w.html), false);
-  check('photo day: the sheet says the tap moves the countdown, and offers Set photo day', [/When you send it or save it, their portal countdown moves to this date\./.test(w.html), /id="ptday">Set photo day</.test(w.html)], [true, true]);
-  // Send or Save: exactly one write, confirmed date shown
-  w.el['#ptgo'].onclick(); await tick();
-  check('photo day: Send writes the date exactly once', w.writes(), [{ op: 'photoDay', code: 'PRAC42', date: '2026-12-12' }]);
-  check('photo day: Send shows the confirmed date and closes', [w.last(), w.closed], ['Sent. ' + SET, 1]);
-  w = mk(); await w.open(); w.el['#ptdr'].onclick(); await tick();
-  check('photo day: Save to drafts writes once and shows the confirmed date', [w.writes().length, w.mails, w.last()], [1, ['draft'], 'Saved to your Gmail drafts. ' + SET]);
-  w = mk(); await w.open(); w.el['#ptgo'].onclick(); w.el['#ptdr'].onclick(); w.el['#ptday'].onclick(); w.el['#ptgo'].onclick(); await tick();
-  check('photo day: quick taps on every button still send once and write once', [w.mails.length, w.writes().length], [1, 1]);
-  w = mk(); await w.open(); w.el['#ptgo'].onclick();
-  check('photo day: while sending, Send, Save and Set photo day are all disabled', [w.el['#ptgo'].disabled, w.el['#ptdr'].disabled, w.el['#ptday'].disabled], [true, true, true]); await tick();
-  // Set photo day on its own (the Copy text path): one write, confirmed, and a later Send does not write again
-  w = mk(); await w.open(); await w.el['#ptcp'].onclick(); w.el['#ptday'].onclick(); await tick();
-  check('photo day: Copy text writes nothing; Set photo day writes once and shows the date', [w.writes().length, w.last(), w.el['#ptday'].textContent, w.el['#ptday'].disabled, w.closed], [1, SET, 'Photo day set', true, 0]);
-  w.el['#ptgo'].onclick(); await tick();
-  check('photo day: Send after Set photo day does not write a second time', [w.mails.length, w.writes().length, w.last()], [1, 1, 'Sent. ' + SET]);
-  // cancel or close: no write
-  w = mk(); await w.open(); await w.el['#ptcp'].onclick(); await tick();
-  check('photo day: Copy text, then closing the sheet: no write', [w.engs.length, w.mails.length], [0, 0]);
-  // engine failure: honest words, no "set" claim, the sheet stays open to retry, the email is not offered twice
-  w = mk({ engThrow: 'No seller with that code' }); await w.open(); w.el['#ptgo'].onclick(); await tick();
-  const FAIL = 'Sent. Their portal countdown didn’t update (No seller with that code). Tap Set photo day to try again.';
-  check('photo day: engine failure is said honestly, with no "set" claim', [w.writes().length, w.last(), w.el['#ptnote'].textContent], [1, FAIL, FAIL]);
-  check('photo day: after a failed write the email is marked done, Send stays off, Set photo day stays on', [w.dones, w.closed, w.el['#ptgo'].disabled, w.el['#ptdr'].disabled, w.el['#ptday'].disabled], [['phototell:4242 Practice Ln E:2026-12-12'], 0, true, true, false]);
-  w.el['#ptday'].onclick(); await tick();
-  check('photo day: Set photo day retries once and then says it is set', [w.writes().length, w.mails.length, w.last()], [2, 1, SET]);
-  w = mk({ engReply: { ok: false, reason: 'Engine error' } }); await w.open(); w.el['#ptgo'].onclick(); await tick();
-  check('photo day: an engine answer without ok is not a "set"', [/is set to/.test(w.last()), /didn’t update \(Engine error\)/.test(w.last())], [false, true]);
-  w = mk({ hang: true }); await w.open(); w.el['#ptgo'].onclick(); await tick(6);
-  check('photo day: an engine call that never answers stops waiting, says so, and the email is still marked done', [/is set to/.test(w.last()), /didn’t update \(no answer yet/.test(w.last()), w.dones.length, w.el['#ptgo'].textContent], [false, true, 1, 'Sent']);
-  w = mk({ engThrow: 'Engine error' }); await w.open(); w.el['#ptday'].onclick(); await tick();
-  check('photo day: Set photo day failing on its own: honest, Send still available', [w.last(), w.el['#ptgo'].disabled, w.el['#ptday'].textContent], ['Their portal countdown didn’t update (Engine error). Tap Set photo day to try again.', false, 'Set photo day']);
-  // the email itself fails: no write, nothing marked
-  w = mk({ mailFail: true }); await w.open(); w.el['#ptgo'].onclick(); await tick();
-  check('photo day: email not sent: no write, nothing marked done, the buttons come back', [w.writes().length, w.dones.length, w.last(), w.el['#ptgo'].disabled, w.el['#ptdr'].disabled, w.el['#ptgo'].textContent, w.closed], [0, 0, 'Not saved. Gmail is busy', false, false, 'Send', 0]);
-  w.el['#ptgo'].onclick(); await tick();
-  check('photo day: trying again after a failed send writes once', [w.mails.length, w.writes().length], [2, 1]);
-  w = mk({ to: '' }); await w.open(); w.el['#ptgo'].onclick(); await tick();
-  check('photo day: no email address: no send, no write', [w.mails.length, w.engs.length, w.last()], [0, 0, 'Add their email, or copy the text.']);
-  w = mk({ noCode: true }); await w.open(); w.el['#ptgo'].onclick(); await tick();
-  check('photo day: no seller portal: no countdown line or button, no write, plain toast', [/countdown|ptday/.test(w.html), w.engs.length, w.last()], [false, 0, 'Sent.']);
-  check('photo day: photoTell has no write before the tap handlers', /eng\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
-  check('photo day: photoTell is still what the Tell the sellers button opens', /a === 'phototell'\) photoTell\(x\)/.test(html), true);
+  const { loadEngine, Book } = require('../practice/gas_sim'), F = require('../practice/fixture');
+  const KEY = 'practice-office-key-0123456789abcdef', A = F.HOME, CODE = F.CODE;
+  const SHOOT = ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment'];
+  const appt = day => 'Saturday, ' + day + ', 2026 @ 10:00 am';
+  const tick = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise(r => setTimeout(r, 0)); };
+  const SRC = [grab('hk'), grab('shootAppt'), grab('shootDate'), grab('ymdOf'), grab('niceDay'), grab('countdownOf'), grab('countdownSaw'), grab('photoState'),
+    html.match(/const PHOTO_SEQ = \{\};/)[0], 'async ' + grab('photoDayWrite'), grab('photoTellDone'), 'async ' + grab('photoTell'), 'async ' + grab('photoSet')].join('\n');
+  const ARGS = ['listings', 'shootFor', 'S', 'getRaw', 'sheet', 'esc', '$', 'eng', 'mail', 'append', 'nowStamp', 'markDone', 'doneIds', 'close', 'render', 'toast', 'navigator', 'setTimeout', 'toDate'];
+  const toDate = v => { const t = Date.parse(v); return isNaN(t) ? null : t; };
+  // one shared world: the practice Sheet behind the real engine, and Hub done (what every device reads on load)
+  function world(o = {}) {
+    const data = F.data(); data.Sellers[1][6] = '';
+    data['Photo shoots'] = [SHOOT, ['4242', A, 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', appt('December 12')]];
+    const book = new Book('P', data), E = loadEngine({ books: { P: book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
+    const W = { book, E, done: new Map(), writes: [], held: [], oldEngine: !!o.oldEngine, failNext: 0 };
+    W.post = b => E.post(Object.assign({ type: 'office', key: KEY }, b));
+    W.g = () => { const v = book.getSheetByName('Sellers').getDataRange().getValues()[1][6]; return v instanceof Date ? v.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }) : v; };
+    W.appt = () => String(book.getSheetByName('Photo shoots').getDataRange().getValues()[1][11]);
+    W.reschedule = day => book.getSheetByName('Photo shoots').getRange(2, 12).setValue(appt(day));
+    W.release = async () => { const h = W.held.shift(); h(); await tick(); };
+    return W;
+  }
+  function device(W, o = {}) {   // one Office on one device: its own screen, its own copy of the Sheet (loaded now), the shared engine and Hub done
+    const D = { toasts: [], boxes: [], cur: null, mails: [], timeouts: [], engCalls: 0 };
+    const rows = range => W.post({ op: 'tool', server: 'Google Sheets', name: 'get_values', input: { range } }).result.values;
+    D.S = { officeMode: true, sheet: { sellers: rows('Sellers!A1:G300').slice(1) } };
+    const mkBox = h => { const ids = [...h.matchAll(/id="([^"]+)"/g)].map(m => m[1]), els = {};
+      ids.forEach(id => { els['#' + id] = { id, textContent: (new RegExp('id="' + id + '"[^>]*>([^<]*)<').exec(h) || [])[1] || '', disabled: false }; });
+      if (els['#ptf']) Object.assign(els['#ptf'], { to: { value: o.to == null ? 'sam@example.invalid' : o.to }, body: { value: 'Hi', defaultValue: 'Hi' } });
+      if (els['#ptb']) els['#ptb'].value = 'Hi';
+      return { html: h, els, isConnected: true, querySelector: s => els[s] || null }; };
+    const close = () => { if (D.cur) D.cur.isConnected = false; D.cur = null; };
+    const sheet = h => { close(); D.cur = mkBox(h); D.boxes.push(D.cur); };
+    const eng = body => { D.engCalls++; if (body.op !== 'photoDay') throw new Error('unexpected ' + body.op);
+      const run = () => { if (W.failNext) { W.failNext--; throw new Error('Engine error'); } W.writes.push(body); if (W.oldEngine) { W.post({ op: 'photoDay', code: body.code, date: body.date }); return { ok: true }; }
+        const r = W.post(body); if (!r.ok) throw new Error(r.reason || 'Engine error'); return r; };   // like engine(): a not-ok answer throws its reason
+      if (!o.hold) return new Promise((res, rej) => { try { res(run()); } catch (e) { rej(e); } });
+      return new Promise((res, rej) => W.held.push(() => { try { res(run()); } catch (e) { rej(e); } })); };
+    const timer = (fn, ms) => { if (ms >= 20e3) D.timeouts.push(fn); else setTimeout(fn, ms); };
+    D.api = new Function(...ARGS, SRC + '; return { photoTell, photoSet, photoState, photoDayWrite };')(
+      () => [{ address: A, sellers: 'Sam and Alex Sample', code: CODE }], () => ({ appt: W.appt(), status: 'Booked' }), D.S, async range => rows(range), sheet,
+      s => String(s == null ? '' : s), q => q === '#sheet' ? D.cur : null, eng, async (how) => { D.mails.push(how); if (o.mailFail && D.mails.length === 1) throw new Error('Gmail is busy'); return {}; },
+      async () => { }, () => 'now', m => { W.done.set(m.id, m); }, () => new Set(W.done.keys()), close, () => { }, t => D.toasts.push(t), { clipboard: { writeText: async () => { } } }, timer, toDate);
+    D.el = s => D.cur && D.cur.els[s]; D.tap = async s => { D.cur.els[s].onclick(); }; D.last = () => D.toasts.slice(-1)[0];
+    D.state = () => { const s = D.api.photoState({ address: A, code: CODE }); return { told: s.told, drafted: s.drafted, cd: s.cd, needsSet: s.needsSet }; };
+    return D;
+  }
+  const SET = 'Their portal countdown is set to Sat, Dec 12.', TELL = 'phototell:4242 practice ln:2026-12-12', DRAFT = 'photodraft:4242 practice ln:2026-12-12';
+
+  // A1 open: no write
+  { const W = world(), D = device(W); await D.api.photoTell(A);
+    check('photo day A1: opening the sheet makes no engine call and writes nothing', [D.engCalls, W.writes.length, W.g()], [0, 0, '']);
+    check('photo day A1: opening never claims the countdown is set', [/is set to/.test(D.cur.html), /When you send it or save it, their portal countdown moves to this date\./.test(D.cur.html), !!D.el('#ptday')], [false, true, true]); }
+  // A2 Send: exactly one write, confirmed date shown, the email recorded as sent
+  { const W = world(), D = device(W); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    check('photo day A2: Send makes exactly one write and the Sheet shows the date', [W.writes.length, W.writes[0] && [W.writes[0].date, W.writes[0].expect], W.g()], [1, ['2026-12-12', ''], '2026-12-12']);
+    check('photo day A2: Send shows the confirmed date and closes its sheet', [D.last(), D.cur], ['Sent. ' + SET, null]);
+    check('photo day A2: the email is recorded as sent; nothing left to do', [W.done.has(TELL), W.done.has(DRAFT), D.state().needsSet], [true, false, false]); }
+  // A3 Save to drafts: one write, and a draft is never "told"
+  { const W = world(), D = device(W); await D.api.photoTell(A); await D.tap('#ptdr'); await tick();
+    check('photo day A3: Save to drafts makes one write and says it is not sent yet', [W.writes.length, D.last()], [1, 'Saved to your Gmail drafts, not sent yet. ' + SET]);
+    check('photo day A3: a draft is recorded as drafted, not as the sellers told', [W.done.has(DRAFT), W.done.has(TELL), W.done.get(DRAFT).id, D.state().drafted, D.state().told], [true, false, DRAFT, true, false]);
+    check('photo day A3: the listing says drafted, not told', /pst\.drafted \? ' · email drafted, not sent' : pst\.told \? ' · sellers told'/.test(html), true); }
+  // A4 cancel or close, or Copy text: no write
+  { const W = world(), D = device(W); await D.api.photoTell(A); await D.tap('#ptcp'); D.cur.isConnected = false; D.cur = null; await tick();
+    check('photo day A4: Copy text, then close: no write', [D.engCalls, W.writes.length, W.g(), W.done.size], [0, 0, '', 0]); }
+  // A5 engine failure: honest words, no "set" claim, the sheet keeps Set photo day; after a close or reload, and on another device, Set photo day is offered
+  { const W = world(), D = device(W); W.failNext = 1; await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    const FAIL = 'Sent. Their portal countdown didn’t update (Engine error). Tap Set photo day to try again.';
+    check('photo day A5: engine failure is said honestly, with no "set" claim', [D.last(), D.el('#ptnote').textContent, W.g()], [FAIL, FAIL, '']);
+    check('photo day A5: the sheet stays open: Send and Save off, Set photo day on', [!!D.cur, D.el('#ptgo').disabled, D.el('#ptdr').disabled, D.el('#ptday').disabled], [true, true, true, false]);
+    check('photo day A5: the email is recorded as sent, separately from the countdown', [W.done.has(TELL), D.state()], [true, { told: true, drafted: false, cd: '', needsSet: true }]);
+    D.cur.isConnected = false; D.cur = null;   // closed by the backdrop
+    const R = device(W);   // a reload on this device, or the Office on a second device: both start from the Sheet and Hub done
+    check('photo day A5: after a close and reload, Set photo day is still offered (not the email)', R.state(), { told: true, drafted: false, cd: '', needsSet: true });
+    check('photo day A5: Needs you and the listing offer Set photo day, never the email again', [/if \(ps\.needsSet\) return out\.push\([^\n]*data-act="photoset"/.test(html), /if \(ps\.told \|\| ps\.drafted\) return;/.test(html), /pst\.needsSet \? btn\('photoset', 'Set photo day'\) : pst\.told \|\| pst\.drafted \? '' : btn\('phototell'/.test(html), /a === 'photoset'\) photoSet\(x\)/.test(html)], [true, true, true, true]);
+    await R.api.photoSet(A);
+    check('photo day A5: the date-only sheet sends no email and says what it will do', [/no email goes out/.test(R.cur.html), /They have your photo day email/.test(R.cur.html), R.engCalls], [true, true, 0]);
+    await R.tap('#psgo'); await tick();
+    check('photo day A5: Set photo day from the second device writes once (the failed call wrote nothing), confirmed', [W.writes.length, W.g(), R.last(), R.cur, R.mails.length], [1, '2026-12-12', SET, null, 0]);
+    check('photo day A5: nothing left to do on either device after it reloads', [device(W).state().needsSet, R.state().needsSet], [false, false]); }
+  { const W = world({ oldEngine: true }), D = device(W); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    check('photo day A5: an engine without the checked op answers ok with no date: never claimed as set', [/is set to/.test(D.last()), /didn’t update/.test(D.last())], [false, true]); }
+  // A6 rapid taps: one email, one write; every button off while one runs
+  { const W = world(), D = device(W, { hold: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await D.tap('#ptdr'); await D.tap('#ptday'); await D.tap('#ptgo'); await tick();
+    check('photo day A6: while one runs, Send, Save and Set photo day are all off', [D.el('#ptgo').disabled, D.el('#ptdr').disabled, D.el('#ptday').disabled], [true, true, true]);
+    await W.release();
+    check('photo day A6: quick taps send once and write once', [D.mails.length, W.writes.length, W.held.length], [1, 1, 0]); }
+  // A7 Gmail fails: no write, nothing recorded
+  { const W = world(), D = device(W, { mailFail: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    check('photo day A7: email not sent: no write, nothing recorded, the buttons come back', [W.writes.length, W.done.size, D.last(), D.el('#ptgo').disabled, D.el('#ptgo').textContent], [0, 0, 'Not saved. Gmail is busy', false, 'Send']); }
+  // A8 Set photo day first (the Copy text path), then Send: one write in all
+  { const W = world(), D = device(W); await D.api.photoTell(A); await D.tap('#ptday'); await tick();
+    check('photo day A8: Set photo day writes once and shows the date; the sheet stays for the email', [W.writes.length, D.last(), D.el('#ptday').textContent, !!D.cur], [1, SET, 'Photo day set', true]);
+    await D.tap('#ptgo'); await tick();
+    check('photo day A8: Send afterwards does not write again', [W.writes.length, D.last()], [1, 'Sent. ' + SET]); }
+  // B1 overlapping sheets: A's late answer never touches sheet B
+  { const W = world(), D = device(W, { hold: true }); await D.api.photoTell(A); const sheetA = D.cur; await D.tap('#ptgo'); await tick();
+    D.cur.isConnected = false; D.cur = null;   // dismissed while it runs
+    await D.api.photoSet(A); const sheetB = D.cur, before = JSON.stringify(Object.values(sheetB.els).map(e => [e.textContent, e.disabled]));
+    W.failNext = 1; await W.release();
+    check('photo day B1: A resolving after B opened leaves B open and untouched', [D.cur === sheetB, sheetB.isConnected, JSON.stringify(Object.values(sheetB.els).map(e => [e.textContent, e.disabled])) === before], [true, true, true]);
+    check('photo day B1: A’s outcome still lands on A’s own sheet and in a toast', [/didn’t update/.test(sheetA.els['#ptnote'].textContent), /didn’t update/.test(D.last())], [true, true]); }
+  // B2 delayed old date, then the new date (rescheduled): the late old request never overwrites the newer date
+  { const W = world(), A1 = device(W, { hold: true }); await A1.api.photoTell(A); await A1.tap('#ptday'); await tick();   // asks for Dec 12, held
+    W.reschedule('December 19'); const B = device(W); await B.api.photoSet(A); await B.tap('#psgo'); await tick();
+    check('photo day B2: the new date (Dec 19) is written', [W.g(), B.last()], ['2026-12-19', 'Their portal countdown is set to Sat, Dec 19.']);
+    await W.release();
+    check('photo day B2: the late Dec 12 request is refused by the engine; the Sheet keeps Dec 19', [W.g(), /is set to/.test(A1.last()), /different day/.test(A1.last())], ['2026-12-19', false, true]); }
+  // B3 same device, two requests: the newest wins, the older one claims nothing
+  { const W = world(), D = device(W, { hold: true });
+    const p1 = D.api.photoDayWrite(CODE, A, '2026-12-12'); await tick(); const p2 = D.api.photoDayWrite(CODE, A, '2026-12-12'); await tick();
+    await W.release(); await W.release(); const [r1, r2] = await Promise.all([p1, p2]);
+    check('photo day B3: the older of two requests on one device is superseded, the newer is confirmed', [r1.ok, !!r1.superseded, r2.ok], [false, true, true]); }
+  // B4 reschedule while the sheet is open: the tap is refused before any engine call
+  { const W = world(), D = device(W); await D.api.photoTell(A); W.reschedule('December 19'); await D.tap('#ptday'); await tick();
+    check('photo day B4: a sheet for the old day writes nothing after the shoot moved', [D.engCalls, W.g(), D.last()], [0, '', 'Their portal countdown didn’t update (the shoot is booked for Sat, Dec 19 now). Tap Set photo day to try again.']); }
+  // B5 no answer in time: read back, say so honestly, and Set photo day recovers it later
+  { const W = world(), D = device(W, { hold: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    D.timeouts.shift()(); await tick();   // 20 seconds, no answer: the read-back goes out (held too)
+    D.timeouts.shift()(); await tick();   // and it doesn't answer either
+    check('photo day B5: no answer: no "set" claim, the sheet stays with Set photo day', [/is set to/.test(D.last()), /no answer yet/.test(D.last()), !!D.cur, D.el('#ptday').disabled], [false, true, true, false]);
+    const readback = W.held.length; await W.release(); await W.release();   // the first request lands late; the read-back never writes
+    check('photo day B5: the read-back request never writes', [readback, W.writes.filter(b => b.expect === b.date).length, W.g()], [2, 1, '2026-12-12']);
+    const R = device(W); check('photo day B5: after a reload the Sheet decides: it took, so nothing is left to do', R.state().needsSet, false); }
+  { const W = world(), D = device(W, { hold: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    D.timeouts.shift()(); await tick(); W.held.shift(); await W.release();   // the first request is lost; the read-back answers: not set
+    check('photo day B5: lost request, read-back says not set: honest, and Set photo day is offered after a reload', [/no answer yet/.test(D.last()), W.g(), device(W).state().needsSet], [true, '', true]);
+    const R = device(W); await R.api.photoSet(A); await R.tap('#psgo'); await tick();
+    check('photo day B5: date-only recovery after the timeout writes once, confirmed', [W.g(), R.last()], ['2026-12-12', SET]); }
+  check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
+  check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G300'/.test(html), true);
 })();
 Promise.all([inboxTests, clearTests, photoDayTests]).then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }

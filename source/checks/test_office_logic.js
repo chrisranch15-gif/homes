@@ -919,10 +919,10 @@ const photoDayTests = (async () => {
   const KEY = 'practice-office-key-0123456789abcdef', A = F.HOME, CODE = F.CODE;
   const SHOOT = ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment'];
   const appt = day => 'Saturday, ' + day + ', 2026 @ 10:00 am';
-  const tick = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise(r => setTimeout(r, 0)); };
+  const tick = async (n = 40) => { for (let i = 0; i < n; i++) await new Promise(r => setTimeout(r, 0)); };
   const SRC = [grab('hk'), grab('shootAppt'), grab('shootDate'), grab('bookedDay'), grab('ymdOf'), grab('niceDay'), grab('countdownOf'), grab('countdownSaw'), grab('photoState'),
-    html.match(/const PHOTO_SEQ = \{\}, PHOTO_SENDING = \{\};/)[0], grab('photoLock'), grab('photoUnlock'), 'async ' + grab('photoDayWrite'), grab('photoTellDone'), html.match(/const PHOTO_MAIL_WAIT = [^\n]*\n/)[0], 'async ' + grab('photoTell'), 'async ' + grab('photoChecked'), 'async ' + grab('photoSet')].join('\n');
-  const ARGS = ['listings', 'shootFor', 'S', 'getRaw', 'sheet', 'esc', '$', 'eng', 'mail', 'append', 'nowStamp', 'markDone', 'doneIds', 'close', 'render', 'toast', 'navigator', 'setTimeout', 'toDate', 'store', 'storeDel'];
+    html.match(/const PHOTO_SEQ = \{\}, PHOTO_SENDING = \{\};/)[0], grab('photoLock'), grab('photoLockMine'), 'async ' + grab('photoSheetIds'), 'async ' + grab('photoHubIds'), html.match(/const PHOTO_RECORD_WAIT = [^\n]*\n/)[0], 'async ' + grab('photoRecord'), grab('photoUnlock'), 'async ' + grab('photoDayWrite'), grab('photoTellDone'), html.match(/const PHOTO_MAIL_WAIT = [^\n]*\n/)[0], html.match(/const PHOTO_PRESEND = [^\n]*\n/)[0], 'async ' + grab('photoTell'), 'async ' + grab('photoChecked'), 'async ' + grab('photoSet')].join('\n');
+  const ARGS = ['listings', 'shootFor', 'S', 'getRaw', 'sheet', 'esc', '$', 'eng', 'mail', 'append', 'nowStamp', 'markDone', 'doneIds', 'close', 'render', 'toast', 'navigator', 'setTimeout', 'toDate', 'store', 'storeDel', 'doneBlocked'];
   const toDate = v => { const t = Date.parse(v); return isNaN(t) ? null : t; };
   // one shared world: the practice Sheet behind the real engine, and Hub done (what every device reads on load)
   function world(o = {}) {
@@ -940,8 +940,8 @@ const photoDayTests = (async () => {
     return W;
   }
   function device(W, o = {}) {   // one Office on one device: its own screen, its own copy of the Sheet (loaded now), the shared engine and Hub done
-    const D = { toasts: [], boxes: [], cur: null, mails: [], timeouts: [], engCalls: 0, local: o.from ? o.from.local : new Map(), storage: o.storage || (o.from ? o.from.storage : new Map()) };   // local: this device's own unsynced Hub done records (kept across a reload); storage: this browser's localStorage, shared by its tabs
-    const rows = range => W.post({ op: 'tool', server: 'Google Sheets', name: 'get_values', input: { range } }).result.values;
+    const D = { toasts: [], boxes: [], cur: null, mails: [], timeouts: [], engCalls: 0, local: o.from ? o.from.local : new Map(), seen: new Set([...W.done.keys()].concat(o.from ? [...o.from.seen] : [])), storage: o.storage || (o.from ? o.from.storage : new Map()) };   // local: this device's own unsynced Hub done records (kept across a reload); storage: this browser's localStorage, shared by its tabs
+    const rows = range => /Hub done/.test(range) ? (o.hubFail ? null : [['Thread']].concat([...W.done.keys()].map(i => [i]))) : W.post({ op: 'tool', server: 'Google Sheets', name: 'get_values', input: { range } }).result.values;   // Hub done lives in W.done here
     D.S = { officeMode: true, sheet: { sellers: rows('Sellers!A1:G300').slice(1) } };
     const mkBox = h => { const ids = [...h.matchAll(/id="([^"]+)"/g)].map(m => m[1]), els = {};
       ids.forEach(id => { els['#' + id] = { id, textContent: (new RegExp('id="' + id + '"[^>]*>([^<]*)<').exec(h) || [])[1] || '', disabled: false }; });
@@ -955,14 +955,16 @@ const photoDayTests = (async () => {
         const r = W.post(body); if (!r.ok) throw new Error(r.reason || 'Engine error'); return r; };   // like engine(): a not-ok answer throws its reason
       if (!o.hold) return new Promise((res, rej) => { try { res(run()); } catch (e) { rej(e); } });
       return new Promise((res, rej) => W.held.push(() => { try { res(run()); } catch (e) { rej(e); } })); };
-    const timer = (fn, ms) => { if (ms >= 20e3) D.timeouts.push({ fn, ms }); else setTimeout(fn, ms); };
+    const timer = (fn, ms) => { if (ms >= 20e3) D.timeouts.push({ fn, ms }); else setTimeout(fn, 0); };
     D.fire = async ms => { const i = D.timeouts.findIndex(t => t.ms === ms); D.timeouts.splice(i, 1)[0].fn(); await tick(); };
-    const markDone = async (m, how) => { if (W.markFail && W.markFail(m.id)) { D.local.set(m.id, m); return false; } W.done.set(m.id, Object.assign({ how }, m)); return true; };   // true only when the Sheet confirmed it, like the real one
+    const markDone = async (m, how) => { if (W.markFail && W.markFail(m.id)) { D.local.set(m.id, m); return false; }
+      if (o.slowMark) { D.local.set(m.id, m); setTimeout(() => { W.done.set(m.id, m); D.local.delete(m.id); D.seen.add(m.id); }, 0); return false; }   // a sync already running: false now, in the Sheet a moment later
+      W.done.set(m.id, Object.assign({ how }, m)); D.seen.add(m.id); return true; };   // true only when the Sheet confirmed it, like the real one
     D.api = new Function(...ARGS, SRC + '; return { photoTell, photoSet, photoState, photoDayWrite, photoChecked };')(
       () => [{ address: A, sellers: 'Sam and Alex Sample', code: o.noCode ? '' : CODE }], () => ({ appt: W.appt(), status: W.status() }), D.S, async range => rows(range), sheet,
-      s => String(s == null ? '' : s), q => q === '#sheet' ? D.cur : null, eng, async (how) => { D.mails.push(how); if (o.mailFail && D.mails.length === 1) throw new Error('Gmail is busy'); if (o.holdMail) await new Promise(r => W.mailHeld.push(r)); return {}; },
-      async () => { }, () => 'now', markDone, () => new Set([...W.done.keys(), ...D.local.keys()]), close, () => { }, t => D.toasts.push(t), { clipboard: { writeText: async () => { } } }, timer, toDate,
-      (k, v) => v === undefined ? (D.storage.has(k) ? D.storage.get(k) : null) : D.storage.set(k, v), k => D.storage.delete(k));
+      s => String(s == null ? '' : s), q => q === '#sheet' ? D.cur : null, eng, async (how) => { D.mails.push(how); if (o.mailFail && D.mails.length === 1) throw new Error(o.mailFail === true ? 'Check the address: did you mean sam@example.invalid? If sam@example.invald is right, tap again and it goes.' : o.mailFail); if (o.holdMail) await new Promise(r => W.mailHeld.push(r)); return {}; },
+      async () => { }, () => 'now', markDone, () => new Set([...D.seen, ...D.local.keys()]), close, () => { }, t => D.toasts.push(t), { clipboard: { writeText: async () => { } } }, timer, toDate,
+      (k, v) => v === undefined ? (D.storage.has(k) ? D.storage.get(k) : null) : D.storage.set(k, v), k => D.storage.delete(k), () => '');
     D.el = s => D.cur && D.cur.els[s]; D.tap = async s => { D.cur.els[s].onclick(); }; D.last = () => D.toasts.slice(-1)[0];
     D.state = () => { const s = D.api.photoState({ address: A, code: CODE }); return { told: s.told, drafted: s.drafted, cd: s.cd, needsSet: s.needsSet }; };
     D.unsure = () => D.api.photoState({ address: A, code: CODE }).unsure.length;
@@ -1012,7 +1014,7 @@ const photoDayTests = (async () => {
   // A7 Gmail fails: no write, nothing recorded
   { const W = world(), D = device(W, { mailFail: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
     const ids = [...W.done.keys()];
-    check('photo day A7: Gmail refused: no write, the intent and its abort are recorded, nothing is "unsure", the buttons come back', [W.writes.length, ids.filter(i => /^photointent:/.test(i)).length, ids.filter(i => /^photoabort:/.test(i)).length, ids.includes(TELL), D.unsure(), D.last(), D.el('#ptgo').disabled, D.el('#ptgo').textContent], [0, 1, 1, false, 0, 'Not saved. Gmail is busy', false, 'Send']);
+    check('photo day A7: Gmail refused: no write, the intent and its abort are recorded, nothing is "unsure", the buttons come back', [W.writes.length, ids.filter(i => /^photointent:/.test(i)).length, ids.filter(i => /^photoabort:/.test(i)).length, ids.includes(TELL), D.unsure(), D.last(), D.el('#ptgo').disabled, D.el('#ptgo').textContent], [0, 1, 1, false, 0, 'Not saved. Check the address: did you mean sam@example.invalid? If sam@example.invald is right, tap again and it goes.', false, 'Send']);
     await D.tap('#ptgo'); await tick();
     check('photo day A7: trying again after Gmail refused sends once and records it', [D.mails.length, W.done.has(TELL), W.writes.length], [2, true, 1]); }
   // A8 Set photo day first (the Copy text path), then Send: one write in all
@@ -1152,8 +1154,37 @@ const photoDayTests = (async () => {
     const tx = D.api.photoState({ address: A, code: CODE }).unsure[0]; await D.api.photoChecked(A, tx, 'none');
     check('photo day D2: Chris checks and taps It didn’t go: Tell the sellers is back', [D.unsure(), device(W).unsure()], [0, 0]);
     W.mailHeld.length = 0; }
-  check('photo day D2: Needs you shows the check-Gmail item with three answers; the listing offers no email while unsure', [/if \(ps\.unsure\.length\) return out\.push\([^\n]*\['sent', 'It went'\], \['draft', 'It’s in drafts'\], \['none', 'It didn’t go'\]\][^\n]*data-act="photocheck"/.test(html), /!pst\.day \|\| pst\.unsure\.length \? ''/.test(html), /a === 'photocheck'\) \{ b\.disabled = true; await photoChecked\(x, b\.dataset\.tx \|\| '', b\.dataset\.w\)/.test(html)], [true, true, true]);
-  check('photo day D2: the intent is recorded and confirmed before Gmail is asked', /markDone\(\{ id: 'photointent:'[^\n]*!== true\)[\s\S]*?await Promise\.race\(\[mail\(how/.test(grab('photoTell')), true);
+  check('photo day D2: Needs you shows the check-Gmail item with three answers; the listing offers no email while unsure', [/if \(ps\.unsure\.length\) return out\.push\([^\n]*\['sent', 'It went'\], \['draft', 'It’s in drafts'\], \['none', 'It didn’t go'\]\][^\n]*data-act="photocheck"/.test(html), /sh && sh\.appt \? \(pst\.unsure\.length \? \[\['sent', 'It went'\][^\n]*data-act="photocheck"[^\n]*: !pst\.day \? '' : pst\.needsSet/.test(html), /a === 'photocheck'\) \{ b\.disabled = true; await photoChecked\(x, b\.dataset\.tx \|\| '', b\.dataset\.w\)/.test(html)], [true, true, true]);
+  check('photo day D2: the intent is recorded and confirmed before Gmail is asked', /if \(!\(await photoRecord\(\{ id: 'photointent:'[\s\S]*?after = photoState\(l, await photoHubIds\(\)\)[\s\S]*?const mp = mail\(how/.test(grab('photoTell')), true);
+  // E the review of round 2
+  { const W = world(), Aa = device(W), Bb = device(W);   // both loaded before either sends
+    await Aa.api.photoTell(A); await Aa.tap('#ptgo'); await tick();
+    await Bb.api.photoTell(A); await Bb.tap('#ptgo'); await tick();
+    check('photo day E1: a device with an old copy of Hub done can’t send it again (fresh read before Gmail)', [Aa.mails.length, Bb.mails.length, /already went out from another window or device/.test(Bb.last())], [1, 0, true]); }
+  { const W = world(), Aa = device(W), Bb = device(W); await Aa.api.photoTell(A); await Bb.api.photoTell(A);
+    Aa.cur.els['#ptgo'].onclick(); Bb.cur.els['#ptgo'].onclick(); await tick(80);
+    check('photo day E2: two devices tapped at the same moment: never two emails, nothing left unsure', [Aa.mails.length + Bb.mails.length <= 1, device(W).unsure()], [true, 0]); }
+  { const W = world(), D = device(W, { slowMark: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick(80);
+    check('photo day E3: a sync already running is waited for, not taken as "not recorded"', [D.mails.length, W.done.has(TELL), /hasn’t confirmed/.test(D.last()), /I couldn’t record/.test(D.last())], [1, true, false, false]); }
+  { const W = world(), D = device(W, { mailFail: 'connection reset' }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    const ids = [...W.done.keys()];
+    check('photo day E4: an error Gmail may have sent through is "unsure", never "not saved" with Send back', [/^Gmail answered “connection reset”, so I can’t tell whether it went/.test(D.last()), ids.some(i => /^photoabort:/.test(i)), D.el('#ptgo').disabled, D.el('#ptgo').textContent, device(W).unsure()], [true, false, true, 'Not confirmed', 1]); }
+  { const W = world(), D = device(W, { holdMail: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick(); await D.fire(90e3);
+    check('photo day E5: Gmail silent past 90 seconds: unsure', device(W).unsure(), 1);
+    await W.mailGo(); await tick(80);
+    check('photo day E5: Gmail answers late: it is recorded as sent, nobody is left unsure', [W.done.has(TELL), device(W).unsure(), device(W).state().told], [true, 0, true]); }
+  { const W = world(); W.book.getSheetByName('Photo shoots').getRange(2, 12).setValue('Saturday, December 12, 2026 @ 10:00 am (moved from December 5, 2026)');
+    const D = device(W); await D.api.photoTell(A);
+    check('photo day E6: an appointment naming two dates opens nothing, and says why', [D.cur, D.last()], [null, 'That shoot isn’t booked right now, so there’s nothing to tell them yet.']);
+    check('photo day E6: Needs you says the appointment isn’t one booked day; the listing says so too', [/t: `Photo day unclear · \$\{l\.address\}`, s: `The appointment reads “/.test(html), /!pst\.day \? ' · not one clear booked day yet'/.test(html)], [true, true]); }
+  { const W = world(), D = device(W, { mailFail: 'connection reset' }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    W.reschedule('December 19'); const B = device(W), tx = B.api.photoState({ address: A, code: CODE }).unsure[0];
+    check('photo day E7: an unconfirmed send stays visible after the shoot moves', [B.unsure(), B.api.photoState({ address: A, code: CODE }).unsureDay[tx]], [1, '2026-12-12']);
+    check('photo day E7: Needs you shows it before the date filters, so it outlives the shoot day', /if \(ps\.unsure\.length\) return out\.push\([^\n]*\n[^\n]*\n\s*if \(!sh \|\| !d \|\|/.test(html), true);
+    await B.api.photoChecked(A, tx, 'sent');
+    check('photo day E7: It went records the day that email was for', [W.done.has(TELL), device(W).unsure()], [true, 0]); }
+  { const W = world(), D = device(W, { hubFail: true }); await D.api.photoTell(A); await D.tap('#ptgo'); await tick();
+    check('photo day E8: Hub done can’t be read: nothing is sent', [D.mails.length, D.last()], [0, 'I couldn’t check your Sheet first, so nothing was sent. Try again in a moment.']); }
   check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
   check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G300'/.test(html), true);
 })();

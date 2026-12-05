@@ -205,10 +205,6 @@ function resAll() { const out = []; if (!NOTE_SYNC || !NOTE_BIND.who) return out
     let o = null; try { o = JSON.parse(localStorage.getItem(key)); } catch (e) { } if (resOk(o)) out.push(o); } } catch (e) { }
   return out.sort((a, b) => (a.at || 0) - (b.at || 0)); }
 function resDel(op) { try { localStorage.removeItem(RES() + op); } catch (e) { } }
-// the journal entries this kept choice's own replay wrote (its "mine" sent from that choice), by exact key, on its record: the only
-// entries its retirement may remove; anything else in the journal (another tab's edit, even with the same words) is never touched
-function resSent(op, key) { try { const o = JSON.parse(localStorage.getItem(RES() + op)); if (!resOk(o)) return;
-  o.sent = (Array.isArray(o.sent) ? o.sent.filter(x => typeof x === 'string' && x !== key) : []).concat(key).slice(-20); localStorage.setItem(RES() + op, JSON.stringify(o)); } catch (e) { } }
 // the kept choice that is exactly this one on screen (same field, save id and version), or null
 function resOf(k, c) { if (!c || c.draft || !c.op) return null; let o = null; try { o = JSON.parse(localStorage.getItem(RES() + c.op)); } catch (e) { }
   return resOk(o) && o.k === k && o.op === c.op && o.theirs.op === c.op && o.theirs.rev === c.rev ? o : null; }
@@ -222,8 +218,11 @@ function resDone(k, c, x) { if (!c || c.draft || !c.op) return; const o = resPic
   uncAll().filter(u => u.k === k && u.discard && u.op === c.op).forEach(u => uncDrop(u.op)); }
 // words only this device has (not the shared version, not an earlier one, not on screen or already kept) go into the journal as an unsent
 // edit of their own, written directly so no other entry for the field is replaced; true when kept (or nothing to keep)
-function resSave(o, shared) { const k = o.k, x = noteMeta()[k]; if (o.mine === shared || o.mine === String(o.was || '') || syncGet(k) === o.mine || jHas(k, o.mine)) return true;
-  if (x && x.pending && jHas(k, syncGet(k))) return true;   // already replaced here by a newer edit that is itself kept: nothing to bring back
+// a journal entry written by this kept choice's own replay: its provenance is part of the entry, written and read back with it
+const resCopy = (e, o) => !!(e && e.res && typeof e.res === 'object' && e.res.op === o.op && e.res.lid === LID && e.res.who === NOTE_BIND.who && e.res.link === DESK_LINK_ID && e.k === o.k && e.base <= o.theirs.rev);
+function resSave(o, shared) { const k = o.k, x = noteMeta()[k], own = jAll().filter(e => e.k === k && !resCopy(e, o));   // its own copies don't count: they go with it
+  if (o.mine === shared || o.mine === String(o.was || '') || syncGet(k) === o.mine || own.some(e => e.text === o.mine)) return true;   // the server had it, or it is kept here already
+  if (x && x.pending && syncGet(k) !== o.mine && own.some(e => e.text === syncGet(k))) return true;   // already replaced here by a newer edit that is itself kept: nothing to bring back
   const op = noteOp(), key = JOURNAL + op, body = JSON.stringify({ v: 1, k: k, text: o.mine, base: o.base, op: op, at: Date.now(), tab: JTAB, who: jWho(), link: DESK_LINK_ID });
   try { localStorage.setItem(key, body); return localStorage.getItem(key) === body; } catch (e) { return false; } }
 function resApply(o, sure) {   // the kept choice on screen: what this device went back to, against the shared version it discarded
@@ -245,11 +244,17 @@ function resReplay(notes, asked) {   // on open (no read yet) and after each rea
     if (asked > (o.at || 0) && (!s || s.rev > o.theirs.rev || (s.rev === o.theirs.rev && o.theirs.op && s.op !== o.theirs.op))) {
       const k = o.k, x = noteMeta()[k], c = x && x.conflict;
       if (!resSave(o, s ? s.text : '')) return resApply(o, false);   // what only this device had stays first, as an unsent edit offered on the next open
-      resDel(o.op); if (x && x.resOp === o.op) delete x.resOp; if (!(c && !c.draft && c.op === o.theirs.op)) return;
-      x.conflict = null; if (syncGet(k) === String(o.was || '') && x.text === syncGet(k)) {   // only an earlier shared version here: the newer one is taken
-        Object.assign(x, { pending: false, op: null, sent: null });
-        const mineSent = Array.isArray(o.sent) ? o.sent : [];   // and the copies of it this choice's own replay sent go, by their exact keys (nothing is sent again)
-        jAll().forEach(e => { if (mineSent.indexOf(e.key) >= 0 && e.k === k && e.text === String(o.was || '') && e.base <= o.theirs.rev && !isOffered(k, e.key)) jDel(e.key); }); }
+      // then the copies its own replay sent go, found by the provenance written in each entry (another tab's edit, even with the same
+      // words or a deliberate revert, carries none and is never touched); each removal is checked, and only then is the kept choice
+      // retired: if one can't be removed, the kept choice stays and this is tried again on the next read (nothing is sent again)
+      // (a copy still waiting on screen with words newer than the earlier shared version stays: it is sent from here as any edit is)
+      // taken: the choice on screen is this one, or the one its replay's own copy got back, over only an earlier shared version here
+      const ours = !!(c && !c.draft && (c.op === o.theirs.op || x.resOp === o.op)), taken = ours && syncGet(k) === String(o.was || '') && x.text === syncGet(k), waits = e => x && x.pending && !taken && e.text === syncGet(k) && e.text !== String(o.was || '');
+      let clean = true; jAll().forEach(e => { if (!resCopy(e, o) || isOffered(k, e.key) || waits(e)) return; jDel(e.key); try { if (localStorage.getItem(e.key) !== null) clean = false; } catch (err) { clean = false; } });
+      if (!clean) return resApply(o, false);
+      resDel(o.op); if (x && x.resOp === o.op) delete x.resOp; if (!(c && !c.draft && c.op === o.theirs.op) && !taken) return;
+      x.conflict = null; if (taken) Object.assign(x, { pending: false, op: null, sent: null });   // only an earlier shared version here: the newer one is taken
+      x.unsaved = !!(x.pending || x.refused) && !jHas(k, syncGet(k));   // nothing waiting here any more: never 'Not saved on this phone'
       return;
     }
     resApply(o, false); });   // no read yet, or a read that isn't newer (started before it existed): kept, never collected
@@ -416,8 +421,10 @@ function uncOrphans(seen) { const ops = new Set(); if (!NOTE_SYNC || !NOTE_BIND.
   try { const kinds = [['lc.unc.' + LID + '.', UNC()], ['lc.res.' + LID + '.', RES()]]; for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i);
     kinds.forEach(([pre, mine]) => { if (key && key.indexOf(pre) === 0 && key.indexOf(mine) !== 0) { const op = key.slice(key.lastIndexOf('.') + 1); if (!seen.has(op)) ops.add(op); } }); } } catch (e) { }
   return ops.size; }
-function jPut(k, text, base, op) {   // this edit, durably; then every older entry for this field that this tab has seen is superseded
-  const key = JOURNAL + op, body = JSON.stringify({ v: 1, k, text, base: base || 0, op, at: Date.now(), tab: JTAB, who: jWho(), link: DESK_LINK_ID });
+function jPut(k, text, base, op, res) {   // this edit, durably; then every older entry for this field that this tab has seen is superseded
+  // res: the kept choice whose replay sent these words (its own copy, not an edit Chris typed), with its scope and base: written in the
+  // same entry and read back with it, so the entry never exists without it; its retirement goes by this
+  const key = JOURNAL + op, body = JSON.stringify(Object.assign({ v: 1, k, text, base: base || 0, op, at: Date.now(), tab: JTAB, who: jWho(), link: DESK_LINK_ID }, res ? { res: res } : {}));
   try { localStorage.setItem(key, body); if (localStorage.getItem(key) !== body) return false; } catch (e) { return false; }
   JSEEN.add(key); jAll().forEach(e => { if (e.k === k && e.key !== key && JSEEN.has(e.key) && !isOffered(k, e.key)) jDel(e.key); }); return true;
 }
@@ -493,8 +500,9 @@ async function notePushNow(k, again) {   // sends this device's value; keeps it 
     saveLocalNow(); return 'skip'; }
   if (!x.op || x.sent !== text) { x.op = noteOp(); x.sent = text; }   // a save id always goes with exactly one text
   if (x.conflict && x.conflict.draft) return 'conflict';   // two tabs' drafts wait for Chris to pick
-  const op = x.op; x.pending = true; jPut(k, text, x.rev || 0, op); keepHere(x, k);
-  const kc = x.resOp && x.conflict && !x.conflict.draft ? resPicked(k, x.conflict, x) : null; if (kc) resSent(kc.op, JOURNAL + op);   // sent because of a kept choice: noted on it
+  // a replay copy: the words a kept choice on screen put back here, sent because of it (an edit typed while it was up clears it first)
+  const kc = x.resOp && x.conflict && !x.conflict.draft ? resPicked(k, x.conflict, x) : null;
+  const op = x.op; x.pending = true; jPut(k, text, x.rev || 0, op, kc && text === kc.mine ? { op: kc.op, lid: LID, who: NOTE_BIND.who, link: DESK_LINK_ID, base: kc.base } : null); keepHere(x, k);
   INFLIGHT.add(k); try { document.querySelectorAll('[data-act="note-discard"]').forEach(b => { if (b.dataset.v === k) { b.disabled = true; b.style.display = 'none'; } }); } catch (e) { }
   const base = x.rev || 0;
   // its receipt first, on its own key: kept until the engine says, one way or the other, whether this save was written
@@ -582,7 +590,7 @@ async function syncEdit(k, v) {   // one edit to a synced field: kept here first
   if (!NOTE_SYNC || caps.db) { dirty = true; scheduleSave(); render(); return caps.db ? 'db' : 'here'; }
   const x = noteMeta()[k] || (noteMeta()[k] = { rev: 0 });
   const draft = x.conflict && x.conflict.draft ? x.conflict : null;   // an edit doesn't dissolve another tab's draft: it stays offered
-  Object.assign(x, { op: noteOp(), sent: v, pending: true, conflict: draft, refused: null });
+  Object.assign(x, { op: noteOp(), sent: v, pending: true, conflict: draft, refused: null }); if (!draft) delete x.resOp;   // typed by Chris: never a kept choice's replay copy
   if (!jPut(k, v, x.rev || 0, x.op)) { /* not kept: keepHere marks it unsaved */ } keepHere(x, k); render();   // the edit and its "send this" are both on the device before any request
   const how = await notePush(k); render(); return how;
 }

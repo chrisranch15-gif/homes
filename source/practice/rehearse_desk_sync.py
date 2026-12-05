@@ -806,6 +806,71 @@ try:
             conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
         check(note('dealNote')[3] == e2 and synced(pa) and resk(pa) == 0, 'R9: Keep sends E2, the edit Chris made last')
 
+        print('4t. A kept choice’s own copies carry its id in the entry itself; it is retired only once they are gone; Chris’s own edits are never touched (review R11a, Codex)')
+        tagged = lambda pg, op: [e for e in jentries(pg) if isinstance(e.get('res'), dict) and e['res'].get('op') == op]
+        def settled(pg, words, v0, what):
+            reopen(pg); nudge(pg)
+            check(conflict(pg).count() == 0 and not [e for e in jentries(pg) if e.get('text') == words] and synced(pg) and dvers() == v0,
+                  '%s: reopened afterwards: no earlier words offered as “not sent”, nothing sent to the Sheet (%d versions, then %d)' % (what, v0, dvers()))
+        # R11a: another tab puts the kept choice again (resPut rewrites it whole), then the shared note moves on
+        x1, w11 = note('dealNote')[3], 'Practice R11a save discarded but landed.'
+        k11 = landed_discard(pa, w11); nudge(pa)
+        t11 = tagged(pa, k11)
+        check(choice_of([pa], w11, x1) is not None and reskey(pa, k11) and t11 and all(e.get('text') == x1 and e['res'].get('who') and e['res'].get('link') for e in t11),
+              'R11a: a kept choice is up, and the copy its replay sent carries the choice’s id, sign-in and Desk link in the entry')
+        pa.evaluate("""() => Object.keys(localStorage).filter(k => k.indexOf('lc.res.') === 0).forEach(k => { const o = JSON.parse(localStorage.getItem(k));
+          localStorage.setItem(k, JSON.stringify({ v: 1, k: o.k, op: o.op, mine: o.mine, was: o.was, base: o.base, theirs: o.theirs, at: Date.now() })); })""")   # as another tab putting it again would
+        move_shared('Practice R11a newer words from another device.'); v0 = dvers()
+        nudge(pa); nudge(pa)
+        check(conflict(pa).count() == 0 and not tagged(pa, k11) and not [e for e in jentries(pa) if e.get('text') == x1] and synced(pa) and not reskey(pa, k11) and dvers() == v0,
+              'R11a: the shared note moved on: the kept choice is retired with its own copies; nothing sent (%s)' % ctext(pa).replace('\n', ' | ')[:120])
+        settled(pa, x1, v0, 'R11a')
+
+        # the replay copy can't be written at all (storage full): never an entry without its tag, never a false draft
+        x2, w12 = note('dealNote')[3], 'Practice save discarded but landed while this phone won’t keep journal entries.'
+        A.route('**/engine', after_send('abort')); save_fast(pa, w12); pa.wait_for_timeout(2500); A.unroute('**/engine'); k12 = (uop(pa, w12) or [''])[0]
+        pa.evaluate("() => { const s = Storage.prototype.setItem; window.__keepJ = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.op.') === 0) throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }")
+        tapd(pa); pa.wait_for_timeout(3500); nudge(pa)
+        check(reskey(pa, k12) and not [e for e in jentries(pa) if e.get('text') == x2], 'journal full: the kept choice is kept; its replay copy isn’t written, so there is no entry without its tag')
+        pa.evaluate("() => { Storage.prototype.setItem = window.__keepJ; }")
+        move_shared('Practice newer words after the journal-full replay.'); v0 = dvers(); nudge(pa); nudge(pa)
+        check(conflict(pa).count() == 0 and not reskey(pa, k12) and synced(pa) and dvers() == v0, 'journal full: once the shared note moves on, the kept choice is retired; nothing sent')
+        settled(pa, x2, v0, 'journal full')
+
+        # its copy can't be removed (storage refuses): the kept choice stays and is tried again; nothing retired early, nothing sent
+        x3, w13 = note('dealNote')[3], 'Practice save discarded but landed whose copy this phone won’t remove at first.'
+        k13 = landed_discard(pa, w13); nudge(pa)
+        check(reskey(pa, k13) and tagged(pa, k13), 'cleanup fails: a kept choice is up with its tagged copy')
+        pa.evaluate("() => { const s = Storage.prototype.removeItem; window.__keepR = s; Storage.prototype.removeItem = function (k) { if (String(k).indexOf('lc.op.') === 0) return; return s.call(this, k); }; }")
+        move_shared('Practice newer words while removal fails.'); v0 = dvers(); nudge(pa); nudge(pa)
+        check(reskey(pa, k13) and tagged(pa, k13) and dvers() == v0, 'cleanup fails: the copy can’t be removed, so the kept choice isn’t retired (it is tried again); nothing sent')
+        pa.evaluate("() => { Storage.prototype.removeItem = window.__keepR; }"); nudge(pa); nudge(pa)
+        check(conflict(pa).count() == 0 and not reskey(pa, k13) and not tagged(pa, k13) and synced(pa) and dvers() == v0, 'cleanup fails: storage working again, the next read removes the copy and only then retires the kept choice')
+        settled(pa, x3, v0, 'cleanup fails')
+
+        # the page goes away after the copies are removed but before the kept choice is retired
+        x4, w14 = note('dealNote')[3], 'Practice save discarded but landed, page closed mid-cleanup.'
+        k14 = landed_discard(pa, w14); nudge(pa)
+        move_shared('Practice newer words before the page closed mid-cleanup.'); v0 = dvers()
+        pa.evaluate("o => Object.keys(localStorage).filter(k => k.indexOf('lc.op.') === 0).forEach(k => { const e = JSON.parse(localStorage.getItem(k)); if (e.res && e.res.op === o) localStorage.removeItem(k); })", k14)
+        check(reskey(pa, k14) and not tagged(pa, k14), 'interrupted: its copies are gone, the kept choice is still on its key')
+        reopen(pa); nudge(pa); nudge(pa)
+        check(conflict(pa).count() == 0 and not reskey(pa, k14) and synced(pa) and dvers() == v0, 'interrupted: reopened, the next read retires it; no choice left, nothing sent')
+        settled(pa, x4, v0, 'interrupted')
+
+        # R11b: Chris edits back to the earlier words himself while the choice is up: his edit is his, never removed with the copies
+        x5, w15 = note('dealNote')[3], 'Practice R11b save discarded but landed.'
+        k15 = landed_discard(pa, w15); nudge(pa)
+        A.route('**/engine', lambda r: r.abort() if is_save(r) else r.continue_())
+        save_fast(pa, 'Practice R11b something else.'); pa.wait_for_timeout(1500); save_fast(pa, x5); pa.wait_for_timeout(1500); A.unroute('**/engine')
+        mine5 = [e for e in jentries(pa) if e.get('text') == x5]
+        check(mine5 and not [e for e in mine5 if e.get('res')], 'R11b: Chris’s own edit back to the earlier words is in the journal, untagged')
+        move_shared('Practice R11b newer words from another device.'); nudge(pa); nudge(pa)
+        for _ in range(3):
+            if not conflict(pa).count(): break
+            conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
+        check(note('dealNote')[3] == x5 and synced(pa) and resk(pa) == 0, 'R11b: his edit is offered and sent with Keep mine, never removed with the kept choice’s copies')
+
         print('4j. A choice is named by save id, never by matching words (S13)')
         t8 = 'Practice S13 order the pre-inspection'; add(pa, t8); desk(pb); k8 = item(t8)[2]
         A.route('**/engine', cutsave); tick(pa, t8); row(pa, t8).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(2000)   # the phone, offline: checks it, then removes it

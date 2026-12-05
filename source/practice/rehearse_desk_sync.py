@@ -679,6 +679,65 @@ try:
         conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
         check(note('dealNote')[3] == wb3 and synced(pa) and resk(pa) == 0 and ukeys(pa) == 0, 'P1: Keep mine everywhere settles it everywhere')
 
+        print('4q. A pick in an older tab, or an older read, never removes a newer kept choice for the same field (Codex P1, review P2)')
+        reskey = lambda pg, op: pg.evaluate("o => Object.keys(localStorage).some(k => k.indexOf('lc.res.') === 0 && k.endsWith('.' + o))", op)
+        ctext = lambda pg: conflict(pg).inner_text() if conflict(pg).count() else ''
+        def landed_discard(pg, words):   # a save that lands with its answer lost, then discarded here: a choice, kept on its own key
+            A.route('**/engine', after_send('abort')); save_fast(pg, words); pg.wait_for_timeout(2500); A.unroute('**/engine')
+            op = (uop(pg, words) or [''])[0]; tapd(pg); pg.wait_for_timeout(3500); return op
+        for pick, word in (('note-take', 'Use'), ('note-keep', 'Keep'), ('note-discard', 'Discard')):
+            b0 = note('dealNote')[3]; wa, wbb = 'Practice choice A for the stale %s.' % word, 'Practice choice B, discarded after A, stale %s.' % word
+            aop = landed_discard(pa, wa)
+            check(choice_of([pa], wa, b0) is not None and reskey(pa, aop), 'stale %s: choice A is up in this tab and kept' % word)
+            pa.route('**/engine', lambda r: r.abort())   # this tab goes stale: it reads nothing from here on
+            pT = newtab(A); conflict(pT).locator('[data-act="note-take"]').click(); pT.wait_for_timeout(1500)   # a second tab decides A
+            bop = landed_discard(pT, wbb)
+            check(choice_of([pT], wbb, wa) is not None and reskey(pT, bop) and not uop(pT, wbb) and note('dealNote')[3] == wbb and not reskey(pT, aop),
+                  'stale %s: the second tab took A, then B landed and was discarded there: choice B kept, its receipt retired' % word)
+            check(choice_of([pa], wa, b0) is not None, 'stale %s: the stale tab still shows choice A' % word)
+            if pick == 'note-discard': tapd(pa)
+            else: conflict(pa).locator('[data-act="%s"]' % pick).click(); pa.wait_for_timeout(1500)
+            check(reskey(pa, bop), 'stale %s: %s on A in the stale tab leaves B’s kept choice alone' % (word, word))
+            pT.close(); pa.unroute('**/engine'); reopen(pa)
+            quiet = not (local_note(pa) == wbb and conflict(pa).count() == 0)
+            for _ in range(3):   # the two tabs' unsent edits (this tab's Keep, the other tab's side of B) are offered first, as drafts are
+                ct = ctext(pa)
+                if wbb in ct or not conflict(pa).locator('[data-act="note-keep"]').count(): break
+                conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(1500); quiet = quiet and not (local_note(pa) == wbb and conflict(pa).count() == 0)
+            ct = ctext(pa)
+            check(quiet and wbb in ct, 'stale %s: reopened, choice B is offered (after any unsent drafts); B is never taken silently (%s)' % (word, ct.replace('\n', ' | ')[:120]))
+            nudge(pa); ct = ctext(pa)
+            check(wbb in ct and note('dealNote')[3] == wbb and reskey(pa, bop), 'stale %s: and after a read it is still offered, until Chris picks' % word)
+            conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
+            check(note('dealNote')[3] != wbb and synced(pa) and resk(pa) == 0 and ukeys(pa) == 0, 'stale %s: Keep mine everywhere settles B' % word)
+
+        b0, wbb = note('dealNote')[3], 'Practice choice B kept while an older read is still out.'
+        gets = []
+        def hold_get(r):   # the read is answered by the engine now, but the answer reaches the page only later
+            if '"action":"get"' in (r.request.post_data or ''): f = r.fetch(); gets.append((r, f.status, f.headers, f.body())); return
+            r.continue_()
+        pS = A.new_page(); pS.on('pageerror', lambda e: ea.append(str(e))); pS.route('**/engine', hold_get)
+        pS.goto(U + '/desk/#desk'); pS.wait_for_timeout(3500); pS.wait_for_selector('#dealwork', timeout=15000)
+        n_get = len(gets); bop = landed_discard(pa, wbb)
+        check(n_get >= 1 and choice_of([pa], wbb, b0) is not None and reskey(pa, bop), 'older read: a read taken before B landed is held; B is discarded here and its choice kept')
+        r0 = gets.pop(0); r0[0].fulfill(status=r0[1], headers=r0[2], body=r0[3]); pS.wait_for_timeout(2000)
+        check(reskey(pa, bop) and choice_of([pS], wbb, b0) is not None, 'older read: its answer (older than B) arrives afterwards: B’s kept choice stays, and that tab shows it too')
+        pS.close(); reopen(pa)
+        check(choice_of([pa], wbb, b0) is not None and note('dealNote')[3] == wbb, 'older read: reopened, choice B is still offered, never taken silently')
+        # review P2: another tab's older snapshot holds an older choice for the same field; reopened before any read
+        pa.evaluate("() => { const key = " + NK + "; const s = JSON.parse(localStorage.getItem(key)); s.sync.dealNote.conflict = { text: 'Practice an older version from another tab snapshot.', rev: 1, saved: 1, op: 'older-op-0001' }; localStorage.setItem(key, JSON.stringify(s)); }")
+        held_g = []
+        A.route('**/engine', lambda r: held_g.append(r) if '"action":"get"' in (r.request.post_data or '') else r.continue_())
+        pa.reload(); pa.wait_for_timeout(3500); pa.wait_for_selector('#dealwork', timeout=15000); ct = ctext(pa)
+        check(wbb in ct and 'older version from another tab' not in ct, 'P2: an older snapshot’s older choice gives way on open: the newer kept choice B is the one shown')
+        conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(1500)
+        A.unroute('**/engine')
+        for r in held_g:
+            try: r.continue_()
+            except Exception: pass
+        nudge(pa); nudge(pa)
+        check(note('dealNote')[3] != wbb and local_note(pa) != wbb and synced(pa) and resk(pa) == 0, 'P2: Keep mine everywhere on it settles B; the discarded words never come back as “Saved across devices”')
+
         print('4j. A choice is named by save id, never by matching words (S13)')
         t8 = 'Practice S13 order the pre-inspection'; add(pa, t8); desk(pb); k8 = item(t8)[2]
         A.route('**/engine', cutsave); tick(pa, t8); row(pa, t8).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(2000)   # the phone, offline: checks it, then removes it

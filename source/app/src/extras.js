@@ -195,6 +195,7 @@ async function uncSettle() {
     const st = await noteReq({ action: 'status', note: u.k, opId: u.op });
     if (!st || !st.ok || !bindOk()) { if (engineNo(st) && (UNC_NO[u.op] = (UNC_NO[u.op] || 0) + 1) >= 3) uncStuck(u, st.code || st.reason); continue; }
     delete UNC_NO[u.op];
+    if (u.stuck && u.stuck.indexOf('fence:') !== 0) { u.stuck = ''; uncPut(u); }   // the office answers again: no longer "couldn't confirm" (a refused write-back still waits for Check again)
     const m = noteMeta(), cur = st.current || { text: '', rev: 0, saved: 0 }; let x = m[u.k];
     if (st.committed) {
       if (u.discard && cur.op === u.op) {   // discarded here, but it landed and is still the shared version: a choice
@@ -224,7 +225,7 @@ async function uncFence(u, f, cur) {   // the shared words written back from the
   const r = await noteReq({ action: 'save', note: f.k, text: f.text, base: f.base, opId: f.op });
   if (!(r && r.notSent) && !definite(r, f.k, f.text, f.op)) return;   // no answer it can trust: checked (and sent again) next time
   uncDrop(f.op);
-  if (r && r.refused) { uncAll().filter(d => d.k === f.k && d.discard && d.base === f.base).forEach(d => uncStuck(d, r.code || 'refused')); return; }   // refused (say, the checklist is full): not tried again on its own
+  if (r && r.refused) { uncAll().filter(d => d.k === f.k && d.discard && d.base === f.base).forEach(d => uncStuck(d, 'fence:' + (r.code || 'refused'))); return; }   // refused (say, the checklist is full): not tried again on its own
   if (!(r && r.ok)) return;   // not written (the record moved on): the next check settles the discarded save
   uncAll().filter(d => d.k === f.k && d.discard && d.base === f.base).forEach(d => uncDrop(d.op));   // written: a discarded save from that version can never land now
   const x = noteMeta()[f.k]; if (x && (x.rev || 0) === f.base) { x.rev = r.rev; if (!x.pending && !x.conflict) Object.assign(x, { text: f.text, at: Date.now() }); }
@@ -799,8 +800,8 @@ Object.assign(A, {
     if (!canDiscard(k)) { toast('This change is being sent right now. Discard it once it’s answered.'); return render(); }
     const us = uncFor(k).filter(u => !u.fence), unsure = us.length > 0, never = !x.rev && !unsure;   // never: this value only ever existed here; unsure: a save of it got no definite answer and may have landed
     // the discard goes on each open save's own receipt first, written and read back; if this phone won't keep that, nothing is discarded
-    const marked = [];
-    for (const u of us) { if (uncPut(Object.assign({}, u, { discard: true }))) marked.push(u); else { marked.concat([u]).forEach(m => uncPut(Object.assign({}, m, { discard: false }))); toast('Couldn’t record that on this ' + SYNC_DEV + '. Nothing was discarded.'); return render(); } }
+    const marked = [];   // each receipt as it was before this tap: put back exactly on failure (one discarded earlier stays discarded)
+    for (const u of us.filter(u => !u.discard)) { if (uncPut(Object.assign({}, u, { discard: true }))) marked.push(u); else { marked.concat([u]).forEach(m => uncPut(m)); toast('Couldn’t record that on this ' + SYNC_DEV + '. Nothing was discarded.'); return render(); } }
     x.replaced = [{ text: syncGet(k), at: Date.now() }].concat(x.replaced || []).slice(0, 5);
     const t0 = isTask(k) && !x.rev ? LC.taskOf(syncGet(k)) : null;   // a new item: a "removed" line while its save is checked, never an empty one
     if (isTask(k) && !x.rev && (!unsure || !t0)) { delete (L().dealTasks || {})[k]; delete noteMeta()[k]; }

@@ -528,6 +528,19 @@ try:
             nudge(pa)
             check(synced(pa) and ukeys(pa) == 0 and vers() == v + 1 and note('dealNote')[3] == w, 'P1-2 (ok with %s): the next check reads its status: it landed once, now “Saved across devices”' % word)
 
+        q6a, q6b, q6base = 'Practice N6 first edit, discarded while the office is unreachable.', 'Practice N6 second edit.', note('dealNote')[3]
+        A.route('**/engine', lambda r: r.abort()); save_fast(pa, q6a); pa.wait_for_timeout(1500)
+        pa.locator('#dealwork [data-act="note-discard"]:visible').first.click(); pa.wait_for_timeout(1500)
+        save_fast(pa, q6b); pa.wait_for_timeout(1500)
+        first6 = lambda: [json.loads(x) for x in uncs(pa) if json.loads(x).get('text') == q6a]
+        check(first6() and first6()[0]['discard'], 'N6: an earlier edit discarded while its save is unanswered: its receipt records the discard')
+        pa.evaluate("""t => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.unc.') === 0 && String(v).indexOf(t) >= 0) throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }""", q6b)
+        pa.locator('#dealwork [data-note-held] [data-act="note-discard"]:visible').click(); pa.wait_for_timeout(800)
+        bt6 = pa.inner_text('body'); pa.evaluate("() => { Storage.prototype.setItem = window.__keep; }")
+        check('Nothing was discarded' in bt6 and local_note(pa) == q6b and first6() and first6()[0]['discard'], 'N6: a later Discard that can’t be recorded puts each receipt back exactly: the earlier discard is still recorded')
+        A.unroute('**/engine'); nudge(pa); nudge(pa)
+        check(note('dealNote')[3] == q6b and synced(pa) and ukeys(pa) == 0 and q6a not in W(pa), 'N6: back online: the earlier discard holds, the later edit is sent (Sheet: %s)' % note('dealNote')[3][:40])
+
         print('4m. Checks the office keeps refusing stop on their own and say so; the same words written back elsewhere need no choice (N4, N1)')
         stq = []
         no_status = lambda r: (stq.append(1), r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False, 'hold': True, 'reason': 'Desk notes are turned off.'}))) if '"action":"status"' in (r.request.post_data or '') else (r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False, 'hold': True, 'reason': 'Desk notes are turned off.'})) if is_save(r) else r.continue_())
@@ -541,9 +554,10 @@ try:
         n0 = len(stq); pa.wait_for_timeout(70000)
         check(len(stq) == n0, 'N4: and it isn’t polled every minute any more (%d checks in 70 s)' % (len(stq) - n0))
         reopen(pa); check(pa.locator('#dealwork [data-note-unchecked]').count() > 0, 'N4: reopened while the office still refuses: still marked, still with Check again')
-        A.unroute('**/engine'); pa.locator('#dealwork [data-note-unchecked] [data-act="notes-recheck"]').click(); pa.wait_for_timeout(4000)
+        A.unroute('**/engine'); nudge(pa)   # the office answers again on its own (the connection comes back), no Check again
         ct = conflict(pa).inner_text() if conflict(pa).count() else ''
-        check(q4 in ct and q4b in ct and pa.locator('#dealwork [data-note-unchecked]').count() == 0, 'N4: Check again, once the office answers: it had landed, so it’s a choice, never undone on its own')
+        check(q4 in ct and q4b in ct and pa.locator('#dealwork [data-note-unchecked]').count() == 0 and 'couldn’t confirm' not in W(pa) and all('"stuck":""' in x for x in uncs(pa)),
+              'N7: once the office answers, “couldn’t confirm” goes at once; it had landed, so it’s a choice, never undone on its own')
         conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)
         check(note('dealNote')[3] == q4b and synced(pa) and ukeys(pa) == 0, 'N4: Keep mine everywhere settles it')
         q5, q5b = 'Practice N4 save discarded where the office refuses the write-back.', note('dealNote')[3]

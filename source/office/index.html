@@ -192,8 +192,15 @@ const DONEQ_MAX = 500, doneMem = [], doneSubj = {};
 let doneTick = 0;   // bumps on every change to this device's clears, here or in another tab (storage event), so doneIds rebuilds
 if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('storage', e => { if (!e.key || /^ranch\.(doneq|done\.)/.test(e.key)) doneTick++;
   // the office key changed in another tab: who this tab is signed in as is unknown until the engine says again, so nothing clears or sends meanwhile
-  if (e.key === 'ranch.officeKey' && S.officeMode) { S.office = null; doneTick++; if (typeof render === 'function') render();
-    if (store('officeKey')) engine({ op: 'ping' }).then(p => { S.office = p; doneTick++; render(); flushDone(); }).catch(() => render()); } });
+  if (e.key === 'ranch.officeKey' && S.officeMode) { S.office = null; doneTick++; if (typeof render === 'function') render(); officeRePing(); } });
+// Asks the engine who this tab is signed in as, when a key is stored but the answer is missing (the key changed in another tab, or a
+// ping failed). Tried again on coming back online, on coming back to the screen and on every quiet refresh until it answers. The answer
+// counts only if the key is still the one it was asked with. A "locked" answer forgets the key and asks for the password.
+function officeRePing() { if (!S.officeMode || S.office || !store('officeKey') || officeRePing.busy) return Promise.resolve(false);
+  const key = store('officeKey'); officeRePing.busy = true;
+  return engine({ op: 'ping' }).then(p => { if (store('officeKey') !== key || S.office) return false; S.office = p; doneTick++; if (typeof render === 'function') render(); flushDone(); return true; },
+    e => { if (/locked/.test((e && e.message) || '') && typeof unlockSheet === 'function') unlockSheet('Your sign-in changed. Enter your office password to keep going here.'); if (typeof render === 'function') render(); return false; })
+    .finally(() => { officeRePing.busy = false; }); }
 // doneHash only keeps one sign-in's clears apart from another's on this device: a UI partition, never an authorization boundary.
 // Who may write to the Sheet is decided by the engine and the Sheet's own sign-in.
 function doneHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
@@ -256,11 +263,14 @@ function markDone(m, how) { const no = doneBlocked(); if (no) { toast(no); retur
 function markStarted(m, how) { doneLocal(m.id); append('Hub done', [[nowStamp(), m.id, how, m.subject]]).catch(() => { }); }
 // What this device cleared, kept per sign-in. The list from before sign-ins were kept apart ('done') belongs to
 // whoever first signs in on this build (recorded once in done.owner), and is only ever used to hide items, never sent.
-function doneLocalList(scope) { let l = []; try { l = JSON.parse(store('done.' + scope) || '[]'); } catch (e) { }
+function doneArr(raw) { try { const v = JSON.parse(raw || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }   // anything but a list reads as empty
+function doneLocalList(scope) { let l = doneArr(store('done.' + scope)).concat(doneSeen.filter(x => x[0] === scope).map(x => x[1]));
   const owner = store('done.owner'); if (store('done') && !owner && scope) store('done.owner', scope);
-  if ((owner || store('done.owner')) === scope) try { l = l.concat(JSON.parse(store('done') || '[]')); } catch (e) { }
+  if ((owner || store('done.owner')) === scope) l = l.concat(doneArr(store('done')));
   return l; }
-function doneLocal(id) { const scope = doneScope(); if (!scope) return; try { const l = JSON.parse(store('done.' + scope) || '[]'); l.push(id); store('done.' + scope, JSON.stringify(l.slice(-300))); doneTick++; } catch (e) { } }
+// Confirmed clears are also held in memory for this visit, so a local write the device refuses can't bring one back before the Sheet reloads.
+const doneSeen = [];
+function doneLocal(id) { const scope = doneScope(); if (!scope) return; doneSeen.push([scope, id]); const l = doneArr(store('done.' + scope)); l.push(id); store('done.' + scope, JSON.stringify(l.slice(-300))); doneTick++; }
 function doneWrite(row) {
   const rec = { op: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), id: String(row[1]), how: row[2], at: row[0], scope: doneScope(), t: Date.now() };
   doneSubj[rec.op] = row[3] || '';   // the subject goes to the Sheet on the first send only; it is never kept on the device
@@ -276,7 +286,7 @@ async function doneOps() { const p = await tool('Google Sheets', 'get_values', {
   const out = new Set(); v.forEach(r => { const m = /\bop:([a-z0-9]+)\s*$/.exec(String((r && r[0]) || '')); if (m) out.add(m[1]); }); return out; }
 async function flushDone(fresh, kept) {
   if (flushDone.busy) { if (fresh) (flushDone.fresh = flushDone.fresh || []).push([fresh, kept]); else flushDone.again = true; return false; }   // a fresh clear still gets its word once this run ends
-  const scope = doneScope(), { mine } = donePending(); let ok = [];
+  const scope = doneScope(), { mine } = donePending(); let ok = [], stopped = false;
   const key = store('officeKey'), same = () => doneScope() === scope && store('officeKey') === key;   // checked after every wait: a sign-out, a different sign-in or a key changed in another tab stops the run, nothing sent or dropped
   if (mine.length && caps.mcp && scope) {
     flushDone.busy = true;
@@ -286,15 +296,18 @@ async function flushDone(fresh, kept) {
         await append('Hub done', send.map(r => [r.at, r.id, r.how + ' · op:' + r.op, doneSubj[r.op] || ''])); if (!same()) throw 0;
         have = await doneOps(); if (!same()) throw 0; }
       ok = mine.filter(r => have.has(r.op)).map(r => r.op); }
-    catch (e) { ok = []; if (!doneScope()) { const held = mine.filter(r => doneMem.includes(r)).length, kept = mine.length - held;   // whatever the error: the sign-in went away (a locked engine throws its own error)
+    catch (e) { ok = []; if (doneScope() && store('officeKey') !== key) { stopped = true; S.office = null; doneTick++; officeRePing();   // the key changed in another tab: the Sheet wasn't asked; a re-ping retries
+        toast('Your sign-in changed in another tab. ' + (mine.length === 1 ? 'This clear is kept and syncs' : 'These clears are kept and sync') + ' once this tab reconnects.'); }
+      else if (!doneScope()) { stopped = true; const held = mine.filter(r => doneMem.includes(r)).length, kept = mine.length - held;   // whatever the error: the sign-in went away (a locked engine throws its own error)
       const k = kept ? (held ? kept + ' kept on this device sync' + (kept === 1 ? 's' : '') + ' after you sign in again.' : kept === 1 ? 'It’s kept on this device and syncs after you sign in again.' : 'They’re kept on this device and sync after you sign in again.') : '';
       const h = held ? (kept ? held + ' held for this visit only: if ' + (held === 1 ? 'it doesn’t' : 'they don’t') + ' sync before you leave, clear ' + (held === 1 ? 'it' : 'them') + ' again after you sign in.' : held === 1 ? 'It’s held for this visit only, so if it doesn’t sync before you leave, clear it again after you sign in.' : 'They’re held for this visit only, so if they don’t sync before you leave, clear them again after you sign in.') : '';
       toast('Your office signed out before ' + (mine.length === 1 ? 'this clear' : 'these clears') + ' synced. ' + [k, h].filter(Boolean).join(' ')); } }
     finally { flushDone.busy = false; }
-    if (ok.length) { mine.filter(r => ok.includes(r.op)).forEach(r => doneLocal(r.id)); doneDrop(ok); }   // confirmed by the Sheet: remembered here until the next Sheet load shows it
+    if (ok.length) { const done = mine.filter(r => ok.includes(r.op)).map(r => r.id); doneDrop(ok); done.forEach(doneLocal); }   // confirmed by the Sheet: remembered here until the next Sheet load shows it
   }
   const left = donePending().mine, earlier = mine.filter(r => ok.includes(r.op) && r.waited).length, freshLeft = fresh && left.some(r => r.op === fresh);
-  if (freshLeft) {
+  if (freshLeft && stopped) doneEdit(fresh, r => { r.waited = true; });   // already said why it stopped; nothing claims the Sheet was asked
+  else if (freshLeft) {
     doneEdit(fresh, r => { r.waited = true; });
     const where = kept === false ? ' This device couldn’t keep it, so if it doesn’t sync, clear it again later.' : '';
     const wait = doneWait();
@@ -2794,9 +2807,9 @@ S.theme = store('theme') || 'daylight';
 S.officeMode = !(window.claude && claude.use);   // known before the first render, so nothing reads the wrong mode
 try { const c = JSON.parse(store('sheet') || 'null'); if (c && c.out && Date.now() - c.at < 7 * 864e5) { S.sheet = c.out; S.at = c.at; } } catch (e) { }
 render();
-async function quietRefresh() { if (!caps.mcp || S.busy.all || S.busy.quiet) return; S.busy.quiet = true; try { await loadSheet(); render(); if (!S.busy.inbox && Date.now() - (S.inboxAt || 0) > 5 * 60e3) loadInbox(); } finally { S.busy.quiet = false; } }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - (S.at || 0) > 45e3) quietRefresh(); else if (document.visibilityState === 'visible' && caps.mcp) flushDone(); });
-window.addEventListener('online', () => { if (caps.mcp) flushDone(); });
+async function quietRefresh() { officeRePing(); if (!caps.mcp || S.busy.all || S.busy.quiet) return; S.busy.quiet = true; try { await loadSheet(); render(); if (!S.busy.inbox && Date.now() - (S.inboxAt || 0) > 5 * 60e3) loadInbox(); } finally { S.busy.quiet = false; } }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') officeRePing(); if (document.visibilityState === 'visible' && Date.now() - (S.at || 0) > 45e3) quietRefresh(); else if (document.visibilityState === 'visible' && caps.mcp) flushDone(); });
+window.addEventListener('online', () => { officeRePing(); if (caps.mcp) flushDone(); });
 window.addEventListener('pageshow', e => { if (e.persisted) quietRefresh(); });
 setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - (S.at || 0) > 150e3) quietRefresh(); }, 30e3);
 (async () => {

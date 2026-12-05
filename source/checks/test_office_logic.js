@@ -543,7 +543,7 @@ const clearTests = (async () => {
   // one "device": its localStorage (st) and the shared Sheet can be handed to a second page load or a second tab of the same device.
   // The mock Sheet is 'Hub done' as it is live: exactly four columns. Any read or write past D fails as Sheets does.
   const COLS = 4, opOf = r => (/op:([a-z0-9]+)$/.exec(r[2] || '') || [])[1];
-  const mk = (o = {}) => { const st = o.st || {}, sheet = o.sheet || [], toasts = [], timers = [], calls = [];
+  const mk = (o = {}) => { const st = o.st || {}, sheet = o.sheet || [], toasts = [], timers = [], calls = [], unlocks = [];
     const net = o.net || { up: true, lose: false, quota: false, hold: null, junk: null };
     const store = (k, v) => { if (v === undefined) return st[k] === undefined ? null : st[k]; if (net.quota) return; st[k] = String(v); };
     const colN = s => s.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
@@ -561,14 +561,14 @@ const clearTests = (async () => {
     if (o.key !== undefined) st['ranch.officeKey'] = o.key; else if (st['ranch.officeKey'] === undefined && !o.artifact) st['ranch.officeKey'] = 'k1';
     const prefixed = (k, v) => store('ranch.' + k, v), del = k => { delete st['ranch.' + k]; }, keys = p => Object.keys(st).filter(k => k.indexOf('ranch.' + p) === 0).map(k => k.slice(6));
     const later = (fn, ms) => { timers.push(ms); if (!ms) setTimeout(fn, 0); return 0; };   // a follow-up run happens; a 60 s retry is only recorded
-    const f = new Function('store', 'storeDel', 'storeKeys', 'append', 'tool', 'toast', 'nowStamp', 'caps', 'navigator', 'setTimeout', 'clearTimeout', 'S', 'SHEET', 'window', 'render',
-      "const DONEQ_MAX = 500, doneMem = [], doneSubj = {}, DONE_TRIES = 2, DONEQ_P = 'doneq.op.'; let doneTick = 0;\nconst esc = s => String(s == null ? '' : s).replace(/[&<>\"']/g, ch => '&#' + ch.charCodeAt(0) + ';');\n" + ['doneHash', 'doneBump', 'donePaused', 'doneWho', 'doneScope', 'doneUnbound', 'doneOwnSheet', 'doneAside', 'doneRead', 'doneMigrate', 'doneEdit', 'doneIds', 'doneQueue', 'doneSave', 'doneDrop', 'donePending', 'doneBlocked', 'markDone', 'markStarted', 'doneLocalList', 'doneLocal', 'doneWrite', 'doneWait', 'donePendingHtml', 'doneRemoveTap'].map(grab).join('\n')
-      + '\nasync ' + grab('doneOps') + '\nasync ' + grab('flushDone') + '; return { doneRemoveTap, doneHash, markDone, markStarted, flushDone, doneBump, doneEdit, donePaused, doneQueue, donePending, donePendingHtml, doneSubj, doneIds, doneOps, doneScope, doneWho };')(
-      prefixed, del, keys, append, tool, t => toasts.push(t), () => '2026-12-04 10:00', caps, nav, later, () => { }, S, o.sheetId || 'P', undefined, () => { });
+    const f = new Function('store', 'storeDel', 'storeKeys', 'append', 'tool', 'toast', 'nowStamp', 'caps', 'navigator', 'setTimeout', 'clearTimeout', 'S', 'SHEET', 'window', 'render', 'engine', 'unlockSheet',
+      "const DONEQ_MAX = 500, doneMem = [], doneSubj = {}, DONE_TRIES = 2, DONEQ_P = 'doneq.op.'; let doneTick = 0; const doneSeen = [];\nconst esc = s => String(s == null ? '' : s).replace(/[&<>\"']/g, ch => '&#' + ch.charCodeAt(0) + ';');\n" + ['doneHash', 'doneBump', 'donePaused', 'doneWho', 'doneScope', 'doneUnbound', 'doneOwnSheet', 'doneAside', 'doneRead', 'doneMigrate', 'doneEdit', 'doneIds', 'doneQueue', 'doneSave', 'doneDrop', 'donePending', 'doneBlocked', 'markDone', 'markStarted', 'doneLocalList', 'doneLocal', 'doneWrite', 'doneWait', 'donePendingHtml', 'doneRemoveTap', 'doneArr', 'officeRePing'].map(grab).join('\n')
+      + '\nasync ' + grab('doneOps') + '\nasync ' + grab('flushDone') + '; return { officeRePing, doneLocalList, doneRemoveTap, doneHash, markDone, markStarted, flushDone, doneBump, doneEdit, donePaused, doneQueue, donePending, donePendingHtml, doneSubj, doneIds, doneOps, doneScope, doneWho };')(
+      prefixed, del, keys, append, tool, t => toasts.push(t), () => '2026-12-04 10:00', caps, nav, later, () => { }, S, o.sheetId || 'P', undefined, () => { }, b => (o.engine || (async () => { throw new Error('offline'); }))(b), m => unlocks.push(m));
     const q = () => Object.keys(st).filter(k => k.indexOf('ranch.doneq.op.') === 0).map(k => { try { return JSON.parse(st[k]); } catch (e) { return { bad: st[k] }; } }).sort((a, b) => (a.t || 0) - (b.t || 0) || (a.op < b.op ? -1 : 1));
-    return Object.assign(f, { st, sheet, net, toasts, timers, calls, caps, nav, S, q }); };
+    return Object.assign(f, { unlocks, st, sheet, net, toasts, timers, calls, caps, nav, S, q }); };
   const ids = sh => sh.map(r => r[1]), loc = c => JSON.parse(c.st['ranch.done.' + c.doneScope()] || '[]');
-  if (!/DONEQ_MAX = 500, doneMem = \[\], doneSubj = \{\}/.test(html) || !/const DONE_TRIES = 2;/.test(html) || !/const DONEQ_P = 'doneq\.op\.';/.test(html) || !/let doneTick = 0;/.test(html)) fails.push('clears: the harness constants no longer match the Office');
+  if (!/DONEQ_MAX = 500, doneMem = \[\], doneSubj = \{\}/.test(html) || !/const DONE_TRIES = 2;/.test(html) || !/const DONEQ_P = 'doneq\.op\.';/.test(html) || !/let doneTick = 0;/.test(html) || !/const doneSeen = \[\];/.test(html)) fails.push('clears: the harness constants no longer match the Office');
 
   let c = mk();
   await c.markDone({ id: 'm1', subject: 'Hi there' }, 'cleared');
@@ -791,8 +791,29 @@ const clearTests = (async () => {
     const k = mk(); k.net.toolHold = []; const go = k.markDone({ id: 'ck1', subject: 'S' }, 'cleared'); await tick();
     k.st['ranch.officeKey'] = 'k-from-another-tab'; k.net.toolHold.forEach(f => f()); k.net.toolHold = null; await go;
     check('clears: key replaced in shared storage mid-send: nothing appended, the record stays', [k.calls.filter(x => x[0] === 'append').length, k.q().map(r => r.id)], [0, ['ck1']]);
+    check('clears: and it says the sign-in changed in another tab, never that the Sheet didn’t confirm it', [k.toasts.some(t => /Your sign-in changed in another tab\. This clear is kept and syncs once this tab reconnects\./.test(t)), k.toasts.some(t => /didn’t confirm/.test(t))], [true, false]);
+    let pings = 0; const rp = mk({ engine: async () => { pings++; if (pings === 1) throw new Error('offline'); return { me: 'agent@example.invalid' }; } });
+    rp.net.up = false; await rp.markDone({ id: 'rp1', subject: 'S' }, 'cleared'); rp.net.up = true; rp.S.office = null;   // another tab changed the key; this tab must ask again
+    await rp.officeRePing();
+    check('clears: the first re-ping fails: still signed out here, nothing sent', [rp.S.office, rp.sheet.length], [null, 0]);
+    await rp.officeRePing(); await ticks();   // back online / back on screen / quiet refresh
+    check('clears: a later re-ping recovers the sign-in and the waiting clear goes up', [!!rp.S.office, ids(rp.sheet), rp.q().length], [true, ['rp1'], 0]);
+    check('clears: re-ping is tried on coming online, coming back to the screen and every quiet refresh', [/addEventListener\('online', \(\) => \{ officeRePing\(\);/.test(html), /visibilitychange', \(\) => \{ if \(document\.visibilityState === 'visible'\) officeRePing\(\);/.test(html), /async function quietRefresh\(\) \{ officeRePing\(\);/.test(html)], [true, true, true]);
+    let release; const rc = mk({ engine: () => new Promise(r => { release = r; }) }); rc.S.office = null; const pr = rc.officeRePing(); rc.st['ranch.officeKey'] = 'k-newer';
+    release({ me: 'stale@example.invalid' }); await pr;
+    check('clears: a ping answer for a key that has since changed is not applied', rc.S.office, null);
+    const lk = mk({ engine: async () => { throw new Error('locked'); } }); lk.S.office = null; await lk.officeRePing();
+    check('clears: a "locked" re-ping asks for the password', lk.unlocks.length, 1);
     check('clears: a flush binds to the key it started with', /const key = store\('officeKey'\), same = \(\) => doneScope\(\) === scope && store\('officeKey'\) === key;/.test(html), true);
-    check('clears: another tab changing the office key forgets who this tab is signed in as until the engine answers again', /if \(e\.key === 'ranch\.officeKey' && S\.officeMode\) \{ S\.office = null;[^\n]*\n\s*if \(store\('officeKey'\)\) engine\(\{ op: 'ping' \}\)\.then\(p => \{ S\.office = p;/.test(html), true); }
+    check('clears: another tab changing the office key forgets who this tab is signed in as until the engine answers again', /if \(e\.key === 'ranch\.officeKey' && S\.officeMode\) \{ S\.office = null;[^\n]*officeRePing\(\); \} \}\);/.test(html) && /then\(p => \{ if \(store\('officeKey'\) !== key \|\| S\.office\) return false; S\.office = p;/.test(html), true); }
+
+  { // confirmed clears stay hidden even if the device refuses the local write, and odd local data never throws
+    const d = mk(); d.net.quota = true; await d.markDone({ id: 'cq1', subject: 'S' }, 'cleared');
+    check('clears: confirmed, local write refused: still hidden for this visit', [ids(d.sheet), d.doneIds().has('cq1')], [['cq1'], true]);
+    const m = mk(); m.st['ranch.done.' + m.doneScope()] = '{"not":"a list"}'; m.st['ranch.done'] = '"str"'; let threw = false; try { m.doneIds(); } catch (e) { threw = true; }
+    await m.markDone({ id: 'nm1', subject: 'S' }, 'cleared');
+    check('clears: a local list that isn’t a list reads as empty, never throws, and still keeps a confirmed id', [threw, JSON.parse(m.st['ranch.done.' + m.doneScope()]), m.doneIds().has('nm1')], [false, ['nm1'], true]);
+    check('clears: the record is dropped before the local write', /doneDrop\(ok\); done\.forEach\(doneLocal\);/.test(html), true); }
 
   { // set-aside data is added once, and a stuck device does not keep rebuilding
     const m = mk(); m.st['ranch.doneq'] = '[{"x":1}]'; m.doneQueue(); m.st['ranch.doneq'] = '[{"x":1}]'; m.doneQueue();
@@ -829,7 +850,7 @@ const clearTests = (async () => {
     check('clears: office mode is known before the first render, and set nowhere else', [at > -1 && at < start.indexOf('\nrender();'), (html.match(/S\.officeMode = /g) || []).length], [true, 1]); }
   // offer, offer-status and socnow records still write straight to Hub done (records of an action, not clears); R2 covers clears only
   check('clears: the old inline clear writes (lead handled, feedback in, markDone) are gone', (html.replace(grab('markStarted'), '').match(/append\('Hub done', \[\[nowStamp\(\), (?:m\.id|id), /g) || []).length, 0);
-  check('clears: the Sheet load, coming online, coming back to the screen and Try now all flush', [/if \(out\.done\) flushDone\(\)/.test(html), /addEventListener\('online', \(\) => \{ if \(caps\.mcp\) flushDone\(\)/.test(html), /visible' && caps\.mcp\) flushDone\(\)/.test(html), /a === 'donesync'[^\n]*flushDone\(\)/.test(html)], [true, true, true, true]);
+  check('clears: the Sheet load, coming online, coming back to the screen and Try now all flush', [/if \(out\.done\) flushDone\(\)/.test(html), /addEventListener\('online', \(\) => \{ officeRePing\(\); if \(caps\.mcp\) flushDone\(\)/.test(html), /visible' && caps\.mcp\) flushDone\(\)/.test(html), /a === 'donesync'[^\n]*flushDone\(\)/.test(html)], [true, true, true, true]);
   check('clears: nothing adopts an unbound clear on its own any more', /doneAdopt/.test(html), false);
 })();
 Promise.all([inboxTests, clearTests]).then(() => {

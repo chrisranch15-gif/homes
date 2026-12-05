@@ -1389,11 +1389,16 @@ function officePost_(d) {
     return { ok: false, reason: 'unknown' };
   } catch (err) { return { ok: false, reason: String(err && err.message || err).slice(0, 300) }; }
 }
-/* ---------- Desk notes: the web Desk's two notes, kept in the Sheet so every signed-in device shows the same one (Dec 4, 2026) ----------
-   Notes only; everything else in the web Desk stays on the device. Every save is checked here, not trusted from the page:
+/* ---------- Desk notes: the web Desk's notes and deal checklist, kept in the Sheet so every signed-in device shows the same one (Dec 4, 2026) ----------
+   The closing note and the home book note (the pilot), plus Chris's own deal notes and deal checklist items (everyday sync, practice
+   first). Each checklist item is its own record: Note "task-<id>", Text "[ ] item" (open), "[x] item" (done) or "[-] item" (removed),
+   versioned and kept in history exactly like a note. None of these saves sends, publishes, drafts or changes access; everything
+   else in the web Desk stays on the device. Every save is checked here, not trusted from the page:
    - it arrives on the office route, so the office password was checked (officePost_), and it's recorded under the account the engine runs as;
    - it names its Desk and home, the home must be exactly one live row on Listings, and a Desk stays bound to the home it first saved for;
-   - it names one of the two notes, the version it was edited from (base) and its own save id (opId). Anything missing is refused
+   - it names one of the Desk notes (closingNote, homeBookNote, dealNote) or one checklist item (task-<id>, one line marked [ ], [x]
+     or [-], at most DESK_TASK_MAX on the list and DESK_TASK_ROWS records in all; deskNoteKind_), the version it was edited from
+     (base) and its own save id (opId). Anything missing is refused
      with hold: true, and the Desk keeps the note on the device. A retried save (same opId) lands once; a save from an older version
      never overwrites a newer one: it comes back as a conflict with the saved text, for Chris to choose.
    Every change copies the version it replaces to "Desk notes history", so any earlier note can be put back.
@@ -1403,13 +1408,20 @@ function officePost_(d) {
    A note typed straight into the "Desk notes" tab reaches devices only if its Version number is raised too. */
 const DESK_NOTE_HEADERS = ['Desk', 'Address', 'Note', 'Text', 'Version', 'Saved', 'By', 'Save id'];
 const DESK_NOTE_HISTORY = ['Replaced', 'Desk', 'Address', 'Note', 'Text', 'Version', 'Saved', 'By', 'Save id'];
-const DESK_NOTE_FIELDS = { closingNote: 'Closing note', homeBookNote: 'Home book note' };
+const DESK_NOTE_FIELDS = { closingNote: 'Closing note', homeBookNote: 'Home book note', dealNote: 'Deal notes' };
+const DESK_TASK_KEY = /^task-[a-z0-9]{6,24}$/, DESK_TASK_TEXT = /^\[[ x-]\] \S[^\n]{0,199}$/, DESK_TASK_MAX = 80, DESK_TASK_ROWS = 400;   // 80 open or done; removed ones are kept but don't count, up to 400 records
+// which records a Desk may save: the three notes by name, or one checklist item ("task-<id>") whose text is one marked line
+function deskNoteKind_(note, text) {
+  if (Object.prototype.hasOwnProperty.call(DESK_NOTE_FIELDS, note)) return '';
+  if (!DESK_TASK_KEY.test(note)) return 'That isn\u2019t one of the Desk notes.';
+  return DESK_TASK_TEXT.test(deskNoteClean_(text)) ? '' : 'A checklist item is one line, marked [ ], [x] or [-].';
+}
 function deskNoteClean_(t) { return String(t == null ? '' : t).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, 4000); }
 // Always written with a leading apostrophe: Sheets keeps it as plain text (never a formula, date or number) and drops the apostrophe on read.
 function deskNoteText_(t) { return "'" + deskNoteClean_(t); }
 function deskNoteRead_(t) { return t instanceof Date ? t.toISOString() : String(t == null ? '' : t); }
 function deskNote_(d) {
-  const hold = reason => ({ ok: false, hold: true, reason: reason });
+  const hold = reason => ({ ok: false, hold: true, nowrite: true, reason: reason });   // every hold below comes before any write: the Desk may treat it as not written
   if (PropertiesService.getScriptProperties().getProperty('DESK_NOTES_OFF')) return hold('Desk notes are kept on each device for now.');
   const desk = String(d.desk || ''), link = String(d.link || ''), home = homeKey_(d.address);
   if (!/^L-[A-Za-z0-9-]{1,40}$/.test(desk) || !/^[A-Za-z0-9]{10,40}$/.test(link) || !home) return hold('This save doesn\u2019t say which Desk and home it\u2019s for.');
@@ -1433,27 +1445,55 @@ function deskNote_(d) {
   const me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
   let sh = book_().getSheetByName('Desk notes');   // a read never creates the tab; the first save does
   const rows = () => sh ? sh.getDataRange().getValues().slice(1).map((r, i) => ({ r: r, at: i + 2 })).filter(x => x.r[0] === key) : [];
-  const view = list => { const o = {}; list.forEach(x => { o[x.r[2]] = { text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, saved: x.r[5] ? new Date(x.r[5]).getTime() : 0 }; }); return o; };
-  const bound = list => { const b = list.find(x => homeKey_(x.r[1]) !== home); if (b) return 'This Desk\u2019s notes belong to another home.';
-    const o = list.find(x => x.r[6] && String(x.r[6]).toLowerCase() !== me); return o ? 'These notes were saved under another account.' : ''; };
-  let list = rows(), wrong = bound(list); if (wrong) return hold(wrong);
+  // each record with the save id that made it, so a Desk can tell its own save from another device's by id, never by its words
+  const view = list => { const o = {}; list.forEach(x => { o[x.r[2]] = { text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, saved: x.r[5] ? new Date(x.r[5]).getTime() : 0, op: String(x.r[7] || '') }; }); return o; };
+  // A refusal that waiting won't fix says why (code + reason) and is not a hold, so the Desk stops retrying and never promises it "will sync".
+  const refuse = (code, reason) => ({ ok: false, refused: true, code: code, reason: reason });
+  const bound = list => { const b = list.find(x => homeKey_(x.r[1]) !== home); if (b) return refuse('home', 'This Desk\u2019s notes belong to another home.');
+    const o = list.find(x => x.r[6] && String(x.r[6]).toLowerCase() !== me); return o ? refuse('account', 'These notes were saved under another account.') : null; };
+  let list = rows(), wrong = bound(list); if (wrong) return wrong;
   if (d.action === 'get') return { ok: true, notes: view(list) };
+  // Did one save land? Read-only (never creates a tab, writes nothing), with the same Desk, home and account bounds as get. The Desk
+  // asks when a save went unanswered, so it never calls a change discarded that may already be on Chris's other devices.
+  if (d.action === 'status') {
+    const note = String(d.note || ''), op = String(d.opId || '');
+    if (deskNoteKind_(note, '[ ] x')) return refuse('kind', 'That isn\u2019t one of the Desk notes.');
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(op)) return hold('This check has no save id.');
+    const cur = list.find(x => x.r[2] === note), current = view(list)[note] || { text: '', rev: 0, saved: 0 };
+    if (cur && String(cur.r[7]) === op) return { ok: true, committed: true, rev: Number(cur.r[4]) || 0, current: current };
+    const hs = book_().getSheetByName('Desk notes history');   // a version it replaced later, kept with its save id
+    // the newest 2,000 history rows only (a Desk asks soon after a save goes unanswered; 2,000 later versions of one Desk's notes would take years)
+    const last = hs ? hs.getLastRow() : 0, from = Math.max(2, last - 1999);
+    const h = last >= 2 ? hs.getRange(from, 1, last - from + 1, 9).getValues().find(r => r[1] === key && String(r[3]) === note && String(r[8]) === op) : null;
+    return h ? { ok: true, committed: true, rev: Number(h[5]) || 0, current: current } : { ok: true, committed: false, current: current };
+  }
   if (d.action !== 'save') return hold('Unknown note action.');
   const note = String(d.note || ''), base = d.base, op = String(d.opId || '');
-  if (!Object.prototype.hasOwnProperty.call(DESK_NOTE_FIELDS, note)) return hold('That isn\u2019t one of the Desk notes.');
+  const kind = deskNoteKind_(note, d.text); if (kind) return refuse('kind', kind);
   if (typeof base !== 'number' || !Number.isInteger(base) || base < 0) return hold('This save doesn\u2019t say which version it was edited from.');
   if (!/^[A-Za-z0-9-]{8,64}$/.test(op)) return hold('This save has no save id.');
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, hold: true, retry: true, reason: 'Busy for a moment.' };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) return { ok: false, hold: true, nowrite: true, retry: true, reason: 'Busy for a moment.' };
   try {
-    sh = tab_('Desk notes', DESK_NOTE_HEADERS); list = rows(); wrong = bound(list); if (wrong) return hold(wrong);
+    sh = tab_('Desk notes', DESK_NOTE_HEADERS); list = rows(); wrong = bound(list); if (wrong) return wrong;
     const cur = list.find(x => x.r[2] === note), rev = cur ? Number(cur.r[4]) || 0 : 0;
     // a retry of a save that already landed: same save id AND same words (a reused id with different words is a new edit, checked below)
-    if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, notes: view(list) };
+    const rec = x => x && { note: String(x.r[2]), text: deskNoteRead_(x.r[3]), rev: Number(x.r[4]) || 0, op: String(x.r[7]) };   // the record as the Sheet holds it
+    if (cur && String(cur.r[7]) === op && deskNoteRead_(cur.r[3]) === deskNoteClean_(d.text)) return { ok: true, rev: rev, same: true, record: rec(cur), notes: view(list) };
+    // an edit from an older version is a choice for Chris first, before any limit (a stale restore gets "two versions", not "full")
     if (base !== rev) return { ok: false, conflict: true, current: view(list)[note] || { text: '', rev: 0, saved: 0 }, notes: view(list) };
+    const removed = t => /^\[-\] /.test(t);
+    if (DESK_TASK_KEY.test(note)) { const ts = list.filter(x => DESK_TASK_KEY.test(String(x.r[2]))), text = deskNoteClean_(d.text);
+      if (!cur && ts.length >= DESK_TASK_ROWS) return refuse('rows', 'This checklist has kept ' + DESK_TASK_ROWS + ' items, removed ones included, so it can\u2019t take a new one.');
+      // the 80 open-or-done limit counts a new item AND a removed item brought back, never the one being changed
+      if (!removed(text) && (!cur || removed(deskNoteRead_(cur.r[3]))) && ts.filter(x => x !== cur && !removed(deskNoteRead_(x.r[3]))).length >= DESK_TASK_MAX)
+        return refuse('full', 'Your checklist already holds ' + DESK_TASK_MAX + ' items. Remove one first.'); }
     const row = [key, listed[0][0], note, deskNoteText_(d.text), rev + 1, new Date(), me, op];
     if (cur) { tab_('Desk notes history', DESK_NOTE_HISTORY).appendRow([new Date(), cur.r[0], cur.r[1], cur.r[2], deskNoteText_(deskNoteRead_(cur.r[3])), cur.r[4], cur.r[5], cur.r[6], cur.r[7]]); sh.getRange(cur.at, 1, 1, 8).setValues([row]); }
     else sh.appendRow(row);
-    return { ok: true, rev: rev + 1, notes: view(rows()) };
+    // read the row back: "saved" only when the Sheet holds this exact note, version, save id and words
+    SpreadsheetApp.flush(); const after = rows(), got = rec(after.find(x => x.r[2] === note));
+    if (!got || got.rev !== rev + 1 || got.op !== op || got.text !== deskNoteClean_(d.text)) return { ok: false, hold: true, unsure: true, reason: 'The Sheet didn\u2019t show this save back.', notes: view(after) };   // written, perhaps: not "nowrite"
+    return { ok: true, rev: rev + 1, record: got, notes: view(after) };
   } finally { lock.releaseLock(); }
 }
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }

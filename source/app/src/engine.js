@@ -247,6 +247,44 @@ var LC = (function () {
     if (o.hasAvailable && o.hasLocal && o.status === 'available') return 'button';
     return o.remoteAllowed === true ? 'button' : 'tip';   // remote speech: off unless Chris decides otherwise (not in any screen)
   }
+  /* ---------- Desk sync (pure): the notes and deal checklist that reach every signed-in device ----------
+     A checklist item travels as one marked line: "[ ] text" open, "[x] text" done, "[-] text" removed (kept, never deleted). */
+  var SYNC_NOTES = ['closingNote', 'homeBookNote', 'dealNote'], TASK_KEY = /^task-[a-z0-9]{6,24}$/;
+  function syncKey(k) { return SYNC_NOTES.indexOf(k) >= 0 || TASK_KEY.test(String(k)); }
+  var CTRL = /[\u0000-\u0008\u000b-\u001f]/g;
+  function syncClean(t) { return String(t == null ? '' : t).replace(CTRL, '').slice(0, 4000); }   // exactly what the engine keeps (deskNoteClean_)
+  function taskLine(state, text) { return '[' + (state === 'x' || state === '-' ? state : ' ') + '] ' + String(text || '').replace(CTRL, '').replace(/\s+/g, ' ').trim().slice(0, 200); }   // control characters out before trimming, so the words always start right after the mark
+  function taskOf(line) { var m = /^\[([ x-])\] (.*)$/.exec(String(line || '')); return m ? { state: m[1], text: m[2] } : null; }
+  function syncStep(s, x, here) {   // what one synced field does when the Desk opens. Never drops what this device holds.
+    // s: the shared record ({text, rev}) or null; x: this device's sync record or null; here: the value on this device
+    here = here || '';
+    if (x && x.refused) return { act: 'none' };   // refused for a reason waiting won't fix: stays here until Chris picks try again, copy or discard
+    if (x && x.uncertain && !x.pending) return { act: 'none' };   // discarded here while its save had no answer: settled by the save's status first, never taken over silently
+    if (x && (x.pending || (typeof x.text === 'string' && here !== x.text))) return { act: 'push', fresh: !x.pending };   // waiting here, or changed outside a sync
+    if (!x) {   // first sync on this device: a value already here is kept; a different (or empty) shared one comes back as a conflict
+      if (!s) return here ? { act: 'push', base: 0 } : { act: 'none' };
+      if (!here || here === s.text) return { act: 'take' };
+      return { act: 'push', base: 0 };
+    }
+    if (s && s.rev > (x.rev || 0)) return { act: 'take' };
+    if (!s && x.rev && here) return { act: 'push', base: 0, fresh: true };   // marked saved, but the shared record is gone (a row deleted, the Desk re-bound): send it again
+    return { act: 'none' };
+  }
+  function syncState(x, hold) {   // what the label says: 'conflict' | 'refused' | 'unsaved' | 'checking' | 'pending' | 'hold' | 'synced' | ''
+    // (never 'synced' until the shared record confirmed it; never 'pending' when this device couldn't keep it)
+    x = x || {};
+    if (x.conflict) return 'conflict';
+    if (x.refused) return 'refused';
+    if (x.unsaved) return 'unsaved';
+    if (x.pending) return 'pending';   // waiting to send (sent before without a definite answer, perhaps: it goes again with the same save id)
+    if (x.uncertain) return 'checking';   // discarded here while a save of it had no definite answer: it may already be on the other devices
+    if (hold) return 'hold';
+    return x.rev ? 'synced' : '';
+  }
+  function syncConfirmed(r, k, text, op) {   // the engine's answer counts as saved only when it gives back the record it now holds: same field, words and save id
+    var c = r && r.record;
+    return !!(r && r.ok && c && c.note === k && c.text === text && c.op === op && c.rev === r.rev && r.rev > 0);
+  }
   function money(n) { return '$' + Number(n).toLocaleString('en-US'); }
 
   /* ---------- Seed ---------- */
@@ -1088,6 +1126,7 @@ var LC = (function () {
   }
 
   return { TALKERS: TALKERS, POLICY_WORDS: POLICY_WORDS, ADJUSTABLE: ADJUSTABLE, LOCKED: LOCKED, KIND_WORDS: KIND_WORDS, TENANTS: TENANTS, MEDIA: MEDIA, STATES: STATES, SPINE: SPINE, SEED_FACTS: SEED_FACTS, BLOCKED_PHRASES: BLOCKED_PHRASES, SAVES: SAVES,
-    seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone, dictateInsert: dictateInsert, dictateHeard: dictateHeard, dictateMode: dictateMode };
+    seed: seed, createEngine: createEngine, money: money, rid: rid, clone: clone, dictateInsert: dictateInsert, dictateHeard: dictateHeard, dictateMode: dictateMode,
+    syncKey: syncKey, taskLine: taskLine, taskOf: taskOf, syncStep: syncStep, syncState: syncState, syncConfirmed: syncConfirmed, syncClean: syncClean };
 })();
 if (typeof module !== 'undefined') module.exports = LC;

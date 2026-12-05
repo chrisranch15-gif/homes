@@ -409,6 +409,61 @@ var LCTests = (function () {
     return { pass: ok, detail: 'Button only for on-device “available”; iPhone Safari today, downloads, no recognizer and claude.ai get the keyboard tip' };
   });
 
+  test('Desk sync', 'A checklist item travels as one marked line, and only Desk notes and checklist items sync', function (LC) {
+    var ok = LC.taskLine('x', '  Order the  appraisal ') === '[x] Order the appraisal' && LC.taskLine('', 'a') === '[ ] a' && LC.taskLine('-', 'a') === '[-] a'
+      && LC.taskLine(' ', 'y'.repeat(300)).length === 204 && JSON.stringify(LC.taskOf('[x] Order it')) === '{"state":"x","text":"Order it"}' && LC.taskOf('Order it') === null
+      && ['closingNote', 'homeBookNote', 'dealNote', 'task-abc123'].every(LC.syncKey) && !['price', 'status', 'task-AB', 'sellerNote', 'task-'].some(LC.syncKey);
+    return { pass: ok, detail: '“[ ] open”, “[x] done”, “[-] removed”; price, status and anything else never sync' };
+  });
+  test('Desk sync', 'Opening the Desk never drops what this device holds', function (LC) {
+    var S = function (t, r) { return { text: t, rev: r }; }, st = function (s, x, h) { return LC.syncStep(s, x, h).act; };
+    var ok = st(null, null, 'mine') === 'push' && LC.syncStep(null, null, 'mine').base === 0                  // first sync, nothing shared yet: send it
+      && st(S('', 2), null, 'mine') === 'push' && LC.syncStep(S('', 2), null, 'mine').base === 0             // an empty shared value never overwrites a device value: sent from version 0, so it comes back as a conflict
+      && st(S('theirs', 2), null, 'mine') === 'push'                                                          // different values: a conflict, both kept
+      && st(S('same', 2), null, 'same') === 'take' && st(S('theirs', 2), null, '') === 'take'                 // nothing here: take the shared one
+      && st(null, null, '') === 'none'
+      && st(S('theirs', 3), { rev: 2, text: 'old', pending: true }, 'mine') === 'push'                        // waiting here: sent, never replaced
+      && st(S('theirs', 3), { rev: 2, text: 'old' }, 'changed elsewhere') === 'push'                          // changed outside a sync: sent from its version
+      && st(S('theirs', 3), { rev: 2, text: 'old' }, 'old') === 'take' && st(S('', 3), { rev: 2, text: 'old' }, 'old') === 'take'
+      && st(S('old', 2), { rev: 2, text: 'old' }, 'old') === 'none'
+      && st(null, { rev: 2, text: 'old' }, 'old') === 'push' && LC.syncStep(null, { rev: 2, text: 'old' }, 'old').base === 0      // marked saved but the shared record is gone: sent again
+      && st(null, { rev: 2, text: '' }, '') === 'none';
+    return { pass: ok, detail: 'Pending, offline and pre-sync values are sent, never overwritten; a different shared value comes back as a choice' };
+  });
+  test('Desk sync', '“Saved across devices” only after the shared record confirms it', function (LC) {
+    var s = LC.syncState;
+    var ok = s({ rev: 3 }) === 'synced' && s({ rev: 3, pending: true }) === 'pending' && s({ rev: 0, pending: true }) === 'pending' && s({ rev: 3, conflict: { text: 'x' } }) === 'conflict'
+      && s({ rev: 3 }, 'offline') === 'hold' && s({}) === '' && s(null) === '' && s({ rev: 3, pending: true }, 'offline') === 'pending';
+    return { pass: ok, detail: 'Waiting or offline reads “will sync”; two versions read “pick one”; nothing reads saved until confirmed' };
+  });
+  test('Desk sync', 'A refused or unkept change never reads “will sync”', function (LC) {
+    var s = LC.syncState;
+    var ok = s({ rev: 3, pending: true, refused: { reason: 'full' } }) === 'refused' && s({ rev: 3, pending: true, unsaved: true }) === 'unsaved'
+      && s({ rev: 3, pending: true, unsaved: true }, 'offline') === 'unsaved' && s({ rev: 3, refused: { reason: 'x' } }, 'offline') === 'refused'
+      && LC.syncStep({ text: 'theirs', rev: 9 }, { rev: 2, text: 'old', pending: true, refused: { reason: 'full' } }, 'mine').act === 'none';   // not retried on its own, not overwritten
+    return { pass: ok, detail: 'A full checklist shows its reason with Try again, Copy and Discard; a browser that won’t keep it says so' };
+  });
+  test('Desk sync', 'A discarded save with no definite answer is “checking”, never saved or surely discarded', function (LC) {
+    var s = LC.syncState;
+    var ok = s({ rev: 3, uncertain: true }) === 'checking' && s({ rev: 3, uncertain: true }, 'offline') === 'checking'
+      && s({ rev: 3, pending: true, uncertain: true }) === 'pending'   // still waiting to send: it goes again with the same save id
+      && s({ rev: 3, pending: true, uncertain: true, conflict: { text: 'x' } }) === 'conflict' && s({ rev: 3, uncertain: true, refused: { reason: 'x' } }) === 'refused'
+      && LC.syncStep({ text: 'mine', rev: 4 }, { rev: 3, text: 'old', uncertain: true }, 'old').act === 'none'   // its status settles it first; never taken over silently
+      && LC.syncStep({ text: 'old', rev: 3 }, { rev: 3, text: 'old', pending: true, uncertain: true }, 'mine').act === 'push';
+    return { pass: ok, detail: 'A discard while a save of it may have landed says so, and its status decides; a waiting edit is sent again with its own save id' };
+  });
+  test('Desk sync', 'The device holds exactly what the engine keeps', function (LC) {
+    var ok = LC.taskLine(' ', '\u0001 Order it') === '[ ] Order it' && LC.taskLine('x', '\u0007\u0007a\u0002b') === '[x] ab'
+      && LC.syncClean('a\u0000b\nc') === 'ab\nc' && LC.syncClean('y'.repeat(4100)).length === 4000 && LC.syncClean(null) === '';
+    return { pass: ok, detail: 'Control characters come out before trimming (never “[ ]  text”); notes are cut at 4,000 as the Sheet keeps them' };
+  });
+  test('Desk sync', 'Saved only when the engine gives back the record it holds', function (LC) {
+    var c = LC.syncConfirmed, r = function (o) { return { ok: true, rev: 4, record: Object.assign({ note: 'dealNote', text: 'Hi', rev: 4, op: 'n-1' }, o) }; };
+    var ok = c(r({}), 'dealNote', 'Hi', 'n-1') && !c(r({ text: 'Other' }), 'dealNote', 'Hi', 'n-1') && !c(r({ op: 'n-2' }), 'dealNote', 'Hi', 'n-1')
+      && !c(r({ note: 'closingNote' }), 'dealNote', 'Hi', 'n-1') && !c(r({ rev: 3 }), 'dealNote', 'Hi', 'n-1') && !c({ ok: true, rev: 4 }, 'dealNote', 'Hi', 'n-1') && !c(null, 'dealNote', 'Hi', 'n-1');
+    return { pass: ok, detail: 'A bare “ok”, or a record with other words, another save id or version, stays “will sync”' };
+  });
+
   function run(LC) {
     return T.map(function (t) {
       var r; var t0 = Date.now();

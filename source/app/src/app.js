@@ -120,7 +120,8 @@ async function save() {
   if (!dirty) return;
   dirty = false;
   const body = JSON.stringify(trim(DB));
-  try { localStorage.setItem('lc.state', body); } catch (e) {}
+  try { localStorage.setItem('lc.state', NOTE_SYNC ? JSON.stringify(notesStrip(trim(DB))) : body); } catch (e) {}   // web Desk: notes go under their sign-in, never in the shared snapshot
+  notesStore();
   if (!caps.db || saving) { if (saving) dirty = true; return; }
   saving = true; rev = Date.now();
   try { await caps.db.doc('concierge/state').set({ json: body, rev: rev }); }
@@ -129,11 +130,13 @@ async function save() {
   if (dirty) scheduleSave();
   syncDrafts();
 }
+// Kept on this device right now, not after the 700 ms batch: written and read back. false when the browser won't keep it (full, private mode).
+function saveLocalNow() { let ok = false; try { const body = JSON.stringify(notesStrip(trim(DB))); localStorage.setItem('lc.state', body); ok = localStorage.getItem('lc.state') === body; } catch (e) { } return notesStore() && ok; }
 function loadLocal() { try { const s = localStorage.getItem('lc.state'); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
 async function connect() {
   const got = await Promise.all(['user', 'sample', 'downloads', 'db', 'mcp'].map(n => claude.use(n).catch(() => null)));
   caps.user = got[0]; caps.sample = got[1]; caps.downloads = got[2]; caps.db = got[3]; caps.mcp = got[4];
-  if (!caps.db && NOTE_SYNC) { notesPull(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') notesPull(); }); }   // web Desk: notes from your other devices
+  if (!caps.db && NOTE_SYNC) { journalReplay(); render(); notesPull(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') notesPull(); }); window.addEventListener('online', () => notesPull()); }   // web Desk: notes and the deal checklist from your other devices; anything waiting here goes when the connection returns
   if (caps.db) {
     const timer = setTimeout(() => {}, 10000);
     remoteUnsub = caps.db.doc('concierge/state').onSnapshot(snap => {
@@ -759,7 +762,7 @@ function deskShell(tab, body) {
   const l = L();
   const dom = l.history.filter(h => h.to === 'active')[0];
   const tabs = [['desk', 'Overview'], ['desk-facts', 'Facts'], ['desk-activity', 'Everything handled'], ['desk-kit', 'Print & present'], ['setup', 'Setup']];   // the builder tabs (how it runs, the scenario, system and tests) stay reachable from Setup, out of Chris's way
-  return `<div class="private desk">${DB.clockOffset ? `<div class="banner" style="text-align:center">Simulated time: <b>${when(E.now())}</b> · <button class="btn text small" data-act="clock-reset">Back to now</button></div>` : ''}${caps.db ? '' : `<div class="banner noprint" data-here-only style="text-align:center">${esc(NOTE_SYNC && !ui.noteHold ? DESK_NOTES_SYNC : DESK_HERE_ONLY)}</div>`}<div class="wrap"><div class="top"><span class="mark">THE DESK</span><span class="small">${greeting()}, ${esc(T().agent.name.split(' ')[0])}</span></div>
+  return `<div class="private desk">${DB.clockOffset ? `<div class="banner" style="text-align:center">Simulated time: <b>${when(E.now())}</b> · <button class="btn text small" data-act="clock-reset">Back to now</button></div>` : ''}${caps.db ? '' : `<div class="banner noprint" data-here-only style="text-align:center">${esc(!NOTE_SYNC ? DESK_HERE_ONLY : ui.noteHold ? DESK_NOTES_WAIT : DESK_NOTES_SYNC)}</div>`}<div class="wrap"><div class="top"><span class="mark">THE DESK</span><span class="small">${greeting()}, ${esc(T().agent.name.split(' ')[0])}</span></div>
   <div class="dhero">${img('front-dusk', '')}<div class="scrim"></div><div class="c"><div><div class="eyebrow">The Desk · ${esc(realStage() || (ui.listRows ? (dom ? 'Day ' + Math.max(1, Math.ceil((E.now() - dom.at) / 864e5)) + ' on market' : LC.STATES[l.state]) : 'Checking status…'))}</div><h1>${esc(street())}</h1></div>
     <div class="small" style="display:flex;gap:8px;align-items:center"><span class="dot" style="color:#B8D4B2"></span>Concierge is running · ${esc(realStage() || (ui.listRows ? LC.STATES[l.state] : 'checking status…'))}</div></div></div>
   <nav class="tabs" aria-label="Desk">${tabs.map(([h, n]) => `<a href="#${h}" ${tab === h ? 'aria-current="page"' : ''}>${n}</a>`).join('')}</nav>
@@ -825,8 +828,8 @@ function desk() {
   const s = l.saved;
   return deskShell('desk', `<div class="narrow" style="padding:0">
   <p class="say">${pendingDeal() ? 'Under contract' + (pendingDeal()[13] ? ', closing ' + new Date(pendingDeal()[13] + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '') + '.' : realStage() ? esc({ 'Live': 'Live and working.', 'Coming soon': 'Coming soon, quietly building interest.', 'Getting ready': 'Getting ready to launch.', 'Under contract': 'Under contract.', 'Closed': 'Closed.' }[realStage()] || realStage()) : ui.listRows ? esc(lead) : 'Checking where this listing stands.'} ${n <= 3 ? words[n] : n + ' decisions are yours.'}</p>
-  ${whatChangedDesk()}${pendingDeal() ? dealBlock() + tcBlock() + needsTiles() + mchBlock() + offerBlock() + sellerBlock() + improveBlock() + tellBlock() + assetsBlock() + shareBar() + showBlock() + `<div style="opacity:.6">${ohBlock()}</div>` + photoBlock()
-    : offerBlock() + tcBlock() + needsTiles() + mchBlock() + sellerBlock() + improveBlock() + shareBar() + ohBlock() + assetsBlock() + showBlock() + tellBlock() + photoBlock()}
+  ${whatChangedDesk()}${pendingDeal() ? dealBlock() + dealWorkBlock() + tcBlock() + needsTiles() + mchBlock() + offerBlock() + sellerBlock() + improveBlock() + tellBlock() + assetsBlock() + shareBar() + showBlock() + `<div style="opacity:.6">${ohBlock()}</div>` + photoBlock()
+    : dealWorkBlock() + offerBlock() + tcBlock() + needsTiles() + mchBlock() + sellerBlock() + improveBlock() + shareBar() + ohBlock() + assetsBlock() + showBlock() + tellBlock() + photoBlock()}
 
   ${n ? `<div class="decisions">${ds.slice(0, 2).map(decisionCard).join('')}</div>${n > 2 ? `<details style="margin-top:20px"><summary class="btn ghost" style="display:inline-flex">${n - 2} more</summary><div class="decisions" style="margin-top:20px">${ds.slice(2).map(decisionCard).join('')}</div></details>` : ''}`
     : `<div class="decision" style="margin-top:40px"><div class="t">All quiet. The Concierge is handling the rest.</div><div class="d">You’ll see something here only when a fact conflicts, a judgment call is needed, a connection breaks, or pricing and contracts are involved.</div></div>`}
@@ -1432,8 +1435,8 @@ THIS WEEK: ${E.report(LID).summary}`, { modelTier: 'default', cache: false });
   'sim-report': () => { const r = E.emit(LID, 'weekly.tick'); toast(L().outbox.filter(m => m.kind === 'send.seller_report').length > 1 ? 'Sent.' : 'Sent once — run again and it won’t repeat.'); },
   'sim-outage': () => { E.emit(LID, 'provider.outage', { provider: 'social' }); toast('Social sign-in expired. The next posts will fail safely.'); },
   'sim-price': () => { E.emit(LID, 'price.change.requested', { to: 760000 }); toast('Waiting for you on The Desk.'); location.hash = 'desk'; },
-  'sim-reset': () => { sheet(`<h3>Start over?</h3><p class="muted">The demonstration listing returns to “Marketing ready.” Activity, messages and requests are cleared.</p><button class="btn wide" data-act="reset-yes">Start over</button>`); },
-  'reset-yes': () => { closeSheet(); const keepCode = L().sellers[0].code; boot(LC.seed()); L().sellers[0].code = keepCode; testResults = null; ui = Object.assign(ui, { qa: [], editing: null }); dirty = true; scheduleSave(); location.hash = 'desk'; render(); }
+  'sim-reset': () => { if (resetBlocked()) return; sheet(`<h3>Start over?</h3><p class="muted">The demonstration listing returns to “Marketing ready.” Activity, messages and requests are cleared.</p><button class="btn wide" data-act="reset-yes">Start over</button>`); },
+  'reset-yes': () => { if (resetBlocked()) return; closeSheet(); if (typeof sentClear === 'function') sentClear(); const keepCode = L().sellers[0].code; boot(LC.seed()); L().sellers[0].code = keepCode; testResults = null; ui = Object.assign(ui, { qa: [], editing: null }); dirty = true; scheduleSave(); location.hash = 'desk'; render(); }
 };
 document.addEventListener('click', e => {
   const out = e.target.closest('[data-out]');
@@ -1496,7 +1499,7 @@ if (SITE) {
     if (SITE.openHouse) l.openHouses.unshift({ id: 'OH-PUB', label: SITE.openHouse, status: 'scheduled', guests: 0, qr: 0, notes: [] });
     l.exceptions = []; } catch (e) {}
   dirty = false; save = async () => {}; scheduleSave = () => {};
-} else boot(loadLocal());
+} else { boot(loadLocal()); notesBind(); }
 render();
 if (SITE && SITE.api) fetch(SITE.api + '?api=layout&page=' + encodeURIComponent(SITE.page)).then(r => r.json()).then(d => { if (d && d.ok && (d.order.length || d.hidden.length || d.featured.length)) { applyLayout(d); render(); } }).catch(() => {});
 if (SITE && SITE.api) fetch(SITE.api + '?api=status&page=' + encodeURIComponent(SITE.page)).then(r => r.json()).then(d => { if (!d || !d.label) return; ui.liveStatus = d; render(); }).catch(() => {});

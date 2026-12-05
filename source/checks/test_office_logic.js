@@ -1262,6 +1262,14 @@ const photoDayTests = (async () => {
     check('photo day G8: too long between the tap and Gmail: nothing sent, the abort recorded, nobody left unsure', [D.mails.length, [...W.done.keys()].some(i => /^photoabort:/.test(i)), device(W).unsure(), D.last()], [0, true, 0, 'That took too long to start, so nothing was sent. Try again.']); }
   check('photo day G8: Gmail itself must start by the deadline, checked last thing in tool(), and a late refusal means nothing went', [/if \(dl && Date\.now\(\) > dl\) throw new Error\('Too late to send it safely, so nothing went\.'\);\n  return payloadOf\(await caps\.mcp\.callTool/.test(html), /deadline: photoTxAt\(tx\) \+ PHOTO_SEND_BY/.test(html), /Too late to send it safely\)/.test(html)], [true, true, true]);
   check('photo day G9: a tx always has 5 characters after its time', /slice\(2, 7\)\.padEnd\(5, '0'\)/.test(html), true);
+  { // H1 the Photo shoots tab as the Office really loads it: sheetRows drops the header, so shoots() must not drop another row
+    const tabRows = [SHOOT, ['4242 practice ln', A, 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', appt('December 12')], ['100 other st', '100 Other St', 'Ordered', 'R-2', 'Signature', 400, '', '', '', '', '', '']];
+    const sheetRows = new Function('rows', 'tool', 'SHEET', 'return ' + /const sheetRows = ([^\n]*);\n/.exec(html)[1])(x => x.values, async () => ({ values: tabRows }), 'P');
+    const S = { sheet: { shoots: await sheetRows("'Photo shoots'!A1:L200") } };
+    const api = new Function('S', [grab('hk'), grab('shoots'), grab('shootFor')].join('\n') + '; return { shoots, shootFor };')(S);
+    check('photo day H1: the home in Sheet row 2 (the first shoot) is found', [!!api.shootFor(A), api.shootFor(A) && api.shootFor(A).order, Object.keys(api.shoots()).length], [true, 'R-1', 2]);
+    S.sheet.shoots = (await sheetRows('x')).slice(0, 1);   // a tab with only one shoot
+    check('photo day H1: a tab with one shoot still has it', Object.keys(api.shoots()), ['4242 practice ln']); }
   check('photo day F5: a cancelled shoot says cancelled, not unclear', /\/cancel\/i\.test\(sh\.status \|\| ''\) \? ' · cancelled' : !pst\.day/.test(html), true);
   check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
   check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G300'/.test(html), true);

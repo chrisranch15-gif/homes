@@ -1270,13 +1270,13 @@ const photoDayTests = (async () => {
   { // H1 the Photo shoots tab as the Office really loads it: sheetRows drops the header, so shoots() must not drop another row
     const tabRows = [SHOOT, ['4242 practice ln', A, 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', appt('December 12')], ['100 other st', '100 Other St', 'Ordered', 'R-2', 'Signature', 400, '', '', '', '', '', '']];
     const sheetRows = new Function('rows', 'tool', 'SHEET', 'return ' + /const sheetRows = ([^\n]*);\n/.exec(html)[1])(x => x.values, async () => ({ values: tabRows }), 'P');
-    const S = { sheet: { shoots: await sheetRows("'Photo shoots'!A1:L200") } };
-    const api = new Function('S', [grab('hk'), grab('photoUnit'), grab('photoStreet'), grab('photoCityName'), grab('photoCity'), grab('shoots'), grab('shootFor')].join('\n') + '; return { shoots, shootFor };')(S);
+    const S = { sheet: { shoots: await sheetRows("'Photo shoots'!A1:L200"), listings: [[A, 'Bonney Lake (Tehaleh)']] } };
+    const api = new Function('S', [grab('hk'), grab('photoUnit'), grab('photoStreet'), grab('photoCityName'), grab('photoCity'), grab('photoSameStreet'), grab('shoots'), grab('shootFor')].join('\n') + '; return { shoots, shootFor };')(S);
     check('photo day H1: the home in Sheet row 2 (the first shoot) is found', [!!api.shootFor(A), api.shootFor(A) && api.shootFor(A).order, Object.keys(api.shoots()).length], [true, 'R-1', 2]);
     S.sheet.shoots = (await sheetRows('x')).slice(0, 1);   // a tab with only one shoot
     check('photo day H1: a tab with one shoot still has it', Object.keys(api.shoots()), ['4242 practice ln']); }
   { // M (round 7) a shoot's status, download page and photos show next to its own home only: never another home's under a shared street key (rule 9)
-    const S = { sheet: {} }, api = new Function('S', [grab('hk'), grab('photoUnit'), grab('photoStreet'), grab('photoCityName'), grab('photoCity'), grab('shoots'), grab('shootFor')].join('\n') + '; return { shootFor };')(S);
+    const S = { sheet: {} }, api = new Function('S', [grab('hk'), grab('photoUnit'), grab('photoStreet'), grab('photoCityName'), grab('photoCity'), grab('photoSameStreet'), grab('shoots'), grab('shootFor')].join('\n') + '; return { shootFor };')(S);
     const row = (at, m) => ['4242 practice ln', at, 'Ready', 'R-1', '', '', '', '2026-11-20', 'https://view.invalid/d/x', 3, '', '', m || ''];
     const at = (shoot, ls, a) => { S.sheet.shoots = [shoot]; S.sheet.listings = ls; return !!api.shootFor(a || A); };
     const BL = [A, 'Bonney Lake (Tehaleh)'], TAC = [A, 'Tacoma'];
@@ -1284,6 +1284,8 @@ const photoDayTests = (async () => {
     check('photo day M2: the same street in another city never shows next to this home', [at(row(A + ', Tacoma, WA 98402'), [BL]), at(row(A, 'Tacoma'), [BL])], [false, false]);
     check('photo day M3: a shoot naming no city shows only when no other home shares the street key', [at(row(A), [BL]), at(row(A), [BL, TAC])], [true, false]);
     check('photo day M4: another street under the key, or a row whose address and City disagree: not shown', [at(row('4242 Practice Ln W, Bonney Lake'), [BL]), at(row(A + ', Bonney Lake', 'Tacoma'), [BL])], [false, false]);
+    check('photo day M6: Rainier wrote the street without its direction: still this home’s (one home under the key)', [at(row('4242 Practice Ln, Bonney Lake, WA 98391'), [BL]), at(row('4242 Practice Ln, Bonney Lake'), [BL, ['4242 Practice Ln W', 'Bonney Lake']])], [true, false]);
+    check('photo day M7: a listing whose city isn’t known: not shown (as the seller portal)', at(row(A + ', Bonney Lake, WA 98391'), [[A, '']]), false);
     check('photo day M5: a listing with no city, two homes on the Listings tab under the key: not shown', at(row(A + ', Tacoma, WA 98402'), [[A, ''], TAC.concat([]), [A + ', Bonney Lake', '']]), false); }
   // I the review of round 4: confirmations decided fresh; outcomes kept per listing and per appointment
   const at2 = () => 'Saturday, December 12, 2026 @ 2:00 pm', OLD = 'phototell:4242 practice ln:2026-12-12';   // the same day, a new time; an older day-only record

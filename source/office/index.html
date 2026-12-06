@@ -422,12 +422,14 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J60', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J', deals: 'Deals!A1:K300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D", shoots: "'Photo shoots'!A1:L200", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
-  const idCols = { offers: ['Offers', 'Offers!R1:R300'], mchanges: ['Marketing changes', "'Marketing changes'!H1:H400"] }, ids = {};   // R6: each record's id, read on its own so an older grid without that column still loads
+  const idCols = { offers: ['Offers', 'Offers!R1:S300'], mchanges: ['Marketing changes', "'Marketing changes'!H1:H400"] }, ids = {};   // R6: each record's id (and an offer's Listing tie), read on their own so an older grid without those columns still loads
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } })
-    .concat(Object.keys(idCols).map(async k => { try { ids[k] = await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: idCols[k][1] }); } catch (e) { ids[k] = null; } })));
+    .concat(Object.keys(idCols).map(async k => { try { ids[k] = await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: idCols[k][1] }); } catch (e) { ids[k] = null;
+      if (k === 'offers' && /grid|exceeds|out of range/i.test(e.message || String(e))) try { ids[k] = await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: 'Offers!R1:R300' }); } catch (e2) { if (/grid|exceeds|out of range/i.test(e2.message || String(e2))) ids[k] = { values: [] }; } } })));   // a grid that ends before S (or R) has no ties (or ids) yet
   Object.keys(idCols).forEach(k => { if (out[k] && ids[k]) Records.withIds(out[k], ids[k], idCols[k][0], false); });
+  if (out.offers && !ids.offers) out.offersUnread = true;   // without each offer's Listing cell, a tied offer reads as untied: no offer is saved or tied until it's read
   S.sheet = out; S.at = Date.now();
   try { store('sheet', JSON.stringify({ at: S.at, out })); } catch (e) { }
   if (out.done) flushDone();   // the Sheet answered, so clears that failed earlier can go up now
@@ -582,10 +584,18 @@ function shootFor(a) { return shoots()[hk(a)]; }
 const KNOWN = { '19917 145th st': { sqft: 2772, beds: 5, baths: 2.75, city: 'Bonney Lake', zip: '98391' } };
 function dealFor(a) { const n = (String(a).match(/^\d{3,6}/) || [])[0]; return n && (S.inbox || []).find(m => m.kind === 'deal' && !m.replied && (String(m.deal).indexOf(n) === 0 || (m.subject + m.snippet).indexOf(n) >= 0)); }
 function sameHome(x, a) { const n = (String(a || '').match(/^\d{1,6}/) || [])[0]; return n ? new RegExp('^\\s*' + n + '(?!\\d)').test(String(x || '')) : !!a && hk(x) === hk(a); }   // "100 Main" never matches "1001 Elm"
-function offersFor(a) { return ((S.sheet && S.sheet.offers) || []).filter(r => sameHome(r[1], a) && !/withdrawn|rejected|expired/i.test(r[9] || '')); }
+// R6: this listing's own offers (bound to it, as the engine counts them); every screen that shows "the accepted offer" or the deal's buyers reads these
+// R6: the tie a record logged from one listing carries ('address · tag'), written under that tab's "Listing" header: '' when the address
+// isn't exactly one listing, the listing has no portal code yet, or that column holds something else (it's then left for a tie)
+async function tieFor(addr, tab, col) { addr = String(addr || '').trim(); if (!listings().some(l => l.address === addr)) return '';
+  try { const cur = Records.offersOn([[]], addr, await sheetRows('Listings!A1:J')).cur || ''; if (!cur) return '';   // the Listings tab as it is now (every row)
+    const t = String(((((await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `${tab}!${col}1` })) || {}).values || [[]])[0] || [])[0] || '').trim();
+    if (!t) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `${tab}!${col}1`, values: [['Listing']] }); else if (!/^listing$/i.test(t)) return '';
+    return addr + ' · ' + cur; } catch (e) { return ''; } }
+function offersFor(a) { const tab = [[]].concat((S.sheet && S.sheet.offers) || []); return Records.offersOn(tab, a, (S.sheet && S.sheet.listings) || []).at.map(i => tab[i]); }
 function listings() { const rows = (S.sheet && S.sheet.listings || []).filter(r => r[0] && r[0] !== 'Address' && !/^removed$/i.test(r[3] || '')), last = {}; rows.forEach(r => { last[hk(r[0]) || r[0]] = r; });   // one row per home: a re-entered row replaces the older one
   return rows.filter(r => last[hk(r[0]) || r[0]] === r).map(r => ({ address: r[0], city: r[1], price: r[2], status: r[3] || 'Active', sellers: r[4], page: r[5], desk: r[6], code: r[7], listed: toDate(r[8]), photo: r[9] })); }
-function deals() { return latestBy(S.sheet && S.sheet.deals, 1).map(r => ({ address: r[1], side: r[2], status: r[3], price: Number(String(r[4]).replace(/[^\d.]/g, '')) || 0, pct: Number(String(r[5]).replace(/[^\d.]/g, '')) || 0, gci: Number(String(r[6]).replace(/[^\d.]/g, '')) || 0, contract: toDate(r[7]), closing: toDate(r[8]), notes: r[9] })); }
+function deals() { return latestBy(S.sheet && S.sheet.deals, 1).map(r => ({ row: r, address: r[1], side: r[2], status: r[3], price: Number(String(r[4]).replace(/[^\d.]/g, '')) || 0, pct: Number(String(r[5]).replace(/[^\d.]/g, '')) || 0, gci: Number(String(r[6]).replace(/[^\d.]/g, '')) || 0, contract: toDate(r[7]), closing: toDate(r[8]), notes: r[9] })); }
 /* ---------- TC shadow mode: what the TC would have done, side by side with what happened. Nothing here sends. ---------- */
 function shadowKey(r) { return [r[0], r[1], String(r[2] || '').slice(0, 60)].join(' · '); }
 function shadowRows(a) { return ((S.sheet && S.sheet.shadow) || []).filter(r => r[1] && (!a || sameHome(r[1], a))); }
@@ -1532,18 +1542,21 @@ function offerCompare(rs, money, esc, soc) {
 }
 /* Accepted offer: the side-by-side folds into a summary; the other offers stay saved and open on tap. */
 function offerAccepted(r) { const st = String(r[9] || ''); return /accept|mutual|pending|under contract/i.test(st) && !/not accepted|unaccepted/i.test(st); }
+// offers that could be this listing's (no city, a city that only starts the same, or a home listed before): one button each, never counted until tied
+function offerTies(a) { const d = OFFER_SEEN[a] || offerSeen(a); if (!d.odd.length && !(S.sheet && S.sheet.offersUnread)) return '';
+  return `<p class="s" style="margin:14px 2px 6px;font-size:13px">${esc(d.err)}</p>${d.tie.length ? `<div class="acts" style="flex-wrap:wrap">${d.tie.map(r => `<button class="pill ghost" data-act="offertie" data-a="${esc(a)}" data-r="${offerRowNo(r)}">Tie ${esc(offerWho(r))}’s offer (${esc(r[1])}) to this listing</button>`).join('')}</div>` : ''}`; }
 function offerWho(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(t); return m ? m[1] : t.trim().split(/\s+/).slice(-1)[0]; }
 function offerRowNo(r) { const i = ((S.sheet && S.sheet.offers) || []).indexOf(r); return i >= 0 ? i + 2 : 0; }   // loaded rows skip the header, so row 0 is Sheet row 2
 function offersSheet(a, openOthers) { const l = listings().find(x => x.address === a) || {}, rs = offerSeen(a).shown, acc = rs.find(offerAccepted), others = acc ? rs.filter(r => r !== acc) : rs;
   const pick = rs.length && !acc ? `<div class="acts" style="margin-top:12px;flex-wrap:wrap">${rs.map(r => `<button class="pill ghost" data-act="offeraccept" data-a="${esc(a)}" data-r="${offerRowNo(r)}">${esc(offerWho(r))} accepted</button>`).join('')}</div><p class="s" style="margin:6px 2px 0;font-size:13px">Once your sellers sign, tap the accepted one. The comparison folds into a summary, and the other offers stay saved here.</p>` : '';
   const compare = others.length + (acc ? 1 : 0) > 1 ? `<h4 class="mini">Side by side · ${rs.length} offers</h4><div class="group" style="padding:6px 6px 12px">${offerCompare(rs.slice(), money, esc, socCheck)}</div>` : '';
   if (acc) return sheet(`<p class="date">${esc(a)}</p><h3>Accepted offer</h3><p class="s" style="margin:-4px 0 16px">${esc(offerWho(acc))} · ${money(acc[5])}${acc[13] ? ' · closing ' + esc(/^\d{4}-\d\d-\d\d$/.test(acc[13]) ? new Date(acc[13] + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : acc[13]) : ''}. Private to you.</p>
-  <div class="group">${offerCards([acc], l.price)}</div>
+  <div class="group">${offerCards([acc], l.price)}</div>${offerTies(a)}
   ${others.length ? `<details style="margin-top:18px"${openOthers ? ' open' : ''}><summary class="s" style="cursor:pointer;font-weight:600;color:var(--text)">${others.length} other offer${others.length > 1 ? 's' : ''} · ${esc(others.map(r => offerWho(r) + ' ' + money(r[5])).join(' · '))}</summary><div style="margin-top:10px">${compare}<h4 class="mini">${others.length > 1 ? 'The other offers' : 'The other offer'}</h4><div class="group">${offerCards(others, l.price)}</div></div></details>` : ''}
   <div class="acts" style="margin-top:18px"><button class="pill ghost" data-act="listing" data-a="${esc(a)}">Back</button><button class="pill ghost" data-act="offerreopen" data-a="${esc(a)}">Not accepted after all</button><button class="pill ghost" data-act="close">Done</button></div>`);
   sheet(`<p class="date">${esc(a)}</p><h3>${rs.length > 1 ? 'Compare offers' : 'Offers'}</h3><p class="s" style="margin:-4px 0 16px">Private to you. Sellers and other agents never see this. The listing stays ${esc(l.status || 'Active')} until you mark it pending.</p>
   ${compare}${rs.length > 1 ? '<h4 class="mini">Each offer</h4>' : ''}
-  <div class="group">${rs.length ? offerCards(rs, l.price) : '<div class="empty">No offers logged. Tap “Log offer” on an offer email in your inbox.</div>'}</div>${pick}
+  <div class="group">${rs.length ? offerCards(rs, l.price) : '<div class="empty">No offers logged. Tap “Log offer” on an offer email in your inbox.</div>'}</div>${offerTies(a)}${pick}
   <div class="acts" style="margin-top:18px"><button class="pill ghost" data-act="listing" data-a="${esc(a)}">Back</button><button class="pill ghost" data-act="close">Done</button></div>`); }
 // R6 (Dec 5, 2026): Mark accepted / Not accepted after all go through one record op (the engine's 'record' here, the same plan through
 // the Sheets connector on claude.ai): every offer on the home is found by its record id or exact words, checked against the version this
@@ -1554,8 +1567,16 @@ function offersSheet(a, openOthers) { const l = listings().find(x => x.address =
 // (they could be this home), in Sheet order; err: why a save must wait (an unclear offer, or two listings that read the same)
 const OFFER_SEEN = {};
 function offerSeen(a) { const all = (S.sheet && S.sheet.offers) || [], tab = [[]].concat(all), on = Records.offersOn(tab, a, (S.sheet && S.sheet.listings) || []), live = on.at.map(i => tab[i]);
-  const shown = on.at.concat(on.odd || []).sort((x, y) => x - y).map(i => tab[i]);
-  return (OFFER_SEEN[a] = { rows: live, shown, seen: live.map(r => Records.ref('Offers', r)), refs: shown.map(r => ({ n: offerRowNo(r), ref: Records.ref('Offers', r), r })), err: on.err || '' }); }
+  const shown = on.at.concat(on.odd || []).sort((x, y) => x - y).map(i => tab[i]), odd = (on.odd || []).map(i => tab[i]), tie = on.cur ? (on.tie || []).map(i => tab[i]) : [];   // odd: could be this listing's, never counted; tie: those a tie makes its own
+  const unread = !!(S.sheet && S.sheet.offersUnread);
+  return (OFFER_SEEN[a] = { rows: live, shown, odd, tie: unread ? [] : tie, cur: unread ? '' : on.cur || '', seen: live.map(r => Records.ref('Offers', r)), refs: shown.map(r => ({ n: offerRowNo(r), ref: Records.ref('Offers', r), r })),
+    err: unread ? 'I couldn’t read the Offers tab’s Listing column just now, so I can’t save offers yet. Tap Refresh, then try again.' : on.err || '' }); }
+// Chris says an offer shown as unclear is this listing's: its Listing cell gets the listing's tag (the engine's record op, one offer at a time)
+async function offerTie(a, n) { const d = OFFER_SEEN[a] || offerSeen(a), p = d.refs.find(q => q.n === n);
+  if (!p || d.tie.indexOf(p.r) < 0 || !d.cur) return { ok: false, nowrite: true, changed: true, message: Records.CHANGED };
+  const res = await Records.save({ kind: 'bind', address: a, ref: p.ref, tag: d.cur }, recHost());
+  if (res.ok && !res.same) recApply([p.r], res.records, 'Offers');
+  return res; }
 async function offerSetStatus(a, acceptRow) { const d = OFFER_SEEN[a] || offerSeen(a), acc = acceptRow ? d.refs.find(p => p.n === acceptRow) : null;
   if (d.err) return { ok: false, nowrite: true, message: d.err };   // an offer that could be another listing's: nothing is decided for it
   if (acceptRow && !acc) return { ok: false, nowrite: true, changed: true, message: Records.CHANGED };
@@ -1572,7 +1593,7 @@ async function recEngine(body) { const key = store('officeKey'); if (!key || key
 // a marketing change's button carries the record it was drawn for (id and version), so a quiet refresh can't move the tap to another row
 function mchRefAttrs(r) { const q = Records.ref('Marketing changes', r); return `data-rid="${esc(q.id)}" data-ver="${esc(q.ver)}"`; }
 function mchRefOf(b, r) { return b.dataset.ver ? { id: b.dataset.rid || '', ver: b.dataset.ver } : Records.ref('Marketing changes', r); }
-function recApply(loaded, recs, tab) { const w = Records.TABS[tab].width; (recs || []).forEach((q, k) => { const r = loaded[k]; if (!r || !q) return; for (let i = 0; i < w; i++) r[i] = q.values[i]; if (q.id) r[w] = q.id; }); }
+function recApply(loaded, recs, tab) { const t = Records.TABS[tab], w = t.width; (recs || []).forEach((q, k) => { const r = loaded[k]; if (!r || !q) return; for (let i = 0; i < w; i++) r[i] = q.values[i]; if (q.id) r[w] = q.id; if (t.bind && typeof q.bind === 'string') { while (r.length < t.bind) r.push(''); r[t.bind - 1] = q.bind; } }); }
 const SIGN_SETS = { '19917': [['gallery', 'Gallery'], ['noir', 'Noir'], ['daylight', 'Daylight']] }; // printed by source/print/open_house_signs.py
 
 /* ---------- One status per home (Chris, Nov 28, 2026): every screen reads stageOf(), worked out from what actually happened ----------
@@ -1580,7 +1601,9 @@ const SIGN_SETS = { '19917': [['gallery', 'Gallery'], ['noir', 'Noir'], ['daylig
    so nobody has to say "pending" in more than one place. */
 const STAGES = [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Under contract'], ['closed', 'Closed']];
 function stageOf(a) {
-  const l = listings().find(x => hk(x.address) === hk(a)) || { address: a }, st = String(l.status || ''), d = deals().filter(x => hk(x.address) === hk(a)).slice(-1)[0], acc = offersFor(a).find(offerAccepted);
+  const l = listings().find(x => hk(x.address) === hk(a)) || { address: a }, st = String(l.status || ''), L = (S.sheet && S.sheet.listings) || [], tab = [[]].concat((S.sheet && S.sheet.offers) || []);
+  // R6: an offer or deal counts only when it's bound to this listing (the engine's rule: its tie, or its whole address and city for a home listed once)
+  const d = deals().filter(x => hk(x.address) === hk(a) && Records.counts(L, a, x.address, Records.tagIn((x.row || [x.address, x.notes]).join(' ')))).slice(-1)[0], acc = Records.offersOn(tab, a, L).at.map(i => tab[i]).find(offerAccepted);
   if (/sold|closed/i.test(st) || (d && /closed|sold/i.test(d.status || ''))) return { key: 'closed', label: 'Closed', since: d && d.closing };
   if (acc || /pending|contract/i.test(st) || (d && /pending|contract|mutual/i.test(d.status || ''))) return { key: 'contract', label: 'Under contract', since: (d && d.contract) || (acc && toDate(acc[0])), closing: d && d.closing };
   if (l.page && /active|live|coming soon|for sale/i.test(st)) return { key: 'live', label: /coming soon/i.test(st) ? 'Coming soon' : 'Live', since: l.listed };
@@ -2262,7 +2285,7 @@ function dealSheet() {
   <div class="acts"><button class="pill">Save</button><button type="button" class="pill ghost" data-act="close">Cancel</button></div></form>`);
   const f = $('#df'); f.a.onchange = () => { const d = deals().find(x => x.address === f.a.value); if (d) { f.side.value = d.side || 'Listing'; f.st.value = d.status || 'Active'; f.price.value = d.price || ''; f.pct.value = d.pct || ''; f.gci.value = d.gci || ''; } };
   f.onsubmit = async e => { e.preventDefault(); const n = s => String(s).replace(/[^\d.]/g, '');
-    try { await append('Deals', [[nowStamp(), f.a.value.trim(), f.side.value, f.st.value, n(f.price.value), n(f.pct.value), n(f.gci.value), '', f.close.value, f.notes.value.trim()]]); close(); toast('Saved.'); await loadSheet(); render(); } catch (err) { toast('Not saved — try again.'); } };
+    try { const tie = await tieFor(f.a.value, 'Deals', 'K'); await append('Deals', [[nowStamp(), f.a.value.trim(), f.side.value, f.st.value, n(f.price.value), n(f.pct.value), n(f.gci.value), '', f.close.value, f.notes.value.trim(), tie]]); close(); toast('Saved.'); await loadSheet(); render(); } catch (err) { toast('Not saved — try again.'); } };
 }
 function filesSheet(a) {
   const docs = (S.sheet && S.sheet.docs || []).filter(r => r[1] === a);
@@ -2461,7 +2484,7 @@ REQUEST: ${q}`, { modelTier: 'default', cache: false });
         if (out.action === 'seller_update') await append('Seller updates', [[nowStamp(), v('address'), v('title'), v('message'), 'Chris']]);
         if (out.action === 'marketing') await append('Marketing', [[nowStamp(), v('address'), v('what'), v('reach'), v('notes')]]);
         if (out.action === 'marketing_change') { await append('Marketing changes', [[nowStamp(), v('address'), v('piece'), v('change'), 'Requested', '', '']]); runMarketingNow(v('address'), v('piece'), v('change')); }
-        if (out.action === 'deal') await append('Deals', [[nowStamp(), v('address'), 'Listing', v('status'), v('price'), v('pct'), '', '', v('closing'), '']]);
+        if (out.action === 'deal') { const tie = await tieFor(v('address'), 'Deals', 'K'); await append('Deals', [[nowStamp(), v('address'), 'Listing', v('status'), v('price'), v('pct'), '', '', v('closing'), '', tie]]); }
         close(); toast('Done.'); loadSheet().then(render); if (out.action === 'event') loadCalendar().then(render);
       } catch (err) { b.disabled = false; toast(out.action === 'event' && /connect|unavailable|not_connected|server/i.test(String(err.message || err.code)) ? 'Connect Google Calendar in claude.ai first.' : 'Didn’t go through — ' + (err.message || 'try again')); } };
   } catch (e) { sheet(`<p class="date">Tell Ranch</p><h3>I didn’t catch that.</h3><p class="s">Try “open house Saturday 1–4 at 19917”, “email the Hendersons a thank-you”, or “what’s pending?”</p><div class="acts" style="margin-top:14px"><button class="pill ghost" data-act="close">OK</button></div>`); }
@@ -2488,7 +2511,8 @@ ${text}`, { modelTier: 'default', cache: false }) || {};
   <p class="s" style="margin:10px 0 0;font-size:13px">Closing, inspection and comp usually live in the offer PDF, not the email: check 17(a) and 17(b) on the PA. Saves to the Offers tab in your Sheet (private: sellers and agents never see it). Accepting marks the home under contract everywhere; “Not accepted after all” puts it back on the market.</p>
   <div class="acts" style="margin-top:12px"><button class="pill" id="offsave">Save offer</button><button class="pill ghost" data-act="close">Cancel</button></div>`);
   $('#offsave').onclick = async ev => { const v = Object.fromEntries(new FormData($('#offf'))); if (!v.address) return toast('Which listing?'); ev.target.disabled = true;
-    try { await append('Offers', [[nowStamp(), v.address, v.buyers, v.agent, v.brokerage, String(v.price).replace(/[^\d.]/g, ''), v.financing, String(v.earnest).replace(/[^\d.]/g, ''), String(v.credit).replace(/[^\d.]/g, ''), 'Received', v.due, v.notes, m.url || m.id, v.closing, v.inspection, v.socA ? String(v.socA).replace(/[^\d.]/g, '') + '%' : '', v.socB ? String(v.socB).replace(/[^\d.]/g, '') + '%' : '']]);
+    const tie = await tieFor(v.address, 'Offers', 'S');   // logged from one listing (Chris checked it): tied to that listing
+    try { await append('Offers', [[nowStamp(), v.address, v.buyers, v.agent, v.brokerage, String(v.price).replace(/[^\d.]/g, ''), v.financing, String(v.earnest).replace(/[^\d.]/g, ''), String(v.credit).replace(/[^\d.]/g, ''), 'Received', v.due, v.notes, m.url || m.id, v.closing, v.inspection, v.socA ? String(v.socA).replace(/[^\d.]/g, '') + '%' : '', v.socB ? String(v.socB).replace(/[^\d.]/g, '') + '%' : '', '', tie]]);
       append('Hub done', [[nowStamp(), 'offer:' + m.id, 'offer logged', m.subject]]).catch(() => { });
       close(); toast('Offer logged. It’s on the listing and in Needs you.'); await loadSheet(); render(); }
     catch (err) { ev.target.disabled = false; toast('Not saved — ' + (err.message || 'try again')); } };
@@ -2633,9 +2657,14 @@ document.addEventListener('click', async e => {
         let v = []; try { v = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${tab}'!${col}1:${col}2000` })).values || []; } catch (e) { if (tab === 'Sellers' || tab === 'Listings') throw e; }   // a tab not made yet has nothing to move
         for (let i = 1; i < v.length; i++) if (String((v[i] || [])[0] || '').toUpperCase() === old) plan.push(`'${tab}'!${col}${i + 1}`); }
       if (!plan.some(x => x.indexOf("'Sellers'") === 0)) { b.disabled = false; return toast('That code isn’t on the Sellers tab, so nothing changed. Check the code in Listings and Sellers.'); }
+      // R6: offers and deals tied to this listing carry its tag, made from the code: they move to the new tag in the same pass, so they stay tied
+      const was = Records.tag(['', '', '', '', '', '', '', old]), now = Records.tag(['', '', '', '', '', '', '', code]), retag = [];
+      for (const [tab, cols] of [['Offers', 'S'], ['Deals', 'ABCDEFGHIJK']]) { let v = []; try { v = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${tab}'!${cols[0]}1:${cols[cols.length - 1]}2000` })).values || []; } catch (e) { if (tab === 'Offers' && !/grid|exceeds|out of range/i.test(e.message || String(e))) throw e; }   // a grid that ends before S has no ties
+        for (let i = 1; i < v.length; i++) (v[i] || []).forEach((c, j) => { if (Records.tagIn(c) === was) retag.push([`'${tab}'!${cols[j]}${i + 1}`, String(c).replace(new RegExp(was, 'ig'), now)]); }); }
       for (const range of plan) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range, values: [[code]] });
+      for (const [range, value] of retag) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range, values: [[value]] });
       l.code = code; await loadSheet(); render(); deskView(ad); toast('New code saved. The old link no longer opens their portal. Nothing was sent to them.'); }
-    catch (err) { b.disabled = false; await loadSheet().catch(() => {}); deskView(ad); toast('Something didn’t save: ' + (err.message || 'try again') + '. Open the Desk again to see the current code.'); } }
+    catch (err) { b.disabled = false; await loadSheet().catch(() => {}); deskView(ad); toast('Something didn’t save: ' + (err.message || 'try again') + '. Open the Desk again to see the current code, and tie any offer that now shows as unclear.'); } }
   else if (a === 'bdeal') { const row = [nowStamp(), b.dataset.k, b.dataset.a, 'Our deal']; b.disabled = true;   // its own log tab: no row positions, so a blank row can never mark the wrong buyer
     try { await append('Buyer deals', [row]); (S.sheet.bdeals = S.sheet.bdeals || []).push(row); buyerSheet(b.dataset.k); toast('Linked. When this deal goes under contract or closes, their portal moves with it.'); } catch (err) { b.disabled = false; toast('Not saved. ' + (err.message || 'Try again.')); } }
   else if (a === 'ohadd') { const f = $('#ohf'); if (!f.reportValidity()) return; const v = Object.fromEntries(new FormData(f)); if (v.e <= v.s) return toast('End time is before the start.');
@@ -2668,6 +2697,10 @@ document.addEventListener('click', async e => {
     if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again: ' + offerWho(r || []) + ' accepted'; b.classList.remove('ghost'); return; }
     b.disabled = true; b.textContent = 'Saving…'; const res = await offerSetStatus(x, n);
     if (res.ok) { toast('Marked accepted. The other offers stay saved.'); offersSheet(x); render(); loadSheet().then(render).catch(() => {}); } else recFailed(res, () => offersSheet(x), b, offerWho(r || []) + ' accepted'); }
+  else if (a === 'offertie') { const n = +b.dataset.r, r = ((OFFER_SEEN[x] && OFFER_SEEN[x].refs.find(p => p.n === n)) || {}).r;   // the offer as this sheet drew it
+    if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again to tie ' + offerWho(r || []) + '’s offer to this listing'; b.classList.remove('ghost'); return; }
+    b.disabled = true; b.textContent = 'Saving…'; const res = await offerTie(x, n);
+    if (res.ok) { toast('Tied to this listing.'); offersSheet(x); render(); loadSheet().then(render).catch(() => {}); } else recFailed(res, () => offersSheet(x), b, 'Tie ' + offerWho(r || []) + '’s offer to this listing'); }
   else if (a === 'offerreopen') { b.disabled = true; const res = await offerSetStatus(x, 0);
     if (res.ok) { toast('Back to comparing offers.'); offersSheet(x); render(); loadSheet().then(render).catch(() => {}); } else recFailed(res, () => offersSheet(x), b); }
   else if (a === 'copylink') { try { await navigator.clipboard.writeText(b.dataset.u); toast('Link copied.'); } catch (err) { toast(b.dataset.u); } }

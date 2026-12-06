@@ -24,7 +24,11 @@ use(NEW_OFFICE, NEW_DESK)
 HERE = R + '/source/practice'; state = t + '/sheet.json'
 d = json.loads(subprocess.run(['node', '-e', "const F=require('%s/fixture.js');console.log(JSON.stringify(F.data()))" % HERE], capture_output=True, text=True, check=True).stdout)
 CODE = d['Sellers'][1][0]
-off = lambda who, home, price, st='Received': ['2026-12-01 09:00', home, 'Practice Buyers (%s)' % who, 'Agent ' + who, 'Practice Realty', price, 'Conventional', 10000, 0, st, '', '', '', '2027-01-15', '10 days', '', '']
+d['Listings'].append([DESK_HOME, 'Practice', 1, 'Active', '', 'https://homes.ranchpnw.com/19917', DESKCELL, '', '2026-11-01', ''])
+# R6: offers logged from a listing are tied to it (Offers S: the listing's tag), as the Office's Log an offer writes them
+TAGS = json.loads(subprocess.run(['node', '-e', "const R=require('%s/../app/src/records.js');const L=JSON.parse(process.argv[1]);console.log(JSON.stringify(L.map(r=>R.tag(r))))" % HERE, json.dumps(d['Listings'])], capture_output=True, text=True, check=True).stdout)
+TIE = {str(r[0]): str(r[0]) + ' · ' + TAGS[i] for i, r in enumerate(d['Listings']) if i}
+off = lambda who, home, price, st='Received': ['2026-12-01 09:00', home, 'Practice Buyers (%s)' % who, 'Agent ' + who, 'Practice Realty', price, 'Conventional', 10000, 0, st, '', '', '', '2027-01-15', '10 days', '', '', '', TIE[home]]
 d['Offers'] = [['Received', 'Address', 'Buyers', "Buyer's agent", 'Brokerage', 'Price', 'Financing', 'Earnest money', 'Seller credit asked', 'Status', 'Response due', 'Notes', 'Doc', 'Closing', 'Inspection', 'SOC offered', 'SOC asked'],
                off('Ana', HOME, 640000), off('Ben', HOME, 655000), off('Cy', HOME, 630000, 'Countered'), off('Dot', DESK_HOME, 800000), off('Eve', DESK_HOME, 810000)]
 mc = lambda home, piece, ask, note: ['2026-12-02 10:00', home, piece, ask, 'Ready', '', note]
@@ -41,7 +45,6 @@ d['Open house feedback'] = [['When', 'Home', 'Name', 'Email', 'Is this the one',
                             ['2026-11-29 13:00', HOME, 'Guest One', 'g1@example.invalid', 'Maybe', 'Loved the practice kitchen.', ''], ['2026-11-29 13:30', HOME, 'Guest Two', 'g2@example.invalid', 'No', 'Practice yard felt small.', '']]
 d['Showings'] = [['When', 'Home', 'Type', 'Feedback']]
 d['Hub done'] = [['When', 'Thread', 'How', 'Subject']]
-d['Listings'].append([DESK_HOME, 'Practice', 1, 'Active', '', 'https://homes.ranchpnw.com/19917', DESKCELL, '', '2026-11-01', ''])
 json.dump(d, open(state, 'w')); json.dump({'SHEET_ID': 'P', 'OFFICE_KEY': KEY}, open(state + '.props', 'w'))
 
 srv = None
@@ -133,6 +136,18 @@ try:
         check(said(pa, 'Couldn’t reach your Sheet, so nothing is confirmed') and status('Cy') == 'Accepted' and saves() == n3, 'no answer from the engine: “Couldn’t reach your Sheet, so nothing is confirmed…”, nothing written, never “saved”')
         pa.locator('#sheet [data-act=offerreopen]').click(); pa.wait_for_timeout(2500)
         check(status('Cy') == 'Received', 'once it answers again, the same tap goes through')
+        print('   an offer that was never tied and has no city (R6, Dec 6): shown as unclear, never counted, until Chris ties it')
+        restart(lambda s: s['Offers'].append(['2026-12-04 09:00', HOME, 'Practice Buyers (Fay)', '', '', 700000, '', '', '', 'Received', '', '', '', '', '', '', '', '', '']))
+        pa.evaluate('() => loadSheet()'); pa.wait_for_timeout(1500); offers(pa); n4 = saves()
+        tb = pa.locator('#sheet [data-act=offertie]', has_text='Fay')
+        check(tb.count() == 1 and pa.locator('#sheet [data-act=offertie]').count() == 1, 'the offers sheet shows Fay (no city, never tied) with one “Tie to this listing” button, and no other')
+        accept(pa, 'Ana'); check(saves() == n4 and status('Ana') == 'Received', 'Mark accepted on that listing saves nothing while Fay is unclear')
+        offers(pa); tb = pa.locator('#sheet [data-act=offertie]', has_text='Fay'); tb.first.click(); pa.wait_for_timeout(150); tb.first.click(); pa.wait_for_timeout(2500)
+        fay = find('Offers', 2, 'Practice Buyers (Fay)') or []
+        check(len(fay) > 18 and fay[18].startswith(HOME + ' · L-') and sheet()['Offers'][0][18] == 'Listing' and saves() == n4 + 1 and said(pa, 'Tied to this listing'), 'two taps: Fay’s Listing cell (S, header added) carries the listing’s tag, one Record saves row, “Tied to this listing”')
+        pa.evaluate('() => loadSheet()'); pa.wait_for_timeout(1500); offers(pa)
+        check(pa.locator('#sheet [data-act=offertie]').count() == 0 and pa.locator('#sheet [data-act=offeraccept]', has_text='Fay').count() == 1, 'after the tie Fay counts for the listing (she can be marked accepted) and nothing is unclear')
+        pa.screenshot(path=OUT + '/1-office-tied.png')
 
         print('2. Marketing changes in the Office (O29): Approve / Not quite')
         pa.evaluate('() => loadSheet()'); pa.wait_for_timeout(1500)

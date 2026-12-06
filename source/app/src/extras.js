@@ -1011,13 +1011,13 @@ async function liveLoad(quiet) {
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!A2:Q300' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC shadow'!A2:L2000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'TC feedback'!A2:E2000" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K60' }).catch(() => null),
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Listings!A1:K' }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'What happened'!A2:E800" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Seller timeline'!A2:E1000" }).catch(() => null),
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1:G400" }).catch(() => null),
-      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!R1:R300' }).catch(() => null),   // R6: each record's id, read on its own (an older grid may not have the column)
+      callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!R1:S300' }).catch(e => /grid|exceeds|out of range/i.test((e && e.message) || String(e)) ? callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: 'Offers!R1:R300' }).catch(e2 => /grid|exceeds|out of range/i.test((e2 && e2.message) || String(e2)) ? { values: [] } : null) : null),   // a grid that ends before S (or R) has no ties (or ids) yet   // R6: each record's id and its Listing tie, read on their own (an older grid may not have the columns)
       callTool('Google Sheets', 'get_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!H1:H400" }).catch(() => null)
-    ]).then(r => { if (r[6] && r[13]) Records.withIds(liveRows(r[6]), r[13], 'Offers', false); if (r[12] && r[14]) Records.withIds(liveRows(r[12]), r[14], 'Marketing changes', true); ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
+    ]).then(r => { if (r[6] && r[13]) Records.withIds(liveRows(r[6]), r[13], 'Offers', false); ui.offersUnread = !!(r[6] && !r[13]); if (r[12] && r[14]) Records.withIds(liveRows(r[12]), r[14], 'Marketing changes', true); ui.tlRows = liveRows(r[11]); ui.mchRows = r[12] ? liveRows(r[12]) : ui.mchRows; ui.offerRows = liveRows(r[6]); ui.listRows = liveRows(r[9]); ui.whatRows = liveRows(r[10]); ui.tcRows = liveRows(r[7]); ui.tcCalls = {}; liveRows(r[8]).forEach(x => { if (x[2] && !/^edited$/i.test(x[3] || '')) ui.tcCalls[x[2]] = x[3]; }); ui.ohRows = liveRows(r[2]); ui.showRows = liveRows(r[3]); ui.fbOk = Object.assign({}, ui.fbOk); liveRows(r[5]).forEach(x => { if (/^fb:/.test(x[0])) ui.fbOk[String(x[0]).slice(3)] = 1; }); try { applyOpenHouses(ui.ohRows); } catch (e) {}
       try { const lr = liveRows(r[4]).filter(x => String(x[1]) === '19917'); const last = lr[lr.length - 1]; if (last && !ui.photoDraft) { const j = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } }; applyLayout({ order: j(last[2]), hidden: j(last[3]), featured: j(last[4]) }); ui.layoutSaved = last[0]; } } catch (e) {}
       return r; });
     ui.live = { at: Date.now(), leads: liveRows(leads).filter(r => r[8] !== 'test').reverse(), marketing: liveRows(mk).reverse() };
@@ -1066,7 +1066,9 @@ function realStage() {   // one status per home: the same answer the Office show
   const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(), st = r ? String(r[3] || '') : '';
   if (/sold|closed/i.test(st)) return 'Closed'; if (pendingDeal() || /pending|contract/i.test(st)) return 'Under contract'; if (/coming soon/i.test(st)) return 'Coming soon'; if (/active|live/i.test(st)) return 'Live';   // closed wins, like the Office and the engine
   return r ? 'Getting ready' : ''; }
-function pendingDeal() { const k = homeKeyJs(street()); return (ui.offerRows || []).filter(r => homeKeyJs(r[1]) === k && /accept|mutual|pending|contract/i.test(r[9] || '') && !/not accepted|unaccepted|rejected|withdrawn/i.test(r[9] || '')).pop() || null; }
+function pendingDeal() { const tab = [[]].concat(ui.offerRows || []);   // R6: only this listing's own offers (tied to it, or its whole address and city for a home listed once), the engine's rule
+  if (ui.offersUnread) return ui.pendingWas || null;   // ties unread this time: the last answer stands
+  return ui.pendingWas = Records.offersOn(tab, street(), ui.listRows || []).at.map(i => tab[i]).filter(r => /accept|mutual|pending|contract/i.test(r[9] || '') && !/not accepted|unaccepted|rejected|withdrawn/i.test(r[9] || '')).pop() || null; }
 function sellerDates() { const k = homeKeyJs(street()), out = {}; (ui.tcRows || []).filter(r => homeKeyJs(r[1]) === k && /^seller date:/i.test(r[2] || '')).forEach(r => { out[String(r[2]).replace(/^seller date:\s*/i, '')] = { d: r[3], note: r[4] }; });
   (ui.tlRows || []).filter(r => homeKeyJs(r[1]) === k && r[2]).forEach(r => { const x = out[r[2]] = out[r[2]] || {}; if (r[0]) x.d = r[0]; if (r[3]) x.note = r[3]; x.done = /^done/i.test(String(r[4] || '').trim()); });   // what the sellers see wins (same as the Office)
   return Object.fromEntries(Object.entries(out).sort(([, p], [, q]) => (!!p.done === !!q.done ? 0 : p.done ? -1 : 1) || String(p.d || '9').localeCompare(String(q.d || '9')))); }
@@ -1196,7 +1198,11 @@ function offerRowNo(r) { const i = (ui.offerRows || []).indexOf(r); return i >= 
 // R6 (Dec 5, 2026): the same record op as the Office. Every offer on this home is found by its record id or exact words and checked
 // against the version this Desk read; nothing is written by row number. Resolves to { ok, records, message }. Accepted is that offer's
 // status only, never mutual acceptance.
-async function offerSetStatus(acceptRow, ver) { const all = ui.offerRows || [], tab = [[]].concat(all), on = Records.offersOn(tab, street(), ui.listRows || []), live = on.at, acc = acceptRow ? all[acceptRow - 2] : null;
+// this listing's offers (Records.offersOn); without each offer's Listing cell (its read failed), a tied offer would read as untied, so
+// nothing is saved or tied until it's read
+function deskOffersOn(tab) { const on = Records.offersOn(tab, street(), ui.listRows || []);
+  return ui.offersUnread ? Object.assign(on, { tie: [], cur: '', err: 'I couldn’t read the Offers tab’s Listing column just now, so I can’t save offers yet. Refresh, then try again.' }) : on; }
+async function offerSetStatus(acceptRow, ver) { const all = ui.offerRows || [], tab = [[]].concat(all), on = deskOffersOn(tab), live = on.at, acc = acceptRow ? all[acceptRow - 2] : null;
   if (on.err) return { ok: false, nowrite: true, message: on.err };   // an address that could be more than one listing: nothing is decided for it
   if (acceptRow && (!acc || (ver && Records.ref('Offers', acc).ver !== ver))) return { ok: false, nowrite: true, changed: true, message: Records.CHANGED };   // that row isn't the offer that was drawn (deskRecFailed loads again)
   const res = await Records.save({ kind: 'offer', address: street(), accept: acc ? Records.ref('Offers', acc) : null, seen: live.map(i => Records.ref('Offers', tab[i])) }, deskRecHost());
@@ -1208,12 +1214,18 @@ function deskRecHost() { return { engine: typeof window !== 'undefined' && typeo
 // a marketing change's button carries the record it was drawn for (id and version), so a refresh can't move the tap to another row
 function deskMchAttrs(r) { const q = Records.ref('Marketing changes', r); return `data-rid="${esc(q.id)}" data-ver="${esc(q.ver)}"`; }
 function deskMchRef(el, r) { return el.dataset.ver ? { id: el.dataset.rid || '', ver: el.dataset.ver } : Records.ref('Marketing changes', r); }
-function deskRecApply(loaded, recs, tab) { const w = Records.TABS[tab].width; (recs || []).forEach((q, k) => { const r = loaded[k]; if (!r || !q) return; for (let i = 0; i < w; i++) r[i] = q.values[i]; if (q.id) r[w] = q.id; }); }
+function deskRecApply(loaded, recs, tab) { const t = Records.TABS[tab], w = t.width; (recs || []).forEach((q, k) => { const r = loaded[k]; if (!r || !q) return; for (let i = 0; i < w; i++) r[i] = q.values[i]; if (q.id) r[w] = q.id; if (t.bind && typeof q.bind === 'string') { while (r.length < t.bind) r.push(''); r[t.bind - 1] = q.bind; } }); }
+// the same tie as the Office: an offer shown as unclear is this listing's (its Listing cell gets the listing's tag), one offer at a time
+async function offerTie(row, ver) { const all = ui.offerRows || [], tab = [[]].concat(all), on = deskOffersOn(tab), r = all[row - 2];
+  if (!r || Records.ref('Offers', r).ver !== ver || (on.tie || []).indexOf(row - 1) < 0 || !on.cur) return { ok: false, nowrite: true, changed: true, message: Records.CHANGED };
+  const res = await Records.save({ kind: 'bind', address: street(), ref: Records.ref('Offers', r), tag: on.cur }, deskRecHost());
+  if (res.ok && res.same) liveLoad(true); else if (res.ok) deskRecApply([r], res.records, 'Offers');
+  return res; }
 // A save that didn't go through: say why; a change since this Desk loaded loads the live rows again; the button comes back only when nothing was written
 function deskRecFailed(res, el) { toast(res.message); if (res.changed || res.code === 'same') { liveLoad(true); return; } if (el && (res.nowrite || res.reach) && !res.unsure) el.disabled = false; }
 function offerBlock() {
   if (!isStaff() || !caps.mcp || !ui.live) return '';
-  const k = homeKeyJs(street()), tab = [[]].concat(ui.offerRows || []), on = Records.offersOn(tab, street(), ui.listRows || []);   // R6: the listing's own offers, by its whole address
+  const k = homeKeyJs(street()), tab = [[]].concat(ui.offerRows || []), on = deskOffersOn(tab);   // R6: the listing's own offers, by its whole address
   const rs = on.at.concat(on.odd || []).sort((x, y) => x - y).map(i => tab[i]);   // plus any that are unclear (could be this home): shown, and a tap says why it can't save yet
   if (!rs.length) return '';
   const acc = rs.find(offerAccepted), others = acc ? rs.filter(r => r !== acc) : rs;
@@ -1228,6 +1240,7 @@ function offerBlock() {
     ${!acc && rs.length > 1 ? `<div style="margin:12px 0 4px">${offerCompare(rs.slice(), money, esc, socCheck)}</div><details style="margin-top:12px"><summary class="small" style="cursor:pointer;font-weight:600">Each offer in full, with its email</summary>` : ''}
     ${(acc ? [acc] : rs).slice().reverse().map(card).join('')}${!acc && rs.length > 1 ? '</details>' : ''}
     ${acc && others.length ? `<details style="margin-top:12px"${ui.offerOthers ? ' open' : ''}><summary class="small" style="cursor:pointer;font-weight:600">${others.length} other offer${others.length > 1 ? 's' : ''} · ${esc(others.map(r => offerWho(r) + ' ' + money(num(r[5]))).join(' · '))} · side by side</summary><div style="margin:12px 0 4px">${offerCompare(rs.slice(), money, esc, socCheck)}</div>${others.slice().reverse().map(card).join('<hr style="border:0;border-top:1px solid var(--line);margin:0">')}</details>` : ''}
+    ${(on.odd || []).length || ui.offersUnread ? `<p class="small" style="margin:14px 0 6px">${esc(on.err)}</p><div class="chips">${(on.cur ? on.tie || [] : []).map(i => tab[i]).map(r => `<button class="chip" data-act="offer-tie" data-r="${offerRowNo(r)}" data-ver="${esc(Records.ref('Offers', r).ver)}">${ui.offerTieSure === Records.ref('Offers', r).ver ? 'Tap again to tie ' + esc(offerWho(r)) + '’s offer to this listing' : 'Tie ' + esc(offerWho(r)) + '’s offer (' + esc(r[1]) + ') to this listing'}</button>`).join('')}</div>` : ''}
     ${!acc ? `<div class="chips" style="margin:14px 0 0">${rs.map(r => `<button class="chip" data-act="offer-accept" data-r="${offerRowNo(r)}" data-ver="${esc(Records.ref('Offers', r).ver)}">${ui.offerSure === Records.ref('Offers', r).ver ? 'Tap again: ' + esc(offerWho(r)) + ' accepted' : esc(offerWho(r)) + ' accepted'}</button>`).join('')}</div><p class="small muted" style="margin:6px 0 0">Once your sellers sign, tap the accepted one. This folds into a summary and the other offers stay saved.</p>` : `<div class="chips" style="margin:12px 0 0"><button class="chip" data-act="offer-reopen">Not accepted after all</button></div>`}
     <p class="small muted" style="margin-top:10px">Private to you. The sellers’ portal never shows offers or agent details.</p></div>`;
 }
@@ -1498,6 +1511,8 @@ Object.assign(A, {
     catch (e) { ui.offerMail[t] = { error: (e && e.message) || 'not available' }; } render(); },
   'offer-accept': async (el) => { const n = +el.dataset.r, v = el.dataset.ver; if (ui.offerSure !== v) { ui.offerSure = v; return render(); }   // the confirm is for the offer as drawn, not a row number
     ui.offerSure = null; el.disabled = true; const res = await offerSetStatus(n, v); if (res.ok) toast('Marked accepted. The other offers stay saved.'); else deskRecFailed(res, el); render(); },
+  'offer-tie': async (el) => { const n = +el.dataset.r, v = el.dataset.ver; if (ui.offerTieSure !== v) { ui.offerTieSure = v; return render(); }
+    ui.offerTieSure = null; el.disabled = true; const res = await offerTie(n, v); if (res.ok) toast('Tied to this listing.'); else deskRecFailed(res, el); render(); },
   'offer-reopen': async (el) => { el.disabled = true; const res = await offerSetStatus(0); if (res.ok) toast('Back to comparing offers.'); else deskRecFailed(res, el); render(); },
   'tc-edit': (el) => { ui.tcEdit = el.dataset.k; ui.tcSure = null; render(); },
   'tc-editx': () => { ui.tcEdit = null; render(); },

@@ -467,24 +467,31 @@ var LCTests = (function () {
   /* R6 — writes that matter go by record identity (the same op as the Office; source/app/src/records.js) */
   var REC = typeof Records !== 'undefined' ? Records : (typeof require === 'function' ? require('./records.js') : null);
   function recSheet() { var h = ['Received', 'Address', 'Buyers', 'Agent', 'Brokerage', 'Price', 'Financing', 'EM', 'Credit', 'Status'];
-    var o = function (w, st) { return ['2026-12-01', '19917 145th St E', 'B (' + w + ')', '', '', 1, '', '', '', st || 'Received']; };
-    return { loaded: [h, o('Ana'), o('Ben')], o: o, h: h }; }
+    var L = [['Address', 'City', 'Price', 'Status', 'Sellers', 'Page', 'Desk', 'Portal code', 'Listed', 'Photo'], ['19917 145th St E', 'Bonney Lake', 1, 'Active', '', '', '', 'DESK-TEST01', '', '']];
+    var tie = '19917 145th St E · ' + REC.tag(L[1]);   // logged from the listing: its Listing cell (S) carries the listing's tag
+    var o = function (w, st, untied) { return ['2026-12-01', '19917 145th St E', 'B (' + w + ')', '', '', 1, '', '', '', st || 'Received', '', '', '', '', '', '', '', '', untied ? '' : tie]; };
+    return { loaded: [h, o('Ana'), o('Ben')], o: o, h: h, L: L }; }
   test('Record identity', 'Mark accepted reaches the offer the Desk showed, even after a row is inserted above', function () {
-    var x = recSheet(), live = REC.offersOn(x.loaded, '19917 145th St E', []).at, now = [x.h, ['2026-11-30', '100 Other St', 'X (Zed)', '', '', 1, '', '', '', 'Received'], x.o('Ana'), x.o('Ben')];
-    var p = REC.plan({ kind: 'offer', address: '19917 145th St E', accept: REC.ref('Offers', x.loaded[2]), seen: live.map(function (i) { return REC.ref('Offers', x.loaded[i]); }) }, { Offers: now }, { who: 'Chris' });
+    var x = recSheet(), live = REC.offersOn(x.loaded, '19917 145th St E', x.L).at, now = [x.h, ['2026-11-30', '100 Other St', 'X (Zed)', '', '', 1, '', '', '', 'Received'], x.o('Ana'), x.o('Ben')];
+    var p = REC.plan({ kind: 'offer', address: '19917 145th St E', accept: REC.ref('Offers', x.loaded[2]), seen: live.map(function (i) { return REC.ref('Offers', x.loaded[i]); }) }, { Offers: now, Listings: x.L }, { who: 'Chris' });
     var ok = p.ok && p.cells.length === 2 && p.cells[1].at === 3 && p.cells[1].value === 'Accepted' && p.cells[0].at === 2 && p.cells[0].value === 'Not accepted';
     return { pass: ok, detail: 'Ben is accepted at Sheet row 4 where he is now; the inserted row is never touched' };
   });
   test('Record identity', 'A record changed since the Desk loaded is refused, with nothing to write', function () {
-    var x = recSheet(), live = REC.offersOn(x.loaded, '19917 145th St E', []).at, now = x.loaded.map(function (r) { return r.slice(); }); now[2][5] = 2;
-    var p = REC.plan({ kind: 'offer', address: '19917 145th St E', accept: REC.ref('Offers', x.loaded[2]), seen: live.map(function (i) { return REC.ref('Offers', x.loaded[i]); }) }, { Offers: now }, { who: 'Chris' });
+    var x = recSheet(), live = REC.offersOn(x.loaded, '19917 145th St E', x.L).at, now = x.loaded.map(function (r) { return r.slice(); }); now[2][5] = 2;
+    var p = REC.plan({ kind: 'offer', address: '19917 145th St E', accept: REC.ref('Offers', x.loaded[2]), seen: live.map(function (i) { return REC.ref('Offers', x.loaded[i]); }) }, { Offers: now, Listings: x.L }, { who: 'Chris' });
     var m = REC.plan({ kind: 'mchange', ref: REC.ref('Marketing changes', ['a', 'b', 'c', 'd', 'Ready', '', '']), status: 'Approved' }, { 'Marketing changes': [['h'], ['a', 'b', 'c', 'd', 'Ready', '', 'changed']] }, {});
     return { pass: !p.ok && p.reason === 'This changed since you opened it. Refresh.' && !p.cells && !m.ok && m.code === 'changed', detail: 'Offers and marketing changes: “This changed since you opened it. Refresh.” and no cells' };
   });
   test('Record identity', 'A new offer logged since the Desk loaded stops Mark accepted', function () {
-    var x = recSheet(), live = REC.offersOn(x.loaded, '19917 145th St E', []).at, now = x.loaded.concat([x.o('Cy')]);
-    var p = REC.plan({ kind: 'offer', address: '19917 145th St E', accept: REC.ref('Offers', x.loaded[1]), seen: live.map(function (i) { return REC.ref('Offers', x.loaded[i]); }) }, { Offers: now }, {});
+    var x = recSheet(), live = REC.offersOn(x.loaded, '19917 145th St E', x.L).at, now = x.loaded.concat([x.o('Cy')]);
+    var p = REC.plan({ kind: 'offer', address: '19917 145th St E', accept: REC.ref('Offers', x.loaded[1]), seen: live.map(function (i) { return REC.ref('Offers', x.loaded[i]); }) }, { Offers: now, Listings: x.L }, {});
     return { pass: !p.ok && p.code === 'changed', detail: 'The comparison he saw is out of date, so nothing is marked' };
+  });
+  test('Record identity', 'An offer without a tie or its city is shown as unclear, never counted, until Chris ties it to the listing', function () {
+    var x = recSheet(), rows = [x.h, x.o('Ana'), x.o('Ben', '', true)], on = REC.offersOn(rows, '19917 145th St E', x.L);
+    var p = REC.plan({ kind: 'bind', address: '19917 145th St E', ref: REC.ref('Offers', rows[2]), tag: on.cur }, { Offers: rows, Listings: x.L }, { who: 'Chris' });
+    return { pass: on.at.join() === '1' && on.odd.join() === '2' && !!on.err && p.ok && p.cells.length === 1 && p.cells[0].col === 19 && REC.tagIn(p.cells[0].value) === on.cur, detail: 'Ben (no city, never tied) is unclear and stops saves; tying him writes the listing’s tag into his Listing cell only' };
   });
   test('Record identity', 'The answer’s name comes from the agent profile', function () {
     var rows = [['h'], ['2026-12-03', 'PX', '19917 145th St E', '', 'When?', '', '', '', 'For Chris', '', '']];

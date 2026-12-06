@@ -10,7 +10,8 @@ const KEY = 'practice-office-key-0123456789abcdef', HOME = F.HOME, CHANGED = 'Th
 let n = 0; const fails = [];
 const check = (what, got, want) => { n++; const a = JSON.stringify(got), b = JSON.stringify(want); if (a !== b) fails.push(what + ': got ' + a + ', want ' + b); };
 const OFFER_HEAD = ['Received', 'Address', 'Buyers', "Buyer's agent", 'Brokerage', 'Price', 'Financing', 'Earnest money', 'Seller credit asked', 'Status', 'Response due', 'Notes', 'Doc', 'Closing', 'Inspection', 'SOC offered', 'SOC asked'];
-const offer = (who, price, st) => ['2026-12-01 09:00', HOME, 'Practice Buyers (' + who + ')', 'Agent ' + who, 'Practice Realty', price, 'Conventional', 10000, 0, st || 'Received', '', '', '', '2027-01-15', '10 days', '', ''];
+const TAG = Records.tag(F.data().Listings[1]), TIE = HOME + ' · ' + TAG;   // the practice listing's tag: offers logged from it carry it in their Listing cell (S)
+const offer = (who, price, st) => ['2026-12-01 09:00', HOME, 'Practice Buyers (' + who + ')', 'Agent ' + who, 'Practice Realty', price, 'Conventional', 10000, 0, st || 'Received', '', '', '', '2027-01-15', '10 days', '', '', '', TIE];
 function fresh(extra) {
   const data = F.data();
   data.Offers = [OFFER_HEAD, offer('Ana', 640000), offer('Ben', 655000), offer('Cy', 630000, 'Countered'), ['2026-11-01 09:00', '77 Other Home Rd', 'Other (Dee)', '', '', 400000, '', '', '', 'Received', '', '', '', '', '', '', '']];
@@ -24,7 +25,7 @@ function fresh(extra) {
   const tab = name => book.getSheetByName(name) ? book.getSheetByName(name).getDataRange().getDisplayValues() : null;
   const call = b => E.post(Object.assign({ type: 'office', key: KEY, op: 'record', who: 'Chris' }, b));
   // what a screen holds after loading: the display values (the Record id rides at the end when the tab has one)
-  const load = name => { const t = Records.TABS[name], v = tab(name); return v.map(r => { r = r.slice(); while (r.length < t.id) r.push(''); return r; }); };
+  const load = name => { const t = Records.TABS[name], v = tab(name); return v.map(r => { r = r.slice(); while (r.length < Math.max(t.id, t.bind || 0)) r.push(''); return r; }); };
   const ref = (name, rows, i) => Records.ref(name, rows[i]);
   return { E, book, tab, call, load, ref, raw: name => book.getSheetByName(name).rows };
 }
@@ -44,12 +45,18 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
   check('a short row reads as blanks (the Sheets API drops trailing blanks)', Records.fp(['a'], 3) === Records.fp(['a', '', ''], 3), true);
 }
 
+const grab0 = (src, name) => { const i = src.indexOf('function ' + name + '('); if (i < 0) throw new Error('missing ' + name); let d = 0, j = src.indexOf('{', i); for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}' && !--d) break; } return src.slice(i, j + 1); };
 // 0b. The Desk and the improvement loop use the same op (rule 19), and nothing in them writes these records by row number any more
 {
   const src = f => fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8'), ex = src('src/extras.js'), imp = src('src/improve.js'), ad = src('build_office.py'), bd = src('build.py'), app = src('src/app.js');
   check('Desk: no Offers!J or Marketing changes D/E written by row number', [/Offers!J' \+/.test(ex), /'Marketing changes'!(?:D|E)" \+ row/.test(ex)], [false, false]);
   check('Desk: offers and both marketing change taps use Records.save', [/Records\.save\(\{ kind: 'offer'/.test(ex), (ex.match(/Records\.save\(\{ kind: 'mchange'/g) || []).length], [true, 2]);
   check('Desk: the web Desk reaches the engine’s record op; claude.ai has no engine, so it doesn’t make these writes', [/window\.RANCH_RECORD = function/.test(ad), /engine: typeof window !== 'undefined' && typeof window\.RANCH_RECORD === 'function' \? window\.RANCH_RECORD : null, call: callTool/.test(ex)], [true, true]);
+  { // the Desk's offers without their Listing cells (that read failed): nothing saved or tied, the reason shown
+    const fn = new Function('Records', 'street', 'ui', grab0(ex, 'deskOffersOn') + '; return deskOffersOn;'), L = F.data().Listings, rows = [OFFER_HEAD.concat(['', 'Listing']), offer('Ana', 640000), offer('Ben', 650000).map((c, i) => i === 18 ? '' : c)];
+    const on = fn(Records, () => HOME, { listRows: L, offersUnread: true })(rows), ok = fn(Records, () => HOME, { listRows: L })(rows);
+    check('Desk: when the Listing column wasn’t read, offer saves and ties wait (err, no tie), and every offer path reads it', [!!on.err && /Listing column/.test(on.err), on.tie.length, on.cur, ok.cur === TAG, (ex.match(/on = deskOffersOn\(tab\)/g) || []).length, /ui\.offersUnread = !!\(r\[6\] && !r\[13\]\)/.test(ex)], [true, 0, '', true, 3, true]); }
+  check('Desk: it reads every Listings row, and a grid that ends before S still loads its offers (only a grid error falls back to R)', [/range: 'Listings!A1:K' \}/.test(ex), /range: 'Offers!R1:S300' \}\)\.catch\(e => \/grid\|exceeds\|out of range\/i\.test\(\(e && e\.message\) \|\| String\(e\)\) \? callTool\('Google Sheets', 'get_values', \{ spreadsheetId: LIVE_SHEET, range: 'Offers!R1:R300' \}\)/.test(ex)], [true, true]);
   check('Desk: records.js is built in, before the tests and the app', bd.indexOf("open('src/records.js')") > 0 && bd.indexOf("open('src/records.js')") < bd.indexOf("open('src/tests.js')"), true);
   check('Desk: the improvement loop gets the op', /ImproveUI\.init\(\{ call: callTool, record: req => Records\.save\(req, deskRecHost\(\)\)/.test(app), true);
   check('Improve: review calls, Undo and answers are not written by row number', [/'Improvement review'!J\$\{row\}/.test(imp), /'Improvement review'!N\$\{row\}/.test(imp), /'Seller questions'!G\$\{row\}/.test(imp)], [false, false, false]);
@@ -334,17 +341,18 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
     const H = ['Received', 'Address', 'Buyers', 'Agent', 'Brokerage', 'Price', 'Financing', 'EM', 'Credit', 'Status'], o = (a, w, st) => ['2026-12-01', a, 'B (' + w + ')', '', '', 1, '', '', '', st || 'Received'];
     const rows = [H, o('4242 Practice Ln E', 'East'), o('4242 Practice Ln W', 'West'), o('4242 Practice Ln E, Bonney Lake WA 98391', 'EastCity'), o('100 Main St', 'Plain'), o('100 Main St #2', 'Unit'), o('100 Main St, Tacoma', 'PlainCity')];
     const who = (r, rs) => r.at.map(i => (rs || rows)[i][2]).join();
-    check('identity: E and W share the short key, never each other’s offers', [who(Records.offersOn(rows, '4242 Practice Ln E', L)), who(Records.offersOn(rows, '4242 Practice Ln W', L))], ['B (East),B (EastCity)', 'B (West)']);
-    check('identity: a unit is its own listing; "#2" is "Unit 2"', [who(Records.offersOn(rows, '100 Main St', L)), who(Records.offersOn(rows, '100 Main St Unit 2', L))], ['B (Plain),B (PlainCity)', 'B (Unit)']);
+    const odd = (r, rs) => (r.odd || []).map(i => (rs || rows)[i][2]).join();
+    check('identity: E and W share the short key, never each other’s offers (an offer without its city is only ever unclear)', [who(Records.offersOn(rows, '4242 Practice Ln E', L)), odd(Records.offersOn(rows, '4242 Practice Ln E', L)), who(Records.offersOn(rows, '4242 Practice Ln W', L)), odd(Records.offersOn(rows, '4242 Practice Ln W', L))], ['B (EastCity)', 'B (East)', '', 'B (West)']);
+    check('identity: a unit is its own listing; "#2" is "Unit 2"', [who(Records.offersOn(rows, '100 Main St', L)), odd(Records.offersOn(rows, '100 Main St', L)).indexOf('Unit') < 0, odd(Records.offersOn(rows, '100 Main St Unit 2', L))], ['B (PlainCity)', true, 'B (Unit)']);
     check('identity: two listings at the same street address in different cities: refused, nothing decided', [!!Records.offersOn(rows, '9 Elm St', L).err, /More than one listing/.test(Records.offersOn(rows, '9 Elm St', L).err)], [true, true]);
     const rows2 = [H, o('9 Elm St Tacoma', 'T'), o('9 Elm St', 'Unclear')], L2 = [L[0], L[5], L[6]];
     check('identity: an offer that could be either listing is named and refused', [/Unclear/.test(Records.offersOn(rows2, '9 Elm St Tacoma', L2).err || ''), who(Records.offersOn(rows2, '9 Elm St Tacoma', L2), rows2)], [true, 'B (T)']);
     // through the engine: accepting East never marks West "Not accepted"
-    const x = fresh(d => { d.Listings.push(['4242 Practice Ln W', 'Bonney Lake (Tehaleh)', 1, 'Active', '', '', '', '', '', '']); d.Offers.push(['2026-12-01 09:00', '4242 Practice Ln W', 'Practice Buyers (West)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '']); });
+    const x = fresh(d => { d.Listings.push(['4242 Practice Ln W', 'Bonney Lake (Tehaleh)', 1, 'Active', '', '', '', '', '', '']); d.Offers.push(['2026-12-01 09:00', '4242 Practice Ln W', 'Practice Buyers (West)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '', '', '4242 Practice Ln W · ' + Records.tag(d.Listings[d.Listings.length - 1])]); });
     const xr = x.load('Offers'), xl = x.tab('Listings'), mine = Records.offersOn(xr, HOME, xl).at;
     const r = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 2), seen: mine.map(i => x.ref('Offers', xr, i)), opId: id() });
     check('identity (engine): accept on E: E’s offers change, W’s offer stays Received', [r.ok, x.tab('Offers').slice(1).map(r0 => r0[2] + ':' + r0[9]).filter(v => /West/.test(v))[0]], [true, 'Practice Buyers (West):Received']);
-    const L3 = [L[0], ['19917 145th St E', 'Bonney Lake', 1, 'Sold'], ['19917 145th St E', 'Bonney Lake', 1, 'Active']], r3 = [H, o('19917 145th St E', 'Ben'), o('19917 145th St, Bonney Lake', 'Ana', 'Accepted')];
+    const L3 = [L[0], ['19917 145th St E', 'Bonney Lake', 1, 'Sold', '', '', '', 'OLD-0001'], ['19917 145th St E', 'Bonney Lake', 1, 'Active', '', '', '', 'NEW-0001']], r3 = [H, o('19917 145th St E', 'Ben'), o('19917 145th St, Bonney Lake', 'Ana', 'Accepted')];
     const on3 = Records.offersOn(r3, '19917 145th St E', L3);
     check('identity: one home listed twice (an old Sold row and the new one) is one home, never “more than one listing”', /More than one listing/.test(on3.err || ''), false);
     const L3b = [L[0], L3[1], ['19917 145th St E', 'Bonney Lake (Tehaleh)', 1, 'Active']];
@@ -354,15 +362,15 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
       const W6 = '19917 145th St E, Bonney Lake (Tehaleh)';
       check('identity (round 6): an older row with a blank or shorter city: an offer with the whole city is the listing’s (on a screen that names its city); one with no city, or only the shorter one, is held', [who(Records.offersOn(full, W6, Lb), full), who(Records.offersOn(full, W6, Lc), full), !!Records.offersOn(A('19917 145th St E'), '19917 145th St E', Lb).err, !!Records.offersOn(A('19917 145th St E, Bonney Lake'), '19917 145th St E', Lc).err], ['B (Zed)', 'B (Zed)', true, true]);
       const Lw = [L[0], ['19917 145th St E', 'Bonney Lake, WA', 1, 'Sold'], ['19917 145th St E', 'Bonney Lake WA 98391', 1, 'Active']], bl = A('19917 145th St E, Bonney Lake');
-      check('identity (round 6): rows whose city differs only by “, WA” or a ZIP are one home', [Records.offersOn(bl, '19917 145th St E', Lw).err || '', who(Records.offersOn(bl, '19917 145th St E', Lw), bl)], ['', 'B (Zed)']);
+      check('identity (round 6): rows whose city differs only by “, WA” or a ZIP are one home (listed twice, so an offer is only unclear until tied)', [/More than one listing/.test(Records.offersOn(bl, '19917 145th St E', Lw).err || ''), who(Records.offersOn(bl, '19917 145th St E', Lw), bl), odd(Records.offersOn(bl, '19917 145th St E', Lw), bl)], [false, '', 'B (Zed)']);
       const Lx = [L[0], ['19917 145th St E, Bonney Lake, WA', 'Bonney Lake, WA', 1, 'Active']], Lu = [L[0], ['100 Main St', 'Tacoma', 1, 'Active']], u = A('100 Main St 1201, Tacoma');
-      check('identity (round 6): the City column’s “, WA” repeated in the address cell still reads as that home; a bare unit number is never taken for a ZIP', [who(Records.offersOn(A('19917 145th St E'), '19917 145th St E', Lx), A('19917 145th St E')), Records.offersOn(u, '100 Main St', Lu).at.length, !!Records.offersOn(u, '100 Main St', Lu).err], ['B (Zed)', 0, true]);
+      check('identity (round 6): the City column’s “, WA” repeated in the address cell still reads as that home; a bare unit number is never taken for a ZIP', [who(Records.offersOn(A('19917 145th St E, Bonney Lake'), '19917 145th St E', Lx), A('19917 145th St E, Bonney Lake')), Records.offersOn(u, '100 Main St', Lu).at.length, !!Records.offersOn(u, '100 Main St', Lu).err], ['B (Zed)', 0, true]);
       const Ly = [L[0], ['19917 145th St E, Bonney Lake', 'Bonney Lake, WA 98391', 1, 'Active']];
-      check('identity (round 6): the address cell carrying only the city words of a City column with a ZIP still reads as that home', who(Records.offersOn(A('19917 145th St E'), '19917 145th St E', Ly), A('19917 145th St E')), 'B (Zed)');
+      check('identity (round 6): the address cell carrying only the city words of a City column with a ZIP still reads as that home', who(Records.offersOn(A('19917 145th St E, Bonney Lake'), '19917 145th St E', Ly), A('19917 145th St E, Bonney Lake')), 'B (Zed)');
       const Ld = [L[0], T6[1], ['19917 145th St E', '', 1, 'Active']];
       check('identity (round 6): one home on the market twice, one row without its city: the save asks for the city, never to tell two homes apart', /has no city, so I can’t tell which listing it is/.test(Records.offersOn(A('19917 145th St E, Bonney Lake (Tehaleh)'), '19917 145th St E', Ld).err || ''), true); }
     check('identity (round 6): the same street written with a different city is never merged by guess: refused, nothing decided', [/More than one listing/.test(Records.offersOn(r3, '19917 145th St E', L3b).err || ''), Records.plan({ kind: 'offer', address: '19917 145th St E', accept: Records.ref('Offers', r3[1]), seen: [Records.ref('Offers', r3[1])] }, { Offers: r3, Listings: L3b }, { who: 'Chris' }).ok], [true, false]);
-    check('identity: an offer with the home’s number that fits no listing (no direction) is named and stops the save, never dropped', [who(on3, r3), /Ana/.test(on3.err || '')], ['B (Ben)', true]);
+    check('identity: a home listed twice: an offer without its city, or with the home’s number and no direction, is named and stops the save, never dropped', [who(on3, r3), /has Ben that I can’t tie/.test(on3.err || '') && /has Ana under an address that isn’t quite/.test(on3.err || '')], ['', true]);
     const p3 = Records.plan({ kind: 'offer', address: '19917 145th St E', accept: Records.ref('Offers', r3[1]), seen: on3.at.map(i => Records.ref('Offers', r3[i])) }, { Offers: r3, Listings: L3 }, { who: 'Chris' });
     check('identity: so a second offer is never accepted while one sits unclear', [p3.ok, p3.code], [false, 'home']);
     check('identity: versions use JSON, so cells that join the same way read differently', Records.fp(['a␟b', 'c'], 2) !== Records.fp(['a', 'b␟c'], 2), true);
@@ -418,7 +426,7 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
       const a = x.tab('Listings')[1][3]; x.raw('Listings')[1][3] = 'Withdrawn';   // A off the market
       x.raw('Listings').push([W, 'Bonney Lake (Tehaleh)', 610000, Bst, 'West Owners', 'https://homes.ranchpnw.com/4242w', '', 'WW-WEST0001', '', '']);
       x.raw('Sellers').push(['WW-WEST0001', 'West Owners', W, '4242w', '', Bst, '', '', 'west@example.invalid', '']);
-      x.raw('Offers').push(['2026-12-04 09:00', W, 'Practice Buyers (West)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '', '']);
+      x.raw('Offers').push(['2026-12-04 09:00', W, 'Practice Buyers (West)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '', '', W + ' · ' + Records.tag(x.raw('Listings').slice(-1)[0])]);   // logged from B's listing
       x.E.call('ripple_');   // B (W) takes the short key
       return { x, a }; };
     { const { x, a } = seq('Pending');   // B comes in already marked Pending (no accepted offer of its own)
@@ -483,7 +491,7 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
     { // a city-less offer when the same street was listed in two cities: bound to neither, so the home on the market is held, never moved
       const x = fresh(d => { d.Listings.push([HOME, 'Tacoma', 480000, 'Sold', 'Tacoma Owners', 'https://homes.ranchpnw.com/4242t', '', 'TT-TACO0001', '', '']); }); x.E.call('ripple_');
       const facing = () => ['Listings', 'Sellers', 'Seller timeline', 'To do', 'Follower notices'].map(t0 => json(x.tab(t0) || [])), before = facing();
-      x.raw('Offers')[2][9] = 'Accepted';   // Ben's offer reads only "4242 Practice Ln E"
+      x.raw('Offers')[2][9] = 'Accepted'; x.raw('Offers')[2][18] = '';   // Ben's offer reads only "4242 Practice Ln E" and was never tied
       x.E.call('ripple_'); x.E.call('ripple_');
       const xr = x.load('Offers'), mine = Records.offersOn(xr, HOME, x.tab('Listings'));
       const sv = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 1), seen: [1, 2, 3].map(i => x.ref('Offers', xr, i)), opId: id() });
@@ -494,13 +502,14 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
       x.raw('Offers')[2][9] = 'Accepted';   // Ben's offer is at 4242 Practice Ln E
       const before = ['Listings', 'Sellers', 'Seller timeline'].map(t0 => json(x.tab(t0))); x.E.call('ripple_');
       const on4 = Records.offersOn(x.load('Offers'), '4242 Practice', x.tab('Listings'));
-      check('truncated address: 4242 Practice Ln E’s accepted offer never makes “4242 Practice” pending, and a save there names it instead of guessing', [['Listings', 'Sellers', 'Seller timeline'].map(t0 => json(x.tab(t0))).join() === before.join(), on4.at.length, /has Ana, Ben, Cy under an address/.test(on4.err)], [true, 0, true]);
+      check('truncated address: 4242 Practice Ln E’s accepted offer never makes “4242 Practice” pending, and a save there names it instead of guessing', [['Listings', 'Sellers', 'Seller timeline'].map(t0 => json(x.tab(t0))).join() === before.join(), on4.at.length, /The Offers tab has Ana, Ben, Cy under an address that isn’t quite this listing’s/.test(on4.err)], [true, 0, true]);
     }
     { // the switch-over from the memory kept by short key (main): that pass only records each home, never a false "Back on the market"
       const x = fresh(d => { d.Listings[1][3] = 'Pending'; d.Offers[2][1] = '4242 Practice Ln E, Tehaleh'; d.Offers[2][9] = 'Accepted'; });
       x.E.props.ripple = JSON.stringify({ '4242 practice ln': { a: HOME, status: 'Pending', price: 650000, page: '4242', oh: [], accepted: 1, pending: true, closed: false } });
       x.E.call('ripple_'); x.E.call('ripple_');
-      check('switch-over: an offer main counted by short key no longer counts; the home stays Pending, no “Back on the market”, no follower notice', [x.tab('Listings')[1][3], x.tab('Seller timeline').slice(1).filter(r0 => /Back on the market/.test(r0[2])).length, (x.tab('Follower notices') || [[]]).length - 1], ['Pending', 0, 0]); }
+      check('switch-over: an offer main counted by short key no longer counts; the home stays Pending, no “Back on the market”, no follower notice', [x.tab('Listings')[1][3], x.tab('Seller timeline').slice(1).filter(r0 => /Back on the market/.test(r0[2])).length, (x.tab('Follower notices') || [[]]).length - 1], ['Pending', 0, 0]);
+      check('switch-over: the memory kept by short key (street address only) is this home’s, never a false “isn’t the one I tracked”', (x.tab('What happened') || []).slice(1).filter(r0 => /isn’t the one I tracked/.test(r0[2])).length, 0); }
     { // a shorter address that carries a city ("4242 Practice Ln, Bonney Lake") is held like one without, never ignored
       const x = fresh(d => { d.Offers[2][1] = '4242 Practice Ln, Bonney Lake'; }); x.E.call('ripple_'); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
       check('shorter address with a city: never counted, held and told once', [x.tab('Listings')[1][3], x.tab('What happened').slice(1).filter(r0 => /could be 4242 Practice Ln E or a home listed here before/.test(r0[2])).length], ['Ready for review', 1]); }
@@ -513,7 +522,7 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
       const before = [x.E.call('pageStatus_', '4242').label, x.E.call('pageStatus_', '4242w').label];
       check('page slugs: A’s accepted offer never shows B’s page as under contract; A’s page reads its own row', before, ['Sold', 'For sale']);
       const y = fresh(d => { d.Listings[1][3] = 'Withdrawn'; d.Listings.push([W, 'Bonney Lake (Tehaleh)', 610000, 'Active', 'West Owners', 'https://homes.ranchpnw.com/4242w', '', 'WW-WEST0001', '', '']);
-        d.Deals.push(['2026-12-02', W, 'List', 'Pending', 610000, '', '', '', '', '']); });
+        d.Deals.push(['2026-12-02', W + ', Bonney Lake', 'List', 'Pending', 610000, '', '', '', '', '']); });   // a deal names its city (or carries the listing's tag)
       check('page slugs: B’s pending deal shows on B’s page only, never on the old A page', [y.E.call('pageStatus_', '4242').label, y.E.call('pageStatus_', '4242w').label], ['', 'Under contract']);
     }
   }
@@ -575,6 +584,107 @@ const on = rows => Records.offersOn(rows, HOME, F.data().Listings).at;   // the 
     for (let i = 0; i < 3100; i++) hr.push(['2026-12-05 09:00', 'thread-' + i, 'handled', 'x']);
     const again = x.call(req);
     check('Hub done gap (' + where + '): stopped with “appending”, 3,100 rows later the retry finds what is there: exactly one line, done', [/^appending=/.test(mark), again.ok, x.tab('Hub done').filter(r0 => r0[2].endsWith(' · save:' + req.opId)).length, x.tab('Record saves')[1][8], /^appended=/.test(x.tab('Record saves')[1][11])], [true, true, 1, 'done', true]);
+  }
+  // 11. P1 (Dec 6 review, seventh round): a city prefix, or no city, is a candidate, never a match; a relisting is a new transaction
+  { const facing = x => ['Listings', 'Sellers', 'Seller timeline', 'To do', 'Follower notices'].map(t0 => json(x.tab(t0) || [])).join();
+    const told = (x, re) => (x.tab('What happened') || []).slice(1).filter(r0 => re.test(r0[2])).length;
+    const BL = d => { d.Listings[1][1] = 'Bonney Lake'; d.Offers.forEach((r0, i) => { if (i && r0[1] === HOME) r0[18] = ''; }); };   // a listing in Bonney Lake; these offers were never tied
+    { // a city that only starts the same ("Bonney Lake Heights", not in Listings) is never this listing's
+      const x = fresh(BL); x.E.call('ripple_'); const before = facing(x);
+      x.raw('Offers').push(['2026-12-04 09:00', HOME + ', Bonney Lake Heights', 'Practice Buyers (Heights)', '', '', 700000, '', '', '', 'Accepted', '', '', '', '', '', '', '', '', '']);
+      x.E.call('ripple_'); x.E.call('ripple_');
+      const xr = x.load('Offers'), o = Records.offersOn(xr, HOME, x.tab('Listings'));
+      check('city prefix: an accepted offer naming “Bonney Lake Heights” never makes the Bonney Lake listing pending; held, Chris told once, shown as unclear', [facing(x) === before, told(x, /could be 4242 Practice Ln E or a home listed here before/), o.at.length, o.odd.map(i => xr[i][2]).indexOf('Practice Buyers (Heights)') >= 0], [true, 1, 0, true]); }
+    { // a street-only offer, and one for a city nobody listed: neither counts
+      const x = fresh(BL); x.E.call('ripple_'); const before = facing(x);
+      x.raw('Offers')[2][9] = 'Accepted';   // Ben's offer reads only "4242 Practice Ln E"
+      x.raw('Offers').push(['2026-12-04 09:00', HOME + ', Kent', 'Practice Buyers (Kent)', '', '', 700000, '', '', '', 'Accepted', '', '', '', '', '', '', '', '', '']);
+      x.E.call('ripple_'); x.E.call('ripple_');
+      const xr = x.load('Offers'), o = Records.offersOn(xr, HOME, x.tab('Listings'));
+      check('street only, and an unlisted city: an accepted offer at “4242 Practice Ln E” or “…, Kent” never makes the listing pending; held and named', [facing(x) === before, told(x, /could be 4242 Practice Ln E/), o.at.length, /Ben/.test(o.err) && /Kent/.test(o.err)], [true, 1, 0, true]);
+      const sv = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 2), seen: [], opId: id() });
+      check('… and no save goes through on that listing until they are tied', [sv.ok, sv.code], [false, 'home']); }
+    { // a city written exactly (or as the City cell's words outside its bracket) is a verified binding for a home listed once
+      const x = fresh(d => { d.Offers.forEach((r0, i) => { if (i && r0[1] === HOME) { r0[18] = ''; r0[1] = HOME + ', Bonney Lake'; } }); }); x.E.call('ripple_');
+      x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
+      check('exact city: “…, Bonney Lake” for the listing in “Bonney Lake (Tehaleh)”, listed once, counts', x.tab('Listings')[1][3], 'Pending'); }
+    { // relisted: the same address and city, a new portal code; the old listing's accepted offer, deal and portal row never move the new one
+      const OLD = ['4242 Practice Ln E', 'Bonney Lake (Tehaleh)', 600000, 'Sold', 'Earlier Owners', 'https://homes.ranchpnw.com/4242-2024', '', 'OLD-CODE0001', '2024-03-01', ''];
+      const OTAG = Records.tag(OLD);
+      const x = fresh(d => { d.Listings.splice(1, 0, OLD); d.Listings[2][3] = 'Active';
+        d.Offers.push(['2024-03-10 09:00', HOME, 'Earlier Buyers (Old)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '', '', HOME + ' · ' + OTAG]);
+        d.Deals.push(['2024-03-12', HOME, 'List', 'Pending', 600000, '', '', '', '', '']);
+        d.Sellers.push(['OLD-CODE0001', 'Earlier Owners', HOME, '4242-2024', '', 'Active', '', '', 'earlier@example.invalid', '']); });
+      x.E.call('ripple_'); const before = facing(x);
+      x.raw('Offers').forEach(r0 => { if (/Old/.test(r0[2])) r0[9] = 'Accepted'; }); x.E.call('ripple_'); x.E.call('ripple_');   // accepted after the new listing is tracked: a change the ripple would carry if it were this listing's
+      const xr = x.load('Offers'), o = Records.offersOn(xr, HOME, x.tab('Listings'));
+      check('relisted: the old listing’s accepted offer (tied to it), a pending deal without a tie and its portal row never make the new listing pending', [facing(x) === before, x.tab('Listings').slice(1).filter(r0 => r0[7] === F.CODE)[0][3], x.E.call('pageStatus_', '4242').label], [true, 'Active', 'For sale']);
+      check('relisted: the new listing’s own (tied) offers count; the old one’s tied offer is its history, never unclear here', [o.at.map(i => xr[i][2]).join(), o.odd.map(i => xr[i][2]).join(), o.err], ['Practice Buyers (Ana),Practice Buyers (Ben),Practice Buyers (Cy)', '', '']);
+      check('relisted: the untied pending deal is held and Chris is told once, with the tag to write', told(x, new RegExp('could be 4242 Practice Ln E.*' + TAG)), 1);
+      const r = x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 2), seen: o.at.map(i => x.ref('Offers', xr, i)), opId: id() });
+      check('relisted: a save on the new listing goes through and touches only its own offers', [r.ok, x.tab('Offers').slice(1).filter(r0 => /Old/.test(r0[2]))[0][9]], [true, 'Accepted']); }
+    { // a tag that names no listing now (the portal code was changed) is read as no tie: the row's own address decides, never dropped
+      const L0 = F.data().Listings, rows = [OFFER_HEAD.concat(['', 'Listing'])];
+      rows.push(offer('Sam', 640000).map((c, i) => i === 1 ? HOME + ', Bonney Lake' : i === 18 ? HOME + ' · L-zzzzzzzz' : c), offer('Tia', 650000).map((c, i) => i === 18 ? HOME + ' · L-zzzzzzzz' : c));
+      const o = Records.offersOn(rows, HOME, L0);
+      check('stale tag: with its exact city the offer counts; without a city it is shown as unclear and can be tied again', [o.at, o.odd, o.tie], [[1], [2], [2]]); }
+    { // relisted, nothing else held: the old listing's offer, tied to it and accepted after the new listing is tracked, never moves it
+      const OLD = ['4242 Practice Ln E', 'Bonney Lake (Tehaleh)', 600000, 'Sold', 'Earlier Owners', 'https://homes.ranchpnw.com/4242-2024', '', 'OLD-CODE0001', '2024-03-01', ''];
+      const x = fresh(d => { d.Listings.splice(1, 0, OLD); d.Listings[2][3] = 'Active';
+        d.Offers.push(['2024-03-10 09:00', HOME, 'Earlier Buyers (Old)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '', '', HOME + ' · ' + Records.tag(OLD)]); });
+      x.E.call('ripple_'); x.raw('Offers').forEach(r0 => { if (/Old/.test(r0[2])) r0[9] = 'Accepted'; }); x.E.call('ripple_'); x.E.call('ripple_');
+      check('relisted: an offer tied to the earlier listing, accepted now, is that listing’s history; the new listing stays Active and nothing is held', [x.tab('Listings').slice(1).filter(r0 => r0[7] === F.CODE)[0][3], told(x, /could be 4242/), told(x, /Under contract/), x.tab('Seller timeline').slice(1).filter(r0 => /Mutual/.test(r0[2])).length], ['Active', 0, 0, 0]); }
+    { // relisted with the same portal code: the two rows can't be told apart, so nothing is bound to either and Chris is told once
+      const OLD = ['4242 Practice Ln E', 'Bonney Lake (Tehaleh)', 600000, 'Expired', 'Earlier Owners', '', '', F.CODE, '2026-01-01', ''];
+      const x = fresh(d => { d.Listings.splice(1, 0, OLD); d.Listings[2][3] = 'Active'; d.Offers.push(['2026-01-10 09:00', HOME + ', Bonney Lake', 'Earlier Buyers (Old)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '', '', '']); });
+      x.E.call('ripple_'); x.raw('Offers').forEach(r0 => { if (/Old/.test(r0[2])) r0[9] = 'Accepted'; }); x.E.call('ripple_'); x.E.call('ripple_');
+      const xr = x.load('Offers'), o = Records.offersOn(xr, HOME, x.tab('Listings'));
+      check('same portal code twice: no offer counts, the save names the fix, the new listing never goes Pending and Chris is told once', [o.at.length, /same portal code/.test(o.err || ''), x.tab('Listings').slice(-2)[0][3], told(x, /same portal code/), told(x, /Under contract/)], [0, true, 'Active', 1, 0]);
+      x.raw('Offers').forEach(r0 => { if (/Ana/.test(r0[2])) r0[9] = 'Accepted'; });   // tied with the shared tag: still either listing's
+      check('same portal code twice: the public page stays For sale for an accepted offer it can’t place (untied with its city, or tied by the shared tag)', x.E.call('pageStatus_', '4242').label, 'For sale'); }
+    { // an offer's Received stamp as the Office writes it ("2024-03-10 09:00") reads as its day in a browser that can't parse it (Safari)
+      const L2 = [F.data().Listings[0], ['4242 Practice Ln E', 'Bonney Lake (Tehaleh)', 600000, 'Sold', '', '', '', 'OLD-CODE0001', '2024-03-01', ''], [HOME, 'Bonney Lake (Tehaleh)', 650000, 'Active', '', '', '', F.CODE, '2026-12-01', '']];
+      const rows = [OFFER_HEAD.concat(['', 'Listing']), ['2024-03-10 09:00', HOME, 'Earlier Buyers (Old)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '', '', '']], RealDate = Date;
+      global.Date = class extends RealDate { constructor(...a) { if (a.length === 1 && typeof a[0] === 'string' && / \d\d:\d\d/.test(a[0])) super(NaN); else super(...a); } };
+      let o; try { o = Records.offersOn(rows, HOME, L2); } finally { global.Date = RealDate; }
+      check('dates: an untied offer stamped “2024-03-10 09:00” is the earlier listing’s even where the browser can’t parse the stamp', [o.odd.length, o.err], [0, '']); }
+    { // before its portal code a listing has no tag anyone writes: an untied offer without its city waits for the code, and nothing is tied to it
+      const L0 = F.data().Listings.map((r0, i) => i ? r0.map((c, j) => j === 7 ? '' : c) : r0), rows = [OFFER_HEAD.concat(['', 'Listing']), offer('Pre', 600000).map((c, i) => i === 18 ? '' : c)], o = Records.offersOn(rows, HOME, L0);
+      check('no portal code yet: no tag to tie with, the offer is shown as unclear and the save says to add the code first', [o.cur, o.tie, o.odd, /until it has its portal code/.test(o.err || '')], ['', [], [1], true]); }
+    { // relisted (its own code): a seller row tied by the tag written in it counts; the old listing's timeline line never stands in for the new one's; a later shoot reaches it
+      const OLD = ['4242 Practice Ln E', 'Bonney Lake (Tehaleh)', 600000, 'Sold', 'Earlier Owners', '', '', 'OLD-CODE0001', '2024-03-01', ''];
+      const x = fresh(d => { d.Listings.splice(1, 0, OLD); d.Listings[2][3] = 'Active'; d.Sellers.slice(1).forEach(r0 => { if (r0[0] === F.CODE) { r0[0] = ''; r0[9] = 'Tied ' + TAG; } });
+        d['Seller timeline'].push(['2024-04-01', HOME, 'Mutual acceptance', '', 'Done']); });
+      x.E.call('ripple_'); const key = x.E.call('homeKey_', HOME);
+      x.raw('Offers')[1][9] = 'Accepted'; const ps = x.E.call('tab_', 'Photo shoots', ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment']);
+      ps.appendRow([key, HOME, 'Booked', '', '', '', '', '', '', '', '', 'Thursday, December 10, 2026 at 10:00 AM']); x.E.call('ripple_'); x.E.call('ripple_');
+      check('relisted: a seller row with the tag in it is this listing’s (nothing held); the new listing gets its own Mutual acceptance line and the new shoot', [told(x, /could be 4242/), x.tab('Seller timeline').slice(1).filter(r0 => /Mutual/.test(r0[2])).length, told(x, /Photos booked/), x.tab('Listings')[2][3]], [0, 2, 1, 'Pending']); }
+    { // New portal code (the Office moves tied offers to the new tag in the same pass): the same listing, tracked on, nothing started fresh
+      const x = fresh(); x.E.call('ripple_'); const NEW = 'PX-NEWCODE1', nt = Records.tag(['', '', '', '', '', '', '', NEW]);
+      x.raw('Listings')[1][7] = NEW; x.raw('Sellers').forEach(r0 => { if (r0[0] === F.CODE) r0[0] = NEW; }); x.raw('Offers').forEach(r0 => { if (Records.tagIn(r0[18]) === TAG) r0[18] = r0[18].replace(TAG, nt); }); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
+      check('new portal code: the listing is tracked on (no fresh start) and an offer accepted in the same window still makes it pending', [told(x, /isn’t the one I tracked/), x.tab('Listings')[1][3], told(x, /Under contract/)], [0, 'Pending', 1]); }
+    { // relisted (its own code, Listed Dec 1): untied offers received before that are the earlier listing's, never unclear here or held
+      const OLD = ['4242 Practice Ln E', 'Bonney Lake (Tehaleh)', 600000, 'Sold', 'Earlier Owners', '', '', 'OLD-CODE0001', '2024-03-01', ''];
+      const x = fresh(d => { d.Listings.splice(1, 0, OLD); d.Listings[2][3] = 'Active'; d.Listings[2][8] = '2026-12-01';
+        d.Offers.push(['2024-03-10 09:00', HOME, 'Earlier Buyers (Old)', '', '', 600000, '', '', '', 'Not accepted', '', '', '', '', '', '', '', '', ''], ['2024-03-11 09:00', HOME, 'Earlier Buyers (Won)', '', '', 610000, '', '', '', 'Received', '', '', '', '', '', '', '', '', '']); });
+      x.E.call('ripple_'); x.raw('Offers').forEach(r0 => { if (/Won/.test(r0[2])) r0[9] = 'Accepted'; }); x.E.call('ripple_');
+      const xr = x.load('Offers'), o = Records.offersOn(xr, HOME, x.tab('Listings'));
+      check('relisted: untied offers received before this listing’s Listed date are history: not unclear, nothing held, never moving it', [o.odd.length, o.err, told(x, /could be 4242/), told(x, /Under contract/), told(x, /doesn’t match this listing’s whole address/)], [0, '', 0, 0, 0]);
+      x.raw('Offers')[1][9] = 'Accepted'; x.E.call('ripple_'); x.raw('Offers')[1][9] = 'Received'; x.E.call('ripple_'); x.raw('Offers')[1][9] = 'Accepted'; x.E.call('ripple_');
+      check('relisted: accepted, undone and accepted again writes the new listing’s Mutual acceptance line once (its date is on or after the Listed date)', x.tab('Seller timeline').slice(1).filter(r0 => /Mutual/.test(r0[2])).length, 1); }
+    { // the same address listed again after the memory tracked the earlier listing: a fresh start, never compared with its past
+      const x = fresh(); x.E.call('ripple_'); const xr = x.load('Offers'); x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 2), seen: on(xr).map(i => x.ref('Offers', xr, i)), opId: id() }); x.E.call('ripple_');
+      x.raw('Listings')[1][3] = 'Sold'; x.E.call('ripple_');
+      x.raw('Listings').push([HOME, 'Bonney Lake (Tehaleh)', 700000, 'Active', 'New Owners', 'https://homes.ranchpnw.com/4242-new', '', 'NEW-CODE0001', '2026-12-06', '']);
+      x.E.call('ripple_'); x.E.call('ripple_');
+      check('relisted after tracking: the new listing starts fresh (told once that it was listed again), stays Active, and no “Back on the market” from the old one’s past', [told(x, /was listed again \(a new Listings row\), so I started fresh/), x.tab('Listings').slice(-1)[0][3], x.tab('Seller timeline').slice(1).filter(r0 => /Back on the market/.test(r0[2])).length], [1, 'Active', 0]); }
+    { // Chris ties an unclear offer, one at a time; never over another tie, never a stale listing, never an offer that isn't shown as unclear
+      const x = fresh(BL); const xr = x.load('Offers'), L0 = x.tab('Listings'), o = Records.offersOn(xr, HOME, L0);
+      const tie = (i, tag, extra) => x.call(Object.assign({ kind: 'bind', address: HOME, ref: x.ref('Offers', xr, i), tag: tag, opId: id() }, extra || {}));
+      const t1 = tie(2, o.cur), after = x.load('Offers'), o2 = Records.offersOn(after, HOME, x.tab('Listings'));
+      check('tie: Ben’s offer gets the listing’s tag in its Listing cell (header added), and now counts; the others stay unclear', [t1.ok, x.tab('Offers')[0][18], Records.tagIn(x.tab('Offers')[2][18]), o2.at.map(i => after[i][2]).join(), o2.odd.length], [true, 'Listing', o.cur, 'Practice Buyers (Ben)', 2]);
+      check('tie: a stale listing tag, an offer not shown as unclear here, and an offer already tied are refused, nothing written', [tie(1, 'L-00000000').ok, tie(4, o.cur).ok, x.call({ kind: 'bind', address: HOME, ref: x.ref('Offers', after, 2), tag: o.cur, opId: id() }).ok, x.tab('Offers')[1][18], x.tab('Offers')[4][18]], [false, false, false, '', '']);
+      check('tie: the answer carries the Listing cell, so the screen redraws it', [typeof (t1.records || [])[0].bind, /Practice Ln E · L-/.test((t1.records || [])[0].bind)], ['string', true]); }
   }
   console.log(n - fails.length + '/' + n + ' record checks');
   if (fails.length) { fails.forEach(f => console.log('FAIL ' + f)); process.exit(1); }

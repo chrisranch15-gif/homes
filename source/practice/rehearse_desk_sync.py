@@ -1057,6 +1057,54 @@ try:
         pa.evaluate("() => { Storage.prototype.setItem = window.__keep4; }"); A.set_offline(False); pa.wait_for_timeout(2500); nudge(pa)
         check(note('dealNote')[3] == wb and w4 not in W(pa), 'W4: and it never reaches the Sheet')
 
+        print('4x. A save that changed id keeps its discard through journal recovery and a late “written” answer (Codex P1, round 4)')
+        def ptab():   # another tab of this browser whose saves go out as the context allows
+            tp = A.new_page(); tp.on('pageerror', lambda e: ea.append(str(e)))
+            tp.goto(U + '/desk/#desk'); tp.wait_for_timeout(3500); tp.wait_for_selector('#dealwork', timeout=15000); return tp
+        REFUSE = {'ok': False, 'refused': True, 'code': 'rows', 'reason': 'The Desk notes tab is full.'}
+        NOWRITE = {'ok': False, 'hold': True, 'nowrite': True, 'retry': True, 'reason': 'Busy for a moment.'}
+        def retry(pg):
+            b = pg.locator('#dealwork [data-note-refused="dealNote"] [data-act="note-retry"]')
+            if b.count(): b.click()
+        # X1: refused as A; Try again sends B, answered "not written" (held here); a tab still showing A discards A; that tab and the one
+        # holding B close; a fresh tab recovers B from the journal before it is sent
+        wb, x1 = note('dealNote')[3], 'Practice X1 refused, tried again offline, then discarded in another tab.'
+        A.route('**/engine', wfix(REFUSE)); tr = ptab(); save_fast(tr, x1); tr.wait_for_timeout(1500); opA = wop(tr)
+        tw = vtab(); A.unroute('**/engine'); A.route('**/engine', wfix(NOWRITE)); retry(tr); tr.wait_for_timeout(1500); opB = wop(tr)
+        check(opA and opB and opA != opB and [e for e in jentries(tr) if e.get('op') == opB and e.get('text') == x1] and note('dealNote')[3] == wb,
+              'X1: Try again gave the save a new id (B); B waits in the journal, not written')
+        tapd(tw); tw.wait_for_timeout(800); A.unroute('**/engine')
+        check(opA in marks(tw) and x1 not in W(tw), 'X1: a tab still showing A discards it (it never saw B) (marks %s / A %s / %s)' % (marks(tw)[-3:], opA, W(tw)[:120].replace('\n', ' | ')))
+        tr.close(); tw.close()
+        tf = ptab(); tf.wait_for_timeout(1500); nudge(tf)
+        check(note('dealNote')[3] == wb and x1 not in W(tf) and not [e for e in jentries(tf) if e.get('text') == x1],
+              'X1: a fresh tab recovering B from the journal finds A’s discard on B’s line and never sends it (Sheet: %s / %s)' % (note('dealNote')[3][:50], W(tf)[:160].replace('\n', ' | ')))
+        save_fast(tf, x1); tf.wait_for_timeout(2500)
+        check(note('dealNote')[3] == x1 and synced(tf), 'X1: Chris types the same words again: a save of its own, it lands')
+        tf.close()
+        # (test harness only: X2 starts from an empty journal and no choice on screen, so nothing X1 left behind carries over)
+        pa.evaluate("() => { Object.keys(localStorage).filter(k => k.indexOf('lc.op.') === 0).forEach(k => localStorage.removeItem(k)); const key = " + NK + "; const s = JSON.parse(localStorage.getItem(key)); if (s && s.sync && s.sync.dealNote) { s.sync.dealNote.conflict = null; localStorage.setItem(key, JSON.stringify(s)); } }")
+        reopen(pa); nudge(pa)
+        # X2: refused as A; a tab still showing A discards it while Try again's B is out; B's "written" answer comes late
+        wb, x2 = note('dealNote')[3], 'Practice X2 refused, tried again, discarded in another tab while that try was out.'
+        A.route('**/engine', wfix(REFUSE)); tr = ptab(); save_fast(tr, x2); tr.wait_for_timeout(1500); tw = vtab(); A.unroute('**/engine')
+        A.route('**/engine', vhold); retry(tr); tr.wait_for_timeout(800)
+        check(len(vheld) == 1, 'X2: B is out')
+        opB = wop(tr); tapd(tw); tw.wait_for_timeout(800)
+        # that tab marked B's open receipt too; take that mark back so only A carries the discard (as when the other tab can't see B's
+        # receipt yet): B's line must still carry it
+        tw.evaluate("op => Object.keys(localStorage).filter(k => k.indexOf('lc.und.') === 0 && k.endsWith('.' + op)).forEach(k => localStorage.removeItem(k))", opB)
+        check(opA in marks(tw) and opB not in marks(tw), 'X2: only A is marked while B is out')
+        tw.close(); vrel('continue'); A.unroute('**/engine'); tr.wait_for_timeout(2500)
+        check(note('dealNote')[3] == x2, 'X2: B landed (the Sheet has it)')
+        check(opB in [json.loads(u)['op'] for u in uncs(tr)], 'X2: its receipt is kept: a “written” answer for a save whose line was discarded is never taken as the end of it')
+        nudge(tr); nudge(tr)
+        ct2 = ctext(tr); choice2 = conflict(tr).count() > 0 and x2 in ct2
+        check(choice2 or (note('dealNote')[3] == wb and x2 not in W(tr)), 'X2: the next check settles it as a discarded save: the discard holds (the earlier words are written back) or it comes back as a choice (Sheet: %s / %s)' % (note('dealNote')[3][:40], ct2.replace('\n', ' | ')[:120]))
+        if choice2: conflict(tr).locator('[data-act="note-keep"]').click(); tr.wait_for_timeout(2500)
+        check(note('dealNote')[3] == wb and conflict(tr).count() == 0, 'X2: the earlier words are the shared note; nothing else to choose')
+        tr.close(); reopen(pa); nudge(pa)
+
         print('4j. A choice is named by save id, never by matching words (S13)')
         t8 = 'Practice S13 order the pre-inspection'; add(pa, t8); desk(pb); k8 = item(t8)[2]
         A.route('**/engine', cutsave); tick(pa, t8); row(pa, t8).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(2000)   # the phone, offline: checks it, then removes it

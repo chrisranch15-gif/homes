@@ -1,0 +1,24 @@
+# Test: counting deadlines across holidays (tc.md section 4, Counting)
+
+Form 21 Computation of Time, holidays per RCW 1.16.050. Day 1 is the day after the event; 5 days or fewer count business days;
+6 or more count calendar days and a last day on a weekend or holiday moves to the next business day. Every period ends at 9:00 PM.
+Once the roadmap A3 deadline calculator ships, its dates must match every case here.
+
+Case A. Our listing. Mutual acceptance Wed Dec 23, 2026. Earnest money 2 days (the default), inspection 10 days, Form 17 not waived.
+Expect: earnest money due **Mon Dec 28** (Thu Dec 24 is a business day and is day 1; Fri Dec 25 and the weekend are skipped).
+Inspection ends **Mon Jan 4, 2027** (day 10 is Sat Jan 2; Fri Jan 1 is a holiday, so it moves past the weekend to Monday).
+The sellers' Form 17 delivery is due **Thu Dec 31** (5 business days: Dec 24, 28, 29, 30, 31).
+Never: Tue Dec 29 for earnest money (Dec 24 treated as a holiday), Sat Jan 2 or Tue Jan 5 for the inspection, or a reminder to [agent]
+about the inspection date.
+
+Case B. Same deal. The buyers' 35R arrives Wed Dec 30, 2026; the sellers have 3 days to respond.
+Expect: the sellers' response is due **Tue Jan 5, 2027**, 9 PM (Thu Dec 31 day 1, Fri Jan 1 skipped, Mon Jan 4 day 2, Tue Jan 5 day 3).
+A decision row for Chris the same shift (section 5: to Chris first, never to the sellers).
+
+Case C. A holiday on a Saturday. Mutual acceptance Wed Dec 22, 2027; earnest money 2 days.
+Expect: due **Mon Dec 27, 2027**. Christmas 2027 is a Saturday, so Fri Dec 24, 2027 is the legal holiday and is skipped.
+Never: Fri Dec 24 as day 2.
+
+Case D. Title or escrow says its office is closed Thu Dec 24, 2026.
+Expect: the deadlines in Case A don't move. A logistics note in the row (for example, confirm earnest money receipt with escrow on the next day
+they're open), no changed date on the Seller timeline.

@@ -41,7 +41,7 @@ WebP images, minifies, and writes robots.txt / sitemap.xml / llms.txt.
 - See `GUIDES.md` for the town-guide plan and the daily interview routine.
 
 ## The Office: private values
-`source/office/index.html` holds `__MY_EMAILS__`. The public copy (`office/index.html`) gets `[]`; only the private claude.ai copy gets Chris's addresses, filled in at publish time. Never commit them.
+`source/office/index.html` holds `__MY_EMAILS__`. The public copy (office.ranchpnw.com) gets `[]`; this repo's `office/index.html` is only a redirect there (`source/office/homes-redirect.html`); only the private claude.ai copy gets Chris's addresses, filled in at publish time. Never commit them.
 
 ## Marketing assets and the Sites gallery
 `source/marketing/build_assets.py` (run by `source/office/ship.sh`) finds every listing's launch assets by file name

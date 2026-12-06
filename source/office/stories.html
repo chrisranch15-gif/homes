@@ -84,7 +84,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 const key = () => { try { return localStorage.getItem('ranch.officeKey'); } catch (e) { return null; } };
 const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 2400); };
 async function engine(body) {
-  const k = key(); if (!k) { location.href = '/office/?next=stories'; throw new Error('Open The Office first to unlock.'); }
+  const k = key(); if (!k) { location.href = '/'; throw new Error('Open The Office first to unlock.'); }
   const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ type: 'office', key: k }, body)) });
   const j = await r.json(); if (!j.ok) throw new Error(j.reason === 'locked' ? 'The Office is locked. Open it and sign in again.' : (j.reason || 'Not saved')); return j;
 }

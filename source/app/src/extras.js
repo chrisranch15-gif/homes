@@ -985,8 +985,8 @@ function deskSocRedo(set, note) {   // same as the Office: a Redo row in Marketi
   return callTool('Google Sheets', 'append_values', { spreadsheetId: LIVE_SHEET, range: "'Marketing changes'!A1", values: [[when, set.address, 'Social posts · ' + set.event, noFxJs(note), 'Redo', '', 'Chris asked for a redo of the ' + set.event + ' posts']] })
     .then(() => { deskFire('marketing · ' + set.address + ' · Social posts · ' + set.event + ': Redo: ' + note); }); }
 const PORTAL_URL = 'https://homes.ranchpnw.com/sellers';
-function sellerNames() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(); return (r && String(r[4] || '').trim()) || 'your sellers'; }   // from the Listings tab, never baked into the public page
-function portalCode() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(); return r ? String(r[7] || '') : ''; }   // read from the Listings tab at run time: a portal code never sits in page source
+function sellerNames() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k && !/removed/i.test(String(x[3] || ''))).pop(); return (r && String(r[4] || '').trim()) || 'your sellers'; }   // from the Listings tab, never baked into the public page
+function portalCode() { const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k && !/removed/i.test(String(x[3] || ''))).pop(); return r ? String(r[7] || '') : ''; }   // read from the Listings tab at run time: a portal code never sits in page source
 const MARKETING_PRESETS = [
   ['Agent network email — all 10 offices', '~600 agents'],
   ['Local agent calls', ''],
@@ -1063,7 +1063,7 @@ function photoBlock() {
 function whenMs(v) { const t = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t) || /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(t); if (!m) return 0;   // sheet dates in either shape, read the same on every browser
   const [y, mo, d] = /\//.test(t) ? [m[3], m[1], m[2]] : [m[1], m[2], m[3]]; return new Date(+y, +mo - 1, +d, +(m[4] || 12), +(m[5] || 0)).getTime(); }
 function realStage() {   // one status per home: the same answer the Office shows (accepted offer, the Listings status), never the demo's own state
-  const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k).pop(), st = r ? String(r[3] || '') : '';
+  const k = homeKeyJs(street()), r = (ui.listRows || []).filter(x => homeKeyJs(x[0]) === k && !/removed/i.test(String(x[3] || ''))).pop(), st = r ? String(r[3] || '') : '';
   if (/sold|closed/i.test(st)) return 'Closed'; if (pendingDeal() || /pending|contract/i.test(st)) return 'Under contract'; if (/coming soon/i.test(st)) return 'Coming soon'; if (/active|live/i.test(st)) return 'Live';   // closed wins, like the Office and the engine
   return r ? 'Getting ready' : ''; }
 function pendingDeal() { const tab = [[]].concat(ui.offerRows || []);   // R6: only this listing's own offers (tied to it, or its whole address and city for a home listed once), the engine's rule

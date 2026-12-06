@@ -57,6 +57,7 @@ const grab0 = (src, name) => { const i = src.indexOf('function ' + name + '('); 
     const on = fn(Records, () => HOME, { listRows: L, offersUnread: true })(rows), ok = fn(Records, () => HOME, { listRows: L })(rows);
     check('Desk: when the Listing column wasn’t read, offer saves and ties wait (err, no tie), and every offer path reads it', [!!on.err && /Listing column/.test(on.err), on.tie.length, on.cur, ok.cur === TAG, (ex.match(/on = deskOffersOn\(tab\)/g) || []).length, /ui\.offersUnread = !!\(r\[6\] && !r\[13\]\)/.test(ex)], [true, 0, '', true, 3, true]); }
   check('Desk: it reads every Listings row, and a grid that ends before S still loads its offers (only a grid error falls back to R)', [/range: 'Listings!A1:K' \}/.test(ex), /range: 'Offers!R1:S300' \}\)\.catch\(e => \/grid\|exceeds\|out of range\/i\.test\(\(e && e\.message\) \|\| String\(e\)\) \? callTool\('Google Sheets', 'get_values', \{ spreadsheetId: LIVE_SHEET, range: 'Offers!R1:R300' \}\)/.test(ex)], [true, true]);
+  check('Desk: its stage, portal code and seller names come from the home’s Listings row that isn’t Removed (as the Office and the engine)', (ex.match(/filter\(x => homeKeyJs\(x\[0\]\) === k && !\/removed\/i\.test\(String\(x\[3\] \|\| ''\)\)\)\.pop\(\)/g) || []).length, 3);
   check('Desk: records.js is built in, before the tests and the app', bd.indexOf("open('src/records.js')") > 0 && bd.indexOf("open('src/records.js')") < bd.indexOf("open('src/tests.js')"), true);
   check('Desk: the improvement loop gets the op', /ImproveUI\.init\(\{ call: callTool, record: req => Records\.save\(req, deskRecHost\(\)\)/.test(app), true);
   check('Improve: review calls, Undo and answers are not written by row number', [/'Improvement review'!J\$\{row\}/.test(imp), /'Improvement review'!N\$\{row\}/.test(imp), /'Seller questions'!G\$\{row\}/.test(imp)], [false, false, false]);
@@ -362,7 +363,7 @@ const grab0 = (src, name) => { const i = src.indexOf('function ' + name + '('); 
       const W6 = '19917 145th St E, Bonney Lake (Tehaleh)';
       check('identity (round 6): an older row with a blank or shorter city: an offer with the whole city is the listing’s (on a screen that names its city); one with no city, or only the shorter one, is held', [who(Records.offersOn(full, W6, Lb), full), who(Records.offersOn(full, W6, Lc), full), !!Records.offersOn(A('19917 145th St E'), '19917 145th St E', Lb).err, !!Records.offersOn(A('19917 145th St E, Bonney Lake'), '19917 145th St E', Lc).err], ['B (Zed)', 'B (Zed)', true, true]);
       const Lw = [L[0], ['19917 145th St E', 'Bonney Lake, WA', 1, 'Sold'], ['19917 145th St E', 'Bonney Lake WA 98391', 1, 'Active']], bl = A('19917 145th St E, Bonney Lake');
-      check('identity (round 6): rows whose city differs only by “, WA” or a ZIP are one home (listed twice, so an offer is only unclear until tied)', [/More than one listing/.test(Records.offersOn(bl, '19917 145th St E', Lw).err || ''), who(Records.offersOn(bl, '19917 145th St E', Lw), bl), odd(Records.offersOn(bl, '19917 145th St E', Lw), bl)], [false, '', 'B (Zed)']);
+      check('identity (round 6): rows whose city differs only by “, WA” or a ZIP are one home (listed twice with no codes, so the two can’t be told apart: nothing counts until one has its code)', [/More than one listing/.test(Records.offersOn(bl, '19917 145th St E', Lw).err || ''), who(Records.offersOn(bl, '19917 145th St E', Lw), bl), odd(Records.offersOn(bl, '19917 145th St E', Lw), bl)], [false, '', '']);
       const Lx = [L[0], ['19917 145th St E, Bonney Lake, WA', 'Bonney Lake, WA', 1, 'Active']], Lu = [L[0], ['100 Main St', 'Tacoma', 1, 'Active']], u = A('100 Main St 1201, Tacoma');
       check('identity (round 6): the City column’s “, WA” repeated in the address cell still reads as that home; a bare unit number is never taken for a ZIP', [who(Records.offersOn(A('19917 145th St E, Bonney Lake'), '19917 145th St E', Lx), A('19917 145th St E, Bonney Lake')), Records.offersOn(u, '100 Main St', Lu).at.length, !!Records.offersOn(u, '100 Main St', Lu).err], ['B (Zed)', 0, true]);
       const Ly = [L[0], ['19917 145th St E, Bonney Lake', 'Bonney Lake, WA 98391', 1, 'Active']];
@@ -509,7 +510,7 @@ const grab0 = (src, name) => { const i = src.indexOf('function ' + name + '('); 
       x.E.props.ripple = JSON.stringify({ '4242 practice ln': { a: HOME, status: 'Pending', price: 650000, page: '4242', oh: [], accepted: 1, pending: true, closed: false } });
       x.E.call('ripple_'); x.E.call('ripple_');
       check('switch-over: an offer main counted by short key no longer counts; the home stays Pending, no “Back on the market”, no follower notice', [x.tab('Listings')[1][3], x.tab('Seller timeline').slice(1).filter(r0 => /Back on the market/.test(r0[2])).length, (x.tab('Follower notices') || [[]]).length - 1], ['Pending', 0, 0]);
-      check('switch-over: the memory kept by short key (street address only) is this home’s, never a false “isn’t the one I tracked”', (x.tab('What happened') || []).slice(1).filter(r0 => /isn’t the one I tracked/.test(r0[2])).length, 0); }
+      check('switch-over: the memory kept by short key (street address only) is this home’s, never a false “isn’t the one I tracked”', (x.tab('What happened') || []).slice(1).filter(r0 => /isn’t the (?:one|listing) I tracked/.test(r0[2])).length, 0); }
     { // a shorter address that carries a city ("4242 Practice Ln, Bonney Lake") is held like one without, never ignored
       const x = fresh(d => { d.Offers[2][1] = '4242 Practice Ln, Bonney Lake'; }); x.E.call('ripple_'); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
       check('shorter address with a city: never counted, held and told once', [x.tab('Listings')[1][3], x.tab('What happened').slice(1).filter(r0 => /could be 4242 Practice Ln E or a home listed here before/.test(r0[2])).length], ['Ready for review', 1]); }
@@ -627,7 +628,7 @@ const grab0 = (src, name) => { const i = src.indexOf('function ' + name + '('); 
       const L0 = F.data().Listings, rows = [OFFER_HEAD.concat(['', 'Listing'])];
       rows.push(offer('Sam', 640000).map((c, i) => i === 1 ? HOME + ', Bonney Lake' : i === 18 ? HOME + ' · L-zzzzzzzz' : c), offer('Tia', 650000).map((c, i) => i === 18 ? HOME + ' · L-zzzzzzzz' : c));
       const o = Records.offersOn(rows, HOME, L0);
-      check('stale tag: with its exact city the offer counts; without a city it is shown as unclear and can be tied again', [o.at, o.odd, o.tie], [[1], [2], [2]]); }
+      check('stale tag: a tag that names no listing is never read as untied, even with the exact city: both are unclear until Chris ties them', [o.at, o.odd, o.tie], [[], [1, 2], [1, 2]]); }
     { // relisted, nothing else held: the old listing's offer, tied to it and accepted after the new listing is tracked, never moves it
       const OLD = ['4242 Practice Ln E', 'Bonney Lake (Tehaleh)', 600000, 'Sold', 'Earlier Owners', 'https://homes.ranchpnw.com/4242-2024', '', 'OLD-CODE0001', '2024-03-01', ''];
       const x = fresh(d => { d.Listings.splice(1, 0, OLD); d.Listings[2][3] = 'Active';
@@ -658,11 +659,11 @@ const grab0 = (src, name) => { const i = src.indexOf('function ' + name + '('); 
       x.E.call('ripple_'); const key = x.E.call('homeKey_', HOME);
       x.raw('Offers')[1][9] = 'Accepted'; const ps = x.E.call('tab_', 'Photo shoots', ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment']);
       ps.appendRow([key, HOME, 'Booked', '', '', '', '', '', '', '', '', 'Thursday, December 10, 2026 at 10:00 AM']); x.E.call('ripple_'); x.E.call('ripple_');
-      check('relisted: a seller row with the tag in it is this listing’s (nothing held); the new listing gets its own Mutual acceptance line and the new shoot', [told(x, /could be 4242/), x.tab('Seller timeline').slice(1).filter(r0 => /Mutual/.test(r0[2])).length, told(x, /Photos booked/), x.tab('Listings')[2][3]], [0, 2, 1, 'Pending']); }
+      check('relisted: a seller row with the tag in it is this listing’s (nothing held); the new listing gets its own Mutual acceptance line; a city-less shoot row moves nothing', [told(x, /could be 4242/), x.tab('Seller timeline').slice(1).filter(r0 => /Mutual/.test(r0[2])).length, told(x, /Photos booked/), x.tab('Listings')[2][3]], [0, 2, 0, 'Pending']); }   // a city-less shoot row at a relisted home is nobody's without a verified booking (R7's check)
     { // New portal code (the Office moves tied offers to the new tag in the same pass): the same listing, tracked on, nothing started fresh
       const x = fresh(); x.E.call('ripple_'); const NEW = 'PX-NEWCODE1', nt = Records.tag(['', '', '', '', '', '', '', NEW]);
-      x.raw('Listings')[1][7] = NEW; x.raw('Sellers').forEach(r0 => { if (r0[0] === F.CODE) r0[0] = NEW; }); x.raw('Offers').forEach(r0 => { if (Records.tagIn(r0[18]) === TAG) r0[18] = r0[18].replace(TAG, nt); }); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
-      check('new portal code: the listing is tracked on (no fresh start) and an offer accepted in the same window still makes it pending', [told(x, /isn’t the one I tracked/), x.tab('Listings')[1][3], told(x, /Under contract/)], [0, 'Pending', 1]); }
+      x.raw('Hub done').push(['2026-12-06 10:00', 'code:' + HOME, 'listing tag moved', TAG + ' > ' + nt]); x.raw('Listings')[1][7] = NEW; x.raw('Sellers').forEach(r0 => { if (r0[0] === F.CODE) r0[0] = NEW; }); x.raw('Offers').forEach(r0 => { if (Records.tagIn(r0[18]) === TAG) r0[18] = r0[18].replace(TAG, nt); }); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
+      check('new portal code: the listing is tracked on (no fresh start) and an offer accepted in the same window still makes it pending', [told(x, /isn’t the (?:one|listing) I tracked/), x.tab('Listings')[1][3], told(x, /Under contract/)], [0, 'Pending', 1]); }
     { // relisted (its own code, Listed Dec 1): untied offers received before that are the earlier listing's, never unclear here or held
       const OLD = ['4242 Practice Ln E', 'Bonney Lake (Tehaleh)', 600000, 'Sold', 'Earlier Owners', '', '', 'OLD-CODE0001', '2024-03-01', ''];
       const x = fresh(d => { d.Listings.splice(1, 0, OLD); d.Listings[2][3] = 'Active'; d.Listings[2][8] = '2026-12-01';
@@ -672,12 +673,128 @@ const grab0 = (src, name) => { const i = src.indexOf('function ' + name + '('); 
       check('relisted: untied offers received before this listing’s Listed date are history: not unclear, nothing held, never moving it', [o.odd.length, o.err, told(x, /could be 4242/), told(x, /Under contract/), told(x, /doesn’t match this listing’s whole address/)], [0, '', 0, 0, 0]);
       x.raw('Offers')[1][9] = 'Accepted'; x.E.call('ripple_'); x.raw('Offers')[1][9] = 'Received'; x.E.call('ripple_'); x.raw('Offers')[1][9] = 'Accepted'; x.E.call('ripple_');
       check('relisted: accepted, undone and accepted again writes the new listing’s Mutual acceptance line once (its date is on or after the Listed date)', x.tab('Seller timeline').slice(1).filter(r0 => /Mutual/.test(r0[2])).length, 1); }
+    { // round 8: the earlier listing's row Removed, or deleted from the tab. Its tied accepted offer, tied pending and closed deals and its
+      // portal row never move the new listing: nothing changes on its own (stage, timeline, portal, posts); a deleted row's ties are unclear
+      const OLD = ['4242 Practice Ln E', 'Bonney Lake (Tehaleh)', 600000, 'Removed', 'Earlier Owners', '', '', 'OLD-CODE0001', '2024-03-01', ''], OT = HOME + ' · ' + Records.tag(OLD);
+      const facing = x => ['Listings', 'Sellers', 'Seller timeline', 'To do', 'Follower notices', 'Social', 'Marketing'].map(t0 => json(x.tab(t0) || [])).join();
+      const run = (keep, flip) => { const x = fresh(d => { if (keep) d.Listings.splice(1, 0, OLD); d.Listings[keep ? 2 : 1][3] = 'Active'; d.Listings[keep ? 2 : 1][8] = '2026-12-01';
+          d.Offers.push(['2024-03-10 09:00', HOME, 'Earlier Buyers (Old)', '', '', 600000, '', '', '', flip ? 'Received' : 'Accepted', '', '', '', '', '', '', '', '', OT]);
+          d.Deals.push(['2024-03-12', HOME, 'List', flip ? 'Active' : 'Pending', 600000, '', '', '', '', OT], ['2024-04-30', HOME, 'List', 'Closed', 600000, '', '', '', '2024-04-30', OT]);
+          d.Sellers.push(['OLD-CODE0001', 'Earlier Owners', HOME, '4242-2024', '', 'Pending', '', '', 'earlier@example.invalid', '']); });
+        const before = facing(x); x.E.call('ripple_');
+        if (flip) { x.raw('Offers').forEach(r0 => { if (/Old/.test(r0[2])) r0[9] = 'Accepted'; }); x.raw('Deals').forEach(r0 => { if (r0[3] === 'Active') r0[3] = 'Pending'; }); }
+        x.E.call('ripple_'); x.E.call('ripple_');
+        const xr = x.load('Offers'), o = Records.offersOn(xr, HOME, x.tab('Listings')), old = xr.findIndex(r0 => /Old/.test(r0[2]));
+        return { same: facing(x) === before, at: o.at.indexOf(old) >= 0, odd: o.odd.indexOf(old) >= 0, page: x.E.call('pageStatus_', '4242').label, told: told(x, /could be 4242/), uc: told(x, /Under contract/), held: told(x, /Two Listings rows|share a short address/), err: o.err }; };
+      const rm = run(true, false), rmf = run(true, true), gone = run(false, false), gonef = run(false, true);
+      check('earlier listing Removed: its tied accepted offer, pending and closed deals and portal row move nothing (no stage, timeline, portal or posts), its offer is its history', [rm.same, rm.at, rm.odd, rm.page, rm.uc, rm.told, rm.held, rm.err, rmf.same, rmf.uc], [true, false, false, 'For sale', 0, 0, 0, '', true, 0]);
+      check('earlier listing deleted from the tab: its tied rows are never read as untied, nothing moves, they show as unclear and Chris is told once', [gone.same, gone.at, gone.odd, gone.page, gone.uc, gone.told, gonef.same, gonef.uc], [true, false, true, 'For sale', 0, 1, true, 0]); }
+    { // a Removed row of another home on the same street (another city) is never on the market and never makes the listing ambiguous
+      const x = fresh(d => { d.Listings.push(['4242 Practice Ln E', 'Tacoma', 500000, 'Removed', '', '', '', 'TAC-0001', '', '']); });
+      x.E.call('ripple_'); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
+      const o = Records.offersOn(x.load('Offers'), HOME, x.tab('Listings'));
+      check('a Removed row in another city: the listing still saves and moves (Pending), no hold, no “more than one listing”', [o.err, o.at.length, x.tab('Listings')[1][3], told(x, /share a short address|Two Listings rows/)], ['', 3, 'Pending', 0]); }
+    { // launch: the same row gets its first portal code (and goes Active): the same listing, tracked on; a respelled city is too
+      const SR = F.data().Sellers.filter(r0 => r0[0] === F.CODE)[0], x = fresh(d => { d.Listings[1][7] = ''; d.Sellers = d.Sellers.filter(r0 => r0[0] !== F.CODE); d.Offers = d.Offers.slice(0, 1); });   // before launch: no code, no portal, no offers
+      x.E.call('ripple_'); x.E.call('ripple_'); x.raw('Listings')[1][1] = 'Bonney Lake (Tehaleh), WA 98391'; x.E.call('ripple_');
+      x.raw('Listings')[1][7] = F.CODE; x.raw('Sellers').push(SR.slice()); x.raw('Listings')[1][3] = 'Active'; x.E.call('ripple_');
+      check('launch: a code written into the row and Active is the same listing (no fresh start), “Live on the market” once; a respelled city too', [told(x, /isn’t the listing I tracked/), told(x, /^Live on the market$/)], [0, 1]); }
+    { // launch on a row that already had its Listed date (no code yet): the same listing, tracked on
+      const SR = F.data().Sellers.filter(r0 => r0[0] === F.CODE)[0], x = fresh(d => { d.Listings[1][7] = ''; d.Listings[1][8] = '2026-11-19'; d.Sellers = d.Sellers.filter(r0 => r0[0] !== F.CODE); d.Offers = d.Offers.slice(0, 1); });
+      x.E.call('ripple_'); x.E.call('ripple_'); x.raw('Listings')[1][7] = F.CODE; x.raw('Sellers').push(SR.slice()); x.raw('Listings')[1][3] = 'Active'; x.E.call('ripple_');
+      check('launch with its Listed date already set: the code written into the same row is the same listing (no fresh start), “Live on the market” once', [told(x, /isn’t the listing I tracked/), told(x, /^Live on the market$/)], [0, 1]); }
+    { // a codeless earlier listing marked Removed (not deleted), then a new coded row: its tag is still evidence, so never taken for a launch
+      const x = fresh(d => { d.Listings[1][7] = ''; d.Listings[1][8] = ''; d.Listings[1][3] = 'Active'; d.Sellers = d.Sellers.filter(r0 => r0[0] !== F.CODE); d.Offers = d.Offers.slice(0, 1); });   // (on the market when last seen: only the Removed row says it's another listing)
+      x.E.call('ripple_'); x.raw('Listings')[1][3] = 'Removed'; x.raw('Listings').push([HOME, 'Bonney Lake (Tehaleh)', 700000, 'Active', 'New Owners', '', '', 'NEW-CODE0001', '2026-12-01', '']); x.E.call('ripple_');
+      check('a codeless listing marked Removed, then a new coded row: a fresh start, told once', told(x, /isn’t the listing I tracked/), 1); }
+    { // a Removed row without a code, its city spelled another way, is never a home of its own: the exact-city offer still binds
+      const L0 = F.data().Listings.concat([[HOME, 'Bonney Lake', 600000, 'Removed', '', '', '', '', '2024-03-01', '']]);
+      const rows = [OFFER_HEAD.concat(['', 'Listing']), offer('Cy', 630000).map((c, i) => i === 1 ? HOME + ', Bonney Lake' : i === 18 ? '' : c)], o = Records.offersOn(rows, HOME, L0);
+      check('a codeless Removed row in “Bonney Lake”: no extra home, the exact-city offer counts, nothing unclear', [o.err, o.at, o.odd], ['', [1], []]); }
+    { // two live rows with the same code and Listed date but a different status (or price): never one listing, held and told once
+      const x = fresh(d => { d.Listings[1][8] = '2026-12-01'; const c = d.Listings[1].slice(); c[3] = 'Pending'; d.Listings.push(c); });
+      x.E.call('ripple_'); x.E.call('ripple_');
+      const o = Records.offersOn(x.load('Offers'), HOME, x.tab('Listings')), y = fresh(d => { d.Listings[1][8] = '2026-12-01'; d.Listings.push(d.Listings[1].slice()); }); y.E.call('ripple_'); y.E.call('ripple_');
+      check('the same code and date written twice: alike is one listing; a different status is two that can’t be told apart (held, told once)', [told(x, /same portal code/), o.at.length, /same portal code/.test(o.err || ''), told(y, /same portal code/)], [1, 0, true, 0]); }
+    { // New portal code part way through (its Hub done line written first): the old tag and the new one are the same listing either way
+      const NEW = 'PX-NEWCODE1', nt = Records.tag(['', '', '', '', '', '', '', NEW]);
+      const a = fresh(); a.E.call('ripple_'); a.raw('Hub done').push(['2026-12-06 10:00', 'code:' + HOME, 'listing tag moved', TAG + ' > ' + nt]); a.raw('Sellers').forEach(r0 => { if (r0[0] === F.CODE) r0[0] = NEW; }); a.E.call('ripple_');   // the Sellers code saved, Listings not yet
+      const b = fresh(); b.E.call('ripple_'); b.raw('Hub done').push(['2026-12-06 10:00', 'code:' + HOME, 'listing tag moved', TAG + ' > ' + nt]); b.raw('Listings')[1][7] = NEW; b.raw('Sellers').forEach(r0 => { if (r0[0] === F.CODE) r0[0] = NEW; }); b.raw('Offers')[2][9] = 'Accepted'; b.E.call('ripple_');   // offers not retagged yet
+      check('new portal code part way: the seller row with the new code holds nothing; an offer still tied by the old tag counts (Pending), no fresh start', [told(a, /could be 4242/), told(a, /isn’t the listing I tracked/), told(b, /could be 4242/), told(b, /isn’t the listing I tracked/), b.tab('Listings')[1][3]], [0, 0, 0, 0, 'Pending']); }
+    { // an earlier listing marked Removed without a code, on another Listed date, is evidence: an untied exact-city offer never binds by address
+      const OLDNC = [HOME, 'Bonney Lake (Tehaleh)', 600000, 'Removed', 'Earlier Owners', '', '', '', '2024-03-01', ''];
+      const L1 = F.data().Listings.map((r0, i) => i ? r0.map((c, j) => j === 8 ? '' : c) : r0).concat([OLDNC]), L2 = F.data().Listings.map((r0, i) => i ? r0.map((c, j) => j === 8 ? '2026-12-01' : c) : r0).concat([OLDNC]);
+      const rows = [OFFER_HEAD.concat(['', 'Listing']), ['2024-03-10 09:00', HOME + ', Bonney Lake', 'Earlier Buyers (Old)', '', '', 600000, '', '', '', 'Accepted', '', '', '', '', '', '', '', '', '']];
+      const a = Records.offersOn(rows, HOME, L1), b = Records.offersOn(rows, HOME, L2);
+      const x = fresh(d => { d.Listings[1][3] = 'Active'; d.Listings[1][8] = ''; d.Listings.push(OLDNC.slice()); d.Offers.push(['2024-03-10 09:00', HOME + ', Bonney Lake', 'Earlier Buyers (Old)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '', '', '']); });
+      x.E.call('ripple_'); x.raw('Offers').forEach(r0 => { if (/Old/.test(r0[2])) r0[9] = 'Accepted'; }); x.E.call('ripple_');
+      check('a codeless Removed earlier listing (dated): its untied exact-city offer is unclear (new listing undated) or history (dated after it), never counted; nothing goes Pending', [a.at, a.odd, b.at.length, b.odd, x.tab('Listings')[1][3], told(x, /Under contract/)], [[], [1], 0, [], 'Active', 0]); }
+    { // a Sold listing without a code or a Listed date, deleted, then a new coded row: never taken for a launch
+      const x = fresh(d => { d.Listings[1][7] = ''; d.Listings[1][8] = ''; d.Listings[1][3] = 'Sold'; d.Sellers = d.Sellers.filter(r0 => r0[0] !== F.CODE); d.Offers = d.Offers.slice(0, 1); });
+      x.E.call('ripple_'); x.raw('Listings').splice(1, 1, [HOME, 'Bonney Lake (Tehaleh)', 700000, 'Active', 'New Owners', '', '', 'NEW-CODE0001', '2026-12-01', '']); x.E.call('ripple_');
+      check('a sold codeless undated listing deleted, then a new coded row: a fresh start, told once', told(x, /isn’t the listing I tracked/), 1); }
+    { // a codeless listing deleted and relisted without a code on a new Listed date: the same tag, but another listing: a fresh start
+      const mk = st => fresh(d => { d.Listings[1][7] = ''; d.Listings[1][8] = '2024-03-01'; d.Listings[1][3] = st; d.Sellers = d.Sellers.filter(r0 => r0[0] !== F.CODE); d.Offers = d.Offers.slice(0, 1); });
+      const x = mk('Expired'); x.E.call('ripple_'); x.raw('Listings').splice(1, 1, x.raw('Listings')[1].map((c, j) => j === 8 ? '2026-12-01' : j === 3 ? 'Active' : c)); x.E.call('ripple_');
+      const y = mk('Active'); y.E.call('ripple_'); y.raw('Listings')[1][8] = '2024-03-02'; y.E.call('ripple_');   // a Listed date corrected on the listing still on the market
+      check('a codeless listing off the market, relisted on a new Listed date: a fresh start, told once; a date corrected while it’s on the market is the same listing', [told(x, /isn’t the listing I tracked/), told(y, /isn’t the listing I tracked/)], [1, 0]); }
+    { // an old untied deal re-saved after the relisting (Updated is new; its contract date is old): never this listing's
+      const x = fresh(d => { d.Listings[1][3] = 'Active'; d.Listings[1][8] = '2026-12-01'; d.Offers = d.Offers.slice(0, 1); });
+      x.E.call('ripple_'); x.raw('Deals').push(['2026-12-10', HOME + ', Bonney Lake', 'List', 'Pending', 600000, '', '', '2024-03-12', '', '']); x.E.call('ripple_'); x.E.call('ripple_');
+      check('an old deal re-saved (contract date before the Listed date): not this listing’s, held and told once, nothing goes Pending', [x.tab('Listings')[1][3], told(x, /Under contract/), told(x, /could be 4242/), x.E.call('pageStatus_', '4242').label], ['Active', 0, 1, 'For sale']); }
+    { // a screen address that's a shorter form of only a Removed listing: "no listing", never "use the whole address"
+      const o = Records.offersOn([OFFER_HEAD.concat(['', 'Listing'])], '4242 Practice Ln', [F.data().Listings[0], [HOME, 'Bonney Lake (Tehaleh)', 600000, 'Removed', '', '', '', 'OLD-CODE0001', '2024-03-01', '']]);
+      check('only a Removed listing has more to the address: the error says there’s no listing', /no listing for 4242 Practice Ln/.test(o.err), true); }
+    { // a "listing tag moved" line for another home never speaks for this one
+      const x = fresh(); x.E.call('ripple_'); const nt = Records.tag(['', '', '', '', '', '', '', 'PX-HAND0001']);
+      x.raw('Hub done').push(['2026-12-06 10:00', 'code:9999 Other St, Tacoma', 'listing tag moved', TAG + ' > ' + nt]); x.raw('Listings')[1][7] = 'PX-HAND0001'; x.raw('Sellers').forEach(r0 => { if (r0[0] === F.CODE) r0[0] = 'PX-HAND0001'; }); x.E.call('ripple_');
+      check('a tag-moved line naming another home: this listing still starts fresh, told once', told(x, /isn’t the listing I tracked last time/), 1); }
+    { // never taken for a launch: an earlier listing without a code that's still on the tab, or one that was listed (dated) and then deleted
+      const mk = () => fresh(d => { d.Listings[1][7] = ''; d.Listings[1][3] = 'Sold'; d.Listings[1][8] = '2024-03-01'; d.Sellers = d.Sellers.filter(r0 => r0[0] !== F.CODE); d.Offers = d.Offers.slice(0, 1); });
+      const NEWROW = [HOME, 'Bonney Lake (Tehaleh)', 700000, 'Active', 'New Owners', 'https://homes.ranchpnw.com/4242-new', '', 'NEW-CODE0001', '2026-12-01', ''];
+      const kept = mk(); kept.raw('Listings')[1][8] = ''; kept.E.call('ripple_'); kept.raw('Listings').push(NEWROW.slice()); kept.E.call('ripple_');   // (no Listed date: only its tag still on the tab says it's another listing)
+      const del = mk(); del.E.call('ripple_'); del.raw('Listings').splice(1, 1, NEWROW.slice()); del.E.call('ripple_');
+      check('a new coded row after a codeless listing (kept on the tab, or dated and deleted): a fresh start, told once, never compared', [told(kept, /isn’t the listing I tracked/), told(del, /isn’t the listing I tracked/)], [1, 1]); }
+    { // a Removed copy of the live row (the same code, or no code) is set aside: never a second listing, never "the same portal code"
+      const L0 = F.data().Listings, cp = L0[1].slice(), nc = L0[1].slice(); cp[3] = 'Removed'; nc[3] = 'Removed'; nc[7] = '';
+      const rows = [OFFER_HEAD.concat(['', 'Listing']), offer('Ana', 640000), offer('Cy', 630000).map((c, i) => i === 1 ? HOME + ', Bonney Lake' : i === 18 ? '' : c)];
+      const a1 = Records.offersOn(rows, HOME, L0.concat([cp])), a2 = Records.offersOn(rows, HOME, L0.concat([nc]));
+      const Ld = L0.map((r0, i) => i ? r0.map((c, j) => j === 8 ? '2026-12-01' : c) : r0), nu = nc.slice(); nu[8] = ''; const a3 = Records.offersOn(rows, HOME, Ld.concat([nu]));   // no Listed date on the Removed one: nothing says it's another listing
+      const sp = cp.slice(); sp[1] = 'Bonney Lake'; const a4 = Records.offersOn(rows, HOME, L0.concat([sp]));   // the same code under the city spelled another way (Chris fixed the city on a new row)
+      check('a Removed copy (same code in any spelling, or no code, or no code and no Listed date): no hold, the tied and the exact-city offers count as before', [a1.err, a1.at, a2.err, a2.at, a3.err, a3.at, a4.err, a4.at], ['', [1, 2], '', [1, 2], '', [1, 2], '', [1, 2]]); }
+    { // both without a code: a Removed row on an earlier Listed date says the home was listed before; an untied exact-city offer is unclear
+      const L1 = [F.data().Listings[0], [HOME, 'Bonney Lake (Tehaleh)', 650000, 'Active', '', '', '', '', '2026-11-01', ''], [HOME, 'Bonney Lake (Tehaleh)', 600000, 'Removed', '', '', '', '', '2026-03-01', '']];
+      const o = Records.offersOn([OFFER_HEAD.concat(['', 'Listing']), ['2026-11-05 09:00', HOME + ', Bonney Lake', 'Some Buyers', '', '', 640000, '', '', '', 'Received', '', '', '', '', '', '', '', '', '']], HOME, L1);
+      const L2 = F.data().Listings.map((r0, i) => i ? r0.map((c, j) => j === 8 ? '2026-11-01' : c) : r0).concat([[HOME, 'Bonney Lake', 600000, 'Removed', '', '', '', F.CODE, '2026-03-01', '']]);   // the same code kept, the city spelled another way
+      const o2 = Records.offersOn([OFFER_HEAD.concat(['', 'Listing']), ['2026-11-05 09:00', HOME + ', Bonney Lake', 'Some Buyers', '', '', 640000, '', '', '', 'Received', '', '', '', '', '', '', '', '', '']], HOME, L2);
+      check('codeless now and before, or the same code under another spelling (Removed, another Listed date): the untied exact-city offer is never bound by address', [o.at, o.odd, o2.at, o2.odd], [[], [1], [], [1]]); }
+    { // an earlier listing (Removed, no code, another Listed date): its Mutual acceptance line never stands in for the new listing's
+      const x = fresh(d => { d.Listings[1][3] = 'Active'; d.Listings[1][8] = '2026-12-01'; d.Listings.push([HOME, 'Bonney Lake (Tehaleh)', 600000, 'Removed', '', '', '', '', '2024-03-01', '']); d['Seller timeline'].push(['2024-04-01', HOME, 'Mutual acceptance', '', 'Done']); });
+      x.E.call('ripple_'); x.raw('Offers')[1][9] = 'Accepted'; x.E.call('ripple_');
+      check('earlier listing on the tab as a codeless Removed row: the new listing gets its own Mutual acceptance line', [x.tab('Listings')[1][3], x.tab('Seller timeline').slice(1).filter(r0 => /Mutual/.test(r0[2])).length], ['Pending', 2]); }
+    { // launch by copying the row: the codeless row kept as Removed, a coded copy (same Listed date) goes Active: the same listing
+      const SR = F.data().Sellers.filter(r0 => r0[0] === F.CODE)[0], x = fresh(d => { d.Listings[1][7] = ''; d.Listings[1][8] = '2026-11-19'; d.Sellers = d.Sellers.filter(r0 => r0[0] !== F.CODE); d.Offers = d.Offers.slice(0, 1); });
+      x.E.call('ripple_'); x.E.call('ripple_'); const cp = x.raw('Listings')[1].slice(); x.raw('Listings')[1][3] = 'Removed'; cp[7] = F.CODE; cp[3] = 'Active'; x.raw('Listings').push(cp); x.raw('Sellers').push(SR.slice()); x.E.call('ripple_');
+      check('launch on a copy of the row (the codeless one Removed, same Listed date): the same listing, “Live on the market” once', [told(x, /isn’t the listing I tracked/), told(x, /^Live on the market$/)], [0, 1]); }
+    { // a Sellers row with a portal code no listing has (a deleted listing's, or one not in Listings yet) never holds the listing
+      const x = fresh(d => { d.Sellers.push(['ZZ-UNKNOWN01', 'Someone Else', HOME, '', '', 'Active', '', '', 'someone@example.invalid', '']); });
+      x.E.call('ripple_'); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_');
+      check('a Sellers row with an unknown portal code: no hold, the listing moves (Pending)', [told(x, /could be 4242/), x.tab('Listings')[1][3]], [0, 'Pending']); }
+    { // a portal code changed by hand in the Sheet (no Office move written): the ripple starts fresh and says so; the old ties wait for Chris
+      const x = fresh(); x.E.call('ripple_'); x.raw('Listings')[1][7] = 'PX-HAND0001'; x.raw('Sellers').forEach(r0 => { if (r0[0] === F.CODE) r0[0] = 'PX-HAND0001'; }); x.raw('Offers')[2][9] = 'Accepted'; x.E.call('ripple_'); x.E.call('ripple_');
+      const o = Records.offersOn(x.load('Offers'), HOME, x.tab('Listings'));
+      check('code changed by hand: a fresh start told once, nothing goes Pending, and the old ties are unclear until tied', [told(x, /isn’t the listing I tracked last time/), x.tab('Listings')[1][3], told(x, /Under contract/), o.at.length, o.odd.length > 0], [1, 'Ready for review', 0, 0, true]); }
+    { // no evidence of an earlier listing (listed once now): an untied offer with the exact city, dated before the Listed date, is unclear
+      const x = fresh(d => { d.Listings[1][3] = 'Active'; d.Listings[1][8] = '2026-12-01'; d.Offers.push(['2024-03-10 09:00', HOME + ', Bonney Lake', 'Earlier Buyers (Old)', '', '', 600000, '', '', '', 'Received', '', '', '', '', '', '', '', '', '']); });
+      x.E.call('ripple_'); x.raw('Offers').forEach(r0 => { if (/Old/.test(r0[2])) r0[9] = 'Accepted'; }); x.E.call('ripple_');
+      const xr = x.load('Offers'), o = Records.offersOn(xr, HOME, x.tab('Listings')), old = xr.findIndex(r0 => /Old/.test(r0[2]));
+      check('untied, exact city, dated before the Listed date: unclear (tie-able), never counted, nothing moves, the page stays For sale', [o.at.indexOf(old), o.tie.indexOf(old) >= 0, x.tab('Listings')[1][3], told(x, /Under contract/), told(x, /could be 4242/), x.E.call('pageStatus_', '4242').label], [-1, true, 'Active', 0, 1, 'For sale']); }
     { // the same address listed again after the memory tracked the earlier listing: a fresh start, never compared with its past
       const x = fresh(); x.E.call('ripple_'); const xr = x.load('Offers'); x.call({ kind: 'offer', address: HOME, accept: x.ref('Offers', xr, 2), seen: on(xr).map(i => x.ref('Offers', xr, i)), opId: id() }); x.E.call('ripple_');
       x.raw('Listings')[1][3] = 'Sold'; x.E.call('ripple_');
       x.raw('Listings').push([HOME, 'Bonney Lake (Tehaleh)', 700000, 'Active', 'New Owners', 'https://homes.ranchpnw.com/4242-new', '', 'NEW-CODE0001', '2026-12-06', '']);
       x.E.call('ripple_'); x.E.call('ripple_');
-      check('relisted after tracking: the new listing starts fresh (told once that it was listed again), stays Active, and no “Back on the market” from the old one’s past', [told(x, /was listed again \(a new Listings row\), so I started fresh/), x.tab('Listings').slice(-1)[0][3], x.tab('Seller timeline').slice(1).filter(r0 => /Back on the market/.test(r0[2])).length], [1, 'Active', 0]); }
+      check('relisted after tracking: the new listing starts fresh (told once that it was listed again), stays Active, and no “Back on the market” from the old one’s past', [told(x, /isn’t the listing I tracked last time \(a new Listings row, or a portal code changed outside the Office\), so I started fresh/), x.tab('Listings').slice(-1)[0][3], x.tab('Seller timeline').slice(1).filter(r0 => /Back on the market/.test(r0[2])).length], [1, 'Active', 0]); }
     { // Chris ties an unclear offer, one at a time; never over another tie, never a stale listing, never an offer that isn't shown as unclear
       const x = fresh(BL); const xr = x.load('Offers'), L0 = x.tab('Listings'), o = Records.offersOn(xr, HOME, L0);
       const tie = (i, tag, extra) => x.call(Object.assign({ kind: 'bind', address: HOME, ref: x.ref('Offers', xr, i), tag: tag, opId: id() }, extra || {}));

@@ -593,7 +593,7 @@ async function tieFor(addr, tab, col) { addr = String(addr || '').trim(); if (!l
     if (!t) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range: `${tab}!${col}1`, values: [['Listing']] }); else if (!/^listing$/i.test(t)) return '';
     return addr + ' · ' + cur; } catch (e) { return ''; } }
 function offersFor(a) { const tab = [[]].concat((S.sheet && S.sheet.offers) || []); return Records.offersOn(tab, a, (S.sheet && S.sheet.listings) || []).at.map(i => tab[i]); }
-function listings() { const rows = (S.sheet && S.sheet.listings || []).filter(r => r[0] && r[0] !== 'Address' && !/^removed$/i.test(r[3] || '')), last = {}; rows.forEach(r => { last[hk(r[0]) || r[0]] = r; });   // one row per home: a re-entered row replaces the older one
+function listings() { const rows = (S.sheet && S.sheet.listings || []).filter(r => r[0] && r[0] !== 'Address' && !/removed/i.test(r[3] || '')), last = {}; rows.forEach(r => { last[hk(r[0]) || r[0]] = r; });   // one row per home: a re-entered row replaces the older one
   return rows.filter(r => last[hk(r[0]) || r[0]] === r).map(r => ({ address: r[0], city: r[1], price: r[2], status: r[3] || 'Active', sellers: r[4], page: r[5], desk: r[6], code: r[7], listed: toDate(r[8]), photo: r[9] })); }
 function deals() { return latestBy(S.sheet && S.sheet.deals, 1).map(r => ({ row: r, address: r[1], side: r[2], status: r[3], price: Number(String(r[4]).replace(/[^\d.]/g, '')) || 0, pct: Number(String(r[5]).replace(/[^\d.]/g, '')) || 0, gci: Number(String(r[6]).replace(/[^\d.]/g, '')) || 0, contract: toDate(r[7]), closing: toDate(r[8]), notes: r[9] })); }
 /* ---------- TC shadow mode: what the TC would have done, side by side with what happened. Nothing here sends. ---------- */
@@ -1603,7 +1603,7 @@ const STAGES = [['ready', 'Getting ready'], ['live', 'Live'], ['contract', 'Unde
 function stageOf(a) {
   const l = listings().find(x => hk(x.address) === hk(a)) || { address: a }, st = String(l.status || ''), L = (S.sheet && S.sheet.listings) || [], tab = [[]].concat((S.sheet && S.sheet.offers) || []);
   // R6: an offer or deal counts only when it's bound to this listing (the engine's rule: its tie, or its whole address and city for a home listed once)
-  const d = deals().filter(x => hk(x.address) === hk(a) && Records.counts(L, a, x.address, Records.tagIn((x.row || [x.address, x.notes]).join(' ')))).slice(-1)[0], acc = Records.offersOn(tab, a, L).at.map(i => tab[i]).find(offerAccepted);
+  const d = deals().filter(x => hk(x.address) === hk(a) && Records.counts(L, a, x.address, Records.tagIn((x.row || [x.address, x.notes]).join(' ')), Records.dealDay(x.row || []))).slice(-1)[0], acc = Records.offersOn(tab, a, L).at.map(i => tab[i]).find(offerAccepted);
   if (/sold|closed/i.test(st) || (d && /closed|sold/i.test(d.status || ''))) return { key: 'closed', label: 'Closed', since: d && d.closing };
   if (acc || /pending|contract/i.test(st) || (d && /pending|contract|mutual/i.test(d.status || ''))) return { key: 'contract', label: 'Under contract', since: (d && d.contract) || (acc && toDate(acc[0])), closing: d && d.closing };
   if (l.page && /active|live|coming soon|for sale/i.test(st)) return { key: 'live', label: /coming soon/i.test(st) ? 'Coming soon' : 'Live', since: l.listed };
@@ -1786,7 +1786,7 @@ const ST_LIVE = /^(active|live|for sale)$/i, ST_CONTRACT = /^(pending|pending (i
   ST_CLOSED = /^(sold|closed)$/i, ST_BEFORE = /^(|preparing|coming soon|pre-?listing|draft)$/i, ST_OFF = /cancel|terminat|fail|withdr|expir|hold|back on market|\b(not|no|unconfirmed|unclear|awaiting|waiting)\b/i;
 function kitStage(a, city) {
   const want = homeKey(a), c = cityKey(city), norm = v => String(v || '').trim().replace(/\s+/g, ' '), chk = why => ({ key: 'check', why });
-  const raw = ((S.sheet && S.sheet.listings) || []).filter(r => r[0] && r[0] !== 'Address' && !/^removed$/i.test(norm(r[3])));
+  const raw = ((S.sheet && S.sheet.listings) || []).filter(r => r[0] && r[0] !== 'Address' && !/removed/i.test(norm(r[3])));
   const home = want ? raw.filter(r => homeKey(r[0]) === want) : [], mine = c ? home.filter(r => r[1] && cityKey(r[1]) === c) : [];
   if (!home.length) return { key: 'ready', why: 'No Listings row for this exact address' };
   if (!c || !mine.length) return chk('The Listings row for this address has no city that matches');
@@ -2661,6 +2661,7 @@ document.addEventListener('click', async e => {
       const was = Records.tag(['', '', '', '', '', '', '', old]), now = Records.tag(['', '', '', '', '', '', '', code]), retag = [];
       for (const [tab, cols] of [['Offers', 'S'], ['Deals', 'ABCDEFGHIJK']]) { let v = []; try { v = (await tool('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: `'${tab}'!${cols[0]}1:${cols[cols.length - 1]}2000` })).values || []; } catch (e) { if (tab === 'Offers' && !/grid|exceeds|out of range/i.test(e.message || String(e))) throw e; }   // a grid that ends before S has no ties
         for (let i = 1; i < v.length; i++) (v[i] || []).forEach((c, j) => { if (Records.tagIn(c) === was) retag.push([`'${tab}'!${cols[j]}${i + 1}`, String(c).replace(new RegExp(was, 'ig'), now)]); }); }
+      await append('Hub done', [[nowStamp(), 'code:' + ad, 'listing tag moved', was + ' > ' + now]]);   // the engine's proof this is the same listing under a new code (written first; without it a new tag is a fresh start)
       for (const range of plan) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range, values: [[code]] });
       for (const [range, value] of retag) await tool('Google Sheets', 'update_values', { spreadsheetId: SHEET, range, values: [[value]] });
       l.code = code; await loadSheet(); render(); deskView(ad); toast('New code saved. The old link no longer opens their portal. Nothing was sent to them.'); }

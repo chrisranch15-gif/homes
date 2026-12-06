@@ -203,9 +203,9 @@ function pageStatus_(page) {
   const row = vals('Listings').filter(r => !/removed/i.test(String(r[3] || '')) && String(r[5] || '').replace(/\/+$/, '').split('/').pop().replace(/\.html$/i, '').toLowerCase() === page).pop();
   let stage = 'live', label = '';
   if (row) { const k = homeKey_(row[0]), st = String(row[3] || ''), all = (recIdentity_(vals('Listings'))[k] || {}).all || [], me = recHomes_([row])[0], h = (x => x && x.c.length ? x : null)(me && recSame_(all, me)), tag = recTag_(row),
-      mine = (s, tg) => { const o = !!h && homeKey_(s) === k ? recOwner_(all, String(s || ''), tg || '') : {}; return o.h === h && o.tag === tag; };   // R6: only rows bound to this page's own listing (never a neighbor's, or an earlier listing's of this home)
-    const acc = vals('Offers').some(r => mine(r[1], recTagIn_(r[REC_TABS.Offers.bind - 1])) && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || '')));
-    const d = vals('Deals').filter(r => mine(r[1], recTagIn_(r.join(' ')))).pop(), ds = d ? String(d[3] || '') : '';
+      mine = (s, tg, when) => { const o = !!h && homeKey_(s) === k ? recOwner_(all, String(s || ''), tg || '') : {}; return o.h === h && o.tag === tag && (!!tg || !recBefore_(h, tag, when)); };   // R6: only rows bound to this page's own listing (never a neighbor's, or an earlier listing's of this home)
+    const acc = vals('Offers').some(r => mine(r[1], recTagIn_(r[REC_TABS.Offers.bind - 1]), r[0]) && /accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || '')));
+    const d = vals('Deals').filter(r => mine(r[1], recTagIn_(r.join(' ')), recDealDay_(r))).pop(), ds = d ? String(d[3] || '') : '';
     if (/sold|closed/i.test(st) || /closed|sold/i.test(ds)) { stage = 'closed'; label = 'Sold'; }
     else if (acc || /pending|contract/i.test(st) || /pending|contract|mutual/i.test(ds)) { stage = 'contract'; label = 'Under contract'; }
     else if (/coming soon/i.test(st)) { stage = 'soon'; label = 'Coming soon'; }
@@ -1540,7 +1540,13 @@ function recWho_(r) { const t = String(r[2] || 'Offer'), m = /\(([^)]+)\)/.exec(
 // its own code. An offer counts for a listing only on a verified binding:
 //  - its Listing cell (Offers S) carries that listing's tag: tied when it was logged from that listing, or by Chris's tap; or
 //  - with no tag, its address names that home's whole street address and exactly its city (", WA" and a ZIP aside; or the City cell's
-//    words outside a bracket, "Bonney Lake (Tehaleh)" also being "Bonney Lake"), and that home was listed only once.
+//    words outside a bracket, "Bonney Lake (Tehaleh)" also being "Bonney Lake"), that home was listed only once, and the offer isn't
+//    dated before the listing's Listed date.
+// A Removed Listings row with its own portal code is still that home's earlier listing (its tag and date stay evidence; it's never on
+// the market); a Removed copy of a live listing (its tag, in any spelling) is set aside, and one without a code only marks its tag as once
+// there (old); either one on another Listed date says the home was listed before (prior), so no untied row binds by its address alone. A tag
+// that names no listing at all (its row deleted, or a code changed by hand) is never read as untied: the row is unclear until Chris
+// ties it.
 // Anything less is a candidate, never a match: an offer without a city, a city that only starts the same ("Bonney Lake Heights"), or a
 // home listed more than once (an old offer at the same address is never the new listing's). A candidate is shown and holds the
 // listing's saves and the ripple until it's tied; nothing is moved for it. Listings rows are one home only when street address and
@@ -1554,9 +1560,10 @@ function recPre_(x, y) { if (x.length > y.length) return false; for (let i = 0; 
 function recPlace_(c) { return c.filter((w, i) => w !== 'wa' && w !== 'usa' && w !== 'us' && !/^\d{5}$/.test(w) && !(/^\d{4}$/.test(w) && /^\d{5}$/.test(c[i - 1] || ''))); }   // city words only: never the state, a ZIP (or the +4 right after it) or the country
 const REC_GONE = /sold|closed|expired|withdrawn|cancel/i;   // a Listings status that is off the market
 function recTagIn_(s) { const m = /\bL-([a-z0-9]{8})\b/i.exec(String(s || '')); return m ? 'L-' + m[1].toLowerCase() : ''; }   // a listing tag written in a cell
-// a Listings row's transaction tag (A address, B city, H portal code): never the portal code itself, which is a sign-in
+// a Listings row's transaction tag (A address, B city, H portal code): never the portal code itself, which is a sign-in. Without a code,
+// its address and city words (", WA" or a ZIP aside, so a respelled city is the same listing)
 function recTag_(r) { r = r || []; const code = String(r[7] || '').trim().toUpperCase();
-  return 'L-' + recFp_([code ? 'code ' + code : 'row ' + recAddr_(r[0]) + ' | ' + recAddr_(r[1])], 1).slice(1, 9).padStart(8, '0'); }
+  return 'L-' + recFp_([code ? 'code ' + code : 'row ' + recAddr_(r[0]) + ' | ' + recPlace_(recTok_(r[1])).join(' ')], 1).slice(1, 9).padStart(8, '0'); }
 // a date cell as yyyy-mm-dd, whether it reads as a Date (the engine) or as the Sheet shows it (the screens); other words as written
 function recDay_(v) { const s = String(v == null ? '' : v).trim(); if (!s) return '';
   const m = !(v instanceof Date) && /^(\d{4})-(\d\d)-(\d\d)(?:[ T]|$)/.exec(s); if (m) return m[1] + '-' + m[2] + '-' + m[3];   // "2026-12-06" or "2026-12-06 14:05" as written, the same in every browser
@@ -1564,17 +1571,24 @@ function recDay_(v) { const s = String(v == null ? '' : v).trim(); if (!s) retur
   return isNaN(d) ? s : d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
 function recCity_(x, y) { const n = Math.min(x.length, y.length); for (let i = 0; i < n; i++) if (x[i] !== y[i]) return false; return true; }   // a row's city agrees when every word matches as far as the shorter goes; a row without one agrees with any (it then binds only where its street address names one home)
 // the Listings tab (A address, B city, D status, H portal code) as homes: { a: street address words, c: city words, names: the city
-// as it may be written (exactly), tags: every listing of it, rows: how many Listings rows it has, dup: two rows share a tag, coded: the
-// tags made from a portal code (the only ones written into a row), day: each listing's Listed date, cur: its listings on the market,
-// last: its latest listing (by Listed date) }
-function recHomes_(listings) { const out = [];
-  (listings || []).forEach(r => { r = r || []; let a = recTok_(r[0]); const w = recTok_(r[1]), c = recPlace_(w), c2 = recPlace_(recTok_(String(r[1] || '').replace(/\([^)]*\)/g, ' ')));
-    if (a.length < 2 || /^address$/i.test(String(r[0]).trim()) || /removed/i.test(String(r[3] || ''))) return;
+// as it may be written (exactly), tags: every listing of it (and Removed ones with their own code), rows: how many listings it has had,
+// dup: two live rows share a tag (the same row written twice, its code, Listed date, status, price and city alike, is one listing), coded: the tags made from
+// a portal code (the only ones written into a row), day: each listing's Listed date, pre: each listing's tag before its code, sig: its row as
+// written, old: the tags of Removed rows without a code, prior: a Removed row on another Listed date (an earlier listing), live: a
+// row not Removed, cur: its listings on the market, last: its latest listing not Removed (by Listed date) }
+function recHomes_(listings) { const out = [], gone = r => /removed/i.test(String((r || [])[3] || ''));   // live rows first: a Removed row is only evidence
+  (listings || []).filter(r => !gone(r)).concat((listings || []).filter(gone)).forEach(r => { r = r || []; let a = recTok_(r[0]); const w = recTok_(r[1]), c = recPlace_(w), c2 = recPlace_(recTok_(String(r[1] || '').replace(/\([^)]*\)/g, ' ')));
+    if (a.length < 2 || /^address$/i.test(String(r[0]).trim())) return;
     [w, c].some(v => v.length && a.length > v.length + 1 && recPre_(v, a.slice(a.length - v.length)) && (a = a.slice(0, a.length - v.length)));   // the city written in the address too, as the City column has it ("…, Bonney Lake, WA") or as its city words
     let h = out.filter(x => x.a.join(' ') === a.join(' ') && x.c.join(' ') === c.join(' '))[0];   // one home per street address and city exactly: a row without its city is never merged into one with a city (or the other way), so it never borrows one
-    if (!h) out.push(h = { a: a, c: c, names: [c, c2].map(v => v.join(' ')).filter((v, i, l) => v && l.indexOf(v) === i), tags: [], rows: 0, dup: false, coded: [], day: {}, cur: [], last: '', at: '' });
-    const tag = recTag_(r), day = recDay_(r[8]); h.rows++; if (String(r[7] || '').trim()) h.coded.push(tag); h.day[tag] = day;
-    if (h.tags.indexOf(tag) < 0) h.tags.push(tag); else h.dup = true; if (!REC_GONE.test(String(r[3] || '')) && h.cur.indexOf(tag) < 0) h.cur.push(tag);
+    const tag = recTag_(r), day = recDay_(r[8]), code = String(r[7] || '').trim(), st = String(r[3] || ''), sig = [st, r[2], r[1]].map(v => String(v || '').trim().toLowerCase()).join('|');
+    const same = gone(r) && (h && h.tags.indexOf(tag) >= 0 ? h : out.filter(x => x.live && x.tags.indexOf(tag) >= 0)[0]);
+    if (same) { if (day && same.day[tag] !== day) same.prior = true; return; }   // a Removed copy of a live listing (its tag): set aside; on another Listed date, evidence of an earlier listing
+    if (gone(r) && !code) { if (h && !Object.keys(h.pre).some(t => h.pre[t] === tag && h.day[t] === day)) { if (h.old.indexOf(tag) < 0) h.old.push(tag); if (day) h.prior = true; } return; }   // a Removed row without a code: never a home of its own; unless it's the live row before its code (same Listed date), evidence of an earlier listing
+    if (!h) out.push(h = { a: a, c: c, names: [c, c2].map(v => v.join(' ')).filter((v, i, l) => v && l.indexOf(v) === i), tags: [], rows: 0, dup: false, coded: [], day: {}, pre: {}, sig: {}, old: [], prior: false, live: false, cur: [], last: '', at: '' });
+    if (gone(r)) { h.tags.push(tag); h.rows++; h.coded.push(tag); h.day[tag] = day; return; }   // an earlier listing with its own code
+    if (h.tags.indexOf(tag) < 0) { h.tags.push(tag); h.rows++; if (code) h.coded.push(tag); h.day[tag] = day; h.pre[tag] = recTag_([r[0], r[1]]); h.sig[tag] = sig; } else if (!(code && day && h.day[tag] === day && h.sig[tag] === sig)) h.dup = true;   // the same row written twice (code, Listed date, status, price and city all alike) is one listing
+    h.live = true; if (!REC_GONE.test(st) && h.cur.indexOf(tag) < 0) h.cur.push(tag);
     if (!h.last || day >= h.at) { h.last = tag; h.at = day; } });   // the latest Listed date (a row without one counts as the oldest; a tie goes to the lower row)
   return out; }
 // the listing a home is now: its one listing on the market, or its last one when none is; '' when two are on the market
@@ -1585,18 +1599,23 @@ function recOwner_(homes, s, tag) { const t = recTok_(s); if (t.length < 2) retu
   let st = homes.filter(h => recPre_(h.a, t) && t[h.a.length] !== 'unit'); const top = Math.max.apply(null, [0].concat(st.map(h => h.a.length))); st = st.filter(h => h.a.length === top);
   const oc = h => recPlace_(t.slice(h.a.length)).join(' '), fit = h => !oc(h) || h.names.some(n => recCity_(n.split(' '), oc(h).split(' ')));   // nothing after the street, or a city that agrees
   const b = recNamed_(homes, tag);   // tied to a listing: that one, when the row's own address doesn't say otherwise
-  if (b.length) return b.length === 1 && !b[0].dup && st.indexOf(b[0]) >= 0 && fit(b[0]) ? { h: b[0], tag: tag } : { cand: b };   // (a tag that names no listing now, after a new portal code say, is read as no tie)
+  if (b.length) return b.length === 1 && !b[0].dup && st.indexOf(b[0]) >= 0 && fit(b[0]) ? { h: b[0], tag: tag } : { cand: b };
+  if (tag) { const c = st.filter(fit); return c.length ? { cand: c } : {}; }   // a tag no listing has now is never read as untied: the homes it could be, never a match
   const exact = st.filter(h => oc(h) && h.names.indexOf(oc(h)) >= 0);
-  if (exact.length === 1 && exact[0].rows === 1) return { h: exact[0], tag: exact[0].tags[0] };
+  if (exact.length === 1 && exact[0].rows === 1 && !exact[0].prior && !exact[0].dup) return { h: exact[0], tag: exact[0].tags[0] };
   const cand = st.filter(h => exact.indexOf(h) >= 0 || !h.c.length || fit(h));   // no city, or one that only starts the same
   return cand.length ? { cand: cand } : {}; }
 // the homes a listing tag names; none for a tag no listing has now
 function recNamed_(homes, tag) { return tag ? homes.filter(h => h.tags.indexOf(tag) >= 0) : []; }
-// an untied row (when: its date) received before the listing it could be was listed, at a home listed more than once: an earlier listing's
-function recEarlier_(h, cur, when) { const d = h && h.rows > 1 ? h.day[cur] : '', w = recDay_(when); return !!(d && /^\d{4}-\d\d-\d\d$/.test(d) && /^\d{4}-\d\d-\d\d$/.test(w) && w < d); }
+// a row (when: its date) dated before listing cur of home h was listed
+function recBefore_(h, cur, when) { const d = h ? h.day[cur] : '', w = recDay_(when); return !!(d && /^\d{4}-\d\d-\d\d$/.test(d) && /^\d{4}-\d\d-\d\d$/.test(w) && w < d); }
+// an untied row received before the listing it could be was listed, at a home listed more than once: an earlier listing's
+function recEarlier_(h, cur, when) { return !!h && (h.rows > 1 || h.prior) && recBefore_(h, cur, when); }
+// a Deals row's date for that rule: the earliest of Updated, Contract date and Closing date (a re-saved old deal keeps its contract date)
+function recDealDay_(r) { return [(r || [])[0], (r || [])[7], (r || [])[8]].map(recDay_).filter(d => /^\d{4}-\d\d-\d\d$/.test(d)).sort()[0] || ''; }
 // the listing a screen shows, from its own Listings address (and city, when it gives one): { h } or { amb: [homes] } or {}
 function recListing_(homes, address) { const t = recTok_(address);
-  let st = homes.filter(h => recPre_(h.a, t) && t[h.a.length] !== 'unit'); const top = Math.max.apply(null, [0].concat(st.map(h => h.a.length))); st = st.filter(h => h.a.length === top);
+  let st = homes.filter(h => h.live && recPre_(h.a, t) && t[h.a.length] !== 'unit'); const top = Math.max.apply(null, [0].concat(st.map(h => h.a.length))); st = st.filter(h => h.a.length === top);
   const sc = h => recPlace_(t.slice(h.a.length)).join(' '), named = st.filter(h => sc(h) && h.names.indexOf(sc(h)) >= 0), use = named.length ? named : st.filter(h => !sc(h));
   return use.length === 1 ? { h: use[0] } : use.length ? { amb: use } : {}; }
 // the offers that count for a listing (rows: the Offers tab with its header): { at, odd, tie } row indexes, cur (the listing's tag,
@@ -1607,7 +1626,7 @@ function recOffersOn_(rows, address, listings) { const homes = recHomes_(listing
   if (want.amb) return { at: [], odd: [], err: want.amb.some(h => !h.c.length) ? 'A Listings row for ' + A + ' has no city, so I can’t tell which listing it is. Add the city (or remove the extra row) in the Listings tab, then refresh.'
     : 'More than one listing matches ' + A + '. Make the addresses in the Listings tab tell them apart (unit or city), then refresh.' };
   const t0 = recTok_(address), at = [], odd = [], live = r => r[1] && !/withdrawn|rejected|expired/i.test(String(r[9] || ''));
-  if (!want.h) { const longer = homes.filter(h => t0.length < h.a.length && recPre_(t0, h.a));   // the screen's address is a shorter form of a listing's
+  if (!want.h) { const longer = homes.filter(h => h.live && t0.length < h.a.length && recPre_(t0, h.a));   // the screen's address is a shorter form of a listing's
     for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || []; if (live(r) && recTok_(r[1])[0] === t0[0]) odd.push(i); }
     return { at: [], odd: odd, err: longer.length ? 'The Listings tab has ' + A + ' with more to its address (direction or unit). Use the whole address here, then refresh.'
       : 'There’s no listing for ' + A + ' in the Listings tab, so no offer can be tied to it. Add it there, then refresh.' }; }
@@ -1617,7 +1636,8 @@ function recOffersOn_(rows, address, listings) { const homes = recHomes_(listing
   if (!cur) return { at: [], odd: [], tie: [], err: 'Two Listings rows for ' + A + ' are on the market. Mark the old one Sold, Withdrawn or Removed, then refresh.' };
   for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || []; if (!live(r)) continue;
     const tg = recTagIn_(r[bi]), o = recOwner_(homes, r[1], tg);
-    if (o.h === L) { if (o.tag === cur) at.push(i); }   // tied to an earlier listing of this home: that listing's history, never this one's
+    if (o.h === L) { if (o.tag !== cur) continue;   // tied to an earlier listing of this home: that listing's history, never this one's
+      if (tg || !recBefore_(L, cur, r[0])) at.push(i); else { odd.push(i); if (can) tie.push(i); } }   // untied and dated before this listing: nothing says it's this one's
     else if (o.cand && o.cand.indexOf(L) >= 0 && !tg && recEarlier_(L, cur, r[0])) continue;   // untied, and received before this listing was listed: an earlier one's
     else if (o.cand ? o.cand.indexOf(L) >= 0 : !o.h && recTok_(r[1])[0] === L.a[0]) { odd.push(i); if (can && recOwner_(homes, r[1], cur).h === L) tie.push(i); } }   // could be this listing's, or has its number and fits none
   const fix = odd.filter(i => tie.indexOf(i) < 0), who = l => l.map(i => recWho_(rows[i])).join(', ');
@@ -1626,8 +1646,8 @@ function recOffersOn_(rows, address, listings) { const homes = recHomes_(listing
     : [tie.length ? 'The Offers tab has ' + who(tie) + ' that I can’t tie to this listing on my own. If they’re this listing’s, tap “Tie to this listing” on each one, then save again.' : '',
       fix.length ? 'The Offers tab has ' + who(fix) + ' under an address that isn’t quite this listing’s. Make it match the Listings tab (unit and city too), then refresh.' : ''].filter(Boolean).join(' ') }; }
 // whether a row (s: its address; tag: a listing tag it carries) counts for the listing a screen shows, by the same rule as the engine
-function recCounts_(listings, address, s, tag) { const homes = recHomes_(listings), want = recListing_(homes, address); if (!want.h || !want.h.c.length) return false;
-  const o = recOwner_(homes, s, tag || ''); return o.h === want.h && o.tag === recLive_(want.h); }
+function recCounts_(listings, address, s, tag, when) { const homes = recHomes_(listings), want = recListing_(homes, address); if (!want.h || !want.h.c.length) return false;
+  const o = recOwner_(homes, s, tag || ''), cur = recLive_(want.h); return o.h === want.h && o.tag === cur && (!!tag || !recBefore_(want.h, cur, when)); }
 // Find the record a screen means. By id when it has one; otherwise the one row whose words are exactly what the screen read.
 function recFind_(tab, rows, ref) {
   const t = REC_TABS[tab]; if (!t || !ref || typeof ref.ver !== 'string' || typeof ref.id !== 'string') return { err: 'changed' };
@@ -2048,9 +2068,19 @@ function freshen_() {
 // one, even when it's the only listing there). all: every home ever listed under the key, so a row is counted for a home only when
 // that home fits it better than any neighbor, past or present.
 const REC_OFF_MARKET = REC_GONE;
-function recIdentity_(listings) { const by = {}, idn = {};
-  (listings || []).forEach(r => { if (!r || !r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]); (by[k] = by[k] || []).push(r.map(v => String(v))); });
-  Object.keys(by).forEach(k => { const on = by[k].filter(r => !REC_OFF_MARKET.test(r[3])), use = on.length ? on : by[k], hs = recHomes_(use), all = recHomes_(by[k]);
+// the tag changes Chris made with the Office's New portal code (Hub done: How "listing tag moved", Subject "L-old > L-new"), followed
+// to the newest: the same listing under a new code, never a new listing. Nothing else counts as one. Kept by short key (Item
+// "code:<address>"), so a line only ever speaks for the home it names: { key: { old tag: newest tag } }.
+function recMoved_(rows) { const by = {}; (rows || []).forEach(r => { const x = /^\s*(L-[a-z0-9]{8})\s*>\s*(L-[a-z0-9]{8})\s*$/i.exec(/^listing tag moved$/i.test(String(r[2] || '').trim()) ? String(r[3] || '') : ''), at = /^code:(.+)$/i.exec(String(r[1] || '').trim());
+  if (x && at) { const m = by[homeKey_(at[1])] = by[homeKey_(at[1])] || {}; m[recTagIn_(x[1])] = recTagIn_(x[2]); } });
+  Object.keys(by).forEach(k => { const m = by[k]; Object.keys(m).forEach(t => { const seen = {}; let v = m[t]; while (m[v] && !seen[v]) { seen[v] = 1; v = m[v]; } m[t] = v; }); }); return by; }
+// a tag as the key's listings know it: itself when a listing (or a Removed one with its code) has it; otherwise the same listing's tag
+// across a New portal code line (old to new, or new to old while the Office is part way through saving it); else unchanged (unclear)
+function recAlias_(d, mv, t) { if (!t || !d || !d.all) return t; const has = x => d.all.some(h => h.tags.indexOf(x) >= 0); if (has(t)) return t;
+  if (mv[t] && has(mv[t])) return mv[t]; const back = Object.keys(mv).filter(x => mv[x] === t && has(x)); return back.length === 1 ? back[0] : t; }
+function recIdentity_(listings) { const by = {}, every = {}, idn = {};   // every: Removed rows too (an earlier listing's tag and date stay evidence)
+  (listings || []).forEach(r => { if (!r || !r[0]) return; const k = homeKey_(r[0]), s = r.map(v => v instanceof Date ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(v)); (every[k] = every[k] || []).push(s); if (!/removed/i.test(r[3])) (by[k] = by[k] || []).push(s); });
+  Object.keys(by).forEach(k => { const on = by[k].filter(r => !REC_OFF_MARKET.test(r[3])), use = on.length ? on : by[k], hs = recHomes_(use), all = recHomes_(every[k]);
     idn[k] = hs.length > 1 ? { amb: use.map(r => r[0] + (r[1] ? ', ' + r[1] : '')).filter((v, i, a) => a.indexOf(v) === i).sort().join('; '), blank: use.filter(r => { const h = recHomes_([r])[0]; return h && !h.c.length && hs.some(x => x.c.length && x.a.join(' ') === h.a.join(' ')); }).map(r => r[0]).filter((v, i, a) => a.indexOf(v) === i).join('; '), quiet: !on.length, all: all }
       : (h => h && (h.cur.length > 1 || h.dup) ? { amb: use.map(r => r[0] + (r[1] ? ', ' + r[1] : '')).filter((v, i, a) => a.indexOf(v) === i).sort().join('; '), twice: !h.dup, dup: h.dup, quiet: !on.length, all: all }   // one home on the market twice (relisted, the old row still Active), or two rows of it that can't be told apart
         : { home: h, now: h ? recLive_(h) : '', coded: !!h && h.coded.indexOf(recLive_(h)) >= 0, quiet: !on.length, all: all, skip: [] })((h => h && h.c.length ? h : null)(hs[0] && recSame_(all, hs[0]))); });   // its own row's city only, never another row's
@@ -2067,7 +2097,7 @@ function recIdNow_(id) { const i = String(id || '').indexOf(', '); return i < 0 
 // its street address): never counted, never ignored; 'no' otherwise (another home's row, or an earlier listing's of this home, and
 // always for a shared key or a home without a whole address).
 function recOwn_(idn, k, s, tag, when) { const d = idn[k]; if (!d || d.amb || !d.home) return 'no'; const w = recOwner_(d.all, String(s || ''), tag || '');
-  if (w.h === d.home) return w.tag === d.now ? 'yes' : 'no';   // a verified binding to this listing; to an earlier listing of this home: that one's history
+  if (w.h === d.home) return w.tag !== d.now ? 'no' : !tag && when && recBefore_(d.home, d.now, when) ? 'unsure' : 'yes';   // a verified binding to this listing (untied, never dated before it); to an earlier listing of this home: that one's history
   if (w.cand && w.cand.indexOf(d.home) >= 0 && !tag && when && recEarlier_(d.home, d.now, when)) return 'no';   // an untied offer received before this listing was listed: an earlier one's
   return (w.cand && w.cand.indexOf(d.home) >= 0) || (!w.h && !w.cand && recShort_(d.home, s)) ? 'unsure' : 'no'; }
 // whether an address is a shorter form of a home's (its street words cut short, before any direction or unit), with or without a city
@@ -2084,9 +2114,9 @@ function ripple_() {
   const now = {}, put = (k, a) => (now[k] = now[k] || { a: a });
   // R6: under a key two different homes on the market share, nothing moves on its own: that key keeps its last state and Chris is told
   // once. A listing row, offer, deal, seller row or timeline line under a key counts for that home only when its whole address fits it.
-  const idn = recIdentity_(get('Listings').slice(1)), own = (k, s, tag, when) => recOwn_(idn, k, s, tag, when), fits = (k, s, tag) => own(k, s, tag) === 'yes', sTag = r => recTagIn_(r.join(' ')) || (String(r[0] || '').trim() ? recTag_(['', '', '', '', '', '', '', r[0]]) : ''), withCity = r => r[0] + (r[1] ? ', ' + r[1] : '');
+  const moved = recMoved_(get('Hub done')), idn = recIdentity_(get('Listings').slice(1)), own = (k, s, tag, when) => recOwn_(idn, k, s, recAlias_(idn[k], moved[k] || {}, tag), when), fits = (k, s, tag) => own(k, s, tag) === 'yes', sTag = r => recTagIn_(r.join(' ')) || (String(r[0] || '').trim() ? recTag_(['', '', '', '', '', '', '', r[0]]) : ''), withCity = r => r[0] + (r[1] ? ', ' + r[1] : '');
   const unsure = {}, doubt = (k, s) => { const l = unsure[k] = unsure[k] || []; if (l.indexOf(String(s)) < 0) l.push(String(s)); };   // a row that could be this home or an earlier one
-  const skip = (k, s, tag) => { const l = idn[k] && idn[k].skip; const w = l && recOwner_(idn[k].all, String(s), tag || ''); if (!l || w.h || (w.cand && w.cand.indexOf(idn[k].home) >= 0) || l.indexOf(String(s)) >= 0) return; l.push(String(s)); };   // another listed home's row (past or present), or an earlier listing's of this home, is just history
+  const skip = (k, s, tag) => { const l = idn[k] && idn[k].skip; const w = l && recOwner_(idn[k].all, String(s), recAlias_(idn[k], moved[k] || {}, tag || '')); if (!l || w.h || (w.cand && w.cand.indexOf(idn[k].home) >= 0) || l.indexOf(String(s)) >= 0) return; l.push(String(s)); };   // another listed home's row (past or present), or an earlier listing's of this home, is just history
   get('Listings').slice(1).forEach(r => { if (!r[0] || /removed/i.test(r[3])) return; const k = homeKey_(r[0]), w = idn[k] && idn[k].home ? own(k, withCity(r), recTag_(r)) : 'yes'; if (w === 'no') return;   // an old neighbor's row
     if (w === 'unsure') doubt(k, withCity(r));
     const o = put(k, String(r[0]));
@@ -2097,15 +2127,14 @@ function ripple_() {
   get('Offers').slice(1).forEach(r => { if (!r[1]) return; const k = homeKey_(r[1]); if (!now[k]) return;
     if (/accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || ''))) { const tg = recTagIn_(r[REC_TABS.Offers.bind - 1]), w = own(k, r[1], tg, r[0]); if (w === 'yes') now[k].accepted = 1; else if (w === 'unsure') doubt(k, r[1]); else skip(k, r[1], tg); } });
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''), a = r[1] || r[0], tg = recTagIn_(r.join(' '));   // a deal is tied by the listing's tag written in any of its cells
-    const w = /closed|sold|pending|contract|mutual/i.test(st) ? own(k, a, tg) : 'yes';
+    const w = /closed|sold|pending|contract|mutual/i.test(st) ? own(k, a, tg, recDealDay_(r)) : 'yes';
     if (w !== 'yes') { if (!/closed|sold/i.test(st)) { if (w === 'unsure') doubt(k, a); else skip(k, a, tg); } return; }   // another home's deal under the same short key (a closed one is just history)
     if (/closed|sold/i.test(st)) now[k].closed = 1; else if (/pending|contract|mutual/i.test(st)) now[k].accepted = 1; });   // one status per home: a deal marked pending counts too
-  get('Sellers').slice(1).forEach(r => { const k = homeKey_(r[2]); if (r[2] && now[k] && !/closed/i.test(String(r[5] || ''))) { const tg = sTag(r), w = own(k, r[2], tg); if (w === 'unsure') doubt(k, r[2]); else if (w === 'no') skip(k, r[2], tg); } });
+  get('Sellers').slice(1).forEach(r => { const k = homeKey_(r[2]); if (r[2] && now[k] && !/closed/i.test(String(r[5] || ''))) { const tg = sTag(r), w = tg && !recNamed_(idn[k].all || [], recAlias_(idn[k], moved[k] || {}, tg)).length ? 'no' : own(k, r[2], tg); if (w === 'unsure') doubt(k, r[2]); else if (w === 'no') skip(k, r[2], tg); } });   // a portal code no listing here has (a deleted listing's, or one not saved to Listings yet) is never this listing's portal row
   get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; const d = idn[k], at = String(r[1] || '') + (r[12] ? ', ' + r[12] : ''), tg = recTagIn_(r.join(' '));
-    // a shoot row (one per short key, the latest shoot) counts when it's bound to this listing (its address and city, or the listing's
-    // tag in it), or, with no tag, when that key has only ever had this one home: a relisting starts fresh (the row as it stood is the
-    // start, never a change), so only a later shoot moves it. Another home's row, or one tagged for an earlier listing, is left alone.
-    const w = d && d.home ? own(k, at, tg) : 'yes'; if (w !== 'yes' && (w === 'no' || d.all.length > 1 || tg)) { skip(k, at || k, tg); return; }
+    // a shoot row (one per short key, the latest shoot) counts only when it's bound to this listing: its whole address and city, or the
+    // listing's tag in it. How many homes a key has had is never evidence; anything else is left alone (a relisting starts fresh).
+    const w = d && d.home ? own(k, at, tg) : 'yes'; if (w !== 'yes') { skip(k, at || k, tg); return; }
     if (r[11]) now[k].appt = String(r[11]); if (/ready|deliver/i.test(r[2])) now[k].photos = 1; });
   Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
   // R6: the memory is kept by each home's whole address (recHomeId_), never by the short key, so a home is only ever compared with its
@@ -2126,11 +2155,11 @@ function ripple_() {
     // its own past only: the entry with this exact identity, or (once, from the memory before identities) the one entry whose address is
     // this home's whole street address. Never a neighbor's, a shorter address's, or this home's under an earlier city.
     const id = recHomeId_(d.home), hit = prev[id] ? id : under.filter(x => prev[x].id && recIdNow_(prev[x].id) === id)[0] || under.filter(x => { const w = !prev[x].id && recOwner_(d.all, prev[x].a); return w && (w.h === d.home || (w.cand && w.cand.length === 1 && w.cand[0] === d.home)); })[0], p = hit ? prev[hit] : {};
-    o.id = id; o.tag = d.now; if (d.skip.length) o.skip = d.skip.slice().sort().join('; ');
+    o.id = id; o.tag = d.now; o.day = d.home.day[d.now] || ''; if (d.skip.length) o.skip = d.skip.slice().sort().join('; ');
     if (hit && !p.id) { snap[id] = o; return; }   // memory from before identities (counted by the short key): this pass only records the home, so nothing moves on the switch-over
     const before = (prev['?' + k] || {}).why;   // last pass this key had no home I could read in full (no city, say)
-    if ((!hit && (under.length || (before && before !== 'quiet'))) || (hit && p.tag && p.tag !== d.now && d.home.tags.indexOf(p.tag) >= 0)) { snap[id] = o;   // another home took the key, or this home was listed again (a new listing is never compared with the old one's past)
-      notes.push([o.a, hit ? o.a + ' was listed again (a new Listings row), so I started fresh for the new listing and didn’t move anything this time. Check its status, seller portal and timeline once' : 'The listing at this address isn’t the one I tracked last time (' + (under.map(x => prev[x].id || prev[x].a).join('; ') || 'an address without its city') + '), so I started fresh for ' + id + ' and didn’t move anything this time. Check its status, seller portal and timeline once, and any earlier home’s too']); return; }
+    if ((!hit && (under.length || (before && before !== 'quiet'))) || (hit && p.tag && p.tag !== d.now && (moved[k] || {})[p.tag] !== d.now && !(p.tag === d.home.pre[d.now] && d.home.tags.indexOf(p.tag) < 0 && d.home.old.indexOf(p.tag) < 0 && 'day' in p && (!p.day || p.day === d.home.day[d.now]) && !p.closed && !REC_GONE.test(p.status || ''))) || (hit && !d.coded && p.tag === d.now && 'day' in p && p.day && d.home.day[d.now] && p.day !== d.home.day[d.now] && (p.closed || REC_GONE.test(p.status || '')))) { snap[id] = o;   // (the same row getting its first portal code, at launch, is the same listing: the Listed date it had, or none, and no Removed row left with its old tag)   // another home took the key, or this home was listed again (a new listing is never compared with the old one's past)
+      notes.push([o.a, hit ? o.a + ' isn’t the listing I tracked last time (a new Listings row, or a portal code changed outside the Office), so I started fresh for it and didn’t move anything this time. Check its status, seller portal and timeline once' : 'The listing at this address isn’t the one I tracked last time (' + (under.map(x => prev[x].id || prev[x].a).join('; ') || 'an address without its city') + '), so I started fresh for ' + id + ' and didn’t move anything this time. Check its status, seller portal and timeline once, and any earlier home’s too']); return; }
     if (unsure[k]) { const why = unsure[k].slice().sort().join('; '), was = (prev['?u' + k] || {}).why; snap['?u' + k] = { why: why }; snap[id] = Object.assign({}, p, { a: o.a, id: id, skip: p.skip });
       if (why !== was) notes.push([o.a, 'A row under ' + why + ' could be ' + o.a + ' or a home listed here before, so I’m not moving ' + o.a + ' on my own. ' + (d.coded ? 'For an offer, tap “Tie to this listing” on it in the Office; for a deal or seller row, add the direction, unit or city, or write this listing’s tag (' + d.now + ') in it' : 'Add its portal code in the Listings tab first (it’s made when you launch), then tie its offers in the Office')]);
       return; }
@@ -2144,7 +2173,7 @@ function ripple_() {
   const listingsSh = ss.getSheetByName('Listings'), lv = listingsSh ? listingsSh.getDataRange().getValues() : [], lRow = k => { for (let i = 1; i < lv.length; i++) if (lv[i][0] && homeKey_(lv[i][0]) === k && !/removed/i.test(lv[i][3]) && fits(k, withCity(lv[i]), recTag_(lv[i]))) return i + 1; return 0; };
   const tl = tab_('Seller timeline', TIMELINE_HEADERS), tlv = tl.getDataRange().getValues(), hasTl = (a, m) => tlv.some(r => { const k = homeKey_(a), d = idn[k], w = homeKey_(r[1]) === k ? own(k, r[1]) : 'no';   // a line already written for this listing: bound to it, or without
     const day = d && d.home && d.home.day[d.now], at = recDay_(r[0]);   // (or written on or after this listing's Listed date, when its key has only ever had this home)
-    return (w === 'yes' || (w === 'unsure' && d && d.home && d.all.length === 1 && (d.home.rows === 1 || (/^\d{4}-\d\d-\d\d$/.test(day || '') && at >= day)))) && new RegExp(m, 'i').test(String(r[2])); });   // its city when its key has only ever had this one home, listed once (never another home's or an earlier listing's line)
+    return (w === 'yes' || (w === 'unsure' && d && d.home && d.all.filter(x => x.live).length === 1 && ((d.home.rows === 1 && !d.home.prior) || (/^\d{4}-\d\d-\d\d$/.test(day || '') && at >= day)))) && new RegExp(m, 'i').test(String(r[2])); });   // its city when its key has only ever had this one home, listed once (never another home's or an earlier listing's line)
   pairs.forEach(({ k, id, o, p }) => { const a = o.a, sr = sRow(k), lr = lRow(k);   // task and notice keys use the home's identity
     if (o.pending && !p.pending && !o.closed) {                                   // offer accepted, or marked pending anywhere
       const where = ['Office and Desk'];

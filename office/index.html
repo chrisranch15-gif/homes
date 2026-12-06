@@ -9,16 +9,16 @@
      Source: source/office/homes-redirect.html, copied to office/index.html by source/office/ship.sh. -->
 <script>
 (function () {
-  // Forget what the old Office copy kept on this site. Its keys all start "ranch.", but so do listing-page and
-  // portal keys (ranch.v, ranch.seller.code, ranch.buyer.code, ranch.prepopen, ranch.by), so only the Office's own names go.
-  var EXACT = ['officeKey', 'sheet', 'inbox', 'bounces', 'theme', 'done', 'doneq', 'doneq.bad'];
-  var PREFIX = ['done.', 'doneq.op.', 'photosend.', 'draft.'];
+  // Forget the old Office's key and caches on this site. Listing-page and portal keys also start "ranch." (ranch.v,
+  // ranch.seller.code, ranch.buyer.code, ranch.prepopen, ranch.by), so only the Office's own names go. Work not yet sent
+  // (ranch.doneq, ranch.doneq.bad, ranch.doneq.op.*, ranch.draft.*) is kept, never deleted.
+  var EXACT = ['ranch.officeKey', 'ranch.sheet', 'ranch.inbox', 'ranch.bounces', 'ranch.theme', 'ranch.done', 'ranch.socdrafts', 'ranch.socsched'];
+  var PREFIX = ['ranch.done.', 'ranch.photosend.', 'imp:'];
   try {
     var s = window.localStorage, gone = [];
     for (var i = 0; i < s.length; i++) {
-      var k = s.key(i); if (!k || k.indexOf('ranch.') !== 0) continue;
-      var n = k.slice(6), hit = EXACT.indexOf(n) >= 0;
-      for (var j = 0; !hit && j < PREFIX.length; j++) hit = n.indexOf(PREFIX[j]) === 0;
+      var k = s.key(i), hit = !!k && EXACT.indexOf(k) >= 0;
+      for (var j = 0; k && !hit && j < PREFIX.length; j++) hit = k.indexOf(PREFIX[j]) === 0;
       if (hit) gone.push(k);
     }
     for (var g = 0; g < gone.length; g++) s.removeItem(gone[g]);

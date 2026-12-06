@@ -82,12 +82,14 @@ done
 node -e "new Function(require('fs').readFileSync('$HOMES/source/apps-script/Code.gs','utf8'))" || { echo "SCRIPT ERROR in Code.gs"; exit 1; }
 # Open the built Office and Desk in a real browser: a page that errors or comes up blank never ships
 OPEN=(/home/claude/app/index.html "$STAGE/office/index.html"); [ -f "$STAGE/hub/index.html" ] && OPEN+=("$STAGE/hub/index.html")
+python3 "$HOMES/source/checks/test_office_redirect.py" --ship >/dev/null || { echo "NOT SHIPPING: homes.ranchpnw.com/office redirect check failed (python3 source/checks/test_office_redirect.py)"; exit 1; }
 python3 "$HOMES/source/checks/open_check.py" "${OPEN[@]}" || { echo "NOT SHIPPING: a page did not open (the Office and Desk pages were not changed)"; exit 1; }
 
 # Every check passed: now, and only now, put the built pages in place
 cp "$HOMES/source/office/homes-redirect.html" "$HOMES/office/index.html"
 cp "$STAGE/office/index.html" "$OFFICE/index.html"
 cp "$STAGE/office/desk/index.html" "$OFFICE/desk/index.html"
+cp "$HOMES/source/office/stories.html" "$OFFICE/stories.html"   # the stories intake lives on office.ranchpnw.com, next to the key
 [ -f "$STAGE/hub/index.html" ] && cp "$STAGE/hub/index.html" /home/claude/hub/index.html
 cp "$HOMES/source/office/thumb.jpg" "$OFFICE/thumb.jpg"; cp "$HOMES/source/office/thumb.jpg" /home/claude/hub/thumb.jpg 2>/dev/null || true
 rm -rf "$STAGE"

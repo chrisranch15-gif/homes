@@ -1593,7 +1593,7 @@ function dictateMode(o) {   // pure: 'button' only when speech is verified to st
   if (o.hasAvailable && o.hasLocal && o.status === 'available') return 'button';
   return o.remoteAllowed === true ? 'button' : 'tip';   // remote speech: off unless Chris decides otherwise (not in any screen)
 }
-const DICT_HERE = () => !!S.officeMode;   // office.ranchpnw.com and homes.ranchpnw.com/office listen; the claude.ai copy shows the keyboard tip
+const DICT_HERE = () => !!S.officeMode;   // office.ranchpnw.com listens; the claude.ai copy shows the keyboard tip
 const DICT = { rec: null, field: null, wrap: null, st: null, pending: '', lost: [], msg: '', off: false, timer: 0, avail: '', next: null, seq: 0 };
 const DICT_LANG = 'en-US';
 const DICT_REMOTE_SPEECH_ALLOWED = false;   // Chris's decision alone, not in any screen: true would let browsers that send audio to their own servers show the button
@@ -2461,7 +2461,7 @@ async function prepSheet(a, keep) {
   if (!keep) sheet(`<p class="date">${esc(a)}</p><h3>Seller checklist</h3><p class="s">Loading…</p>`);
   let all;
   try { PREPLIST = PREPLIST || await loadPrepList(); all = (await eng({ op: 'prep' })).sellers; }
-  catch (e) { return sheet(`<p class="date">${esc(a)}</p><h3>Seller checklist</h3><p class="s" style="margin:-4px 0 16px">${/locked/.test(e.message) ? 'This opens in The Office at homes.ranchpnw.com/office, where your engine key is saved.' : 'Couldn’t load it — ' + esc(e.message)}</p><div class="acts"><button class="pill ghost" data-act="close">Done</button></div>`); }
+  catch (e) { return sheet(`<p class="date">${esc(a)}</p><h3>Seller checklist</h3><p class="s" style="margin:-4px 0 16px">${/locked/.test(e.message) ? 'This opens in The Office at office.ranchpnw.com, where your engine key is saved.' : 'Couldn’t load it — ' + esc(e.message)}</p><div class="acts"><button class="pill ghost" data-act="close">Done</button></div>`); }
   const mine = all.filter(x => hk(x.home) === hk(a));
   if (!mine.length) return sheet(`<p class="date">${esc(a)}</p><h3>Seller checklist</h3><p class="s" style="margin:-4px 0 16px">No seller portal for this home yet. It appears here once their portal code is set up.</p><div class="acts"><button class="pill ghost" data-act="close">Done</button></div>`);
   const master = []; PREPLIST.groups.filter(g => g.when === 'before').forEach(g => g.items.forEach(t => master.push({ key: g.id + '-' + prepKey(t), text: t, group: g.name })));

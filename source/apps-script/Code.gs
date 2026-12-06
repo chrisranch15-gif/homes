@@ -1576,7 +1576,7 @@ function recCity_(x, y) { const n = Math.min(x.length, y.length); for (let i = 0
 // a portal code (the only ones written into a row), day: each listing's Listed date, pre: each listing's tag before its code, sig: its row as
 // written, old: the tags of Removed rows without a code, prior: a Removed row on another Listed date (an earlier listing), live: a
 // row not Removed, cur: its listings on the market, last: its latest listing not Removed (by Listed date), bad: the row of the listing it
-// is now when that row's own address and city disagree (recClash_; [A, B]): such a home binds nothing until Chris fixes it }
+// is now when that row's own address and city disagree (recClash_; [A, B, kind]): such a home binds nothing until Chris fixes it }
 function recHomes_(listings, pool) { const out = [], gone = r => /removed/i.test(String((r || [])[3] || ''));   // live rows first: a Removed row is only evidence
   (listings || []).filter(r => !gone(r)).concat((listings || []).filter(gone)).forEach(r => { r = r || []; let a = recEnd_(recTok_(r[0]), 2); const w = recTok_(r[1]), c = recPlace_(w), c2 = recPlace_(recTok_(String(r[1] || '').replace(/\([^)]*\)/g, ' ')));
     if (a.length < 2 || /^address$/i.test(String(r[0]).trim())) return;
@@ -1617,13 +1617,13 @@ function recClash_(r) {   // '' when they agree; 'city' when A names another cit
   const place = x => { const w = recPlace_(recTok_(String(x || '').replace(/\([^)]*\)/g, ' ')));   // a part's city words: a part in brackets, a state, ZIP or country set aside
     return (w.length > 1 || w[0] !== 's') && w.every(v => ['wash', 'state', 'united', 'states', 'of', 'america', 'u', 's', 'a'].indexOf(v) >= 0) ? [] : w; };
   const B = String(r[1] || ''), A = String(r[0] || ''), parts = A.split(','); let k = 1; while (k < parts.length && /^\s*(#|(unit|apt|apartment|suite|ste)\b)/i.test(parts[k])) k++;
-  const bp = B.split(/,|\s-\s|\//).map(place).filter(w => w.length); if (!bp.length) return '';   // B's city parts ("Bonney Lake, Tehaleh", "Puyallup - South Hill", "East Wenatchee/Douglas")
+  const bk = place((/\(([^)]*)\)/.exec(B) || [])[1] || ''), b0 = B.split(/,|\s-\s|\//).map(place).filter(w => w.length), bp = b0.length ? b0 : bk.length ? [bk] : []; if (!bp.length) return '';   // B's city parts ("Bonney Lake, Tehaleh", "Puyallup - South Hill", "East Wenatchee/Douglas")
   if ([B].concat(parts.slice(k)).some(x => (w => w.some((v, i) => /^(county|co|cnty|cty|unincorporated)$/.test(v) || (v === 'city' && w[i + 1] === 'of')))(recTok_(x)))) return 'unsure';   // a county, "City of" or "Unincorporated" in its city: which city it is can't be proved, so it's held
-  const bs = [[].concat.apply([], bp)].concat(bp), names = bs.concat([place((/\(([^)]*)\)/.exec(B) || [])[1] || '')]).filter(v => v.length).map(key);   // B whole, each of its parts, or only the part in brackets ("Bonney Lake (Tehaleh)")
+  const bs = [[].concat.apply([], bp)].concat(bp), names = bs.concat([bk]).filter(v => v.length).map(key);   // B whole, each of its parts, or only the part in brackets ("Bonney Lake (Tehaleh)")
   const s = recEnd_(recTok_(parts.slice(0, k).join(' ')), 2), lone = x => (w => w.length === 1 && REC_DIRS.test(w[0]))(place(x)), dir = bs.some(v => REC_DIRS.test(v[0]));
   if (parts.slice(k).some(lone) && (s.indexOf('unit') >= 0 || dir)) return 'run';   // a direction on its own between commas: the street's only when there's no unit and no city starting with one it could be ("4242 Practice Ln, E" in Bonney Lake)
-  const cs = parts.slice(k).map(place).filter(w => w.length && !w.some(x => /\d/.test(x)) && !(w.length === 1 && w[0].length < 3)
-    && !/^(#|unit|lot|space|spc|sp|bldg|building|fl|floor|rm|room|no|trlr|trailer|upper|lower|rear|front|back|adu|ph|penthouse|basement|bsmt|cottage)$/.test(w[0]));   // the city parts after A's street
+  const cs = parts.slice(k).map(place).map(w => (i => i > 0 ? w.slice(0, i) : w)(w.findIndex(x => /\d/.test(x) || /^(unit|lot|space|spc|sp|bldg|building|fl|floor|rm|room|no|trlr|trailer)$/.test(x)))).filter(w => w.length && !w.some(x => /\d/.test(x)) && !(w.length === 1 && w[0].length < 3)
+    && !/^(#|unit|lot|space|spc|sp|bldg|building|fl|floor|rm|room|no|trlr|trailer|upper|lower|rear|front|back|adu|ph|penthouse|basement|bsmt|cottage)$/.test(w[0]));   // the city parts after A's street (a unit, lot or other number after a city in the same part cut off: "…, Seattle #5")
   const segs = A.split(',').filter(x => place(x).length), last = place(segs[segs.length - 1]).join(' '), full = recEnd_(recTok_(A), 2);
   const ran = (w, v) => w.length > v.length + 1 && recPre_(v, w.slice(w.length - v.length));   // words that end in a city with more before them
   return (cs.length > 0 && names.indexOf(key(cs[cs.length - 1])) < 0 && names.indexOf(key([].concat.apply([], cs))) < 0)   // the city A ends with isn't B's
@@ -2244,7 +2244,7 @@ function ripple_() {
     if (osh && Object.keys(m).length) osh.getDataRange().getValues().slice(1).forEach(r => { if (m[String(r[REC_TABS.Offers.width] || '').trim()]) heldK[homeKey_(r[1])] = 1; }); }
   const snap = {}, pairs = [], notes = [];
   Object.keys(now).forEach(k => { const d = idn[k] || {}, o = now[k], under = Object.keys(prev).filter(x => prev[x] && prev[x].a && homeKey_(prev[x].a) === k);
-    if (d.amb || !d.home) { under.forEach(x => { snap[x] = prev[x]; }); if (prev['?u' + k]) snap['?u' + k] = prev['?u' + k];   // everything under this key stays as it was (the unclear rows Chris was told about too)
+    if (d.amb || !d.home) { under.forEach(x => { snap[x] = prev[x]; }); if (d.bad && prev['?u' + k]) snap['?u' + k] = prev['?u' + k];   // everything under this key stays as it was (while its row disagrees, the unclear rows Chris was told about too)
       const why = d.bad && (!d.quiet || under.some(x => ((prev[x].id && [d.id, d.alt, d.st].indexOf(recIdNow_(prev[x].id)) >= 0) || (d.tag && prev[x].tag === d.tag)) && !prev[x].closed && !REC_GONE.test(prev[x].status || ''))) ? 'bad ' + d.bad : d.quiet ? 'quiet' : d.amb ? d.amb : 'unreadable ' + o.a, was = (prev['?' + k] || {}).why; snap['?' + k] = d.bad ? { why: why, id: d.id, alt: d.alt, st: d.st, tag: d.tag } : { why: why };   // (id, its street to the first comma with its city, and portal code tag: the home whose row disagreed, to say once it's fixed)
       if (why !== 'quiet' && why !== was) notes.push([d.bad ? d.badA : o.a, d.bad ? d.bad + '. Until it’s fixed, I’m not moving its status, seller portal, timeline or posts on my own, and no offer, deal or seller row counts for it. Fix the address or city on the Listings tab'
         : d.dup ? 'Two Listings rows for ' + o.a + ' have the same portal code (or neither has one yet), so I can’t tell this listing from the earlier one. I’m not moving its status, seller portal, timeline or posts on my own. Give this listing its own portal code in the Listings tab'

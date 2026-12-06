@@ -4,6 +4,7 @@
 const { loadEngine, Book } = require('../practice/gas_sim'), F = require('../practice/fixture');
 const KEY = 'practice-office-key-0123456789abcdef';
 let n = 0; const fails = [];
+const homeKey_x = a => String(a).toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).slice(0, 3).join(' ');
 const check = (what, got, want) => { n++; const a = JSON.stringify(got), b = JSON.stringify(want); if (a !== b) fails.push(what + ': got ' + a + ', want ' + b); };
 const SHOOT = ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment', 'City'];
 const SHOOT_AT = F.HOME + ', Bonney Lake, WA 98391';   // Rainier names the city; the Listings tab says Bonney Lake (Tehaleh)
@@ -195,6 +196,29 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   E.call('ripple_'); f.shoot('December 19'); E.call('ripple_'); const before = f.g();
   f.book.getSheetByName('Photo shoots').getRange(2, 13).setValue('Bonney Lake'); E.call('ripple_');
   const rows = f.book.getSheetByName('What happened').getDataRange().getValues().slice(1).map(r => String(r[2]) + ' | ' + String(r[3]));
-  check('ripple_: the booking’s city typed in (column M) sets the countdown, with no new time needed', [before, f.g(), rows.some(r => /^Photo shoot city confirmed: .*December 19.*seller portal countdown$/.test(r))], ['', '2026-12-19', true]); }
+  check('ripple_: the booking’s city typed in (column M) sets the countdown, with no new time needed', [before, f.g(), rows.some(r => /^Photo shoot city now Bonney Lake: .*December 19.*seller portal countdown$/.test(r))], ['', '2026-12-19', true]); }
+// Review of round 6, fifth pass
+{ const n = runs({ at: '', city: '', appt: '' }, [{ kind: 'ready', addr: '77 Oak Ave' }]), r = n.f.book.getSheetByName('Photo shoots').getDataRange().getValues().slice(1).find(x => x[0] === homeKey_x('77 Oak Ave'));
+  check('syncPhotos: a "ready" email for a home with no row yet makes the row and fetches its photos', [!!r, r && r[2], n.fetches], [true, 'Ready', 1]); }
+{ const o = runs({ at: '', city: '', appt: '' }, [{ kind: 'order', addr: '123 Main St North, Seattle, WA 98101' }]), r = o.f.book.getSheetByName('Photo shoots').getDataRange().getValues().slice(1).find(x => /Main/.test(x[1]));
+  check('syncPhotos: an order with a spelled-out direction before the comma is read', r && r[1], '123 Main St North, Seattle, WA 98101'); }
+{ const seq = [{ kind: 'appt', addr: '4242 Practice Ln E, Bonney Lake, WA 98391', day: 'December 12' }, { kind: 'order', addr: '4242 Practice Ln W, Bonney Lake, WA 98391' }];
+  const w = runs({ at: '4242 Practice Ln, Bonney Lake', city: '', appt: '' }, [seq]);
+  check('syncPhotos: a row written short ("Ln") takes the fuller street, so "Ln W" after "Ln E" is another home', [w.addr, w.appt, w.city], ['4242 Practice Ln W, Bonney Lake, WA 98391', '', '']); }
+{ const base = [{ kind: 'order', addr: '4242 Practice Ln E, Bonney Lake, WA 98391' }, { kind: 'appt', addr: '4242 Practice Ln E, Bonney Lake, WA 98391', day: 'December 12' }];
+  const c = runs({ at: '', city: '', appt: '' }, [base, base.concat([{ kind: 'order', addr: '4242 Practice Ln E, Bonney Lake, WA 98391', order: '777' }])], f => f.book.getSheetByName('Photo shoots').getRange(2, 3).setValue('Cancelled'));
+  check('syncPhotos: a new order after a cancellation shows as ordered', c.f.book.getSheetByName('Photo shoots').getDataRange().getValues()[1][2], 'Ordered'); }
+{ const f = fresh(), E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
+  E.call('ripple_'); f.shoot('December 19'); E.call('ripple_');
+  const M = v => { f.book.getSheetByName('Photo shoots').getRange(2, 13).setValue(v); E.call('ripple_'); }, lines = () => f.book.getSheetByName('What happened').getDataRange().getValues().slice(1).map(r => String(r[2]) + ' | ' + String(r[3]));
+  const n0 = lines().length; M('bonney lake');
+  check('ripple_: the same city retyped (case or spacing) logs nothing', lines().length, n0);
+  M('Tacoma');
+  check('ripple_: the city changed to another home’s: says so and asks for the countdown to be checked, never "confirmed"', [lines().length, /^Photo shoot city now Tacoma: .*check the seller portal countdown/.test(lines().slice(-1)[0])], [n0 + 1, true]); }
+{ const f = fresh({ g: '' }), E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
+  E.call('ripple_'); const key = Object.keys(E.props).find(k => /^ripple#0$/.test(k)) || 'ripple';
+  E.props[key] = E.props[key].replace(/,"ac":"[^"]*"/g, '');   // a snapshot from before this change: no city recorded
+  E.call('ripple_');
+  check('ripple_: the first pass after this ships catches up a blank countdown it can set, once', f.g(), '2026-12-12'); }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

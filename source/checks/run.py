@@ -20,4 +20,11 @@ for c in json.load(open(os.path.join(HERE, 'checks.json'))):
         rows.append([c['site'], c['url'], 'Problem', f'Did not load: {e}'[:190]])
 print(json.dumps(rows, indent=1))
 req = urllib.request.Request(API, data=json.dumps({'type': 'check', 'rows': rows}).encode(), headers={'Content-Type': 'text/plain;charset=utf-8'})
-print(urllib.request.urlopen(req, timeout=60).read().decode()[:200])
+reply = urllib.request.urlopen(req, timeout=60).read().decode()
+print(reply[:200])
+# A5: the engine answers with its own 15-minute heartbeat (no key needed; it writes the detail to the Checks tab itself)
+try: engine = json.loads(reply).get('engine')
+except Exception: engine = None
+if engine == 'stale':
+    print('::error::The engine\'s 15-minute watch has stopped or is failing (Heartbeats tab, "Engine (watch)"). Details are in the Checks tab.')
+    raise SystemExit(1)

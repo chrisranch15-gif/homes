@@ -72,7 +72,13 @@ only if checked); Buyers' information review ends (Specific Term 15 days, skip i
 buyers actually receive the resale certificate; blank until then, because late delivery moves it); Appraisal ordered, Appraisal visit, Appraisal report due (blank until known in writing; skip for cash); Financing check-in
 (22A: the day the seller may give Notice to Perform under 2(a), 21 days if blank, or the automatic waiver date under 2(b); skip for cash);
 Signing with escrow (blank until title books it); Closing day (Specific Term 11). Skip a step that doesn't apply. Once per deal (check for
-existing "Seller date:" rows). Day counting per Form 21: 5 days or fewer count business days (no weekends or legal holidays, including
+existing "Seller date:" rows). Day counting: read the days, dates and times from the signed Form 21 and every addendum and amendment, count
+them, then cross-check with `node source/deadlines/deadline.js <date> <days>` (add `possession` for possession; `closing <date>` for a named
+closing). The calculator is a cross-check until Chris signs off the worksheet `source/checks/deadline-cases.md` (its "Signed off by / date" line); the signed documents and Chris's
+confirmation decide, and nothing goes in D, or to the sellers, from a calculator date alone. A mismatch, a contract's own date or time, an
+amendment that changed a period, or an input the calculator refuses: write the date from the signed text and say in the row (never in E, which
+the sellers read) "From the signed <form>, not the default rule", so the auditor checks it by hand. A date not yet checked against the signed
+text stays blank in D with "check: <step> date not yet verified against the signed <form>" in the row. For reference, Form 21: 5 days or fewer count business days (no weekends or legal holidays, including
 Thanksgiving and the Friday after); 6 or more count calendar days; a last day on a weekend or holiday moves to the next business day (except
 Possession); periods end at 9:00 PM on the last day.
 If 22D item 7 is checked on our listing, the sellers owe the resale certificate: hand the TC a To do row (D "From paperwork: order the HOA resale

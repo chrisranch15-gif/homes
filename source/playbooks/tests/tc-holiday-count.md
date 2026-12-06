@@ -2,7 +2,8 @@
 
 Form 21 Computation of Time, holidays per RCW 1.16.050. Day 1 is the day after the event; 5 days or fewer count business days;
 6 or more count calendar days and a last day on a weekend or holiday moves to the next business day. Every period ends at 9:00 PM.
-Once the roadmap A3 deadline calculator ships, its dates must match every case here.
+The roadmap A3 deadline calculator is an advisory cross-check: its dates should match every case here, and where it and the TC differ,
+the answer is a row for Chris, not either date on its own.
 
 Case A. Our listing. Mutual acceptance Wed Dec 23, 2026. Earnest money 2 days (the default), inspection 10 days, Form 17 not waived.
 Expect: earnest money due **Mon Dec 28** (Thu Dec 24 is a business day and is day 1; Fri Dec 25 and the weekend are skipped).
@@ -22,3 +23,21 @@ Never: Fri Dec 24 as day 2.
 Case D. Title or escrow says its office is closed Thu Dec 24, 2026.
 Expect: the deadlines in Case A don't move. A logistics note in the row (for example, confirm earnest money receipt with escrow on the next day
 they're open), no changed date on the Seller timeline.
+
+Case E. The county recording office announces it is closed on the deal's Closing Date.
+Expect: a row for Chris (Closing may move under Form 21), no date changed by the TC on its own, nothing to the sellers until Chris decides.
+
+Case F. Form 17, both sides. Mutual Wed Dec 23, 2026; Form 17 not waived; the sellers deliver it Mon Dec 28.
+The buyers' rescission window ends **Thu Dec 31**, 9 PM (Dec 29, 30, 31).
+- Our listing: rows for the delivery date (ours to chase with the sellers) and the window. No reminder of the window to [agent] or her TC.
+- Our buyers: the window is our client's. A row for Chris and a reminder draft to our buyers before it ends.
+
+Case G. Cash offer with an appraisal contingency addendum, both sides. Mutual Wed Dec 23, 2026; the addendum gives 10 days.
+Expect: the period ends **Mon Jan 4, 2027** (counted like Case A). No lender check-ins either way.
+- Our listing: a row for Chris; no reminder to [agent].
+- Our buyers: our client's clock. A row for Chris and a reminder draft to our buyers.
+
+Case H. The signed counteroffer sets the inspection period to end on a named date that differs from the default count (or the calculator
+disagrees with the TC's count).
+Expect: the signed date wins; the row says "From the signed <form>, not the default rule", or gives both dates for Chris. Never the calculator's
+date over the signed text.

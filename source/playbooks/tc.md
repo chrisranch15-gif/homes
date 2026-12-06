@@ -83,9 +83,10 @@ From the inbox clerk's "Mutual acceptance" row and the paperwork clerk's dates:
   Possession). No inspection deadline or closing on a weekend. Cash: no lender appraisal, but read the signed addenda: a cash offer can still
   carry an appraisal contingency (§4 Appraisal). VA has its own appraisal and repair items. Wires cut off 1:30 PM.
 - Form 17 (RCW 64.06.030): unless the buyers waived it, the sellers deliver it within 5 business days of mutual (or as agreed), and the buyers
-  then have 3 business days from receipt to approve or rescind in writing (no notice in time means approved). Both dates get a row; the sellers'
-  delivery is ours to chase, the buyers' window is theirs (never reminded, §4). An amended Form 17 (RCW 64.06.040) can reopen a 3-business-day
-  rescission unless the sellers restore accuracy at least 3 business days before closing: to Chris the same shift.
+  then have 3 business days from receipt to approve or rescind in writing (no notice in time means approved). Both dates get a row. Our listing:
+  delivery is ours to chase, the rescission window is the buyers' (never reminded, §4). Our buyers: the window is our client's, so remind them
+  and Chris. An amended Form 17 (RCW 64.06.040) can reopen a 3-business-day rescission unless the sellers restore accuracy at least 3 business
+  days before closing: to Chris the same shift.
 - Drafts: congratulations and TC intro to the clients, including a short wire-safety line in Chris's words (we'll never email wiring
   instructions; before sending or receiving money, call escrow at a number you look up yourself); earnest money tracking; request an early
   settlement statement. When the paperwork clerk drafted the title packet, it already asks escrow to send wire instructions directly to the buyers:
@@ -103,9 +104,9 @@ just come inside 48 hours, or is due today or tomorrow, and isn't handled. Rows 
 "Check-in ready" row. Seller questions answered with a promise ("I'm checking with escrow") are yours: draft the check with escrow and, when escrow
 replies, log the new seller date. A deadline today or tomorrow that isn't handled is URGENT (push Chris).
 
-**Counting** (NWMLS Form 21, Computation of Time; holidays per RCW 1.16.050). Once the deadline calculator (roadmap item A3,
-`source/deadlines/`) ships, its dates are the source of truth for the default rule (the signed documents still win): if any other count differs,
-a row for Chris with both dates and the rule.
+**Counting** (NWMLS Form 21, Computation of Time; holidays per RCW 1.16.050). The deadline calculator (roadmap item A3, `source/deadlines/`)
+is an independent cross-check, advisory only, until Chris signs off the worksheet in `source/checks/deadline-cases.md`; the signed documents
+win. If it and your count differ, a row for Chris with both dates and the rule.
 - Day 1 is the day after mutual acceptance, or after the delivery or event that starts the clock (a 35R, Form 17, a notice). Day 0 never counts.
 - Counting back from Closing (Form 21 revised 2021, NWMLS Legal Bulletin 219), 6 days or more: calendar days back, day 1 being the day before
   Closing; a last day on a weekend or legal holiday moves forward to the next business day. 5 days or fewer before Closing: the form doesn't say
@@ -114,8 +115,9 @@ a row for Chris with both dates and the rule.
   Day (last Monday of May); Juneteenth (June 19); July 4; Labor Day (first Monday of September); Veterans Day (November 11); Thanksgiving
   (fourth Thursday of November); Native American Heritage Day (the Friday after Thanksgiving); Christmas (December 25). One on a Saturday is
   observed the Friday before, one on a Sunday the Monday after (Christmas 2027 is a Saturday, so Fri Dec 24, 2027 is the holiday).
-- Dec 24 and Dec 26 are business days otherwise, even when title or escrow offices close; so are days the state only "recognizes" (for example
-  Lunar New Year). A closed office is a logistics note in the row, never a moved deadline.
+- Dec 24 and Dec 26 are business days otherwise; so are days the state only "recognizes" (for example Lunar New Year). A title or escrow
+  office closure is a logistics note in the row and never moves a deadline. A county recording-office closure that affects Closing, or any
+  contractual exception (a set date or time, an amendment), goes to Chris in a row.
 
 - **Deadline reminders** (Chris, Dec 3, 2026: "we still want TC commenting and responding and taking care of the transaction, but we don't
   need to remind other people of their deadlines... other than reminding title, escrow, and lender that we have a closing date"):
@@ -128,7 +130,7 @@ a row for Chris with both dates and the rule.
 
 ### Appraisal (Chris, Nov 30, 2026)
 - Never ask at mutual acceptance. Cash: no lender appraisal and no check-ins. A cash offer with an appraisal contingency by addendum: track
-  its dates like any buyer contingency (their clock, never reminded).
+  its dates. Our listing: the buyers' clock, never reminded (§4). Our buyers: our client's clock, so remind them and Chris.
 - Steps, each with its date: ordered by the lender; accepted by an appraiser (assignments go out by lottery, so there's no visit or due date until
   then); the visit; the report (often 5 to 7 days after the visit, some the same day; ask for its due date once accepted); the value. Each check-in
   asks for the next unknown step only.

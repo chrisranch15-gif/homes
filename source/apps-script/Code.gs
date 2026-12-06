@@ -544,24 +544,17 @@ function dealContactsWatch_() {   // at mutual acceptance: the people on the dea
     const rows = add.filter(r => !now[keyOf(r)]).map(r => r.map(v => /^[=+\-@]/.test(String(v)) ? "'" + v : v));
     if (rows.length) tab.getRange(tab.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows); } finally { lock.releaseLock(); }
 }
-function syncPhotos() {   // one sync at a time: a row is never worked out by two runs at once
+function syncPhotos() {   // Rainier's emails are read first, with no lock; then one sync at a time reads and writes the Sheet, so a row is never worked out by two runs at once
+  const ev = photoEvents_();
   const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) { console.log('syncPhotos: another run holds the lock, so this one waits for the next'); return; }
-  try { syncPhotos_(); } finally { lock.releaseLock(); }
+  try { syncPhotos_(ev); } finally { lock.releaseLock(); }
 }
-function syncPhotos_() {
-  const shoots = tab_('Photo shoots', SHOOT_HEADERS), pics = tab_('Shoot photos', SHOOT_PHOTO_HEADERS);
-  const sv = shoots.getDataRange().getValues(), row = {}; sv.slice(1).forEach((r, i) => { row[r[0]] = i + 2; });
-  const stamp = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm');
-  const put = (key, vals) => { // vals: {col index: value}; creates the row if needed
-    let r = row[key]; if (!r) { shoots.appendRow([key].concat(Array(SHOOT_HEADERS.length - 1).fill(''))); r = row[key] = shoots.getLastRow(); }
-    Object.keys(vals).forEach(c => { if (vals[c] !== '' && vals[c] != null) shoots.getRange(r, Number(c) + 1).setValue(vals[c]); });
-    shoots.getRange(r, 11).setValue(stamp); return r;
-  };
+function photoEvents_() {
   const ADDR = /(\d+ [^,|]*?\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ct|Court|Pl|Place|Ln|Lane|Way|Blvd|Loop|Cir|Circle|Ter|Hwy|Pkwy)\b\.?(?: (?:[NSEW]{1,2}\b|(?:North|South|East|West)(?:east|west)?(?=,)))?(?:,? #\S+|,? (?:Unit|Apt) ?\S+)?),? ([A-Za-z .]+), (?:WA|Washington) (\d{5})/i;   // a spelled-out direction only before a comma, so "North Bend" stays a city
   const msgs = []; GmailApp.search('from:rainierrephoto.com newer_than:45d', 0, 60).forEach(t => t.getMessages().forEach(m => msgs.push(m)));
   msgs.sort((a, b) => a.getDate() - b.getDate());
   // 1. What each Rainier email says. Every sync reads all 45 days again, so what a row ends up saying is worked out from all of them (step 2), never from one email at a time.
-  const ev = msgs.map(m => {
+  return msgs.map(m => {
     const subj = m.getSubject().replace(/\s+/g, ' '), body = m.getPlainBody(), when = Utilities.formatDate(m.getDate(), 'America/Los_Angeles', 'yyyy-MM-dd');
     const id = (/\/(?:m|d|h)\/([A-F0-9]{32})/i.exec(m.getBody()) || [])[1] || '';
     const o = /Order #\s*(\d+)/i.exec(subj);
@@ -589,6 +582,16 @@ function syncPhotos_() {
     if (ready && id) return { kind: 'ready', key: homeKey_(ready[1].trim()), addr: ready[1].trim(), when, id };
     return null;
   }).filter(e => e && e.key);
+}
+function syncPhotos_(ev) {
+  const shoots = tab_('Photo shoots', SHOOT_HEADERS), pics = tab_('Shoot photos', SHOOT_PHOTO_HEADERS);
+  const sv = shoots.getDataRange().getValues(), row = {}; sv.slice(1).forEach((r, i) => { row[r[0]] = i + 2; });
+  const stamp = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm');
+  const put = (key, vals) => { // vals: {col index: value}; creates the row if needed
+    let r = row[key]; if (!r) { shoots.appendRow([key].concat(Array(SHOOT_HEADERS.length - 1).fill(''))); r = row[key] = shoots.getLastRow(); }
+    Object.keys(vals).forEach(c => { if (vals[c] !== '' && vals[c] != null) shoots.getRange(r, Number(c) + 1).setValue(vals[c]); });
+    shoots.getRange(r, 11).setValue(stamp); return r;
+  };
   // 2. Per row, the home and booking the emails add up to: an email for another street or another named city is another home's, and everything before it (its time, order, photos) is that other home's.
   //    The City column (M) is the city of the booking in Appointment (L): only what Rainier's booking email names, or what Chris types there. Booking (N) says which booking that is (order number and
   //    booking email): Chris's city is kept only while N is exactly the same, so a new order or a new booking email, even for the same time, needs it again.
@@ -630,11 +633,14 @@ function syncPhotos_() {
   const pv = pics.getLastRow() > 1 ? pics.getRange(2, 1, pics.getLastRow() - 1, 2).getValues() : [];
   Object.keys(fin).forEach(key => { const f = fin[key], r = row[key]; if (!r || !f.home) return;
     if (f.moved) {
+      shoots.getRange(r, 10).setValue('');   // no photo count while its list goes
       pv.forEach((p, i) => { if (String(p[0]) === key) pics.getRange(i + 2, 1).setValue('set aside: ' + key); });
       const id = ident(f), want = [f.addr || String(shoots.getRange(r, 2).getValue() || ''), '', '', '', '', '', '', '', '', stamp, f.L, id.m, id.n];
       shoots.getRange(r, 2, 1, 13).setValues([want]); SpreadsheetApp.flush();
       const got = shoots.getRange(r, 2, 1, 13).getValues()[0].map(norm);
-      if (got.some((v, j) => j !== 9 && v !== norm(want[j]))) { f.hold = true; console.log('photo shoot row ' + key + ' didn’t read back as the new home: nothing of its is written this sync'); }
+      if (got.some((v, j) => j !== 9 && j !== 10 && v !== norm(want[j]))) {   // its address, cleared facts, city and booking: what says whose row it is
+        f.hold = true; console.log('photo shoot row ' + key + ' didn’t read back as the new home: nothing of its is written this sync');
+        const wt = tab_('What happened', WHAT_HEADERS), tag = 'held: ' + key + ' ' + want[12]; if (!wt.getDataRange().getValues().some(x => String(x[3]) === tag)) wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), want[0], 'Photo shoot row “' + key + '” changed while I was moving it to ' + want[0] + ', so I’m leaving its status and photos off until it reads right. Check that row on the Photo shoots tab.', tag, 'Photo sync']); }
       else console.log('photo shoot row ' + key + ' now holds another home: its old facts cleared');
       return; }
     const mine = pv.map((p, i) => [p, i]).filter(x => String(x[0][0]) === key), stray = mine.some(x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c); });

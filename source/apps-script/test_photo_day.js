@@ -311,7 +311,7 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
     S.sheet = { shoots: tab(f, 'Photo shoots').slice(1), listings: tab(f, 'Listings').slice(1), sellers: tab(f, 'Sellers').slice(1) };
     const sh = office.shootFor(F.HOME), v = E.call('sellerView_', F.CODE);
     return { c, link: String(row[8] || ''), status: String(row[2] || ''), count: row[9], keyed: keyed.map(p => E.call('photoCity_', p[1])), office: sh ? String(sh.page || '') : null, portal: (v.marketing || []).some(m => /photos ordered/i.test(m.what)) }; };
-  const whole = x => (x.c === 'bonney lake' ? [OLD, ''].includes(x.link) && x.keyed.every(k => k === 'bonney lake') && (x.office === null || [OLD, ''].includes(x.office))
+  const whole = x => !(Number(x.count) > 0 && x.keyed.length !== Number(x.count)) && (x.c === 'bonney lake' ? [OLD, ''].includes(x.link) && x.keyed.every(k => k === 'bonney lake') && (x.office === null || [OLD, ''].includes(x.office))
     : x.c === 'tacoma' ? [NEW, ''].includes(x.link) && x.keyed.every(k => k === 'tacoma') && x.office === null && !x.portal : false);
   const clean = (() => { const f = fresh(start), E = engine(f); E.call('syncPhotos'); return read(f, E); })();
   check('round 8: a clean transfer ends as Tacoma’s, whole', [clean.c, clean.link, clean.status, clean.count, clean.keyed, clean.office, clean.portal], ['tacoma', NEW, 'Ready', 2, ['tacoma', 'tacoma'], null, false]);
@@ -331,8 +331,8 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
     check('round 8: a read between every write of a sync sees one home whole; a second sync started meanwhile waits (writes nothing); the first still ends clean', [mid.every(Boolean), mid.length > 3, second, JSON.stringify(read(f, E)) === JSON.stringify(clean)], [true, true, true, true]); }
   { const f = fresh(start), E = engine(f); f.book.getSheetByName('Photo shoots').getRange(1, 1).getValue(); const g = f.book.getSheetByName('Photo shoots'), gr = g.getRange.bind(g);
     let once = true; g.getRange = (a, b, c, d) => { const R = gr(a, b, c, d); if (a === 2 && b === 2 && c === 1 && d === 13 && once) { const sv = R.setValues.bind(R); R.setValues = v => { once = false; sv(v); g.getRange(2, 2).setValue(SHOOT_AT); return R; }; } return R; };   // someone else's write lands on the row just as it changes hands
-    E.call('syncPhotos'); g.getRange = gr; const x = read(f, E);
-    check('round 8: a row that doesn’t read back as the new home after the change: nothing of the new home’s is written under it this sync', [x.link, x.status, x.count, x.keyed.length], ['', '', '', 0]); }
+    E.call('syncPhotos'); once = true; E.call('syncPhotos'); g.getRange = gr; const x = read(f, E), notes = tab(f, 'What happened').filter(r => /^held: 4242 practice ln /.test(String(r[3])));
+    check('round 8: a row that doesn’t read back as the new home after the change: nothing of the new home’s is written under it, and Chris is told once', [x.link, x.status, x.count, x.keyed.length, notes.length], ['', '', '', 0, 1]); }
 }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

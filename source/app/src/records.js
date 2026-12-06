@@ -99,34 +99,53 @@ function recHomes_(listings, pool) { const out = [], gone = r => /removed/i.test
 // a Listings row's street read on its own, never with B's help: A up to its first comma (a unit after it kept; a state or ZIP at its end
 // set aside), so a city written in A never hides the street. null for a header or a row too short to read.
 function recRowAt_(r) { if (!r[0] || /^address$/i.test(String(r[0]).trim())) return null; const parts = String(r[0]).split(','); let k = 1; while (k < parts.length && /^\s*(#|unit|apt|apartment|suite|ste)\b/i.test(parts[k])) k++;
-  const s = recTok_(parts.slice(0, k).join(' ')); while (s.length > 2 && (s[s.length - 1] === 'wa' || /^\d{5}$/.test(s[s.length - 1]))) s.pop();
-  return s.length < 2 ? null : { s: s, unsure: (parts.length < 2 && !String(r[1] || '').trim()) || recLoose_(s) }; }   // unsure: where its street ends and a city begins can't be told (no comma and no city in B, or recLoose_)
+  const s = recEnd_(recTok_(parts.slice(0, k).join(' ')), 2), b = String(r[1] || '');
+  return s.length < 2 ? null : { s: s, c: [recPlace_(recTok_(b)), recPlace_(recTok_(b.replace(/\([^)]*\)/g, ' ')))], unsure: (parts.length < 2 && !String(r[1] || '').trim()) || recLoose_(s) }; }   // c: its city in B (as written, and without a part in brackets); unsure: where its street ends and a city begins can't be told (no comma and no city in B, or recLoose_)
+// a street's words without a state, ZIP (or its +4) or country at their end, never fewer than min words
+function recEnd_(s, min) { s = s.slice(); while (s.length > min) { const w = s[s.length - 1]; if (w === 'wa' || w === 'usa' || w === 'us' || /^\d{5}$/.test(w) || (/^\d{4}$/.test(w) && /^\d{5}$/.test(s[s.length - 2] || ''))) s.pop(); else break; } return s; }
 // whether a street's words may run into a city: no street type, or more words after its last one than a direction and a unit
 function recLoose_(s) { let li = -1; s.forEach((w, i) => { if (i && REC_TYPES.test(w)) li = i; }); if (li < 0) return true; const tail = s.slice(li + 1); let j = 0;
   if (REC_DIRS.test(tail[j] || '')) j++; if (tail[j] === 'unit' && tail[j + 1]) j += 2; return j < tail.length; }
 // whether a row (recRowAt_) could be home h, on any spelling: the same house number, the street's name words of one inside the other's
-// (a street type, a direction or city words more or less, in any order), and no unit that differs. Its city is never used to rule
-// a row out (a city can be written many ways). A direction rules a row out only when both sides state it clearly: the row is not
-// unsure (recRowAt_), the home's street is not loose (recLoose_) and the home has a city; otherwise "North Bend" could read as n.
+// (a street type, a direction or city words more or less, in any order), and no unit that clearly differs (recUnitFits_). Its city is
+// never used to rule a row out (a city can be written many ways). A direction rules a row out only when both sides state it clearly:
+// the row is not unsure (recRowAt_), the home's street is not loose (recLoose_) and the home has a city; otherwise "North Bend" could read as n.
 const REC_DIRS = /^(n|s|e|w|ne|nw|se|sw)$/, REC_TYPES = /^(st|ave|rd|ln|dr|ct|pl|blvd|hwy|pkwy|ter|cir|way|loop|trl|sq)$/;
 function recCould_(p, h) { if (!p) return false;
-  const part = t => { const o = { num: t[0], name: [], dir: [], unit: [] }; for (let i = 1; i < t.length; i++) { const w = t[i]; if (w === 'unit') { if (t[i + 1]) o.unit.push(t[++i]); } else if (REC_DIRS.test(w)) o.dir.push(w); else if (!REC_TYPES.test(w)) o.name.push(w); } return o; };
-  const x = part(p.s), y = part(h.a), sub = (u, v) => u.every(w => v.indexOf(w) >= 0), fits = (u, v) => !u.length || !v.length || (sub(u, v) && sub(v, u)), clear = !p.unsure && !recLoose_(h.a) && h.c.length;   // a direction rules a row out only when both sides state it clearly; a unit is always written as one
-  return x.num === y.num && (sub(x.name, y.name) || sub(y.name, x.name)) && fits(x.unit, y.unit) && (!clear || fits(x.dir, y.dir)); }
+  const part = t => { const o = { num: t[0], name: [], dir: [], unit: [] }; for (let i = 1; i < t.length; i++) { const w = t[i]; if (w === 'unit') { o.unit = t.slice(i + 1); break; } else if (REC_DIRS.test(w)) o.dir.push(w); else if (!REC_TYPES.test(w)) o.name.push(w); } return o; };
+  const x = part(p.s), y = part(h.a), trim = u => recTrim_(u, p.c || []), sub = (u, v) => u.every(w => v.indexOf(w) >= 0), fits = (u, v) => !u.length || !v.length || (sub(u, v) && sub(v, u)), clear = !p.unsure && !recLoose_(h.a) && h.c.length;   // a direction rules a row out only when both sides state it clearly; a unit only when both are one clean word
+  return x.num === y.num && (sub(x.name, y.name) || sub(y.name, x.name)) && recUnitFits_(trim(x.unit), recHomeUnit_(h)) && (!clear || fits(x.dir, y.dir)); }
+// whether two units (the words after "unit", "#" or "Apt"; a Listings row's own city in B set aside from its end) could be one: two units each written as one clean word
+// differ unless they're the same word or the same number written with a leading zero (1 and 5, 5 and 5A, 5A and 5B, B1 and B10, A and B
+// differ; 05 and 5 could be one). A unit written in parts ("5-A", "5 A", or other words after it: a building, a city with no comma) could be
+// any unit, so the home holds.
+// Two units that could be one are only ever a maybe: never taken as the same unit, and nothing is moved for it.
+// a home's unit as its Listings row has it, with any state, ZIP or its own city left at the end of A set aside
+function recHomeUnit_(h) { const i = h.a.indexOf('unit'); return i < 0 ? [] : recTrim_(h.a.slice(i + 1), [h.c].concat(h.names.map(n => n.split(' ')))); }
+// a unit's words with a state, ZIP or country and then one of its own city's spellings (cities) set aside from their end
+function recTrim_(u, cities) { u = recEnd_(u, 1); const c = cities.filter(c => c.length && u.length > c.length && recPre_(c, u.slice(u.length - c.length)))[0]; return c ? u.slice(0, u.length - c.length) : u; }
+function recUnitFits_(u, v) { if (!u.length || !v.length || u.length > 1 || v.length > 1 || u[0] === v[0]) return true;
+  const n = /^([a-z]*)(\d+)([a-z]*)$/, a = n.exec(u[0]), b = n.exec(v[0]);
+  return !!(a && b && a[1] === b[1] && +a[2] === +b[2] && a[3] === b[3]); }
 // the listing a home is now: its one listing on the market, or its last one when none is; '' when two are on the market
 function recLive_(h) { return h.dup ? '' : h.cur.length === 1 ? h.cur[0] : h.cur.length ? '' : h.last; }
 // whose a row is (s: its address; tag: its Listing cell's tag, if any): { h, tag } a verified binding to one listing of home h;
-// { cand: [homes] } homes it could be, never counted; {} none. A shorter street address (no direction or unit) fits nothing.
+// { cand: [homes], loose: [homes] } homes it could be, never counted (loose: those only by a unit written another way); {} none. A shorter street address (no direction or unit) fits nothing.
 function recOwner_(homes, s, tag) { const t = recTok_(s); if (t.length < 2) return {};
   let st = homes.filter(h => recPre_(h.a, t) && t[h.a.length] !== 'unit'); const top = Math.max.apply(null, [0].concat(st.map(h => h.a.length))); st = st.filter(h => h.a.length === top);
   const oc = h => recPlace_(t.slice(h.a.length)).join(' '), fit = h => !oc(h) || h.names.some(n => recCity_(n.split(' '), oc(h).split(' ')));   // nothing after the street, or a city that agrees
-  const b = recNamed_(homes, tag);   // tied to a listing: that one, when the row's own address doesn't say otherwise
-  if (b.length) return b.length === 1 && !b[0].dup && st.indexOf(b[0]) >= 0 && fit(b[0]) ? { h: b[0], tag: tag } : { cand: b };
-  if (tag) { const c = st.filter(fit); return c.length ? { cand: c } : {}; }   // a tag no listing has now is never read as untied: the homes it could be, never a match
-  const exact = st.filter(h => oc(h) && h.names.indexOf(oc(h)) >= 0);
+  const p = recRowAt_([s, '']), unitOf = a => { const i = a.indexOf('unit'); return i < 0 ? [] : a.slice(i + 1); }, dirs = a => a.slice(1, a.indexOf('unit') < 0 ? a.length : a.indexOf('unit')).filter(w => REC_DIRS.test(w)), cw = p && recPre_(p.s, t) ? recPlace_(t.slice(p.s.length)) : [];
+  if (p && cw.length) p.c = [cw];   // the city after its comma is its own city (set aside from its unit's end)
+  const may = () => homes.filter(h => (st.indexOf(h) < 0 || (!fit(h) && cw.length && p && p.s.length > h.a.length)) && p && recCould_(p, h) && (!cw.length || !h.c.length || h.names.some(n => recCity_(n.split(' '), cw)))
+      && (u => { const v = recHomeUnit_(h); return u.length && v.length && !(u.length === 1 && v.length === 1 && u[0] === v[0]); })(recTrim_(unitOf(p.s), p.c || []))
+      && (x => { const y = dirs(h.a); return !x.length || !y.length || x.join(' ') === y.join(' '); })(dirs(p.s)));   // a unit written another way ("5-A" or "5 A" for 5A, "05" for 5) in a city that agrees (after a comma, also a home whose street the row's runs past), no direction before the unit that differs: the homes it could be, never a match by itself
+  const b = recNamed_(homes, tag);   // tied to a listing: that one, when the row's own address doesn't say otherwise (a unit written another way does: never bound, even by a tag)
+  if (b.length) return b.length === 1 && !b[0].dup && st.indexOf(b[0]) >= 0 && fit(b[0]) ? { h: b[0], tag: tag } : { cand: b, loose: may().filter(h => b.indexOf(h) >= 0) };
+  if (tag) { const c0 = st.filter(fit), maybe = may().filter(h => c0.indexOf(h) < 0), c = c0.concat(maybe); return c.length ? { cand: c, loose: maybe } : {}; }   // a tag no listing has now is never read as untied: the homes it could be, never a match
+  const exact = st.filter(h => oc(h) && h.names.indexOf(oc(h)) >= 0 && (!unitOf(h.a).length || !REC_DIRS.test(oc(h).split(' ')[0]) || (String(s).indexOf(',') >= 0 && p && p.s.join(' ') === h.a.join(' '))));   // a unit home whose city starts with a direction (East Wenatchee): only after a comma that ends the street ("#5-E Wenatchee" could be unit 5E)
   if (exact.length === 1 && exact[0].n === 1 && exact[0].rows === 1 && !exact[0].prior && !exact[0].dup) return { h: exact[0], tag: exact[0].tags[0] };   // by address only for a home with exactly one Listings row ever, in any spelling
-  const cand = st.filter(h => exact.indexOf(h) >= 0 || !h.c.length || fit(h));   // no city, or one that only starts the same
-  return cand.length ? { cand: cand } : {}; }
+  const c0 = st.filter(h => exact.indexOf(h) >= 0 || !h.c.length || fit(h)), maybe = may().filter(h => c0.indexOf(h) < 0), cand = c0.concat(maybe);   // no city, or one that only starts the same
+  return cand.length ? { cand: cand, loose: maybe } : {}; }   // loose: those it could be only by a unit written another way, never taken as the home's own
 // the homes a listing tag names; none for a tag no listing has now
 // sellers as name words ("John & Mary Smith": john, mary, smith); two sellers differ only when both are named and share no name word
 function recSellers_(v) { return String(v || '').toLowerCase().replace(/&/g, ' ').replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length > 1 && w !== 'and'); }
@@ -151,7 +170,7 @@ function recOffersOn_(rows, address, listings) { const homes = recHomes_(listing
   if (recTok_(address).length < 2) return { at: [], odd: [], err: 'This doesn’t say which home.' };
   if (want.amb) return { at: [], odd: [], err: want.amb.some(h => !h.c.length) ? 'A Listings row for ' + A + ' has no city, so I can’t tell which listing it is. Add the city (or remove the extra row) in the Listings tab, then refresh.'
     : 'More than one listing matches ' + A + '. Make the addresses in the Listings tab tell them apart (unit or city), then refresh.' };
-  const t0 = recTok_(address), at = [], odd = [], live = r => r[1] && !/withdrawn|rejected|expired/i.test(String(r[9] || ''));
+  const t0 = recTok_(address), at = [], odd = [], unit = [], live = r => r[1] && !/withdrawn|rejected|expired/i.test(String(r[9] || ''));
   if (!want.h) { const longer = homes.filter(h => h.live && t0.length < h.a.length && recPre_(t0, h.a));   // the screen's address is a shorter form of a listing's
     for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || []; if (live(r) && recTok_(r[1])[0] === t0[0]) odd.push(i); }
     return { at: [], odd: odd, err: longer.length ? 'The Listings tab has ' + A + ' with more to its address (direction or unit). Use the whole address here, then refresh.'
@@ -165,10 +184,10 @@ function recOffersOn_(rows, address, listings) { const homes = recHomes_(listing
     if (o.h === L) { if (o.tag !== cur) continue;   // tied to an earlier listing of this home: that listing's history, never this one's
       if (tg || !recBefore_(L, cur, r[0])) at.push(i); else { odd.push(i); if (can) tie.push(i); } }   // untied and dated before this listing: nothing says it's this one's
     else if (o.cand && o.cand.indexOf(L) >= 0 && !tg && recEarlier_(L, cur, r[0])) continue;   // untied, and received before this listing was listed: an earlier one's
-    else if (o.cand ? o.cand.indexOf(L) >= 0 : !o.h && recTok_(r[1])[0] === L.a[0]) { odd.push(i); if (can && recOwner_(homes, r[1], cur).h === L) tie.push(i); } }   // could be this listing's, or has its number and fits none
+    else if (o.cand ? o.cand.indexOf(L) >= 0 : !o.h && recTok_(r[1])[0] === L.a[0]) { odd.push(i); if ((o.loose || []).indexOf(L) >= 0) unit.push(i); if (can && recOwner_(homes, r[1], cur).h === L) tie.push(i); } }   // could be this listing's, or has its number and fits none (unit: only by a unit written another way)
   const fix = odd.filter(i => tie.indexOf(i) < 0), who = l => l.map(i => recWho_(rows[i])).join(', ');
   return { at: at, odd: odd, tie: tie, cur: can ? cur : '', err: !L.c.length ? 'Add the city for ' + A + ' in the Listings tab, then refresh.'   // a listing without its city isn't a whole address: shown, never saved
-    : !can && odd.length ? 'The Offers tab has ' + who(odd) + ' that I can’t tie to ' + A + ' until it has its portal code (it’s made when you launch). Add the code in the Listings tab, then tie them.'
+    : !can && odd.length ? 'The Offers tab has ' + who(odd) + ' that I can’t tie to ' + A + ' until it has its portal code (it’s made when you launch). Add the code in the Listings tab, then tie them.' + (unit.length ? ' The ' + (unit.length > 1 ? 'offers from ' : 'offer from ') + who(unit) + (unit.length > 1 ? ' write' : ' writes') + ' the unit another way, so a tie won’t settle ' + (unit.length > 1 ? 'them' : 'it') + '. If ' + (unit.length > 1 ? 'they’re' : 'it’s') + ' this listing’s, write the unit as ' + A + ' does.' : '')
     : [tie.length ? 'The Offers tab has ' + who(tie) + ' that I can’t tie to this listing on my own. If they’re this listing’s, tap “Tie to this listing” on each one, then save again.' : '',
       fix.length ? 'The Offers tab has ' + who(fix) + ' under an address that isn’t quite this listing’s. Make it match the Listings tab (unit and city too), then refresh.' : ''].filter(Boolean).join(' ') }; }
 // whether a row (s: its address; tag: a listing tag it carries) counts for the listing a screen shows, by the same rule as the engine

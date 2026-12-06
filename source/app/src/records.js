@@ -83,7 +83,7 @@ function recHomes_(listings, pool) { const out = [], gone = r => /removed/i.test
   (listings || []).filter(r => !gone(r)).concat((listings || []).filter(gone)).forEach(r => { r = r || []; let a = recEnd_(recTok_(r[0]), 2); const w = recTok_(r[1]), c = recPlace_(w), c2 = recPlace_(recTok_(String(r[1] || '').replace(/\([^)]*\)/g, ' ')));
     if (a.length < 2 || /^address$/i.test(String(r[0]).trim())) return;
     const clash = !gone(r) && recClash_(r);   // its own A and B disagree: while it's the home's listing now, the home binds nothing until Chris fixes the row
-    [w, c].some(v => v.length && a.length > v.length + 1 && recPre_(v, a.slice(a.length - v.length)) && (a = a.slice(0, a.length - v.length)));   // the city written in the address too, as the City column has it ("…, Bonney Lake, WA") or as its city words
+    [w, c].some(v => v.length && a.length > v.length + 1 && recPre_(v, a.slice(a.length - v.length)) && (a = a.slice(0, a.length - v.length)));   // the city written in the address too, as the City column has it ("\u2026, Bonney Lake, WA") or as its city words
     let h = out.filter(x => x.a.join(' ') === a.join(' ') && x.c.join(' ') === c.join(' '))[0];   // one home per street address and city exactly: a row without its city is never merged into one with a city (or the other way), so it never borrows one
     const tag = recTag_(r), day = recDay_(r[8]), code = String(r[7] || '').trim(), st = String(r[3] || ''), sig = [st, r[2], r[1]].map(v => String(v || '').trim().toLowerCase()).join('|'), who = recSellers_(r[4]), near = x => x.live && recCould_(recRowAt_(r), x);   // near: a live home this row's street (or a shorter form of it) and city could be
     const same = gone(r) && (h && h.tags.indexOf(tag) >= 0 ? h : out.filter(x => x.live && x.tags.indexOf(tag) >= 0)[0]);
@@ -107,7 +107,7 @@ function recRowAt_(r) { if (!r[0] || /^address$/i.test(String(r[0]).trim())) ret
   return s.length < 2 ? null : { s: s, c: [recPlace_(recTok_(b)), recPlace_(recTok_(b.replace(/\([^)]*\)/g, ' ')))], unsure: (parts.length < 2 && !String(r[1] || '').trim()) || recLoose_(s) }; }   // c: its city in B (as written, and without a part in brackets); unsure: where its street ends and a city begins can't be told (no comma and no city in B, or recLoose_)
 // whether a Listings row's own address (A) and city (B) disagree, so neither can be trusted to say which home it is: the last city written
 // in A after the comma that ends its street isn't B's (a lot, space, unit or other number, a state or ZIP, and a part in brackets
-// (or country) set aside; Mt and Mount, Ft and Fort, St and Saint, Pt for Port or Point, Is, Pk, Hts, Hbr, Lk, Vly, Bch, Spgs, Ctr, Crk and Fed alike; a neighborhood before the city, or one part of B, is fine), a city in A is B's city without the direction it starts with ("…, Wenatchee"
+// (or country) set aside; Mt and Mount, Ft and Fort, St and Saint, Pt for Port or Point, Is, Pk, Hts, Hbr, Lk, Vly, Bch, Spgs, Ctr, Crk and Fed alike; a neighborhood before the city, or one part of B, is fine), a city in A is B's city without the direction it starts with ("\u2026, Wenatchee"
 // with East Wenatchee), a direction on its own between A's commas that a unit or B's city could take, or B's city starting with a
 // direction run into A with no comma before it ("#5-E Wenatchee" or "Unit 5 E Wenatchee" with East Wenatchee: that direction could be
 // the unit's or the street's). Such a listing binds nothing on any path (its address, a tag, a tie or the memory) until Chris fixes the
@@ -125,7 +125,7 @@ function recClash_(r) {   // '' when they agree; 'city' when A names another cit
   const s = recEnd_(recTok_(parts.slice(0, k).join(' ')), 2), lone = x => (w => w.length === 1 && REC_DIRS.test(w[0]))(place(x)), dir = bs.some(v => REC_DIRS.test(v[0]));
   if (parts.slice(k).some(lone) && (s.indexOf('unit') >= 0 || dir)) return 'run';   // a direction on its own between commas: the street's only when there's no unit and no city starting with one it could be ("4242 Practice Ln, E" in Bonney Lake)
   const cs = parts.slice(k).map(place).map(w => (i => i > 0 ? w.slice(0, i) : w)(w.findIndex(x => /\d/.test(x) || /^(unit|lot|space|spc|sp|bldg|building|fl|floor|rm|room|no|trlr|trailer)$/.test(x)))).filter(w => w.length && !w.some(x => /\d/.test(x)) && !(w.length === 1 && w[0].length < 3)
-    && !/^(#|unit|lot|space|spc|sp|bldg|building|fl|floor|rm|room|no|trlr|trailer|upper|lower|rear|front|back|adu|ph|penthouse|basement|bsmt|cottage)$/.test(w[0]));   // the city parts after A's street (a unit, lot or other number after a city in the same part cut off: "…, Seattle #5")
+    && !/^(#|unit|lot|space|spc|sp|bldg|building|fl|floor|rm|room|no|trlr|trailer|upper|lower|rear|front|back|adu|ph|penthouse|basement|bsmt|cottage)$/.test(w[0]));   // the city parts after A's street (a unit, lot or other number after a city in the same part cut off: "\u2026, Seattle #5")
   const segs = A.split(',').filter(x => place(x).length), last = place(segs[segs.length - 1]).join(' '), full = recEnd_(recTok_(A), 2);
   const ran = (w, v) => w.length > v.length + 1 && recPre_(v, w.slice(w.length - v.length));   // words that end in a city with more before them
   return (cs.length > 0 && names.indexOf(key(cs[cs.length - 1])) < 0 && names.indexOf(key([].concat.apply([], cs))) < 0)   // the city A ends with isn't B's
@@ -198,7 +198,7 @@ function recEarlier_(h, cur, when) { return !!h && (h.rows > 1 || h.prior) && re
 // a Deals row's date for that rule: the earliest of Updated, Contract date and Closing date (a re-saved old deal keeps its contract date)
 function recDealDay_(r) { return [(r || [])[0], (r || [])[7], (r || [])[8]].map(recDay_).filter(d => /^\d{4}-\d\d-\d\d$/.test(d)).sort()[0] || ''; }
 // what Chris is told about a home whose own Listings row contradicts itself (recClash_)
-function recBadSay_(h) { const x = h.bad[0]; return 'The Listings tab has ' + x[0] + ' with the city ' + x[1] + (x[2] === 'run' ? ', and I can’t tell where its street ends and its city begins' : x[2] === 'unsure' ? ', and I can’t be sure which city it’s in' : ', and they don’t agree'); }
+function recBadSay_(h) { const x = h.bad[0]; return 'The Listings tab has ' + x[0] + ' with the city ' + x[1] + (x[2] === 'run' ? ', and I can\u2019t tell where its street ends and its city begins' : x[2] === 'unsure' ? ', and I can\u2019t be sure which city it\u2019s in' : ', and they don\u2019t agree'); }
 // the listing a screen shows, from its own Listings address (and city, when it gives one): { h } or { amb: [homes] } or {}
 function recListing_(homes, address) { const t = recTok_(address);
   let st = homes.filter(h => h.live && recPre_(h.a, t) && t[h.a.length] !== 'unit'); const top = Math.max.apply(null, [0].concat(st.map(h => h.a.length))); st = st.filter(h => h.a.length === top);
@@ -213,19 +213,19 @@ function recWant_(homes, address) { return (w => { if (w.amb) return w; const b 
 // which a tie writes), and err when a save must wait. odd: offers that could be this listing's (shown, never counted); tie: those of
 // them a tie would make this listing's (its tag, and nothing in the offer's own address against it).
 function recOffersOn_(rows, address, listings) { const homes = recHomes_(listings), want = recWant_(homes, address), A = String(address || '').trim(), bi = REC_TABS.Offers.bind - 1;
-  if (recTok_(address).length < 2) return { at: [], odd: [], err: 'This doesn’t say which home.' };
-  if (want.amb) return { at: [], odd: [], err: want.amb.some(h => h.bad.length) ? recBadSay_(want.amb.filter(h => h.bad.length)[0]) + ', so I can’t tell which listing ' + A + ' is. Fix the address or city on the Listings tab, then refresh.' : want.amb.some(h => !h.c.length) ? 'A Listings row for ' + A + ' has no city, so I can’t tell which listing it is. Add the city (or remove the extra row) in the Listings tab, then refresh.'
+  if (recTok_(address).length < 2) return { at: [], odd: [], err: 'This doesn\u2019t say which home.' };
+  if (want.amb) return { at: [], odd: [], err: want.amb.some(h => h.bad.length) ? recBadSay_(want.amb.filter(h => h.bad.length)[0]) + ', so I can\u2019t tell which listing ' + A + ' is. Fix the address or city on the Listings tab, then refresh.' : want.amb.some(h => !h.c.length) ? 'A Listings row for ' + A + ' has no city, so I can\u2019t tell which listing it is. Add the city (or remove the extra row) in the Listings tab, then refresh.'
     : 'More than one listing matches ' + A + '. Make the addresses in the Listings tab tell them apart (unit or city), then refresh.' };
   const t0 = recTok_(address), at = [], odd = [], unit = [], ran = [], held = [], live = r => r[1] && !/withdrawn|rejected|expired/i.test(String(r[9] || ''));
   if (!want.h) { const longer = homes.filter(h => h.live && t0.length < h.a.length && recPre_(t0, h.a));   // the screen's address is a shorter form of a listing's
     for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || []; if (live(r) && recTok_(r[1])[0] === t0[0]) odd.push(i); }
     return { at: [], odd: odd, err: longer.length ? 'The Listings tab has ' + A + ' with more to its address (direction or unit). Use the whole address here, then refresh.'
-      : 'There’s no listing for ' + A + ' in the Listings tab, so no offer can be tied to it. Add it there, then refresh.' }; }
+      : 'There\u2019s no listing for ' + A + ' in the Listings tab, so no offer can be tied to it. Add it there, then refresh.' }; }
   const L = want.h, cur = recLive_(L), tie = [], later = [];   // later: offers a tie will make this listing's once it has its portal code
-  if (L.dup) return { at: [], odd: [], tie: [], err: 'Two Listings rows for ' + A + ' have the same portal code (or neither has one yet), so I can’t tell this listing from the earlier one. Give this listing its own portal code in the Listings tab, then refresh.' };
+  if (L.dup) return { at: [], odd: [], tie: [], err: 'Two Listings rows for ' + A + ' have the same portal code (or neither has one yet), so I can\u2019t tell this listing from the earlier one. Give this listing its own portal code in the Listings tab, then refresh.' };
   const can = L.c.length && L.coded.indexOf(cur) >= 0;   // only a listing with its portal code is tied to
   if (!cur) return { at: [], odd: [], tie: [], err: 'Two Listings rows for ' + A + ' are on the market. Mark the old one Sold, Withdrawn or Removed, then refresh.' };
-  if (L.bad.length) return { at: [], tie: [], err: recBadSay_(L) + ', so I can’t tie or count any offer for it. Fix the address or city on the Listings tab, then refresh.',   // its own row contradicts itself: nothing binds it
+  if (L.bad.length) return { at: [], tie: [], err: recBadSay_(L) + ', so I can\u2019t tie or count any offer for it. Fix the address or city on the Listings tab, then refresh.',   // its own row contradicts itself: nothing binds it
     odd: (rows || []).map((r, i) => i && r && live(r) ? i : 0).filter(i => { if (!i) return false; const tg = recTagIn_(rows[i][bi]), o = recOwner_(homes, rows[i][1], tg); return !(tg && L.tags.indexOf(tg) >= 0 && tg !== cur) && !(o.cand && !tg && recEarlier_(L, cur, rows[i][0])) && (o.cand ? o.cand.indexOf(L) >= 0 : !o.h && recTok_(rows[i][1])[0] === L.a[0]); }) };   // its offers shown (never counted), so the screen says why
   for (let i = 1; i < (rows || []).length; i++) { const r = rows[i] || []; if (!live(r)) continue;
     const tg = recTagIn_(r[bi]), o = recOwner_(homes, r[1], tg);
@@ -234,13 +234,13 @@ function recOffersOn_(rows, address, listings) { const homes = recHomes_(listing
     else if (o.cand && o.cand.indexOf(L) >= 0 && !tg && recEarlier_(L, cur, r[0])) continue;   // untied, and received before this listing was listed: an earlier one's
     else if (o.cand ? o.cand.indexOf(L) >= 0 : !o.h && recTok_(r[1])[0] === L.a[0]) { odd.push(i); if ((o.cut || []).indexOf(L) >= 0) ran.push(i); else if ((o.loose || []).indexOf(L) >= 0) unit.push(i); else if (tg && tg === cur && o.cand && o.cand.length === 1 && o.cand[0] === L) held.push(i); if (recOwner_(homes, r[1], cur).h === L) (can ? tie : later).push(i); } }   // could be this listing's, or has its number and fits none (unit: only by a unit written another way)
   const fix = odd.filter(i => tie.indexOf(i) < 0 && later.indexOf(i) < 0 && unit.indexOf(i) < 0 && ran.indexOf(i) < 0 && held.indexOf(i) < 0), who = l => l.map(i => recWho_(rows[i])).join(', ');
-  const one = (l, how, fix) => l.length ? 'The ' + (l.length > 1 ? 'offers from ' : 'offer from ') + who(l) + ' ' + how(l.length > 1) + ', so a tie won’t settle ' + (l.length > 1 ? 'them' : 'it') + '. If ' + (l.length > 1 ? 'they’re' : 'it’s') + ' this listing’s, ' + fix + '.' : '';
-  const plain = [one(unit, m => m ? 'write the unit another way' : 'writes the unit another way', 'write the unit as ' + A + ' does' + (unit.every(i => recCityIn_(rows[i][1])) ? '' : ' and add the city after a comma')), one(ran, m => m ? 'don’t show whether the direction in them belongs to the street, the unit or the city' : 'doesn’t show whether the direction in it belongs to the street, the unit or the city', 'write the address as the Listings tab has it, with a comma before the city'), one(held, m => m ? 'carry this listing’s tag, but their addresses aren’t this listing’s' : 'carries this listing’s tag, but its address isn’t this listing’s', 'make its address and the Listings tab agree')].filter(Boolean).join(' ');   // the same advice the engine gives
+  const one = (l, how, fix) => l.length ? 'The ' + (l.length > 1 ? 'offers from ' : 'offer from ') + who(l) + ' ' + how(l.length > 1) + ', so a tie won\u2019t settle ' + (l.length > 1 ? 'them' : 'it') + '. If ' + (l.length > 1 ? 'they\u2019re' : 'it\u2019s') + ' this listing\u2019s, ' + fix + '.' : '';
+  const plain = [one(unit, m => m ? 'write the unit another way' : 'writes the unit another way', 'write the unit as ' + A + ' does' + (unit.every(i => recCityIn_(rows[i][1])) ? '' : ' and add the city after a comma')), one(ran, m => m ? 'don\u2019t show whether the direction in them belongs to the street, the unit or the city' : 'doesn\u2019t show whether the direction in it belongs to the street, the unit or the city', 'write the address as the Listings tab has it, with a comma before the city'), one(held, m => m ? 'carry this listing\u2019s tag, but their addresses aren\u2019t this listing\u2019s' : 'carries this listing\u2019s tag, but its address isn\u2019t this listing\u2019s', 'make its address and the Listings tab agree')].filter(Boolean).join(' ');   // the same advice the engine gives
   return { at: at, odd: odd, tie: tie, cur: can ? cur : '', err: !L.c.length ? 'Add the city for ' + A + ' in the Listings tab, then refresh.'   // a listing without its city isn't a whole address: shown, never saved
-    : !can && odd.length ? [later.length ? 'The Offers tab has ' + who(later) + ' that I can’t tie to ' + A + ' until it has its portal code (it’s made when you launch). Add the code in the Listings tab, then tie ' + (later.length > 1 ? 'them.' : 'it.') : 'Add the portal code for ' + A + ' in the Listings tab when you launch.',
-      fix.length ? 'The Offers tab has ' + who(fix) + ' under an address that isn’t quite this listing’s. Make it match the Listings tab (unit and city too), then refresh.' : '', plain].filter(Boolean).join(' ')   // only the offers a tie will settle are named for one
-    : [tie.length ? 'The Offers tab has ' + who(tie) + ' that I can’t tie to this listing on my own. If they’re this listing’s, tap “Tie to this listing” on each one, then save again.' : '',
-      fix.length ? 'The Offers tab has ' + who(fix) + ' under an address that isn’t quite this listing’s. Make it match the Listings tab (unit and city too), then refresh.' : '', plain].filter(Boolean).join(' ') }; }
+    : !can && odd.length ? [later.length ? 'The Offers tab has ' + who(later) + ' that I can\u2019t tie to ' + A + ' until it has its portal code (it\u2019s made when you launch). Add the code in the Listings tab, then tie ' + (later.length > 1 ? 'them.' : 'it.') : 'Add the portal code for ' + A + ' in the Listings tab when you launch.',
+      fix.length ? 'The Offers tab has ' + who(fix) + ' under an address that isn\u2019t quite this listing\u2019s. Make it match the Listings tab (unit and city too), then refresh.' : '', plain].filter(Boolean).join(' ')   // only the offers a tie will settle are named for one
+    : [tie.length ? 'The Offers tab has ' + who(tie) + ' that I can\u2019t tie to this listing on my own. If they\u2019re this listing\u2019s, tap \u201cTie to this listing\u201d on each one, then save again.' : '',
+      fix.length ? 'The Offers tab has ' + who(fix) + ' under an address that isn\u2019t quite this listing\u2019s. Make it match the Listings tab (unit and city too), then refresh.' : '', plain].filter(Boolean).join(' ') }; }
 // whether a row (s: its address; tag: a listing tag it carries) counts for the listing a screen shows, by the same rule as the engine
 function recCounts_(listings, address, s, tag, when) { const homes = recHomes_(listings), want = recWant_(homes, address); if (!want.h || !want.h.c.length) return false;
   const o = recOwner_(homes, s, tag || ''), cur = recLive_(want.h); return o.h === want.h && o.tag === cur && (!!tag || !recBefore_(want.h, cur, when)); }
@@ -261,19 +261,19 @@ function recText_(s, n) { return String(s == null ? '' : s).replace(/[\u0000-\u0
 // cells: at = index in rows (Sheet row = at + 1), col = 1-based column; text = keep as typed (never a formula).
 function recPlan_(req, tabs, ctx) {
   const no = (code, reason) => ({ ok: false, code: code, reason: reason || REC_CHANGED });
-  const who = recText_(ctx && ctx.who, 40).replace(/[^\p{L} .'’-]/gu, '') || 'Agent';
-  const tab = REC_KINDS[req && req.kind]; if (!tab) return no('kind', 'That isn’t something this can save.');
+  const who = recText_(ctx && ctx.who, 40).replace(/[^\p{L} .'\u2019-]/gu, '') || 'Agent';
+  const tab = REC_KINDS[req && req.kind]; if (!tab) return no('kind', 'That isn\u2019t something this can save.');
   const rows = (tabs && tabs[tab]) || [];
   const one = ref => { const f = recFind_(tab, rows, ref); if (!f.err) return { at: f.at, r: rows[f.at] };
-    return { bad: f.err === 'same' ? no('same', 'Two rows in ' + tab + ' read exactly the same, so I can’t tell which one you meant. Remove the extra one in the Sheet, then refresh.') : no(f.err === 'twice' ? 'twice' : 'changed') }; };
+    return { bad: f.err === 'same' ? no('same', 'Two rows in ' + tab + ' read exactly the same, so I can\u2019t tell which one you meant. Remove the extra one in the Sheet, then refresh.') : no(f.err === 'twice' ? 'twice' : 'changed') }; };
   const done = (cells, targets, what, hub) => ({ ok: true, tab: tab, cells: cells, targets: targets, what: what, hub: hub || null });
   if (req.kind === 'bind') {   // Chris says an offer the screen showed as unclear is this listing's: its Listing cell gets the listing's tag
     const on = recOffersOn_(rows, req.address, tabs.Listings), bc = REC_TABS.Offers.bind; if (!on.cur) return no('home', on.err);
     if (String(req.tag || '') !== on.cur) return no('changed');   // the listing was relisted (or changed) since the screen loaded
     const f = one(req.ref); if (f.bad) return f.bad; if (on.tie.indexOf(f.at) < 0) return no('changed');   // only an offer shown as unclear here, which the tie makes this listing's
     const was = String(f.r[bc - 1] || '').trim(), wt = recTagIn_(was);
-    if (was && (!wt || recNamed_(recHomes_(tabs.Listings), wt).length)) return no('kind', 'That offer’s Listing cell already says something. Clear it in the Offers tab if it’s wrong, then refresh.');   // never over another tie (one naming no listing now may be replaced)
-    return done([{ at: f.at, col: bc, value: String(req.address || '').trim() + ' · ' + on.cur, text: true }], [f.at], 'Offer tied to ' + String(req.address || '').trim() + ': ' + recWho_(f.r));
+    if (was && (!wt || recNamed_(recHomes_(tabs.Listings), wt).length)) return no('kind', 'That offer\u2019s Listing cell already says something. Clear it in the Offers tab if it\u2019s wrong, then refresh.');   // never over another tie (one naming no listing now may be replaced)
+    return done([{ at: f.at, col: bc, value: String(req.address || '').trim() + ' \u00b7 ' + on.cur, text: true }], [f.at], 'Offer tied to ' + String(req.address || '').trim() + ': ' + recWho_(f.r));
   }
   if (req.kind === 'offer') {
     const on = recOffersOn_(rows, req.address, tabs.Listings), k = recHome_(req.address); if (on.err) return no('home', on.err);   // never another listing's offer
@@ -285,7 +285,7 @@ function recPlan_(req, tabs, ctx) {
     const cells = [], moves = [];
     at.forEach(i => { const st = String(rows[i][9] || '');
       const to = acc >= 0 ? (i === acc ? 'Accepted' : /^received|^countered/i.test(st) ? 'Not accepted' : st) : (recAccepted_(st) || /not accepted/i.test(st) ? 'Received' : st);
-      if (to !== st) { cells.push({ at: i, col: 10, value: to }); moves.push(recWho_(rows[i]) + ' → ' + to); } });
+      if (to !== st) { cells.push({ at: i, col: 10, value: to }); moves.push(recWho_(rows[i]) + ' \u2192 ' + to); } });
     if (!cells.length) return no('changed');   // nothing would change: the screen is out of date
     const what = acc >= 0 ? 'offer accepted' : 'offers reopened';
     return done(cells, at, what + ': ' + moves.join('; '), ['offer-status:' + k, what, moves.join('; ')]);
@@ -294,11 +294,11 @@ function recPlan_(req, tabs, ctx) {
   if (req.kind === 'mchange') {
     if (req.status === 'Approved') return done([{ at: f.at, col: 5, value: 'Approved' }], [f.at], 'Marketing change approved: ' + recText_(f.r[2], 60));
     const note = recText_(req.note, 1000); if (req.status !== 'Redo' || !note) return no('kind', 'Say what should change.');
-    return done([{ at: f.at, col: 4, value: (String(f.r[3] || '') + ' · ' + who + ': ' + note).replace(/^ · /, '').slice(0, 4000), text: true }, { at: f.at, col: 5, value: 'Redo' }], [f.at], 'Marketing change sent back: ' + recText_(f.r[2], 60));
+    return done([{ at: f.at, col: 4, value: (String(f.r[3] || '') + ' \u00b7 ' + who + ': ' + note).replace(/^ \u00b7 /, '').slice(0, 4000), text: true }, { at: f.at, col: 5, value: 'Redo' }], [f.at], 'Marketing change sent back: ' + recText_(f.r[2], 60));
   }
   if (req.kind === 'review') {
     if (req.undo === true) return done([{ at: f.at, col: 14, value: 'Undo' }], [f.at], 'Improvement undo: ' + recText_(f.r[2], 60));
-    if (!REC_CALLS.test(String(req.call || ''))) return no('kind', 'That isn’t one of the choices.');
+    if (!REC_CALLS.test(String(req.call || ''))) return no('kind', 'That isn\u2019t one of the choices.');
     return done([{ at: f.at, col: 10, value: String(req.call) }, { at: f.at, col: 11, value: recText_(req.note, 1000), text: true }], [f.at], 'Improvement ' + req.call + ': ' + recText_(f.r[2], 60));
   }
   // answer: a seller's question, answered (or an auto-answer fixed) in the agent's words

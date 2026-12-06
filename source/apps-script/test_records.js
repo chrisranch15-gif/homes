@@ -753,7 +753,7 @@ const grab0 = (src, name) => { const i = src.indexOf('function ' + name + '('); 
     { // a shoot row that only could be this listing (no city yet, before R7 writes one) is never counted, and never dropped silently
       const x = fresh(); x.E.call('ripple_'); const key = x.E.call('homeKey_', HOME), ps = x.E.call('tab_', 'Photo shoots', ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment']);
       ps.appendRow([key, HOME, 'Booked', '', '', '', '', '', '', '', '', 'Thursday, December 10, 2026 at 10:00 AM']); x.E.call('ripple_'); x.E.call('ripple_');
-      check('an unclear shoot row: not counted (no Photos booked), named to Chris once as not counted', [told(x, /Photos booked/), told(x, /Photo shoots.*isn’t counted for 4242|isn’t counted for 4242/)], [0, 1]); }
+      check('an unclear shoot row: not counted (no Photos booked), named to Chris once as not counted', [told(x, /Photos booked/), told(x, new RegExp('isn’t counted for 4242|A Rainier booking \\(.*\\) on the Photo shoots row under “4242 practice ln” doesn’t match one listing'))], [0, 1]); }   // merge: R7's one item for the Photo shoots row stands in for R6's notice
     { // round 9: an earlier codeless listing marked Removed (other sellers), the new coded listing, no Listed date on either, the earlier one's
       // city written as the City cell's words or without its neighborhood: its untied accepted offer, Pending and Closed deals and old
       // seller row move nothing clients see (stage, timeline, portal, posts); they are held and Chris is told once
@@ -829,10 +829,15 @@ const grab0 = (src, name) => { const i = src.indexOf('function ' + name + '('); 
       y.E.call('ripple_'); y.E.call('ripple_'); y.raw('Listings')[1][4] = 'Mary Jones'; y.raw('Listings')[1][7] = F.CODE; y.raw('Sellers').push(SR.slice()); y.raw('Listings')[1][3] = 'Active'; y.E.call('ripple_');
       check('round 10 review: the row reused in place for another sale (sellers changed) as it gets its code: a fresh start, told once', told(y, /isn’t the listing I tracked/), 1); }
     { // a shoot row that isn't counted while the seller portal countdown already has a date: the notice asks Chris to check it; nothing is written to it
+    { // merge with R7: a shoot row at this home's street and city that carries another listing's tag is never this listing's booking (R6's record identity)
+      const run = tg => { const x = fresh(); x.E.call('ripple_'); const g = () => String(x.tab('Sellers').filter(r0 => r0[0] === F.CODE)[0][6]), g0 = g(), key = x.E.call('homeKey_', HOME), ps = x.E.call('tab_', 'Photo shoots', ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment', 'City']);
+        ps.appendRow([key, HOME, 'Booked', tg, '', '', '', '', '', '', '', 'Saturday, December 19, 2026 @ 10:00 am', 'Bonney Lake']); x.E.call('ripple_'); x.E.call('ripple_');
+        return [told(x, /Photos booked|Photo shoot moved/), g() !== g0]; };
+      check('merge: a shoot row with another listing’s tag never books this listing or sets its countdown; without the tag it does', [run('order for L-zzzzzzzz'), run('')], [[0, false], [1, true]]); }
       const run = date => { const x = fresh(d => { d.Sellers.forEach(r0 => { if (r0[0] === F.CODE) r0[6] = date; }); }); x.E.call('ripple_'); const key = x.E.call('homeKey_', HOME), ps = x.E.call('tab_', 'Photo shoots', ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment', 'City']);
         ps.appendRow([key, HOME + ', Tacoma', 'Booked', '', '', '', '', '', '', '', '', 'Saturday, December 19, 2026 @ 10:00 am', 'Tacoma']); x.E.call('ripple_'); x.E.call('ripple_');
-        const lines = x.tab('What happened').slice(1).map(r0 => String(r0[2]) + ' | ' + String(r0[3])), last = lines.filter(l => /isn’t counted for/.test(l));
-        return [last.length, last.some(l => /check the seller portal countdown, it still shows a date/.test(l)), String(x.tab('Sellers').filter(r0 => r0[0] === F.CODE)[0][6]), lines.some(l => /confirmed|Photos booked|Photo shoot moved/.test(l))]; };
+        const lines = x.tab('What happened').slice(1).map(r0 => String(r0[2]) + ' | ' + String(r0[3])), last = lines.filter(l => /isn’t counted for|doesn’t match one listing/.test(l));   // merge: R7's one item for the row
+        return [last.length, last.some(l => /check the seller portal countdown, it still shows a date|A seller portal countdown under this street still shows a date: check it/.test(l)), String(x.tab('Sellers').filter(r0 => r0[0] === F.CODE)[0][6]), lines.some(l => /confirmed|Photos booked|Photo shoot moved/.test(l))]; };
       check('a shoot row in another city, not counted: with a countdown date, the notice asks Chris to check it (never set or confirmed); without one, it doesn’t', [run('2026-12-12'), run('')], [[1, true, '2026-12-12', false], [1, false, '', false]]); }
     { // round 11: a legacy row with no comma and no city in B, whose city has a direction word (North Bend, East Wenatchee, West Richland):
       // never ruled out by that "direction"; the live home then has another possible row, so untied offers and deals wait for Chris

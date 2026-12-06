@@ -11,16 +11,17 @@ function fresh() {
   const run = () => { let err = null; try { E.call('syncShowings'); } catch (e) { err = String(e); } return err; };
   const checkPost = () => E.post({ type: 'check', rows: [['Homes', 'https://homes.ranchpnw.com/', 'OK', 'Loads']] });
   const engineRows = () => { const sh = book.getSheetByName('Checks'); return sh ? sh.getDataRange().getValues().slice(1).filter(r => r[1] === 'Engine') : []; };
-  const age = min => book.getSheetByName('Heartbeats').getRange(2, 2).setValue(new Date(Date.now() - min * 60000));
+  const age = min => book.getSheetByName('Heartbeats').getRange(2, 4).setValue(new Date(Date.now() - min * 60000));   // Last ok
   return { E, book, rows, run, checkPost, engineRows, age };
 }
 { const { rows, run } = fresh();
   check('no Heartbeats tab before the first run', rows().length, 0);
   check('the 15-minute run finishes', run(), null);
   const r = rows();
-  check('the first run makes the tab with its headers', r[0], ['Name', 'Last run', 'Note']);
+  check('the first run makes the tab with its headers', r[0], ['Name', 'Last run', 'Note', 'Last ok']);
   check('one row for the watch, note ok', [r.length, r[1][0], r[1][2]], [2, 'Engine (watch)', 'ok']);
   check('last run is a real timestamp from just now', r[1][1] instanceof Date && Date.now() - r[1][1].getTime() < 60000, true);
+  check('an ok run also sets Last ok', r[1][3] === r[1][1], true);
   run(); run();
   check('three runs: still one row (upserted, never appended)', rows().length, 2); }
 { const { E, rows, run } = fresh();
@@ -52,13 +53,29 @@ function fresh() {
   check('59 minutes old: ok', checkPost().engine, 'ok');
   age(61);
   check('61 minutes old: stale', checkPost().engine, 'stale');
-  check('names how long ago', String(engineRows()[0][4]), 'The 15-minute engine watch last ran 61 minutes ago');
+  check('names how long ago', String(engineRows()[0][4]), 'The 15-minute engine watch last ran ok 61 minutes ago');
   checkPost(); checkPost();
   check('called again: still stale but only one Checks row (no flood)', [checkPost().engine, engineRows().length], ['stale', 1]);
   check('the site rows are still saved', checkPost().saved, 1); }
-{ const { E, run, checkPost, engineRows } = fresh();
-  run(); E.ctx.watch_ = () => { throw new Error('boom'); }; run();
-  check('a fresh heartbeat with an error note: stale', [checkPost().engine, /failed on its last run/.test(engineRows()[0][4])], ['stale', true]); }
+{ const { E, book, run, checkPost, engineRows, age } = fresh();
+  run(); const okAt = book.getSheetByName('Heartbeats').getDataRange().getValues()[1][3];
+  E.ctx.watch_ = () => { throw new Error('boom'); }; run();
+  const r = book.getSheetByName('Heartbeats').getDataRange().getValues()[1];
+  check('an error run keeps the Last ok time', [String(r[2]).slice(0, 5), r[3] === okAt], ['error', true]);
+  check('one error run with an ok run within the hour: not red', [checkPost().engine, engineRows().length], ['ok', 0]);
+  age(90);
+  check('errors and no ok run for 90 minutes: stale, with the error', [checkPost().engine, String(engineRows()[0][4])], ['stale', 'The 15-minute engine watch last ran ok 90 minutes ago (last run: error: Error: boom)']); }
+{ const { E, book, checkPost, engineRows } = fresh();   // only errors ever: a row with no Last ok
+  E.ctx.watch_ = () => { throw new Error('boom'); }; E.call('syncShowings');
+  check('errors only, never an ok run: stale', [checkPost().engine, /no ok run on record/.test(engineRows()[0][4]), book.getSheetByName('Heartbeats').getDataRange().getValues()[1].length], ['stale', true, 4]); }
+{ const { E, book } = fresh();   // anonymous empty or junk posts never open the Sheet for the engine check
+  let asked = 0; E.ctx.engineProblem_ = () => { asked++; return 'x'; };
+  const a = E.post({ type: 'check', rows: [] }), b = E.post({ type: 'check', rows: [['x', 'https://evil.example/', 'OK', '']] });
+  check('empty and invalid posts: no engine check, no engine field, nothing written', [asked, a.engine, b.engine, a.saved, b.saved, !!book.getSheetByName('Checks') && book.getSheetByName('Checks').getLastRow() > 1], [0, undefined, undefined, 0, 0, false]); }
+{ const { E, run, checkPost, engineRows, age } = fresh();   // the flood guard still answers with the engine state
+  run(); age(120); E.cache.set('checkRows', { v: '999', exp: Date.now() + 3600000 });
+  const r = checkPost();
+  check('flood guard: nothing saved, but the reply still says stale', [r.saved, r.engine, engineRows().length], [0, 'stale', 0]); }
 { const { E, run, checkPost } = fresh();
   run(); E.ctx.engineProblem_ = () => { throw new Error('Sheets is busy'); };
   const r = checkPost();

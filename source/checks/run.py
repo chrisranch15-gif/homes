@@ -23,8 +23,11 @@ req = urllib.request.Request(API, data=json.dumps({'type': 'check', 'rows': rows
 reply = urllib.request.urlopen(req, timeout=60).read().decode()
 print(reply[:200])
 # A5: the engine answers with its own 15-minute heartbeat (no key needed; it writes the detail to the Checks tab itself)
-try: engine = json.loads(reply).get('engine')
-except Exception: engine = None
+try: answer = json.loads(reply)
+except Exception: answer = None
+engine = answer.get('engine') if isinstance(answer, dict) else None
+if isinstance(answer, dict) and answer.get('ok') and engine in ('unknown', None):
+    print('::warning::The engine did not report its 15-minute heartbeat (an older engine version, or the Heartbeats tab could not be read).')
 if engine == 'stale':
     print('::error::The engine\'s 15-minute watch has stopped or is failing (Heartbeats tab, "Engine (watch)"). Details are in the Checks tab.')
     raise SystemExit(1)

@@ -2,7 +2,9 @@
    Weekly review (Approve / Edit (stored as "Not quite") / I don't understand / Skip / Undo; picks: A/B/C, None of these (with a note)), "Something's off" (papercuts),
    seller questions from the portal ("Ask Chris": answer, or fix an auto-answer), "Seller asked…" quick log,
    section usage counts, and Arrange (move or hide sections). Playbooks: source/playbooks/.
-   Host hooks: ImproveUI.init({ call, render, toast, sheet, close, where, home, redo(set, note), tcChange(key, note) }); redo and tcChange redo an item right away when it "feels off" */
+   Host hooks: ImproveUI.init({ call, record, render, toast, sheet, close, where, home, redo(set, note), tcChange(key, note) }); redo and tcChange redo an item right away when it "feels off".
+   record(req): the host's record op (R6, source/app/src/records.js). A review call, an Undo and a seller answer go through it: found by
+   record id or exact words, checked against the version this screen read, never written by the row number from the last load. */
 const ImproveUI = (() => {
   function sheetMs(v) { const t = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4}),? (\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i.exec(t); if (!m) return Date.parse(t) || 0; let h = +m[4] % 12; if (/pm/i.test(m[6] || '')) h += 12; else if (!m[6]) h = +m[4]; return new Date(+m[3], +m[1] - 1, +m[2], h, +m[5]).getTime(); }   // Sheet dates read the same on Safari
   const SHEET = '1ROkc-18VbSn7kkLZYrTyJYiooMDLbBxYR0SSWItll2E', REVIEW_TASK = 'trig_01NP2yrTmhZpkDmgF4K5tv4K';
@@ -17,11 +19,22 @@ const ImproveUI = (() => {
   async function load() {
     if (!H) return;
     try {
-      const [a, b] = await Promise.all([H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Improvement review'!A1:N400" }), H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Seller questions'!A1:K800" })]);
-      review = vals(a).map((r, i) => ({ r, row: i + 1 })).slice(1); qs = vals(b).map((r, i) => ({ r, row: i + 1 })).slice(1); H.render();
+      const idc = range => H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range }).catch(() => null);   // each record's id, read on its own (an older grid may not have the column yet)
+      const [a, b, ai, bi] = await Promise.all([H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Improvement review'!A1:N400" }), H.call('Google Sheets', 'get_values', { spreadsheetId: SHEET, range: "'Seller questions'!A1:K800" }), idc("'Improvement review'!O1:O400"), idc("'Seller questions'!L1:L800")]);
+      review = vals(a).map((r, i) => ({ r, row: i + 1 })).slice(1); qs = vals(b).map((r, i) => ({ r, row: i + 1 })).slice(1);
+      if (ai) Records.withIds(review.map(x => x.r), ai, 'Improvement review', false); if (bi) Records.withIds(qs.map(x => x.r), bi, 'Seller questions', false);
+      review.forEach(x => { const d = drafts[dk('r', x)]; if (d) busy[x.row] = d.mode; }); qs.forEach(x => { if (drafts[dk('q', x)]) busy['q' + x.row] = 'open'; });   // a box that was open when its save was refused opens again, words kept
+      H.render();
     } catch (x) { if (++tries < 6) setTimeout(load, 4000); }
   }
-  const set = (range, values) => H.call('Google Sheets', 'update_values', { spreadsheetId: SHEET, range, values });
+  // R6: one record save; on success the loaded row takes the cells as written, and the answer's row number (where it is now) is what the playbook hears
+  // words typed into a box whose save was refused (the record changed): kept, by the record's own words, so they come back after it loads again
+  const drafts = {}, dk = (p, x) => [p, x.r[0], x.r[2], p === 'q' ? x.r[4] : ''].join('|'), draft = (p, x) => (drafts[dk(p, x)] || {}).text;
+  async function rec(x, tab, req) { const res = await H.record(Object.assign({ ref: Records.ref(tab, x.r) }, req));
+    if (res.ok && res.records && res.records[0]) { const q = res.records[0], w = Records.TABS[tab].width; for (let i = 0; i < w; i++) x.r[i] = q.values[i]; if (q.id) x.r[w] = q.id; x.now = q.row; }
+    if (!res.ok && (res.changed || res.code === 'same')) setTimeout(load, 0);   // a record that changed since this screen loaded: load it again
+    else if (res.ok && res.same && !(res.records && res.records[0])) setTimeout(load, 0);   // saved on the first try, but its answer was lost: show the row as it is now
+    return res; }
   const add = (tab, values) => H.call('Google Sheets', 'append_values', { spreadsheetId: SHEET, range: `'${tab}'!A1`, values });
   const fire = (id, text) => { if (!/PENDING/.test(id)) H.call('Claude Code Remote', 'fire_trigger', { trigger_id: id, text }).catch(() => {}); };
 
@@ -43,17 +56,22 @@ const ImproveUI = (() => {
       ${choices(r[6]).length ? `${r[5] ? `<div class="imp-ba" style="grid-template-columns:1fr"><div><span>The one that felt off</span>${e(r[5])}</div></div>` : ''}<p class="imp-s" style="margin-top:10px">Which one sounds like you?</p>${choices(r[6]).map(c => `<div class="imp-ba" style="grid-template-columns:1fr"><div><span>Version ${e(c.k)}</span>${e(c.t)}</div></div>`).join('')}`
         : r[5] || r[6] ? `<div class="imp-ba"><div><span>Before</span>${e(r[5])}</div><div><span>After</span>${e(r[6])}</div></div>` : ''}
       ${r[7] ? `<p class="imp-s">Where it shows up: ${e(r[7])}</p>` : ''}${r[8] ? `<p class="imp-s">Tested: ${e(r[8])}</p>` : ''}
-      ${b === 'none' ? `<label class="imp-lab">What felt off, or what would you want it to say instead? It comes back with new versions.<textarea class="imp-ta" data-imp-note="${x.row}" rows="2"></textarea></label><div class="imp-acts"><button class="imp-btn" data-imp="none-save" data-row="${x.row}">Send</button><button class="imp-btn ghost" data-imp="cancel" data-row="${x.row}">Cancel</button></div>`
-        : b === 'note' ? `<label class="imp-lab">What would you change? One line is plenty.<textarea class="imp-ta" data-imp-note="${x.row}" rows="2"></textarea></label><div class="imp-acts"><button class="imp-btn" data-imp="notquite-save" data-row="${x.row}">Send</button><button class="imp-btn ghost" data-imp="cancel" data-row="${x.row}">Cancel</button></div>`
+      ${b === 'none' ? `<label class="imp-lab">What felt off, or what would you want it to say instead? It comes back with new versions.<textarea class="imp-ta" data-imp-note="${x.row}" rows="2">${e(draft('r', x) || '')}</textarea></label><div class="imp-acts"><button class="imp-btn" data-imp="none-save" data-row="${x.row}">Send</button><button class="imp-btn ghost" data-imp="cancel" data-row="${x.row}">Cancel</button></div>`
+        : b === 'note' ? `<label class="imp-lab">What would you change? One line is plenty.<textarea class="imp-ta" data-imp-note="${x.row}" rows="2">${e(draft('r', x) || '')}</textarea></label><div class="imp-acts"><button class="imp-btn" data-imp="notquite-save" data-row="${x.row}">Send</button><button class="imp-btn ghost" data-imp="cancel" data-row="${x.row}">Cancel</button></div>`
         : b ? `<p class="imp-s">${e(b)}</p>` : choices(r[6]).length ? `<div class="imp-acts">${choices(r[6]).map(c => `<button class="imp-btn" data-imp="pick" data-v="${e(c.k)}" data-row="${x.row}">${e(c.k)} sounds like me</button>`).join('')}<button class="imp-btn ghost" data-imp="call" data-v="I don't understand" data-row="${x.row}">I don't understand</button><button class="imp-btn ghost" data-imp="none" data-row="${x.row}">None of these</button></div>` : `<div class="imp-acts"><button class="imp-btn" data-imp="call" data-v="Approve" data-row="${x.row}">Approve</button><button class="imp-btn ghost" data-imp="notquite" data-row="${x.row}">Edit</button><button class="imp-btn ghost" data-imp="call" data-v="I don't understand" data-row="${x.row}">I don't understand</button><button class="imp-btn ghost" data-imp="call" data-v="Skip" data-row="${x.row}">Skip</button></div>`}</div>`;
   }
   async function call(row, v, note) {
+    const x = (review || []).find(y => y.row === +row); if (!x || busy[row] === 'Saving…') return;
     busy[row] = 'Saving…'; H.render();
-    try { await set(`'Improvement review'!J${row}:K${row}`, [[v, note || '']]); const x = review.find(y => y.row === +row); if (x) { x.r[9] = v; x.r[10] = note || ''; }
-      if (v === 'Approve') fire(REVIEW_TASK, `Chris approved improvement row ${row} ("${x ? x.r[2] : ''}"). Apply it now: weekly-review.md step 5 for this row only.`);
-      if (v === 'Not quite' || v === 'None of these' || v === "I don't understand") fire(REVIEW_TASK, `Chris said "${v}" on improvement row ${row} ("${x ? x.r[2] : ''}")${note ? ' with this note: ' + note : ''}. Rework it now, today, on the same row for his OK: weekly-review.md step 5 for this row only.`);   // no means not yet: reworked the same day (Chris, Dec 1, 2026)
-      delete busy[row]; H.toast(v === 'Approve' ? 'Approved. Your playbook is updated after a quick test.' : v === 'Skip' ? 'Skipped.' : v === 'Not quite' ? 'Got it. I’m reworking it; it comes back here today.' : v === 'None of these' ? 'Got it. New versions come back today with your note in mind.' : 'I’ll explain it more simply. It comes back here today.'); }
-    catch (err) { busy[row] = 'Not saved. Try again.'; }
+    const res = await rec(x, 'Improvement review', { kind: 'review', call: v, note: note || '' });
+    delete drafts[dk('r', x)];
+    if (!res.ok && (res.changed || res.code === 'same') && note) drafts[dk('r', x)] = { mode: v === 'None of these' ? 'none' : 'note', text: note };
+    if (res.ok) { const at = x.now || row;
+      if (v === 'Approve') fire(REVIEW_TASK, `Chris approved improvement row ${at} ("${x.r[2]}"). Apply it now: weekly-review.md step 5 for this row only.`);
+      if (/^Picked [A-D]$/.test(v)) fire(REVIEW_TASK, `Chris picked version ${v.slice(-1)} on improvement row ${at}. Apply what that choice shows (weekly-review.md step 5).`);
+      if ((v === 'Not quite' || v === 'None of these' || v === "I don't understand")) fire(REVIEW_TASK, `Chris said "${v}" on improvement row ${at} ("${x.r[2]}")${note ? ' with this note: ' + note : ''}. Rework it now, today, on the same row for his OK: weekly-review.md step 5 for this row only.`);   // no means not yet: reworked the same day (Chris, Dec 1, 2026)
+      delete busy[row]; H.toast(v === 'Approve' ? 'Approved. Your playbook is updated after a quick test.' : v === 'Skip' ? 'Skipped.' : v === 'Not quite' ? 'Got it. I’m reworking it; it comes back here today.' : v === 'None of these' ? 'Got it. New versions come back today with your note in mind.' : /^Picked /.test(v) ? 'Got it. I’ll use that version.' : 'I’ll explain it more simply. It comes back here today.'); }
+    else { busy[row] = res.changed || res.code === 'same' ? undefined : res.message; if (!busy[row]) delete busy[row]; H.toast(res.message); }   // a changed record loads again (rec), so the card shows what's there now
     H.render();
   }
 
@@ -64,16 +82,17 @@ const ImproveUI = (() => {
     const r = x.r, b = busy['q' + x.row];
     return `<div class="imp-card"><div class="imp-t">${e(r[2])}${r[3] ? ` <span class="imp-s">· ${e(r[3])}</span>` : ''}</div><p class="imp-q">“${e(r[4])}”</p>
       ${mode === 'fix' ? `<p class="imp-s">Answered for you: ${e(r[6])}${r[10] ? ` <span>(from ${e(r[10])})</span>` : ''}</p>` : r[6] ? `<p class="imp-s">Sent so far: ${e(r[6])}</p>` : ''}
-      ${b === 'open' ? `<textarea class="imp-ta" data-imp-ans="${x.row}" rows="3">${e(mode === 'fix' ? r[6] : '')}</textarea><div class="imp-acts"><button class="imp-btn" data-imp="${mode === 'fix' ? 'fix-save' : 'answer-save'}" data-row="${x.row}">Post to their portal</button><button class="imp-btn ghost" data-imp="qcancel" data-row="${x.row}">Cancel</button></div><p class="imp-s">Shows in their seller portal. ${new Date().getHours() >= 20 || new Date().getHours() < 8 ? 'It’s after hours, so it will show at 8 AM.' : ''}</p>`
+      ${b === 'open' ? `<textarea class="imp-ta" data-imp-ans="${x.row}" rows="3">${e(draft('q', x) != null ? draft('q', x) : mode === 'fix' ? r[6] : '')}</textarea><div class="imp-acts"><button class="imp-btn" data-imp="${mode === 'fix' ? 'fix-save' : 'answer-save'}" data-row="${x.row}">Post to their portal</button><button class="imp-btn ghost" data-imp="qcancel" data-row="${x.row}">Cancel</button></div><p class="imp-s">Shows in their seller portal. ${new Date().getHours() >= 20 || new Date().getHours() < 8 ? 'It’s after hours, so it will show at 8 AM.' : ''}</p>`
         : b ? `<p class="imp-s">${e(b)}</p>` : `<div class="imp-acts"><button class="imp-btn${mode === 'fix' ? ' ghost' : ''}" data-imp="qopen" data-row="${x.row}">${mode === 'fix' ? 'Fix' : 'Answer'}</button></div>`}</div>`;
   }
   async function answer(row, text, fix) {
-    const x = qs.find(y => y.row === +row); if (!x || !text.trim()) return;
+    const x = (qs || []).find(y => y.row === +row); if (!x || !text.trim() || busy['q' + row] === 'Posting…') return;
     busy['q' + row] = 'Posting…'; H.render();
-    try { await set(`'Seller questions'!G${row}:J${row}`, [[text.trim(), 'Chris', fix ? 'Fixed by Chris' : 'Answered', now()]]);
-      if (fix && x.r[6] !== text.trim()) add('Edits', [[now(), H.where || 'Office', 'portal answer', 'seller', x.r[6], text.trim(), homeNum(x.r[2]), 'fixed an auto-answer']]).catch(() => {});
-      x.r[6] = text.trim(); x.r[7] = 'Chris'; x.r[8] = fix ? 'Fixed by Chris' : 'Answered'; x.r[9] = now(); delete busy['q' + row]; H.toast('Posted to their portal.'); }
-    catch (err) { busy['q' + row] = 'Not posted. Try again.'; }
+    const was = String(x.r[6] || ''), res = await rec(x, 'Seller questions', { kind: 'answer', text: text.trim(), fix: !!fix });
+    delete drafts[dk('q', x)]; if (!res.ok && (res.changed || res.code === 'same')) drafts[dk('q', x)] = { mode: 'open', text: text.trim() };
+    if (res.ok) { if (fix && was !== text.trim()) add('Edits', [[now(), H.where || 'Office', 'portal answer', 'seller', was, text.trim(), homeNum(x.r[2]), 'fixed an auto-answer']]).catch(() => {});
+      delete busy['q' + row]; H.toast('Posted to their portal.'); }
+    else { if (res.changed || res.code === 'same') delete busy['q' + row]; else busy['q' + row] = res.message; H.toast(res.message); }
     H.render();
   }
 
@@ -150,16 +169,18 @@ const ImproveUI = (() => {
     if (a === 'none') { busy[row] = 'none'; return H.render(); }
     if (a === 'none-save') { const t = document.querySelector(`[data-imp-note="${row}"]`); return call(row, 'None of these', t ? t.value : ''); }
     if (a === 'notquite-save') { const t = document.querySelector(`[data-imp-note="${row}"]`); return call(row, 'Not quite', t ? t.value : ''); }
-    if (a === 'cancel') { delete busy[row]; return H.render(); }
-    if (a === 'undo') { try { await set(`'Improvement review'!N${row}`, [['Undo']]); const x = review.find(y => y.row === +row); if (x) x.r[13] = 'Undo'; fire(REVIEW_TASK, `Chris tapped Undo on improvement row ${row}. Undo it now: weekly-review.md step 5.`); H.toast('Undoing it now.'); } catch (x) { H.toast('Not saved. Try again.'); } return H.render(); }
+    if (a === 'cancel') { delete busy[row]; const x = (review || []).find(y => y.row === +row); if (x) delete drafts[dk('r', x)]; return H.render(); }
+    if (a === 'undo') { const x = (review || []).find(y => y.row === +row); if (!x || b.disabled) return; b.disabled = true;
+      const res = await rec(x, 'Improvement review', { kind: 'review', undo: true });
+      if (res.ok) { fire(REVIEW_TASK, `Chris tapped Undo on improvement row ${x.now || row}. Undo it now: weekly-review.md step 5.`); H.toast('Undoing it now.'); } else { b.disabled = false; H.toast(res.message); } return H.render(); }
     if (a === 'qopen') { busy['q' + row] = 'open'; return H.render(); }
-    if (a === 'qcancel') { delete busy['q' + row]; return H.render(); }
+    if (a === 'qcancel') { delete busy['q' + row]; const x = (qs || []).find(y => y.row === +row); if (x) delete drafts[dk('q', x)]; return H.render(); }
     if (a === 'answer-save' || a === 'fix-save') { const t = document.querySelector(`[data-imp-ans="${row}"]`); return answer(row, t ? t.value : '', a === 'fix-save'); }
     if (a === 'off') return offSheet();
     if (a === 'asked') return askedSheet();
     if (a === 'teach') return teachSheet();
     if (a === 'tone') return toneSheet(b.dataset.id);
-    if (a === 'pick') { const x = (review || []).find(y => y.row === +row); if (x) fire(REVIEW_TASK, `Chris picked version ${b.dataset.v} on improvement row ${row}. Apply what that choice shows (weekly-review.md step 5).`); return call(row, 'Picked ' + b.dataset.v); }
+    if (a === 'pick') return call(row, 'Picked ' + b.dataset.v);   // the playbook hears about it once the pick is saved (call)
     if (a === 'review') return H.sheet(`<p class="date">Weekly review</p><h3>Ways to make it better</h3><p class="s" style="margin:-4px 0 14px">Each one is a small change, tested before it goes live. Nothing changes without your OK.</p><div id="impbody">${reviewHtml()}</div><div class="acts"><button class="pill ghost" data-act="close">Close</button></div>`);
     if (a === 'questions') return H.sheet(`<p class="date">Seller questions</p><h3>From the seller portals</h3><div id="impq">${questionsBody()}</div><div class="acts"><button class="pill ghost" data-act="close">Close</button></div>`);
     if (a === 'arrange') return arrangeSheet(H.wrap());

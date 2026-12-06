@@ -4,6 +4,7 @@
 const SECRET = { buyerAgent: 'Pat Planted-Agent', buyerAgentPhone: '253-555-0199', buyerAgentEmail: 'pat.planted@example.invalid', buyers: 'Quinn and Rory Plantedbuyer', lender: 'Planted Lending Co' };
 const CODE = 'PX-7K4M9Q2W', OTHER = 'ZZ-OTHER123';
 const HOME = '4242 Practice Ln E', PAGE = '4242';
+const TAG = require('../app/src/records.js').tag([HOME, 'Bonney Lake (Tehaleh)', 650000, 'Ready for review', '', '', '', CODE]);   // the listing's tag (R6): from its portal code, never the code itself
 function now(offsetDays) { return new Date(Date.now() + (offsetDays || 0) * 864e5); }
 function data() {
   return {
@@ -14,7 +15,7 @@ function data() {
       [CODE, 'Sam and Alex Sample', HOME, PAGE, '', 'Preparing', now(-3), '', 'sam@example.invalid', ''],
       [OTHER, 'Other Owners', '77 Other Home Rd', '77', now(-20), 'Active', '', '', 'other@example.invalid', '']],
     Offers: [['Received', 'Address', 'Buyers', "Buyer's agent", 'Brokerage', 'Price', 'Financing', 'Earnest money', 'Seller credit asked', 'Status', 'Response due', 'Notes', 'Doc', 'Closing', 'Inspection'],
-      [now(-1), HOME, SECRET.buyers, SECRET.buyerAgent, 'Planted Realty', 640000, 'Conventional', 10000, 5000, 'Received', '', '', '', '', '']],
+      [now(-1), HOME, SECRET.buyers, SECRET.buyerAgent, 'Planted Realty', 640000, 'Conventional', 10000, 5000, 'Received', '', '', '', '', '', '', '', '', HOME + ' · ' + TAG]],   // logged from the listing: tied in its Listing cell (S)
     Deals: [['Updated', 'Address', 'Side', 'Status', 'Price', 'Commission %', 'GCI', 'Contract date', 'Closing date', 'Notes']],
     'Showing schedule': [['When', 'Home', 'Status', 'Type', 'Key', 'Updated'], [now(1), HOME, 'Confirmed', 'Buyer showing', 'k1', now(0)]],
     'Showing agents': [['Key', 'Home', 'When', 'Agent', 'Brokerage', 'Phone', 'Email', 'Status', 'Type', 'Updated'], ['k1', HOME, now(1), SECRET.buyerAgent, 'Planted Realty', SECRET.buyerAgentPhone, SECRET.buyerAgentEmail, 'Confirmed', 'Buyer showing', now(0)]],

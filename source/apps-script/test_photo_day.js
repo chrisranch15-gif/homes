@@ -296,5 +296,43 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   check('syncPhotos: Bonney Lake’s order, then Tacoma’s booking: none of Bonney Lake’s order facts are written on the row Tacoma now holds', [hr[1], hr[2], hr[3], hr[4], hr[5], hr[8]], [F.HOME + ', Tacoma, WA 98402', 'Scheduled', '', '', '', '']); }
 { const seen = o => { const f = fresh(o); f.book.getSheetByName('Photo shoots').getRange(2, 7).setValue('2026-11-01'); const E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' }), v = E.call('sellerView_', F.CODE); return (v.marketing || []).some(m => /photos ordered/i.test(m.what)); };
   check('seller portal: "Photos ordered" shows for this home’s own shoot, never for the same street in another city', [seen({}), seen({ at: F.HOME + ', Tacoma, WA 98402', city: 'Tacoma' }), seen({ at: '4242 Practice Ln W, Bonney Lake, WA 98391' }), seen({ at: '4242 Practice Ln, Bonney Lake, WA 98391' })], [true, false, false, false]); }
+// Round 8: a row changing hands is whole at every write: a reader in the middle, or a run that stops there, never sees one home's status, link or photos under the other's address
+{ const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'office', 'index.html'), 'utf8');
+  const grab = name => { const i = html.indexOf('function ' + name + '('); let j = html.indexOf('{', i), d = 0; for (; j < html.length; j++) { if (html[j] === '{') d++; else if (html[j] === '}' && --d === 0) break; } return html.slice(i, j + 1); };
+  const S = {}, office = new Function('S', ['hk', 'photoUnit', 'photoStreet', 'photoCityName', 'photoCity', 'photoPage', 'photoHomeOf', 'shoots', 'shootFor'].map(grab).join('\n') + '; return { shootFor };')(S);
+  const OLD = 'https://view.rainierrephoto.com/d/' + 'A'.repeat(32), NEW = 'https://view.rainierrephoto.com/d/' + 'B'.repeat(32);
+  const start = { at: SHOOT_AT, city: 'Bonney Lake', status: 'Ready', ready: '2026-11-18', page: OLD, photos: 3, pics: [1, 2, 3].map(i => ['4242 practice ln', SHOOT_AT, i, 'Bonney Lake photo ' + i, 'https://media.invalid/bl' + i + '.jpg']) };
+  const emails = [{ kind: 'order', addr: F.HOME + ', Tacoma, WA 98402', order: '900', d: 'B' }, { kind: 'appt', addr: F.HOME, day: 'December 19' }, { kind: 'ready', addr: F.HOME, d: 'B' }];
+  const mutex = { held: false }, Lock = { getScriptLock: () => ({ tryLock: () => (mutex.held ? false : (mutex.held = true)), waitLock: () => { mutex.held = true; }, releaseLock: () => { mutex.held = false; }, hasLock: () => mutex.held }), getDocumentLock: () => Lock.getScriptLock(), getUserLock: () => Lock.getScriptLock() };
+  const engine = f => { const msgs = emails.map(mk), E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid', gmail: { search: () => [{ getMessages: () => msgs }], getAliases: () => [] }, fetch: () => ({ getContentText: () => PAGE }) }); E.ctx.LockService = Lock; return E; };
+  const tab = (f, n) => (f.book.getSheetByName(n) ? f.book.getSheetByName(n).getDataRange().getValues() : []);
+  const read = (f, E) => {   // everything a reader sees at this moment: the row, its photo list, the Office's listing line and the seller portal
+    const row = tab(f, 'Photo shoots')[1], c = E.call('photoCity_', row[1]) || E.call('photoCityName_', row[12]), keyed = tab(f, 'Shoot photos').slice(1).filter(p => p[0] === '4242 practice ln');
+    S.sheet = { shoots: tab(f, 'Photo shoots').slice(1), listings: tab(f, 'Listings').slice(1), sellers: tab(f, 'Sellers').slice(1) };
+    const sh = office.shootFor(F.HOME), v = E.call('sellerView_', F.CODE);
+    return { c, link: String(row[8] || ''), status: String(row[2] || ''), count: row[9], keyed: keyed.map(p => E.call('photoCity_', p[1])), office: sh ? String(sh.page || '') : null, portal: (v.marketing || []).some(m => /photos ordered/i.test(m.what)) }; };
+  const whole = x => (x.c === 'bonney lake' ? [OLD, ''].includes(x.link) && x.keyed.every(k => k === 'bonney lake') && (x.office === null || [OLD, ''].includes(x.office))
+    : x.c === 'tacoma' ? [NEW, ''].includes(x.link) && x.keyed.every(k => k === 'tacoma') && x.office === null && !x.portal : false);
+  const clean = (() => { const f = fresh(start), E = engine(f); E.call('syncPhotos'); return read(f, E); })();
+  check('round 8: a clean transfer ends as Tacoma’s, whole', [clean.c, clean.link, clean.status, clean.count, clean.keyed, clean.office, clean.portal], ['tacoma', NEW, 'Ready', 2, ['tacoma', 'tacoma'], null, false]);
+  let writes = 0; { const f = fresh(start), E = engine(f), t = f.book._touch.bind(f.book); f.book._touch = (n, r) => { t(n, r); writes++; }; E.call('syncPhotos'); }
+  const bad = [];
+  for (let k = 1; k <= writes; k++) {   // stop the run after write k, read everything there, then let the next sync finish it
+    const f = fresh(start), E = engine(f), t = f.book._touch.bind(f.book); let w = 0, seen = [];
+    f.book._touch = (n, r) => { t(n, r); if (++w === k) { const x = read(f, E); seen.push(x); if (!whole(x)) bad.push('stopped after write ' + k + ': ' + JSON.stringify(x)); throw new Error('stopped'); } };
+    try { E.call('syncPhotos'); } catch (e) { }
+    f.book._touch = t; const E2 = engine(f); E2.call('syncPhotos'); const x = read(f, E2);
+    if (JSON.stringify(x) !== JSON.stringify(clean)) bad.push('after write ' + k + ', the next sync ended at ' + JSON.stringify(x));
+    if (mutex.held) bad.push('lock left held after write ' + k); }
+  check('round 8: stopped after any of its ' + writes + ' writes (including after the new link and status, before any later write), every reader sees one home whole, and the next sync recovers to the clean result', bad.slice(0, 3), []);
+  { const f = fresh(start), E = engine(f), t = f.book._touch.bind(f.book), mid = []; let second = null;
+    f.book._touch = (n, r) => { t(n, r); mid.push(whole(read(f, E))); if (second === null) { const before = JSON.stringify(tab(f, 'Photo shoots')) + JSON.stringify(tab(f, 'Shoot photos')); f.book._touch = t; engine(f).call('syncPhotos'); second = before === JSON.stringify(tab(f, 'Photo shoots')) + JSON.stringify(tab(f, 'Shoot photos')); f.book._touch = (n2, r2) => { t(n2, r2); mid.push(whole(read(f, E))); }; } };
+    E.call('syncPhotos'); f.book._touch = t;
+    check('round 8: a read between every write of a sync sees one home whole; a second sync started meanwhile waits (writes nothing); the first still ends clean', [mid.every(Boolean), mid.length > 3, second, JSON.stringify(read(f, E)) === JSON.stringify(clean)], [true, true, true, true]); }
+  { const f = fresh(start), E = engine(f); f.book.getSheetByName('Photo shoots').getRange(1, 1).getValue(); const g = f.book.getSheetByName('Photo shoots'), gr = g.getRange.bind(g);
+    let once = true; g.getRange = (a, b, c, d) => { const R = gr(a, b, c, d); if (a === 2 && b === 2 && c === 1 && d === 13 && once) { const sv = R.setValues.bind(R); R.setValues = v => { once = false; sv(v); g.getRange(2, 2).setValue(SHOOT_AT); return R; }; } return R; };   // someone else's write lands on the row just as it changes hands
+    E.call('syncPhotos'); g.getRange = gr; const x = read(f, E);
+    check('round 8: a row that doesn’t read back as the new home after the change: nothing of the new home’s is written under it this sync', [x.link, x.status, x.count, x.keyed.length], ['', '', '', 0]); }
+}
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

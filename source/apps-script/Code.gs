@@ -544,7 +544,11 @@ function dealContactsWatch_() {   // at mutual acceptance: the people on the dea
     const rows = add.filter(r => !now[keyOf(r)]).map(r => r.map(v => /^[=+\-@]/.test(String(v)) ? "'" + v : v));
     if (rows.length) tab.getRange(tab.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows); } finally { lock.releaseLock(); }
 }
-function syncPhotos() {
+function syncPhotos() {   // one sync at a time: a row is never worked out by two runs at once
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) { console.log('syncPhotos: another run holds the lock, so this one waits for the next'); return; }
+  try { syncPhotos_(); } finally { lock.releaseLock(); }
+}
+function syncPhotos_() {
   const shoots = tab_('Photo shoots', SHOOT_HEADERS), pics = tab_('Shoot photos', SHOOT_PHOTO_HEADERS);
   const sv = shoots.getDataRange().getValues(), row = {}; sv.slice(1).forEach((r, i) => { row[r[0]] = i + 2; });
   const stamp = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm');
@@ -614,21 +618,34 @@ function syncPhotos() {
     const ok = f.readies.filter(e => (e.c && e.c === f.home.c && e.st === f.home.st) || f.links[e.id] || (same0 && f.I0 === D(e.id)));
     ok.forEach(e => { e.ok = 1; }); f.ready = ok.pop() || null; });   // the latest that is verified
   const held = readies.filter(e => !e.ok && !readies.some(x => x.ok && x.id === e.id));   // "ready" emails no row takes: Chris sees them, once each, rather than nowhere
-  const lk = held.length && LockService.getScriptLock(); if (lk && !lk.tryLock(10000)) console.log('photos not matched to a row: ' + held.length + ', written down next sync (busy)'); else if (lk) try { const wt = tab_('What happened', WHAT_HEADERS), had = {}; wt.getDataRange().getValues().forEach(r => { had[String(r[3])] = 1; });
-    held.forEach(e => { const u = D(e.id); if (had[u]) return; had[u] = 1; console.log('photos for ' + e.addr + ' not taken: no city and no link to a booking (' + e.key + ')'); wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), e.addr, 'Photos ready from Rainier for “' + e.addr + '” aren’t on the Photo shoots tab: I can’t match them to the booking a row holds now. Check that email before using them.', u, 'Photo sync']); }); } finally { lk.releaseLock(); }
-  // 2c. A row that now holds another home: what it showed for the home before (status, order, package, dates, download page, photos) goes, and that home's photo list is set aside, never shown as this one's
+  if (held.length) { const wt = tab_('What happened', WHAT_HEADERS), had = {}; wt.getDataRange().getValues().forEach(r => { had[String(r[3])] = 1; });
+    held.forEach(e => { const u = D(e.id); if (had[u]) return; had[u] = 1; console.log('photos for ' + e.addr + ' not taken: no city and no link to a booking (' + e.key + ')'); wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), e.addr, 'Photos ready from Rainier for “' + e.addr + '” aren’t on the Photo shoots tab: I can’t match them to the booking a row holds now. Check that email before using them.', u, 'Photo sync']); }); }   // under syncPhotos' lock
+  // 2c. A row that now holds another home changes hands in two steps, each leaving it whole if the run stops there:
+  //     first the old home's photo list is set aside (the row still names the old home, with only that home's own status and link);
+  //     then one write puts the new home's address, booking, time and city on the row and clears everything the old home had.
+  //     It's read back before anything of the new home's (status, link, photos) is written under it. A run that stops in between is finished by the next sync, which reads the same emails.
+  const ident = f => { const n = f.nb ? 'o:' + f.oid + ' a:' + f.aid : f.N0; return { n, m: n === f.N0 && f.L === f.L0 ? (f.M0 || f.Lc || '') : (f.Lc || '') }; };   // the very same booking keeps its city (Chris's included); any other, even at the same time, has only what its own email names
+  if (Object.keys(fin).length && shoots.getRange(1, 13).getValue() !== 'City') shoots.getRange(1, 13).setValue('City');
+  if (Object.keys(fin).length && shoots.getRange(1, 14).getValue() !== 'Booking') shoots.getRange(1, 14).setValue('Booking');
   const pv = pics.getLastRow() > 1 ? pics.getRange(2, 1, pics.getLastRow() - 1, 2).getValues() : [];
   Object.keys(fin).forEach(key => { const f = fin[key], r = row[key]; if (!r || !f.home) return;
-    if (f.moved) { shoots.getRange(r, 3, 1, 8).setValues([Array(8).fill('')]); console.log('photo shoot row ' + key + ' now holds another home: its old facts cleared'); }
+    if (f.moved) {
+      pv.forEach((p, i) => { if (String(p[0]) === key) pics.getRange(i + 2, 1).setValue('set aside: ' + key); });
+      const id = ident(f), want = [f.addr || String(shoots.getRange(r, 2).getValue() || ''), '', '', '', '', '', '', '', '', stamp, f.L, id.m, id.n];
+      shoots.getRange(r, 2, 1, 13).setValues([want]); SpreadsheetApp.flush();
+      const got = shoots.getRange(r, 2, 1, 13).getValues()[0].map(norm);
+      if (got.some((v, j) => j !== 9 && v !== norm(want[j]))) { f.hold = true; console.log('photo shoot row ' + key + ' didn’t read back as the new home: nothing of its is written this sync'); }
+      else console.log('photo shoot row ' + key + ' now holds another home: its old facts cleared');
+      return; }
     const mine = pv.map((p, i) => [p, i]).filter(x => String(x[0][0]) === key), stray = mine.some(x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c); });
-    const off = x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c); }, all = f.moved || (stray && f.ready);
+    const off = x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c); }, all = stray && f.ready;
     mine.filter(x => all || off(x)).forEach(x => pics.getRange(x[1] + 2, 1).setValue('set aside: ' + key));   // under another key, nothing that looks photos up by Key finds them
-    if (stray && !f.moved) shoots.getRange(r, 10).setValue(f.ready ? '' : mine.filter(x => !off(x)).length || ''); });   // with its own delivery here, its list is made again fresh (never doubled); without it, the count is what's left
+    if (stray) shoots.getRange(r, 10).setValue(f.ready ? '' : mine.filter(x => !off(x)).length || ''); });   // with its own delivery here, its list is made again fresh (never doubled); without it, the count is what's left
   // 3. The emails' other facts (status, order, package, dates, photos), from this row's own home only, then what step 2 decided
   ev.forEach(e => {
     const r = row[e.key];
     const f = fin[e.key], keep = s => /ready/i.test(s) || (/cancel/i.test(s) && f.L === f.L0 && (f.lastOrder === null || f.lastOrder === f.D0));   // a sync reading the same emails never undoes "Ready" or a cancellation (a new booking or a new order can)
-    if (e.seg !== f.seg) return;   // another home's email, from before this row's home took the key
+    if (e.seg !== f.seg || f.hold) return;   // another home's email, from before this row's home took the key; or a row that didn't change hands cleanly
     if (e.kind === 'order') { put(e.key, { 1: r ? '' : e.addr, 2: r && keep(String(shoots.getRange(r, 3).getValue())) ? '' : 'Ordered', 3: e.order, 4: e.pkg.slice(0, 200), 5: e.total, 6: e.when, 8: e.id ? D(e.id) : '' }); return; }
     if (e.kind === 'appt') { const st = r ? String(shoots.getRange(r, 3).getValue()) : ''; if (shoots.getRange(1, 12).getValue() !== 'Appointment') shoots.getRange(1, 12).setValue('Appointment'); put(e.key, { 1: r ? '' : e.addr, 2: keep(st) ? '' : 'Scheduled' }); return; }
     if (f.ready !== e) return;   // only the row's own latest "ready" email, verified in step 2b
@@ -639,15 +656,14 @@ function syncPhotos() {
       if (/Just a moment/i.test(html)) { shoots.getRange(rr, 10).setValue('Open download page'); return; }
       const list = parseDownloadPage_(html); console.log('photos page ' + e.addr + ': ' + html.length + ' chars, ' + list.length + ' photos | ' + html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 400)); if (!list.length) return;
       const home = f.full || f.addr || String(shoots.getRange(rr, 2).getValue() || e.addr);   // the row's own home, city included, so anything reading the list can check whose photos they are
+      if (pics.getLastRow() > 1) pics.getRange(2, 1, pics.getLastRow() - 1, 1).getValues().forEach((p, i) => { if (String(p[0]) === e.key) pics.getRange(i + 2, 1).setValue('set aside: ' + e.key); });   // with no count on the row, any list under its key is one a stopped run didn't finish: never doubled
       pics.getRange(pics.getLastRow() + 1, 1, list.length, 5).setValues(list.map((p, i) => [e.key, home, i + 1, p.title, p.url]));
       shoots.getRange(rr, 10).setValue(list.length);
     } catch (err) { console.log('photos ' + e.addr + ': ' + err); }
   });
-  if (Object.keys(fin).length && shoots.getRange(1, 13).getValue() !== 'City') shoots.getRange(1, 13).setValue('City');
-  if (Object.keys(fin).length && shoots.getRange(1, 14).getValue() !== 'Booking') shoots.getRange(1, 14).setValue('Booking');
-  Object.keys(fin).forEach(key => { const f = fin[key], r = row[key]; if (!r) return;
+  Object.keys(fin).forEach(key => { const f = fin[key], r = row[key]; if (!r || f.hold) return;
     const b = String(shoots.getRange(r, 2).getValue() || ''); if (f.addr && (photoStreet_(f.addr) !== photoStreet_(b) || photoCity_(f.addr) !== photoCity_(b))) shoots.getRange(r, 2).setValue(f.addr);
-    const n = f.nb ? 'o:' + f.oid + ' a:' + f.aid : f.N0, m = n === f.N0 && f.L === f.L0 ? (f.M0 || f.Lc || '') : (f.Lc || '');   // the very same booking keeps its city (Chris's included); any other, even at the same time, has only what its own email names
+    const { n, m } = ident(f);
     if (String(shoots.getRange(r, 13).getValue() || '') !== m || norm(shoots.getRange(r, 12).getValue()) !== f.L || norm(shoots.getRange(r, 14).getValue()) !== n) shoots.getRange(r, 12, 1, 3).setValues([[f.L, m, n]]); });   // the time, its city and which booking, in one write: nothing reads one without the others
 }
 function schedule_(home) {

@@ -614,10 +614,11 @@ function syncPhotos_(ev) {
     if (other) { if (f.home) { if (!f.seg) f.first = { st: f.home.st, c: f.home.c }; f.L = ''; f.Lc = ''; f.oid = ''; f.aid = ''; f.lastOrder = null; f.seg++; f.links = {}; f.nb = true; f.full = ''; } f.home = { st, c }; f.addr = e.addr; f.readies = []; }   // another home from here on: nothing before this email is its
     else if (c && !f.home.c && st === f.home.st) { f.home.c = c; f.addr = e.addr; if (!f.seg && f.h0 && !f.h0.c && f.med) f.amb = true; }   // a row with photos or a link from a home whose city was never known: whose they were can't be told now
     e.seg = f.seg; if (c && st === f.home.st) f.full = e.addr;   // this home written out with its city, for its photo list
-    if (e.kind === 'order') { f.nb = true; f.lastOrder = f.oid = String(e.order); if (e.id) f.links[e.id] = 1; }   // Rainier's order email links the delivery page its photos arrive on
+    if (e.kind === 'order') { f.nb = true; f.lastOrder = f.oid = String(e.order); if (e.id) f.links[e.id] = 1; (f.orders = f.orders || {})[f.oid] = f.seg; }   // Rainier's order email links the delivery page its photos arrive on
     if (e.kind === 'appt') { f.nb = true; f.L = e.appt; f.Lc = c ? photoCityText_(e.addr) : ''; f.aid = e.mid || ''; if (!other && st === f.home.st && (c || !f.home.c)) f.addr = e.addr; } });   // a booking email naming no city never takes the city off the row's address
   // 2b. Whose photos: a "ready" email is this row's only when it names this street and city, or its delivery link is this booking's own (its order email's link, or the link already on the row for this same home)
-  Object.keys(fin).forEach(key => { const f = fin[key]; if (f.amb && !f.seg && Object.keys(f.links).some(id => D(id) === f.I0)) f.amb = false;   // its own order links the very delivery on the row: the same home after all
+  Object.keys(fin).forEach(key => { const f = fin[key]; const mine0 = !f.seg && ((f.D0 && f.orders && f.orders[f.D0] === 0) || (f.I0 && Object.keys(f.links).some(id => D(id) === f.I0)));   // this run's own order is the one on the row, or links the delivery on it
+    if (f.amb && mine0) f.amb = false; f.mine0 = mine0;   // its own order links the very delivery on the row: the same home after all
     const same0 = sameHome(f.first || f.h0, f.home) && !f.amb;   // the row's home as this sync found it (with any city its own emails added) against the home it ends with
     f.moved = !!(f.h0 && f.home && !same0);
     const ok = f.readies.filter(e => (e.c && e.c === f.home.c && e.st === f.home.st) || f.links[e.id] || (same0 && f.I0 === D(e.id)));
@@ -635,7 +636,7 @@ function syncPhotos_(ev) {
   const pv = pics.getLastRow() > 1 ? pics.getRange(2, 1, pics.getLastRow() - 1, 2).getValues() : [];
   Object.keys(fin).forEach(key => { const f = fin[key], r = row[key]; if (!r || !f.home) return;
     if (f.moved || (f.h0 && !f.h0.c && f.home.c)) {   // another home, or a row that never named its city now naming one: either way its identity is written (and read back) before anything is shown under it
-      const keepAll = !f.moved;   // the same home now naming its city (any photos on it were ruled its own: f.amb): its facts stay, and only its identity is written
+      const keepAll = !f.moved && f.mine0;   // the same home now naming its city, through its own order (the order number or delivery link on the row): its facts stay, and only its identity is written; facts nothing ties to it go
       if (!keepAll) { shoots.getRange(r, 10).setValue('');   // no photo count while its list goes
         pv.forEach((p, i) => { if (String(p[0]) === key) pics.getRange(i + 2, 1).setValue('set aside: ' + key); }); }
       const id = ident(f), want = [f.full || f.addr || String(shoots.getRange(r, 2).getValue() || '')].concat(Array(8).fill(''), [stamp, f.L, id.m, id.n]);

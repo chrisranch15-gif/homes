@@ -4,10 +4,14 @@ values before it ever synced. Covers: save a note and check off an item on the p
 deal; offline edits that stay and sync when the connection returns; edits from both at once (both kept, a choice shown, nothing lost);
 a mismatched Desk binding and another listing refused; the off switch keeping work on the device; device-only values kept on first
 sync; and no outward action (no mail, no drafts, no AI, no seller-facing tab changed).
-Usage: rehearse_desk_sync.py <homes worktree> <new built desk/index.html> <out dir> <live desk/index.html (office repo main)>
+Usage: rehearse_desk_sync.py <homes worktree> <new built desk/index.html> <out dir> <live desk/index.html (office repo main)> <earlier Desk>
+<live desk>: the Desk on office.ranchpnw.com/desk now (it syncs), for the rollback in 8f. <earlier Desk>: a Desk from before this sync,
+which kept notes in its own snapshot (lc.state), for the upgrade and quarantine cases 8d and 8e: office repo 7ebfdb9:desk/index.html.
 The Desk is the 19917 Desk, so the pretend Sheet gets a practice copy of that one Listings row; every note and item is made up."""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
-R, NEW, OUT, LIVE = sys.argv[1:5]; os.makedirs(OUT, exist_ok=True)
+if len(sys.argv) < 6: sys.exit(__doc__)
+R, NEW, OUT, LIVE, EARLIER = sys.argv[1:6]; os.makedirs(OUT, exist_ok=True)
+if 'lc.unc.' in open(EARLIER).read(): sys.exit('8d and 8e need a Desk from before this sync (it keeps notes in lc.state) as the 5th argument')
 PORT = int(os.environ.get("REHEARSE_PORT", "8794")); KEY = 'practice-office-key-0123456789abcdef'; U = 'http://localhost:%d' % PORT
 LINK = 'E6iKnuAbJ77ML5sArMqhEq'; DESKCELL = 'https://claude.ai/artifact/%s#desk' % LINK; ADDR = '19917 145th St E'
 from playwright.sync_api import sync_playwright
@@ -380,11 +384,12 @@ try:
         for r in hung:
             try: r.abort()
             except Exception: pass
-        A.unroute('**/engine'); A.route('**/engine', cutsave); save_fast(pa, n24); pa.wait_for_timeout(1500); online(pa)
+        A.unroute('**/engine'); A.route('**/engine', cutsave); save_fast(pa, n24); pa.wait_for_timeout(1500); A.unroute('**/engine'); online(pa); pa.wait_for_timeout(1500)
         ct = conflict(pa).inner_text() if conflict(pa).count() else ''
-        check(note('dealNote')[3] == n23 and 'Sent earlier from this tab' in ct and 'your other device' not in ct, 'a save from this tab that landed after it timed out is named “Sent earlier from this tab”, not “your other device”')
-        conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)
-        check(note('dealNote')[3] == n24 and synced(pa) and jcount(pa) == 0, 'Keep mine everywhere sends the newer edit')
+        late = [h[4] for h in history() if h[3] == 'dealNote'].count(n23)
+        check(note('dealNote')[3] == n24 and not ct and synced(pa) and jcount(pa) == 0 and late == 1,
+              'N2: this tab’s own save landed after it timed out; the newer edit made here replaces it with no choice to make (the late save is kept once in history: %d) (%s)' % (late, ct.replace('\n', ' | ')[:120]))
+        if conflict(pa).count(): conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)   # (a build without N2 leaves a choice: settle it so the rest can run)
 
         print('4h. Saves with no answer: landed after all, landed late, a reload while checking, discarded before the check')
         def hang_saves():
@@ -501,13 +506,14 @@ try:
         marks = lambda pg: pg.evaluate("() => Object.keys(localStorage).filter(k => k.indexOf('lc.und.') === 0).map(k => k.split('.').pop())")
         uop = lambda pg, text: [json.loads(x)['op'] for x in uncs(pg) if json.loads(x).get('text') == text]
         check(len(u0) == 1 and note('dealNote')[3] == q and j0 >= 1, 'P1-2: a save landed with its answer lost: one receipt, its journal entry kept')
+        mk0 = set(marks(pa))   # discard marks earlier sections left (a mark outlives its receipt): only new ones count below
         for mode, word in (('throw', 'storage full'), ('readback', 'read-back differs')):
             pa.evaluate("""m => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.und.') === 0) { if (m === 'throw') throw new Error('QuotaExceededError'); return s.call(this, k, '0'); } return s.call(this, k, v); }; }""", mode)
             pa.locator('#dealwork [data-note-held] [data-act="note-discard"]:visible').click(); pa.wait_for_timeout(800)
             bt = pa.inner_text('body'); held_ok = pa.locator('#dealwork [data-note-held]').count() > 0; lq = local_note(pa); jn = jcount(pa)
             pa.evaluate("() => { Storage.prototype.setItem = window.__keep; }")
             un = uncs(pa)
-            check('Couldn’t record that on this phone. Nothing was discarded.' in bt and q in W(pa) and held_ok and lq == q and jn == j0 and un == u0 and not marks(pa) and note('dealNote')[3] == q,
+            check('Couldn’t record that on this phone. Nothing was discarded.' in bt and q in W(pa) and held_ok and lq == q and jn == j0 and un == u0 and set(marks(pa)) == mk0 and note('dealNote')[3] == q,
                   'P1-2 (%s): “Couldn’t record that on this phone. Nothing was discarded.”: the edit, its journal entry and its receipt are as they were, still “will sync”' % word)
         reopen(pa); nudge(pa)
         check(synced(pa) and note('dealNote')[3] == q and ukeys(pa) == 0, 'P1-2: after a reload its status says it landed: “Saved across devices”, its receipt goes')
@@ -527,7 +533,7 @@ try:
             nudge(pa)
             check(synced(pa) and ukeys(pa) == 0 and vers() == v + 1 and note('dealNote')[3] == w, 'P1-2 (ok with %s): the next check reads its status: it landed once, now “Saved across devices”' % word)
 
-        q6a, q6b, q6base = 'Practice N6 first edit, discarded while the office is unreachable.', 'Practice N6 second edit.', note('dealNote')[3]
+        q6a, q6b, q6base = 'Practice N6 first edit, discarded while the office is unreachable.', 'Practice N6 second edit.', note('dealNote')[3]; mk6 = set(marks(pa))
         A.route('**/engine', lambda r: r.abort()); save_fast(pa, q6a); pa.wait_for_timeout(1500)
         pa.locator('#dealwork [data-act="note-discard"]:visible').first.click(); pa.wait_for_timeout(1500)
         save_fast(pa, q6b); pa.wait_for_timeout(1500)
@@ -536,7 +542,7 @@ try:
         pa.evaluate("""o => { const s = Storage.prototype.setItem; window.__keep = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.und.') === 0 && String(k).endsWith('.' + o)) throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }""", uop(pa, q6b)[0])
         pa.locator('#dealwork [data-note-held] [data-act="note-discard"]:visible').click(); pa.wait_for_timeout(800)
         bt6 = pa.inner_text('body'); pa.evaluate("() => { Storage.prototype.setItem = window.__keep; }")
-        check('Nothing was discarded' in bt6 and local_note(pa) == q6b and first6() and len(marks(pa)) == 1, 'N6: a later Discard that can’t be recorded puts each receipt back exactly: the earlier discard is still recorded')
+        check('Nothing was discarded' in bt6 and local_note(pa) == q6b and first6() and len(set(marks(pa)) - mk6) == 1, 'N6: a later Discard that can’t be recorded puts each receipt back exactly: the earlier discard is still recorded')
         A.unroute('**/engine'); nudge(pa); nudge(pa)
         check(note('dealNote')[3] == q6b and synced(pa) and ukeys(pa) == 0 and q6a not in W(pa), 'N6: back online: the earlier discard holds, the later edit is sent (Sheet: %s)' % note('dealNote')[3][:40])
 
@@ -601,12 +607,12 @@ try:
                 A.unroute('**/engine')
                 check(pa.locator('#dealwork [data-note-unchecked]').count() > 0, 'race (%s): marked “couldn’t confirm”' % how)
             A.route('**/engine', hold_status); online(pa); pa.wait_for_timeout(1500)
-            out = len(held_st); tapd(pa); rec = bool(uop(pa, w)) and uop(pa, w)[0] in marks(pa)
+            out = len(held_st); tapd(pa); wop0 = (uop(pa, w) or [''])[0]; rec = bool(wop0) and wop0 in marks(pa)
             A.unroute('**/engine'); release(); pa.wait_for_timeout(4000)
             check(out >= 1 and rec, 'race (%s): Discard while its check is out is recorded (%d checks out)' % (how, out))
             if how == 'never landed':
                 nudge(pa)
-                check(note('dealNote')[3] == wb and synced(pa) and ukeys(pa) == 0 and not marks(pa) and conflict(pa).count() == 0, 'race (%s): the late answer doesn’t undo the discard: it’s made real, nothing to choose' % how)
+                check(note('dealNote')[3] == wb and synced(pa) and ukeys(pa) == 0 and wop0 in marks(pa) and conflict(pa).count() == 0, 'race (%s): the late answer doesn’t undo the discard: it’s made real, nothing to choose; its discard mark stays' % how)
             else:
                 pg = choice_of([pa], w, wb)
                 check(pg is not None and ukeys(pa) == 0 and pa.locator('#dealwork [data-note-unchecked]').count() == 0, 'race (%s): the late answer sees the discard: it landed, so a choice, never dropped' % how)
@@ -638,8 +644,8 @@ try:
         if first: held_st.remove(first[0]); first[0].continue_()
         pa.wait_for_timeout(2000)
         task_held = [r for r in held_st if '"note":"task-' in (r.request.post_data or '')]
-        check(first and task_held and not uop(pa, w) and resk(pa) == 1 and not marks(pa) or False,
-              'P1: its check answered “landed”: the choice is kept on its own key before its receipt and discard mark go, while the second field’s check is still out')
+        check(first and task_held and not uop(pa, w) and resk(pa) == 1 and bool(wop) and wop[0] in marks(pa) or False,
+              'P1: its check answered “landed”: the choice is kept on its own key before its receipt goes (its discard mark stays), while the second field’s check is still out')
         snap_lost = not stored_choice(pa)
         pa.reload(); pa.wait_for_timeout(3500); pa.wait_for_selector('#dealwork', timeout=15000)   # the page goes away before that loop finishes
         pg = choice_of([pa], w, wb)
@@ -871,6 +877,234 @@ try:
             conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
         check(note('dealNote')[3] == x5 and synced(pa) and resk(pa) == 0, 'R11b: his edit is offered and sent with Keep mine, never removed with the kept choice’s copies')
 
+        print('4u. Follow-ups: typed words are never a replay copy; an earlier version isn’t called “not saved”; a discard mark without its receipt does nothing')
+        who_hash = pa.evaluate("""() => { const k = localStorage.getItem('ranch.officeKey') || ''; let h = 2166136261; for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619); return (h >>> 0).toString(36); }""")
+        # U1: a kept choice is up; another tab's draft takes its place; Chris types the earlier words himself, keeps them, and the kept
+        # choice comes back over them: his entry stays untagged, and once the shared note moves on his words are offered, never removed
+        x1, w1 = note('dealNote')[3], 'Practice U1 save discarded but landed.'
+        k1 = landed_discard(pa, w1); nudge(pa)
+        check(choice_of([pa], w1, x1) is not None and reskey(pa, k1), 'U1: a kept choice is up (earlier words on this tab)')
+        d1 = 'Practice U1 draft from another tab.'
+        pa.evaluate("""([d, who, link]) => { const op = 'n-tabu1-' + Date.now().toString(36); localStorage.setItem('lc.op.L-19917.' + op, JSON.stringify({ v: 1, k: 'dealNote', text: d, base: 0, op: op, at: 1, tab: 'tU1', who: who, link: link })); }""", [d1, who_hash, LINK])
+        reopen(pa); ct = ctext(pa)
+        check(d1 in ct and 'Saved in another tab' in ct, 'U1: another tab’s draft is offered in its place (%s)' % ct.replace('\n', ' | ')[:120])
+        A.route('**/engine', lambda r: r.abort() if is_save(r) else r.continue_())
+        save_fast(pa, 'Practice U1 something else.'); pa.wait_for_timeout(1200); save_fast(pa, x1); pa.wait_for_timeout(1200); A.unroute('**/engine')
+        conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)
+        mine1 = [e for e in jentries(pa) if e.get('text') == x1]
+        check(mine1 and not [e for e in mine1 if e.get('res')], 'U1: Keep this one; with the kept choice back on screen, the words Chris typed stay in the journal untagged (%s)' % [bool(e.get('res')) for e in mine1])
+        move_shared('Practice U1 newer words from another device.'); nudge(pa); nudge(pa)
+        for _ in range(3):
+            if not conflict(pa).count(): break
+            conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500); nudge(pa)
+        check(note('dealNote')[3] == x1 and synced(pa) and resk(pa) == 0, 'U1: his words are offered and Keep mine everywhere sends them; they’re never removed with the kept choice')
+
+        # U2: the kept choice is put back after this device's record of the field was lost (another tab's older snapshot): its last
+        # confirmed text is gone. Once the shared note moves on, the earlier version is taken: never “Not saved on this phone”, no choice
+        x2, w2 = note('dealNote')[3], 'Practice U2 save discarded but landed.'
+        k2 = landed_discard(pa, w2); nudge(pa)
+        pa.evaluate("() => { const key = " + NK + "; const s = JSON.parse(localStorage.getItem(key)); delete s.sync.dealNote; localStorage.setItem(key, JSON.stringify(s)); }")
+        reopen(pa); nudge(pa)
+        check(choice_of([pa], w2, x2) is not None and reskey(pa, k2) and local_note(pa) == x2, 'U2: its record lost, the kept choice is put back on open with both versions')
+        move_shared('Practice U2 newer words from another device.'); z2 = note('dealNote')[3]; v0 = dvers()
+        pa.evaluate("() => { window.__unsaved = 0; new MutationObserver(() => { if (document.querySelector('[data-note-unsaved]')) window.__unsaved++; }).observe(document.body, { childList: true, subtree: true }); }")
+        nudge(pa); nudge(pa); seen = pa.evaluate('() => window.__unsaved')
+        check(not seen and conflict(pa).count() == 0 and synced(pa) and local_note(pa) == z2 and not reskey(pa, k2) and dvers() == v0,
+              'U2: the shared note moved on: the newer version is taken, “Not saved on this phone” never shows (%d), no choice, nothing sent (%s)' % (seen, ctext(pa).replace('\n', ' | ')[:120]))
+        reopen(pa); nudge(pa)
+        check(conflict(pa).count() == 0 and synced(pa) and local_note(pa) == z2 and dvers() == v0, 'U2: and it stays that way after a reload')
+
+        # U3: discard marks with no receipt (a cross-tab race leaves one): one whose save no tab holds shows and changes nothing; one on a
+        # save still waiting here is the discard Chris tapped for exactly that edit, so the save is discarded here, never sent again
+        mk = lambda w, op: 'lc.und.L-19917.%s.%s.%s' % (w, LINK, op)
+        pa.evaluate("k => localStorage.setItem(k, '1')", mk(who_hash, 'n-orphan-u3-0001')); v0 = dvers()
+        nudge(pa); tap('sim-reset'); paused = pa.locator('[data-reset-blocked]').count() > 0; tap('close')
+        check(synced(pa) and conflict(pa).count() == 0 and pa.locator('#dealwork [data-note-checking], #dealwork [data-note-unchecked]').count() == 0 and not paused and dvers() == v0,
+              'U3: a discard mark whose save no tab holds shows nothing, hides nothing and doesn’t pause Start over')
+        pa.evaluate("k => localStorage.removeItem(k)", mk(who_hash, 'n-orphan-u3-0001'))
+        u3, b3 = 'Practice U3 save the office held without writing.', note('dealNote')[3]
+        A.route('**/engine', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False, 'hold': True, 'nowrite': True, 'retry': True, 'reason': 'Busy for a moment.'})) if is_save(r) else r.continue_())
+        save_fast(pa, u3); pa.wait_for_timeout(1500); A.unroute('**/engine')
+        op3 = ([e['op'] for e in jentries(pa) if e.get('text') == u3] or [''])[0]
+        check(op3 and ukeys(pa) == 0 and note('dealNote')[3] == b3 and u3 in W(pa), 'U3: the office held it without writing: its receipt is gone, the edit waits on this phone')
+        pa.evaluate("k => localStorage.setItem(k, '1')", mk(who_hash, op3))   # another tab's Discard marked it just as this tab dropped the receipt
+        u3posts = []; A.on('request', lambda r: u3posts.append(r.post_data or '') if '/engine' in r.url else None)
+        nudge(pa); nudge(pa)
+        check(note('dealNote')[3] == b3 and local_note(pa) == b3 and synced(pa) and conflict(pa).count() == 0 and ukeys(pa) == 0 and op3 in marks(pa) and resk(pa) == 0
+              and not any(op3 in x and '"action":"save"' in x for x in u3posts) and not [e for e in jentries(pa) if e.get('text') == u3],
+              'U3: that save is discarded here, never sent again: the earlier words stay everywhere, its entry is gone (its mark stays), nothing to choose (%s)' % ctext(pa).replace('\n', ' | ')[:120])
+
+        print('4v. A Discard in another tab lands while this tab’s save is out: never retried, reloaded back, rebased (N1, N2) or sent by a third tab (Codex P1)')
+        vheld = []
+        def vhold(r):
+            if is_save(r): vheld.append(r)
+            else: r.continue_()
+        vabort = lambda r: r.abort() if is_save(r) else r.continue_()
+        def vrel(how):
+            for r in list(vheld):
+                try:
+                    if how == 'nowrite': r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False, 'hold': True, 'nowrite': True, 'retry': True, 'reason': 'Busy for a moment.'}))
+                    else: r.continue_()
+                except Exception: pass
+            vheld.clear()
+        def vtab():   # another tab of this browser whose own saves never get out, so only its Discard counts
+            tp = A.new_page(); tp.on('pageerror', lambda e: ea.append(str(e))); tp.route('**/engine', vabort)
+            tp.goto(U + '/desk/#desk'); tp.wait_for_timeout(3500); tp.wait_for_selector('#dealwork', timeout=15000); return tp
+        def vout(words, n_tabs=1):   # this tab's save goes out and is held; the other tab(s) open holding it, and the first one discards it
+            A.route('**/engine', vhold); save_fast(pa, words); pa.wait_for_timeout(600)
+            tabs = [vtab() for _ in range(n_tabs)]; op = (uop(pa, words) or [''])[0]
+            tapd(tabs[0]); tabs[0].wait_for_timeout(1500); return op, tabs
+        vwords = lambda pg, w: w in W(pg) or bool([e for e in jentries(pg) if e.get('text') == w])
+        # V1: answered "not written" after the mark; then the retry, a third tab holding the same save, a reload, and a later typed edit
+        wb, v1 = note('dealNote')[3], 'Practice V1 save discarded in another tab while it was out, then not written.'
+        op1, tabs = vout(v1, 2)
+        check(op1 and op1 in marks(pa) and len(vheld) == 1 and v1 in W(pa) and v1 not in W(tabs[0]), 'V1: this tab’s save is out; another tab discards it: the mark is written before the answer')
+        vrel('nowrite'); A.unroute('**/engine'); pa.wait_for_timeout(1500)
+        check(not vwords(pa, v1) and op1 in marks(pa) and note('dealNote')[3] == wb, 'V1: the office answers “not written”: the discard stands in this tab too; the mark stays')
+        nudge(pa)
+        check(note('dealNote')[3] == wb and not vwords(pa, v1), 'V1: the next check doesn’t send it again')
+        tabs[1].unroute('**/engine'); nudge(tabs[1])
+        check(note('dealNote')[3] == wb and v1 not in W(tabs[1]), 'V1: a third tab that held the same save discards it too; it never sends it')
+        for tp in tabs: tp.close()
+        reopen(pa); nudge(pa)
+        check(note('dealNote')[3] == wb and not vwords(pa, v1) and conflict(pa).count() == 0 and synced(pa), 'V1: reloaded: still discarded, nothing to choose')
+        v1b = 'Practice V1 later edit Chris types after the discard.'; save_fast(pa, v1b); pa.wait_for_timeout(2500)
+        check(note('dealNote')[3] == v1b and synced(pa), 'V1: a later edit he types goes out as usual')
+        # V2 (N1): while it is out, another device writes the same words back; the answer is a conflict an automatic rebase would resend
+        wb, v2 = note('dealNote')[3], 'Practice V2 save discarded in another tab while it was out, then a conflict.'
+        op2, tabs = vout(v2)
+        restart(lambda sh: [r.__setitem__(4, int(r[4]) + 1) or r.__setitem__(7, 'op-same-words-v2-0001') for r in sh['Desk notes'][1:] if r[2] == 'dealNote'])
+        vrel('continue'); A.unroute('**/engine'); pa.wait_for_timeout(2500)
+        check(note('dealNote')[3] == wb and not vwords(pa, v2) and op2 in marks(pa), 'V2 (N1): the conflict isn’t rebased and resent under a new id: the shared note keeps its words')
+        nudge(pa); tabs[0].close()
+        check(note('dealNote')[3] == wb and not vwords(pa, v2) and conflict(pa).count() == 0 and synced(pa), 'V2 (N1): and the next check leaves it that way')
+        # V3 (N2): this tab's earlier save lands with its answer lost; the newer edit is out and discarded in another tab; the conflict
+        # names this tab's own late save, which N2 would rebase over
+        v3a, v3b = 'Practice V3 earlier save whose answer was lost.', 'Practice V3 newer edit discarded in another tab while it was out.'
+        A.route('**/engine', after_send('abort')); save_fast(pa, v3a); pa.wait_for_timeout(2500); A.unroute('**/engine')
+        op3b, tabs = vout(v3b)
+        vrel('continue'); A.unroute('**/engine'); pa.wait_for_timeout(2500)
+        check(note('dealNote')[3] == v3a and not vwords(pa, v3b) and op3b in marks(pa), 'V3 (N2): the conflict with this tab’s own late save isn’t rebased: the discarded edit never lands (Sheet: %s)' % note('dealNote')[3][:50])
+        nudge(pa); tabs[0].close(); nudge(pa)
+        check(note('dealNote')[3] == v3a and v3a in W(pa) and not vwords(pa, v3b) and conflict(pa).count() == 0 and synced(pa), 'V3 (N2): the next read shows the late save as the shared note; nothing to choose')
+
+        print('4w. A button already on screen when another tab discards that save (Try again, Use that one, Keep this one): the discard stands (Codex P1)')
+        def wtoasts(pg): pg.evaluate("() => { window.__wt = []; if (window.__wto) window.__wto.disconnect(); (window.__wto = new MutationObserver(m => m.forEach(x => x.addedNodes.forEach(n => { if (n.classList && n.classList.contains('toast')) window.__wt.push(n.textContent); })))).observe(document.body, { childList: true }); }")
+        wsaid = lambda pg: ' | '.join(pg.evaluate('() => window.__wt || []'))
+        wfix = lambda body: (lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(body)) if is_save(r) else r.continue_())
+        wop = lambda pg: (notes_rec(pg).get('sync', {}).get('dealNote') or {}).get('op') or ''
+        # W1: this tab's save is refused and shows Try again; another tab opens, shows the same refusal and discards it; then Try again here
+        wb, w1 = note('dealNote')[3], 'Practice W1 refused here, then discarded in another tab.'
+        A.route('**/engine', wfix({'ok': False, 'refused': True, 'code': 'rows', 'reason': 'The Desk notes tab is full.'})); save_fast(pa, w1); pa.wait_for_timeout(1500)
+        op1 = wop(pa); A.unroute('**/engine')
+        check(pa.locator('#dealwork [data-note-refused="dealNote"] [data-act="note-retry"]').count() > 0 and op1, 'W1: the refusal is on screen here, with Try again')
+        tw = vtab(); check(tw.locator('#dealwork [data-note-refused="dealNote"]').count() > 0, 'W1: another tab shows the same refusal')
+        tw.locator('#dealwork [data-note-refused="dealNote"] [data-act="note-retry"]').click(); tw.wait_for_timeout(1500)   # it tries once more there (it doesn't get out), then discards it
+        tapd(tw); tw.wait_for_timeout(800)
+        check(op1 in marks(pa) and w1 not in W(tw), 'W1: that tab tries again (a new id), then discards it; the id this tab still shows is marked too, though no receipt was open')
+        wtoasts(pa); pa.locator('#dealwork [data-note-refused="dealNote"] [data-act="note-retry"]').click(); pa.wait_for_timeout(2500)
+        check(note('dealNote')[3] == wb and not vwords(pa, w1) and 'Discarded in another tab' in wsaid(pa) and pa.locator('#dealwork [data-note-refused]').count() == 0,
+              'W1: Try again here (a stale button) doesn’t resend it under a new id: the screen shows the discard (%s)' % wsaid(pa)[:120])
+        nudge(pa); tw.close(); check(note('dealNote')[3] == wb and not vwords(pa, w1), 'W1: and the next check leaves it discarded')
+        w1b = 'Practice W1 a new edit Chris types afterwards.'; save_fast(pa, w1b); pa.wait_for_timeout(2500)
+        check(note('dealNote')[3] == w1b and synced(pa), 'W1: a new edit he types afterwards lands as usual')
+        # W2: two tabs' edits wait ("not written"); this tab shows the other tab's as a choice; that tab discards it; then Use that one here
+        wb, w2c, w2a = note('dealNote')[3], 'Practice W2 the other tab’s edit, discarded there.', 'Practice W2 this tab’s own edit.'
+        A.route('**/engine', wfix({'ok': False, 'hold': True, 'nowrite': True, 'retry': True, 'reason': 'Busy for a moment.'}))
+        tw = vtab(); save_fast(tw, w2c); tw.wait_for_timeout(1200); save_fast(pa, w2a); pa.wait_for_timeout(1200); reopen(pa)
+        check(conflict(pa).count() > 0 and w2c in ctext(pa) and local_note(pa) == w2a, 'W2: this tab shows the other tab’s edit as a choice (%s)' % ctext(pa).replace('\n', ' | ')[:160])
+        tapd(tw); tw.wait_for_timeout(800); A.unroute('**/engine')
+        wtoasts(pa)
+        if conflict(pa).count(): conflict(pa).locator('[data-act="note-take"]').click(); pa.wait_for_timeout(2500)
+        check(note('dealNote')[3] != w2c and w2c not in W(pa) and not [e for e in jentries(pa) if e.get('text') == w2c] and local_note(pa) == w2a and 'discarded in another tab' in wsaid(pa),
+              'W2: Use that one doesn’t take or send the discarded edit; this tab’s own edit stays (%s / %s)' % (note('dealNote')[3][:40], wsaid(pa)[:100]))
+        check(note('dealNote')[3] == w2a and conflict(pa).count() == 0 and local_note(pa) == w2a, 'W2: and this tab’s own edit goes out right away, without waiting for the next check (the other tab’s discarded save is still being checked)')
+        nudge(pa); tw.close()
+        check(note('dealNote')[3] == w2a and w2c not in W(pa) and conflict(pa).count() == 0, 'W2: the discarded one never lands')
+        # W3: this tab's save is answered with a conflict (another device wrote first) and shows Keep mine everywhere; another tab, holding
+        # the same save, discards it; then Keep mine everywhere here (it would re-send under a new id)
+        w3, w3o = 'Practice W3 this tab’s edit, a conflict here, then discarded in another tab.', 'Practice W3 another device’s version.'
+        restart(lambda sh: [r.__setitem__(3, w3o) or r.__setitem__(4, int(r[4]) + 1) or r.__setitem__(7, 'op-other-device-w3-0001') for r in sh['Desk notes'][1:] if r[2] == 'dealNote'])
+        save_fast(pa, w3); pa.wait_for_timeout(2500); op3 = wop(pa)
+        check(conflict(pa).count() > 0 and w3o in ctext(pa) and conflict(pa).locator('[data-act="note-keep"]').count() > 0 and op3, 'W3: the conflict is on screen here, with Keep mine everywhere')
+        tw = vtab(); tapd(tw); tw.wait_for_timeout(800)
+        check(op3 in marks(pa) and w3 not in W(tw), 'W3: the other tab discards that save; its id is marked, though no receipt was open')
+        wtoasts(pa); conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(3000)
+        check(note('dealNote')[3] == w3o and not vwords(pa, w3) and 'Discarded in another tab' in wsaid(pa),
+              'W3: Keep mine everywhere here (a stale button) doesn’t re-send it under a new id: the screen shows the discard (%s / %s)' % (note('dealNote')[3][:40], wsaid(pa)[:100]))
+        nudge(pa); tw.close()
+        check(note('dealNote')[3] == w3o and w3o in W(pa) and not vwords(pa, w3) and conflict(pa).count() == 0 and synced(pa), 'W3: the next read shows the other device’s version; nothing to choose')
+        # W5: two tabs' drafts again; the discarded edit is the one on screen here, and Keep this one is tapped
+        wb, w3a, w3c = note('dealNote')[3], 'Practice W5 this tab’s own edit, still waiting.', 'Practice W5 the other tab’s later edit, discarded there.'
+        A.route('**/engine', wfix({'ok': False, 'hold': True, 'nowrite': True, 'retry': True, 'reason': 'Busy for a moment.'}))
+        tw = vtab(); save_fast(pa, w3a); pa.wait_for_timeout(1200); save_fast(tw, w3c); tw.wait_for_timeout(1200); reopen(pa)
+        check(conflict(pa).count() > 0 and local_note(pa) == w3c and w3a in ctext(pa), 'W5: the other tab’s later edit is on screen here, this tab’s own is offered')
+        tapd(tw); tw.wait_for_timeout(800); A.unroute('**/engine')
+        wtoasts(pa); conflict(pa).locator('[data-act="note-keep"]').click(); pa.wait_for_timeout(2500)
+        check(note('dealNote')[3] == wb and w3c not in W(pa) and not [e for e in jentries(pa) if e.get('text') == w3c] and 'Discarded in another tab' in wsaid(pa),
+              'W5: Keep this one doesn’t keep or send the discarded edit: the screen shows the discard (%s / %s)' % (note('dealNote')[3][:40], wsaid(pa)[:100]))
+        check(conflict(pa).count() > 0 and w3a in ctext(pa), 'W5: this tab’s own edit is offered again, nothing lost')
+        if conflict(pa).count(): conflict(pa).locator('[data-act="note-take"]').click(); pa.wait_for_timeout(2500)
+        tw.close(); nudge(pa)
+        check(note('dealNote')[3] == w3a and synced(pa) and w3c not in W(pa), 'W5: Chris picks his own edit and it lands; the discarded one never does')
+        # W4: Discard on an edit this browser couldn't keep still works (no other tab can hold it, so nothing needs marking)
+        wb, w4 = note('dealNote')[3], 'Practice W4 edit this browser won’t keep, then discarded.'
+        A.set_offline(True); pa.evaluate("() => { const s = Storage.prototype.setItem; window.__keep4 = s; Storage.prototype.setItem = function (k, v) { if (String(k).indexOf('lc.') === 0) throw new Error('QuotaExceededError'); return s.call(this, k, v); }; }")
+        save_fast(pa, w4); pa.wait_for_timeout(1500); un4 = pa.locator('#dealwork [data-note-unsaved="dealNote"]'); wtoasts(pa)
+        check(un4.count() > 0 and un4.locator('[data-act="note-discard"]').count() > 0, 'W4: “Not saved on this phone”, with Discard')
+        un4.locator('[data-act="note-discard"]').click(); pa.wait_for_timeout(800)
+        check(w4 not in W(pa) and 'Nothing was discarded' not in wsaid(pa) and 'Discarded' in wsaid(pa), 'W4: Discard takes it off the screen (%s)' % wsaid(pa)[:100])
+        pa.evaluate("() => { Storage.prototype.setItem = window.__keep4; }"); A.set_offline(False); pa.wait_for_timeout(2500); nudge(pa)
+        check(note('dealNote')[3] == wb and w4 not in W(pa), 'W4: and it never reaches the Sheet')
+
+        print('4x. A save that changed id keeps its discard through journal recovery and a late “written” answer (Codex P1, round 4)')
+        def ptab():   # another tab of this browser whose saves go out as the context allows
+            tp = A.new_page(); tp.on('pageerror', lambda e: ea.append(str(e)))
+            tp.goto(U + '/desk/#desk'); tp.wait_for_timeout(3500); tp.wait_for_selector('#dealwork', timeout=15000); return tp
+        REFUSE = {'ok': False, 'refused': True, 'code': 'rows', 'reason': 'The Desk notes tab is full.'}
+        NOWRITE = {'ok': False, 'hold': True, 'nowrite': True, 'retry': True, 'reason': 'Busy for a moment.'}
+        def retry(pg):
+            b = pg.locator('#dealwork [data-note-refused="dealNote"] [data-act="note-retry"]')
+            if b.count(): b.click()
+        # X1: refused as A; Try again sends B, answered "not written" (held here); a tab still showing A discards A; that tab and the one
+        # holding B close; a fresh tab recovers B from the journal before it is sent
+        wb, x1 = note('dealNote')[3], 'Practice X1 refused, tried again offline, then discarded in another tab.'
+        A.route('**/engine', wfix(REFUSE)); tr = ptab(); save_fast(tr, x1); tr.wait_for_timeout(1500); opA = wop(tr)
+        tw = vtab(); A.unroute('**/engine'); A.route('**/engine', wfix(NOWRITE)); retry(tr); tr.wait_for_timeout(1500); opB = wop(tr)
+        check(opA and opB and opA != opB and [e for e in jentries(tr) if e.get('op') == opB and e.get('text') == x1] and note('dealNote')[3] == wb,
+              'X1: Try again gave the save a new id (B); B waits in the journal, not written')
+        tapd(tw); tw.wait_for_timeout(800); A.unroute('**/engine')
+        check(opA in marks(tw) and x1 not in W(tw), 'X1: a tab still showing A discards it (it never saw B) (marks %s / A %s / %s)' % (marks(tw)[-3:], opA, W(tw)[:120].replace('\n', ' | ')))
+        tr.close(); tw.close()
+        tf = ptab(); tf.wait_for_timeout(1500); nudge(tf)
+        check(note('dealNote')[3] == wb and x1 not in W(tf) and not [e for e in jentries(tf) if e.get('text') == x1],
+              'X1: a fresh tab recovering B from the journal finds A’s discard on B’s line and never sends it (Sheet: %s / %s)' % (note('dealNote')[3][:50], W(tf)[:160].replace('\n', ' | ')))
+        save_fast(tf, x1); tf.wait_for_timeout(2500)
+        check(note('dealNote')[3] == x1 and synced(tf), 'X1: Chris types the same words again: a save of its own, it lands')
+        tf.close()
+        # (test harness only: X2 starts from an empty journal and no choice on screen, so nothing X1 left behind carries over)
+        pa.evaluate("() => { Object.keys(localStorage).filter(k => k.indexOf('lc.op.') === 0).forEach(k => localStorage.removeItem(k)); const key = " + NK + "; const s = JSON.parse(localStorage.getItem(key)); if (s && s.sync && s.sync.dealNote) { s.sync.dealNote.conflict = null; localStorage.setItem(key, JSON.stringify(s)); } }")
+        reopen(pa); nudge(pa)
+        # X2: refused as A; a tab still showing A discards it while Try again's B is out; B's "written" answer comes late
+        wb, x2 = note('dealNote')[3], 'Practice X2 refused, tried again, discarded in another tab while that try was out.'
+        A.route('**/engine', wfix(REFUSE)); tr = ptab(); save_fast(tr, x2); tr.wait_for_timeout(1500); tw = vtab(); A.unroute('**/engine')
+        A.route('**/engine', vhold); retry(tr); tr.wait_for_timeout(800)
+        check(len(vheld) == 1, 'X2: B is out')
+        opB = wop(tr); tapd(tw); tw.wait_for_timeout(800)
+        # that tab marked B's open receipt too; take that mark back so only A carries the discard (as when the other tab can't see B's
+        # receipt yet): B's line must still carry it
+        tw.evaluate("op => Object.keys(localStorage).filter(k => k.indexOf('lc.und.') === 0 && k.endsWith('.' + op)).forEach(k => localStorage.removeItem(k))", opB)
+        check(opA in marks(tw) and opB not in marks(tw), 'X2: only A is marked while B is out')
+        tw.close(); vrel('continue'); A.unroute('**/engine'); tr.wait_for_timeout(2500)
+        check(note('dealNote')[3] == x2, 'X2: B landed (the Sheet has it)')
+        check(opB in [json.loads(u)['op'] for u in uncs(tr)], 'X2: its receipt is kept: a “written” answer for a save whose line was discarded is never taken as the end of it')
+        nudge(tr); nudge(tr)
+        ct2 = ctext(tr); choice2 = conflict(tr).count() > 0 and x2 in ct2
+        check(choice2 or (note('dealNote')[3] == wb and x2 not in W(tr)), 'X2: the next check settles it as a discarded save: the discard holds (the earlier words are written back) or it comes back as a choice (Sheet: %s / %s)' % (note('dealNote')[3][:40], ct2.replace('\n', ' | ')[:120]))
+        if choice2: conflict(tr).locator('[data-act="note-keep"]').click(); tr.wait_for_timeout(2500)
+        check(note('dealNote')[3] == wb and conflict(tr).count() == 0, 'X2: the earlier words are the shared note; nothing else to choose')
+        tr.close(); reopen(pa); nudge(pa)
+
         print('4j. A choice is named by save id, never by matching words (S13)')
         t8 = 'Practice S13 order the pre-inspection'; add(pa, t8); desk(pb); k8 = item(t8)[2]
         A.route('**/engine', cutsave); tick(pa, t8); row(pa, t8).locator('[data-act="task-rm"]').click(); pa.wait_for_timeout(2000)   # the phone, offline: checks it, then removes it
@@ -991,8 +1225,8 @@ try:
         desk(pL); check(pL.locator('#dealwork [data-legacy-locked]').count() == 1 and LEG in pL.evaluate("() => localStorage.getItem('lc.state')"), 'after a reload: still counted only, still in the older Desk’s own storage')
         Lx.close()
 
-        print('8d. Upgrading from the live Desk with a note it never sent, then rolling back')
-        shutil.copy(LIVE, root + '/desk/index.html')
+        print('8d. Upgrading from an earlier Desk with a note it never sent, then rolling back')
+        shutil.copy(EARLIER, root + '/desk/index.html')
         Ux, pu, eu = session(True); uposts = []; Ux.on('request', lambda r: uposts.append(r.post_data or '') if '/engine' in r.url else None)
         def cb(pg): pg.goto(U + '/desk/#closing-book'); pg.reload(); pg.wait_for_timeout(3500)
         def cwrite(pg, text):
@@ -1004,7 +1238,7 @@ try:
             s0 = json.loads(lstate(pg)); return json.dumps([s0.get('noteSync'), [{f: t['listings'].get('L-19917', {}).get(f) for f in ('closingNote', 'homeBookNote', 'dealNote', 'dealTasks')} for t in s0['tenants'].values()]], sort_keys=True)
         u1, u2 = 'Practice UPG closing note the live Desk confirmed.', 'Practice UPG closing note the live Desk never sent.'
         cb(pu); cwrite(pu, u1); Ux.set_offline(True); cwrite(pu, u2); pu.wait_for_timeout(1000); Ux.set_offline(False)
-        check(cnote()[3] == u1 and u2 in lstate(pu), 'on the live Desk: one closing note confirmed, a newer one kept on the phone, not sent')
+        check(cnote()[3] == u1 and u2 in lstate(pu), 'on the earlier Desk: one closing note confirmed, a newer one kept on the phone, not sent')
         was = legacy_part(pu); at = len(uposts)
         shutil.copy(NEW, root + '/desk/index.html')
         Ux.route('**/engine', cutsave); desk(pu); Ux.unroute('**/engine'); nudge(pu)
@@ -1013,12 +1247,12 @@ try:
               'after the upgrade: only the unsent note is counted (the confirmed one isn’t); its words aren’t on the page and there’s nothing to tap')
         check(cnote()[3] == u1 and not any(u2 in x for x in uposts[at:]) and legacy_part(pu) == was, 'nothing is sent, and the earlier Desk’s storage is unchanged')
         v0 = cvers(); desk(pu); check(pu.locator('#dealwork [data-legacy-locked]').count() == 1 and legacy_part(pu) == was, 'after a reload: the same')
-        shutil.copy(LIVE, root + '/desk/index.html'); cb(pu); pu.evaluate("() => window.dispatchEvent(new Event('online'))"); pu.wait_for_timeout(4000); cb(pu)
+        shutil.copy(EARLIER, root + '/desk/index.html'); cb(pu); pu.evaluate("() => window.dispatchEvent(new Event('online'))"); pu.wait_for_timeout(4000); cb(pu)
         bt = pu.inner_text('body'); r0 = cnote()
         check(u2 in bt and r0[3] == u2 and cvers() == v0 + 1 and 'Two versions' not in bt and u1 in [x[4] for x in history() if x[3] == 'closingNote'],
-              'rolled back to the live Desk: it still has its note, sends it, and it lands once (no choice); the confirmed one is in history (v%s)' % r0[4])
+              'rolled back to the earlier Desk: it still has its note, sends it, and it lands once (no choice); the confirmed one is in history (v%s)' % r0[4])
         shutil.copy(NEW, root + '/desk/index.html'); desk(pu); nudge(pu)
-        check(pu.locator('#dealwork [data-legacy-locked]').count() == 0, 'back on this build: the note the live Desk has now sent isn’t counted any more')
+        check(pu.locator('#dealwork [data-legacy-locked]').count() == 0, 'back on this build: the note the earlier Desk has now sent isn’t counted any more')
         Ux.close()
 
         print('8e. What an earlier Desk kept stays counted only, under every sign-in, even one this home now belongs to (P1-1)')
@@ -1065,11 +1299,19 @@ try:
         pg8.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEY); pa.evaluate("k => localStorage.setItem('ranch.officeKey', k)", KEY); at8 = len(gseen)
         quarantined(pg8, 'A, this home’s office')
         check(not any(x in q0 for q0 in gseen[at8:] for x in secrets) and lraw(pg8) == was8 and item(LGT) is None, 'A: nothing of them is sent either; the earlier Desk’s storage is unchanged')
-        shutil.copy(LIVE, root + '/desk/index.html'); cb(pg8)
-        check(lraw(pg8) == was8 and LG['closingNote'] in pg8.inner_text('body'), 'rolled back to the live Desk under A: its own copy of all four is still there, and it shows its closing note')
+        shutil.copy(EARLIER, root + '/desk/index.html'); cb(pg8)
+        check(lraw(pg8) == was8 and LG['closingNote'] in pg8.inner_text('body'), 'rolled back to the earlier Desk under A: its own copy of all four is still there, and it shows its closing note')
         shutil.copy(NEW, root + '/desk/index.html'); desk(pg8)
         check(not eg, 'no script errors in the A-to-B session' + (': ' + eg[0][:200] if eg else ''))
         Gx.close()
+
+        print('8f. Rolling back to the live Desk (it already syncs) and forward again')
+        shutil.copy(LIVE, root + '/desk/index.html'); desk(pa); nudge(pa); n0, v0 = note('dealNote')[3], dvers()
+        check(local_note(pa) == n0 and synced(pa) and conflict(pa).count() == 0 and dvers() == v0, 'on the live Desk: the deal note is there, saved across devices; nothing sent again')
+        nl = 'Practice deal note edited on the live Desk during a rollback.'; write(pa, nl)
+        check(note('dealNote')[3] == nl and dvers() == v0 + 1, 'an edit on the live Desk reaches the shared record')
+        shutil.copy(NEW, root + '/desk/index.html'); desk(pa); nudge(pa)
+        check(local_note(pa) == nl and synced(pa) and conflict(pa).count() == 0 and dvers() == v0 + 1, 'forward on this build: the edit is there, saved across devices; nothing sent again')
 
         print('9. No outward action')
         log = json.loads(urllib.request.urlopen(U + '/__practice/log').read())

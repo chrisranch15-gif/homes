@@ -55,6 +55,25 @@ if (!/socialAfterDates\(n, f\.get\('pend'\), closed\);[^\n]*'socnow:' \+ n \+ ':
 }
 if (/caps\.sample\.json\(`You sort email/.test(html)) fails.push('the inbox still calls AI to sort on load');
 if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no longer uses the plain sort');
+// 4b. "You replied last" is judged by date and by the sender's own mailbox (Dec 6, 2026: a newer question after his reply could
+//     drop out of view; a display name holding his address counted as him). Synthetic .invalid addresses only.
+{
+  const own = ['owner@practice.invalid', 'Team@Practice.invalid'];
+  const OM = new Function('CALENDARS', grab('senderAddr') + grab('isOwnerAddr') + (/const ME = \{[^\n]*\};/.exec(html) || [''])[0] + '; return ME;')(own);
+  const lastWord = new Function(grab('lastWord') + '; return lastWord;')(), AUTO = /no-?reply|notifications?@/i;
+  const O = 'Owner <owner@practice.invalid>', P = 'Pat <pat@example.invalid>', at = h => new Date(Date.UTC(2026, 11, 5, h)).toISOString();
+  const lw = ms => { const w = lastWord(ms, OM.test, AUTO); return [w.answered, w.theirs && w.theirs.id]; };
+  check('replied: owner replied last', lw([{ id: 'a', sender: P, date: at(9) }, { id: 'b', sender: O, date: at(10) }]), [true, 'a']);
+  check('replied: new incoming after the owner reply', lw([{ id: 'a', sender: P, date: at(9) }, { id: 'b', sender: O, date: at(10) }, { id: 'c', sender: P, date: at(11) }]), [false, 'c']);
+  check('replied: by date, not by order (a newer question listed before his reply)', lw([{ id: 'c', sender: P, date: at(11) }, { id: 'b', sender: O, date: at(10) }]), [false, 'c']);
+  check('replied: an automated notice after his reply is not someone waiting', lw([{ id: 'a', sender: P, date: at(9) }, { id: 'b', sender: O, date: at(10) }, { id: 'n', sender: 'Sign <notifications@esign.invalid>', date: at(11) }]), [true, 'a']);
+  check('replied: display-name spoofing is not the owner', [OM.test('"owner@practice.invalid" <pat@example.invalid>'), OM.test('owner@practice.invalid <pat@example.invalid>'), lw([{ id: 'a', sender: P, date: at(9) }, { id: 's', sender: '"owner@practice.invalid" <pat@example.invalid>', date: at(10) }])], [false, false, [false, 's']]);
+  check('replied: uppercase addresses match his own', [OM.test('Owner <OWNER@PRACTICE.INVALID>'), OM.test('team@practice.invalid'), OM.test('OWNER@practice.invalid')], [true, true, true]);
+  check('replied: a longer or different address is not his', [OM.test('xowner@practice.invalid'), OM.test('owner@practice.invalid.evil.invalid'), OM.test('owner+x@practice.invalid'), OM.test(''), OM.test(P)], [false, false, false, false, false]);
+  check('replied: missing dates keep the thread in view', [lw([{ id: 'a', sender: P }, { id: 'b', sender: O, date: at(10) }]), lw([{ id: 'a', sender: P, date: at(9) }, { id: 'b', sender: O }]), lw([{ id: 'b', sender: O, date: 'not a date' }])], [[false, 'a'], [false, 'a'], [false, null]]);
+  check('replied: no addresses known (public copy) means nothing counts as his', new Function('CALENDARS', grab('senderAddr') + grab('isOwnerAddr') + (/const ME = \{[^\n]*\};/.exec(html) || [''])[0] + '; return ME;')([]).test(O), false);
+  check('replied: the summary and the thread read both use lastWord', [/replied: lastWord\(\[m\], ME\.test\)\.answered/.test(grab('loadInbox')), /const w = lastWord\(ms, ME\.test\)/.test(grab('loadInbox')), /t\.replied = ME\.test\(/.test(html)], [true, true, false]);
+}
 // 5. Summaries first (Chris, Dec 3, 2026): the list shows after one wait (the searches), before any whole thread is read;
 //    rows still being checked are never folded away (python3 source/practice/bench_inbox.py measures and verifies it end to end)
 { const li = grab('loadInbox'), shown = li.indexOf('S.busy.inbox = false; render();'), read = li.indexOf("'get_thread'");
@@ -473,7 +492,7 @@ const inboxTests = (async () => {
     const S = { busy: {}, err: {}, inbox: null };
     const tool = async (srv, name, a) => { if (name === 'search_threads') { const k = /in:sent/.test(a.query) ? 'sent' : /DEAL|offer/.test(a.query) ? 'deal' : 'inbox'; if (gm.fail && gm.fail[k]) throw new Error('down'); return { threads: gm[k] || [] }; }
       if (name === 'get_thread') { if (gm.readFail && gm.readFail[a.threadId]) throw new Error('down'); return gm.threads[a.threadId] || { messages: [] }; } };
-    const src = [grab('homeOf'), grab('plainSort'), grab('sortInbox'), 'async ' + grab('loadInbox')].join('\n');
+    const src = [grab('homeOf'), grab('plainSort'), grab('sortInbox'), grab('lastWord'), 'async ' + grab('loadInbox')].join('\n');
     const f = new Function('S', 'tool', 'ME', 'listings', 'render', 'store', 'DEAL_WORDS', 'INBOX_AUTO', 'let INBOX_LOAD = 0;\n' + src + '; return loadInbox;')(
       S, tool, ME, () => [], () => {}, () => {}, html.match(/const DEAL_WORDS = ('[^\n]*');/)[1].slice(1, -1), /no-?reply|do-?not-?reply|mailer-daemon|notifications?@|postmaster|bounce/i);
     await f(); return S;
@@ -491,6 +510,9 @@ const inboxTests = (async () => {
   // the newest message is a notice after a person: the row and the reply point at the person's message
   S1 = await run({ inbox: [mk('tn', 'eSign <notifications@esign.invalid>', 0.5, 3)], deal: [], sent: [], threads: { tn: { messages: [{ id: 'p1', sender: 'Chris <' + me + '>' }, { id: 'p2', sender: 'Pat <pat@example.invalid>', snippet: 'Can you confirm?' }, { id: 'p3', sender: 'eSign <notifications@esign.invalid>' }] } } });
   check('inbox: after a notice, the row shows the person and the reply targets their message', [S1.inbox[0].from, S1.inbox[0].msgId, !!S1.inbox[0].target], ['Pat <pat@example.invalid>', 'p2', true]);
+  // a newer question after his reply (dated, listed out of order) stays open and the reply targets it (Dec 6, 2026)
+  S1 = await run({ inbox: [mk('tr', 'Pat <pat@example.invalid>', 1, 3)], deal: [], sent: [sent('tr')], threads: { tr: { messages: [{ id: 'q2', sender: 'Pat <pat@example.invalid>', snippet: 'One more question', date: '2026-12-04T14:00:00Z' }, { id: 'q1', sender: 'Pat <pat@example.invalid>', date: '2026-12-04T10:00:00Z' }, { id: 'r1', sender: 'Chris <' + me + '>', date: '2026-12-04T13:00:00Z' }] } } });
+  check('inbox: a question newer than his reply stays open, the reply aimed at it', [!!S1.inbox[0].replied, S1.inbox[0].msgId, S1.inbox[0].urgency !== 'fyi'], [false, 'q2', true]);
   // one search down: what loaded shows, and it says part didn't load
   S1 = await run({ inbox: [mk('tq', 'Pat <pat@example.invalid>', 1, 1)], deal: [], sent: [], fail: { deal: 1, sent: 1 }, threads: {} });
   check('inbox: a failed deal or sent search is reported', [S1.partial, S1.noSent], [['the deal search'], true]);

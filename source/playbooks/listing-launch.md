@@ -70,7 +70,7 @@ can be done, and leave clear notes in the Office for anything that's waiting on 
    look Chris chose at launch: Design usage tab "chosen at launch"), the seller portal (Sellers tab row with a code; the
    portal reads it), and the social "listed" set (social-posts.md; it may be fired as its own task). Look at every page
    and image you made like a senior designer before shipping.
-6. **Ship** per CLAUDE.md rule 19 (ship.sh, push both repos, publish the Office and the Desk). Don't add the page to the
+6. **Ship** per CLAUDE.md rule 19: commit and push the launch changes to homes main first (ship.sh refuses uncommitted changes or a checkout that isn't current origin/main), then run ship.sh from that clean, current main, push its outputs to both repos, and publish the Office and the Desk. Don't add the page to the
    public index, sitemap or llms.txt until it has an MLS number and Chris has approved it.
 7. **Tell Chris in the Office:** Marketing tab row [now, address, "Launch ready for your review", "<what's ready>",
    "<preview link>"], set the Listings tab Status to "Ready for review", and set its Photo column (J) to the front

@@ -9,6 +9,8 @@
 # /home/claude/app/index.html to the two claude.ai artifacts (the script prints the reminder).
 set -e
 HOMES=$(cd "$(dirname "$0")/../.." && pwd)
+# Build only the merged code on main, from a clean checkout (A14); SHIP_ALLOW_STALE=1 overrides with a warning
+bash "$HOMES/source/office/ship_guard.sh" "$HOMES" || exit 1
 OFFICE=${1:-/home/claude/office}
 DESK_URL=https://claude.ai/artifact/E6iKnuAbJ77ML5sArMqhEq
 [ -d "$OFFICE/.git" ] || { echo "Clone chrisranch15-gif/office to $OFFICE first"; exit 1; }

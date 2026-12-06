@@ -71,7 +71,7 @@ the Desk (Marketing assets → Look). Every piece is built in all three looks so
 - Changes: the Concierge (Office or Desk) logs a row on the "Marketing changes" tab (When | Listing | Piece | Change asked | Status | Result
   link | Note). The hourly "Listing marketing" task copies the facts to `source/marketing/pieces/review/<key>.json`, applies the change,
   renders `--review` into `marketing/<key>/review/<look>/`, sets Ready + link; Chris taps Approve or Not quite in the Office; Approved
-  replaces the live piece (copy the review JSON over, rebuild, ship) and the row becomes Done.
+  replaces the live piece (copy the review JSON over, rebuild, commit and push to main, then ship) and the row becomes Done.
 
 ## The self-improving loop (Nov 25, 2026)
 Every scheduled job follows a playbook in `source/playbooks/` (see its README for the list and the loop), plus

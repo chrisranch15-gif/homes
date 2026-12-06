@@ -12,8 +12,9 @@ Build sessions with Chris follow this same playbook. Also follow `locked-rules.m
 1. Start from the latest main of both repos. Never build on an old copy.
 2. Before changing anything, write down what else shows or uses it (rule 23). Change it everywhere in the same pass.
 3. Every bug fixed gets a test that fails before the fix and passes after. The list of tests only grows.
-4. The gate, every code ship: `bash source/office/ship.sh` (all Desk tests, the social copy check, the answer-page checks, and the Office and Desk
-   opened in a real browser). Any failure: stop, don't commit or push, don't publish. Other pages a change touches (a listing, a guide, an answer
+4. The gate, every code ship, run only after the change is merged to main and from a clean checkout of current main (ship.sh refuses uncommitted changes or a checkout that isn't current origin/main):
+   `bash source/office/ship.sh` (all Desk tests, the social copy check, the answer-page checks, and the Office and Desk
+   opened in a real browser). Any failure: stop, don't commit or push its outputs, don't publish. Other pages a change touches (a listing, a guide, an answer
    page): run `source/checks/open_check.py` on them too. ship.sh builds into a staging folder and puts the Office and Desk pages in place only after
    every check passes (fixed Dec 2, 2026); rebuilt marketing assets may still change on a failed gate, so check `git status` before anything else.
 5. Big changes (the engine, anything that writes to the Sheet or sends or drafts, the portals, or more than ~100 lines): an independent review by

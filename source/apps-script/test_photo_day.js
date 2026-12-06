@@ -333,6 +333,12 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
     let once = true; g.getRange = (a, b, c, d) => { const R = gr(a, b, c, d); if (a === 2 && b === 2 && c === 1 && d === 13 && once) { const sv = R.setValues.bind(R); R.setValues = v => { once = false; sv(v); g.getRange(2, 2).setValue(SHOOT_AT); return R; }; } return R; };   // someone else's write lands on the row just as it changes hands
     E.call('syncPhotos'); once = true; E.call('syncPhotos'); g.getRange = gr; const x = read(f, E), notes = tab(f, 'What happened').filter(r => /^held: 4242 practice ln /.test(String(r[3])));
     check('round 8: a row that doesn’t read back as the new home after the change: nothing of the new home’s is written under it, and Chris is told once', [x.link, x.status, x.count, x.keyed.length, notes.length], ['', '', '', 0, 1]); }
+  { const f = fresh(start), props = { SHEET_ID: 'P', OFFICE_KEY: KEY }, older = [{ kind: 'order', addr: SHOOT_AT, order: '555' }].map(mk);   // run A read only the older emails; run B read later (Tacoma's booking) and wrote first
+    const B = loadEngine({ books: { P: f.book }, props, me: 'agent@practice.invalid', gmail: { search: () => [{ getMessages: () => emails.map(mk) }], getAliases: () => [] }, fetch: () => ({ getContentText: () => PAGE }) });
+    const A = loadEngine({ books: { P: f.book }, props, me: 'agent@practice.invalid', gmail: { search: () => [{ getMessages: () => older }], getAliases: () => [] } });
+    const real = Date.now, t0 = real() - 60000; B.call('syncPhotos'); Object.assign(A.props, B.props); const after = JSON.stringify(tab(f, 'Photo shoots')) + JSON.stringify(tab(f, 'Shoot photos'));
+    Date.now = () => t0; try { A.call('syncPhotos'); } finally { Date.now = real; }
+    check('round 8: a run whose emails were read before another run’s write never writes its older emails over it', JSON.stringify(tab(f, 'Photo shoots')) + JSON.stringify(tab(f, 'Shoot photos')) === after, true); }
 }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

@@ -545,9 +545,10 @@ function dealContactsWatch_() {   // at mutual acceptance: the people on the dea
     if (rows.length) tab.getRange(tab.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows); } finally { lock.releaseLock(); }
 }
 function syncPhotos() {   // Rainier's emails are read first, with no lock; then one sync at a time reads and writes the Sheet, so a row is never worked out by two runs at once
-  const ev = photoEvents_();
+  const at = Date.now(), ev = photoEvents_(), p = PropertiesService.getScriptProperties();
   const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) { console.log('syncPhotos: another run holds the lock, so this one waits for the next'); return; }
-  try { syncPhotos_(ev); } finally { lock.releaseLock(); }
+  try { if (Number(p.getProperty('photoSyncRead') || 0) > at) { console.log('syncPhotos: a run that read Rainier’s emails later has already written them'); return; }   // never older emails over newer
+    p.setProperty('photoSyncRead', String(at)); syncPhotos_(ev); } finally { lock.releaseLock(); }
 }
 function photoEvents_() {
   const ADDR = /(\d+ [^,|]*?\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ct|Court|Pl|Place|Ln|Lane|Way|Blvd|Loop|Cir|Circle|Ter|Hwy|Pkwy)\b\.?(?: (?:[NSEW]{1,2}\b|(?:North|South|East|West)(?:east|west)?(?=,)))?(?:,? #\S+|,? (?:Unit|Apt) ?\S+)?),? ([A-Za-z .]+), (?:WA|Washington) (\d{5})/i;   // a spelled-out direction only before a comma, so "North Bend" stays a city
@@ -638,9 +639,9 @@ function syncPhotos_(ev) {
       const id = ident(f), want = [f.addr || String(shoots.getRange(r, 2).getValue() || ''), '', '', '', '', '', '', '', '', stamp, f.L, id.m, id.n];
       shoots.getRange(r, 2, 1, 13).setValues([want]); SpreadsheetApp.flush();
       const got = shoots.getRange(r, 2, 1, 13).getValues()[0].map(norm);
-      if (got.some((v, j) => j !== 9 && j !== 10 && v !== norm(want[j]))) {   // its address, cleared facts, city and booking: what says whose row it is
+      if (got.some((v, j) => j !== 9 && v !== norm(want[j]))) {   // all but the time stamp: its address, cleared facts, time, city and booking
         f.hold = true; console.log('photo shoot row ' + key + ' didn’t read back as the new home: nothing of its is written this sync');
-        const wt = tab_('What happened', WHAT_HEADERS), tag = 'held: ' + key + ' ' + want[12]; if (!wt.getDataRange().getValues().some(x => String(x[3]) === tag)) wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), want[0], 'Photo shoot row “' + key + '” changed while I was moving it to ' + want[0] + ', so I’m leaving its status and photos off until it reads right. Check that row on the Photo shoots tab.', tag, 'Photo sync']); }
+        const wt = tab_('What happened', WHAT_HEADERS), tag = 'held: ' + key + ' ' + want[12] + ' ' + stamp.slice(0, 10); if (!wt.getDataRange().getValues().some(x => String(x[3]) === tag)) wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), want[0], 'Photo shoot row “' + key + '” changed while I was moving it to ' + want[0] + ', so I’m leaving its status and photos off until it reads right. Check that row on the Photo shoots tab.', tag, 'Photo sync']); }
       else console.log('photo shoot row ' + key + ' now holds another home: its old facts cleared');
       return; }
     const mine = pv.map((p, i) => [p, i]).filter(x => String(x[0][0]) === key), stray = mine.some(x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c); });

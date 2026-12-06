@@ -1,5 +1,6 @@
 """ship.sh's stale-checkout guard (source/office/ship_guard.sh, audit A14) against throwaway git repos:
-clean and current passes; a regenerated file alone passes; a dirty or untracked file fails; behind origin/main fails;
+clean and current passes; a touched-but-unchanged file passes; any change fails, including a rebuilt output,
+a file under marketing/, a staged rename into marketing/ and an unreadable git status; behind origin/main fails;
 the session clone on a side branch fails; SHIP_ALLOW_STALE=1 passes with a warning. Usage: python3 source/checks/test_ship_guard.py"""
 import os, subprocess, sys, tempfile
 GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'office', 'ship_guard.sh')
@@ -28,8 +29,22 @@ with tempfile.TemporaryDirectory() as t:
 
     expect('clean and current', guard(repo, **no_session), True)
     os.utime(os.path.join(repo, 'src/a.js'))   # touched, same content: still clean
-    open(os.path.join(repo, 'office/index.html'), 'w').write('rebuilt\n')   # a file ship.sh regenerates
-    expect('touched file and regenerated output', guard(repo, **no_session), True)
+    expect('touched file, same content', guard(repo, **no_session), True)
+    open(os.path.join(repo, 'office/index.html'), 'w').write('rebuilt\n')   # an uncommitted output of an earlier ship
+    expect('uncommitted rebuilt output', guard(repo, **no_session), False, 'office/index.html')
+    git(repo, 'checkout', '-q', '--', '.')
+    os.makedirs(os.path.join(repo, 'marketing/thumbs'))
+    open(os.path.join(repo, 'marketing/thumbs/stray.jpg'), 'w').write('x\n')
+    expect('unexpected marketing thumbnail', guard(repo, **no_session), False, 'marketing/thumbs/stray.jpg')
+    os.remove(os.path.join(repo, 'marketing/thumbs/stray.jpg'))
+    git(repo, 'mv', 'src/a.js', 'marketing/a.js')
+    expect('staged rename into marketing/', guard(repo, **no_session), False, 'src/a.js')
+    git(repo, 'reset', '-q', '--hard')
+    expect('clean again', guard(repo, **no_session), True)
+    gitdir = os.path.join(repo, '.git'); os.rename(os.path.join(gitdir, 'index'), os.path.join(gitdir, 'index.bak'))
+    open(os.path.join(gitdir, 'index'), 'w').write('not an index')
+    expect('git status fails', guard(repo, **no_session), False, 'could not read git status')
+    os.remove(os.path.join(gitdir, 'index')); os.rename(os.path.join(gitdir, 'index.bak'), os.path.join(gitdir, 'index'))
     open(os.path.join(repo, 'src/a.js'), 'w').write('edited\n')
     expect('dirty tracked file', guard(repo, **no_session), False, 'src/a.js')
     git(repo, 'checkout', '-q', '--', '.')

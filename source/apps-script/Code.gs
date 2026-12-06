@@ -603,25 +603,25 @@ function syncPhotos() {
       return; }
     const other = !f.home || !maybe || (c && f.home.c && c !== f.home.c); if (!other) fuller();
     if (other) { if (f.home) { if (!f.seg) f.first = { st: f.home.st, c: f.home.c }; f.L = ''; f.Lc = ''; f.oid = ''; f.aid = ''; f.lastOrder = null; f.seg++; f.links = {}; f.nb = true; f.full = ''; } f.home = { st, c }; f.addr = e.addr; f.readies = []; }   // another home from here on: nothing before this email is its
-    else if (c && !f.home.c && st === f.home.st) { f.home.c = c; f.addr = e.addr; if (!f.seg && f.h0 && !f.h0.c && f.med) f.amb = true; }   // a row with photos or a link from a home whose city was never known: whose they were can't be told now
+    else if (c && !f.home.c && st === f.home.st) { f.home.c = c; f.addr = e.addr; if (!f.seg && f.h0 && !f.h0.c && f.med && !(e.id && f.I0 === D(e.id))) f.amb = true; }   // a row with photos or a link from a home whose city was never known: whose they were can't be told now
     e.seg = f.seg; if (c && st === f.home.st) f.full = e.addr;   // this home written out with its city, for its photo list
     if (e.kind === 'order') { f.nb = true; f.lastOrder = f.oid = String(e.order); if (e.id) f.links[e.id] = 1; }   // Rainier's order email links the delivery page its photos arrive on
     if (e.kind === 'appt') { f.nb = true; f.L = e.appt; f.Lc = c ? photoCityText_(e.addr) : ''; f.aid = e.mid || ''; if (!other && st === f.home.st && (c || !f.home.c)) f.addr = e.addr; } });   // a booking email naming no city never takes the city off the row's address
   // 2b. Whose photos: a "ready" email is this row's only when it names this street and city, or its delivery link is this booking's own (its order email's link, or the link already on the row for this same home)
   Object.keys(fin).forEach(key => { const f = fin[key], same0 = sameHome(f.first || f.h0, f.home) && !f.amb;   // the row's home as this sync found it (with any city its own emails added) against the home it ends with
     f.moved = !!(f.h0 && f.home && !same0);
-    f.ready = f.readies.filter(e => (e.c && e.c === f.home.c && e.st === f.home.st) || f.links[e.id] || (same0 && f.I0 === D(e.id))).pop() || null;   // the latest that is verified
-    if (f.ready) f.ready.ok = 1; });
+    const ok = f.readies.filter(e => (e.c && e.c === f.home.c && e.st === f.home.st) || f.links[e.id] || (same0 && f.I0 === D(e.id)));
+    ok.forEach(e => { e.ok = 1; }); f.ready = ok.pop() || null; });   // the latest that is verified
   const held = readies.filter(e => !e.ok && !readies.some(x => x.ok && x.id === e.id));   // "ready" emails no row takes: Chris sees them, once each, rather than nowhere
-  if (held.length) { const wt = tab_('What happened', WHAT_HEADERS), had = {}; wt.getDataRange().getValues().forEach(r => { had[String(r[3])] = 1; });
-    held.forEach(e => { const u = D(e.id); if (had[u]) return; had[u] = 1; console.log('photos for ' + e.addr + ' not taken: no city and no link to a booking'); wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), e.addr, 'Photos ready from Rainier for “' + e.addr + '”, but I can’t match them to one home’s booking, so they aren’t on the Photo shoots tab. Check that email before using them.', u, 'Photo sync']); }); }
+  const lk = held.length && LockService.getScriptLock(); if (lk && lk.tryLock(10000)) try { const wt = tab_('What happened', WHAT_HEADERS), had = {}; wt.getDataRange().getValues().forEach(r => { had[String(r[3])] = 1; });
+    held.forEach(e => { const u = D(e.id); if (had[u]) return; had[u] = 1; console.log('photos for ' + e.addr + ' not taken: no city and no link to a booking (' + e.key + ')'); wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), e.addr, 'Photos ready from Rainier for “' + e.addr + '”, but I can’t match them to one home’s booking, so they aren’t on the Photo shoots tab. Check that email before using them.', u, 'Photo sync']); }); } finally { lk.releaseLock(); }
   // 2c. A row that now holds another home: what it showed for the home before (status, order, package, dates, download page, photos) goes, and that home's photo list is set aside, never shown as this one's
   const pv = pics.getLastRow() > 1 ? pics.getRange(2, 1, pics.getLastRow() - 1, 2).getValues() : [];
   Object.keys(fin).forEach(key => { const f = fin[key], r = row[key]; if (!r || !f.home) return;
     if (f.moved) { shoots.getRange(r, 3, 1, 8).setValues([Array(8).fill('')]); console.log('photo shoot row ' + key + ' now holds another home: its old facts cleared'); }
-    let aside = 0; pv.forEach((p, i) => { if (String(p[0]) !== key) return; const ps = photoStreet_(p[1]), pc = photoCity_(p[1]);
-      if (f.moved || !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c)) { pics.getRange(i + 2, 1).setValue('set aside: ' + key); aside++; } });   // under another key, nothing that looks photos up by Key finds them
-    if (aside && !f.moved) shoots.getRange(r, 10).setValue(''); });   // its photo count no longer stands: its own photos are listed again from its delivery
+    const mine = pv.map((p, i) => [p, i]).filter(x => String(x[0][0]) === key), stray = mine.some(x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c); });
+    if (f.moved || stray) mine.forEach(x => pics.getRange(x[1] + 2, 1).setValue('set aside: ' + key));   // under another key, nothing that looks photos up by Key finds them; with one stray, the list can't be trusted, so all of it goes
+    if (stray && !f.moved) shoots.getRange(r, 10).setValue(''); });   // and its own photos are listed again, fresh, from its own delivery
   // 3. The emails' other facts (status, order, package, dates, photos), from this row's own home only, then what step 2 decided
   ev.forEach(e => {
     const r = row[e.key];
@@ -1446,7 +1446,7 @@ function photoDayHome_(addr) {   // the one home (street and city) the Sheet has
   const h = homes[ks[0]], c = photoCity_(addr); return photoStreet_(addr) === h.st && (!c || c === h.c) ? h : null; }
 function photoRowIsHome_(r, addr, h) {   // a Photo shoots row is this home's: the one home under its street key, the same street, and no other city named (never another home's shoot in a seller's portal)
   if (!h || !homeKey_(addr) || homeKey_(r[1]) !== homeKey_(addr)) return false; const m = photoCityName_(r[12]), b = photoCity_(r[1]), c = m && b && m !== b ? '?' : m || b;
-  return photoSameStreet_(photoStreet_(r[1]), h.st) && (!c || c === h.c); }   // h: photoDayHome_(addr), read once by the caller; the one home under the key, so a street Rainier wrote without its direction is still it
+  return photoStreet_(r[1]) === h.st && (!c || c === h.c); }   // h: photoDayHome_(addr), read once by the caller. The same street exactly, as photo day: "Ln" may be another home's "Ln W"
 function norm_(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
 function photoDayRows_(addr) {   // this address's Photo shoots rows, or null when whose shoot it is can't be told (another home shares the street key, the city isn't known, or a row under it names another street or city, or none)
   const h = photoDayHome_(addr); if (!h) return null;

@@ -578,15 +578,10 @@ const ADDONS = ['Aerial photos', 'Twilight photos', 'Video', '3D tour', 'Floor p
 function hk(s) { const m = String(s || '').toLowerCase().replace(/street/g, 'st').replace(/[^a-z0-9 ]/g, ' ').match(/^\s*(\d+)\s+(\S+)(?:\s+(\S+))?/); return m ? m.slice(1).filter(Boolean).join(' ') : ''; }
 function shoots() { const by = {}; ((S.sheet && S.sheet.shoots) || []).forEach(r => {   // the rows come without the header (sheetRows, and the fresh reads in photo day), so every row is a shoot
   if (r[0]) by[r[0]] = { address: r[1], status: r[2], order: r[3], pkg: r[4], total: r[5], ordered: r[6], ready: r[7], page: r[8], photos: r[9], appt: r[11] || '', city: r[12] || '' }; }); return by; }
-function photoSameStreet(a, b) { if (a === b) return true; const x = String(a).split(' '), y = String(b).split(' '), [s, l] = x.length < y.length ? [x, y] : [y, x]; if (l.length !== s.length + 1) return false;   // the engine's photoSameStreet_: one direction left out is the same street; never a unit, never another direction
-  for (let i = 1; i < l.length; i++) if (/^(n|s|e|w|ne|nw|se|sw)$/.test(l[i]) && l.slice(0, i).concat(l.slice(i + 1)).join(' ') === s.join(' ')) return true; return false; }
-function shootFor(a) {   // this home's own shoot (its status, download page, photos), never another home's under a shared street key (rule 9). As the engine's photoRowIsHome_: the one home under the key on the Listings tab, its city known, the same street, no other city
-  const sh = shoots()[hk(a)], st = photoStreet(a); if (!sh || !hk(a)) return undefined;
-  const ls = ((S.sheet && S.sheet.listings) || []).filter(r => r && r[0] && r[0] !== 'Address' && hk(r[0]) === hk(a)), cityOf = r => { const x = photoCity(r[0]), y = photoCityName(r[1]); return x && y && x !== y ? '?' : x || y; };
-  const cs = [...new Set(ls.map(cityOf).filter(Boolean))], lc = photoCity(a) || cs[0] || '';
-  if (!ls.length || ls.some(r => photoStreet(r[0]) !== st) || cs.length !== 1 || lc !== cs[0] || lc === '?') return undefined;   // none, two homes, or a city that isn't known
+function shootFor(a) {   // this home's own shoot (its status, download page, photos), never another home's under a shared street key (rule 9): the one home under the key, as photo day and the engine's photoRowIsHome_ decide it, the same street, no other city
+  const sh = shoots()[hk(a)], o = sh && photoHomeOf({ address: a }); if (!sh || !o || o.why) return undefined;
   const m = photoCityName(sh.city), b = photoCity(sh.address), rc = m && b && m !== b ? '?' : m || b;
-  return photoSameStreet(photoStreet(sh.address), st) && (!rc || rc === lc) ? sh : undefined; }
+  return photoStreet(sh.address) === o.h.st && (!rc || rc === o.h.c) ? sh : undefined; }
 const KNOWN = { '19917 145th st': { sqft: 2772, beds: 5, baths: 2.75, city: 'Bonney Lake', zip: '98391' } };
 function dealFor(a) { const n = (String(a).match(/^\d{3,6}/) || [])[0]; return n && (S.inbox || []).find(m => m.kind === 'deal' && !m.replied && (String(m.deal).indexOf(n) === 0 || (m.subject + m.snippet).indexOf(n) >= 0)); }
 function sameHome(x, a) { const n = (String(a || '').match(/^\d{1,6}/) || [])[0]; return n ? new RegExp('^\\s*' + n + '(?!\\d)').test(String(x || '')) : !!a && hk(x) === hk(a); }   // "100 Main" never matches "1001 Elm"
@@ -1256,7 +1251,7 @@ function photoCity(t) {   // the city an address names after its street (and uni
   const parts = String(t || '').split(',').slice(1).filter(p => !photoUnit(p));
   for (const p of parts) { const c = photoCityName(p); if (c) return c; } return ''; }
 function photoPage(v) { return String(v || '').trim().replace(/\/+$/, '').split('/').pop().toLowerCase(); }   // "https://homes.ranchpnw.com/4242" and "4242" are the same page
-function photoIdentity(l, from) {   // this listing's own shoot, or why it can't be told: never another home's booking through a shared street key (street and city, as the engine's photoDayRows_)
+function photoHomeOf(l, from) {   // the one home (street and city) the Sheet has under this listing's street key, or why it can't be told (as the engine's photoDayHome_)
   const k = l && hk(l.address), st = l && photoStreet(l.address), sheet = from || S.sheet || {}; if (!k || !st) return { why: 'I can’t find this listing, so I won’t send a photo day email or set a countdown.' };
   const all = (sheet.listings || []).filter(r => r && r[0] && r[0] !== 'Address'), ls = all.filter(r => hk(r[0]) === k);   // every row, removed ones too
   if (!ls.some(r => photoStreet(r[0]) === st)) return { why: 'I can’t find this listing on your Listings tab, so I won’t send a photo day email or set a countdown.' };
@@ -1273,6 +1268,9 @@ function photoIdentity(l, from) {   // this listing's own shoot, or why it can't
   if (!hs.length) return { why: 'I can’t match this listing to one home on your Sheet, so I won’t send a photo day email or set a countdown.' };
   if (hs.length !== 1) { const me = hs.find(h => h.st === st && (!mc || h.c === mc)) || hs.find(h => h.st === st) || hs[0], other = hs.find(h => h !== me); return { why: `${other.label} shares this street address on your Sheet, so I can’t tell whose photo shoot is whose. I won’t send a photo day email or set a countdown for either until the addresses differ.` }; }
   const h = hs[0]; if (h.st !== st || (mc && mc !== h.c)) return { why: 'I can’t match this listing to one home on your Sheet, so I won’t send a photo day email or set a countdown.' };
+  return { h, k, st }; }
+function photoIdentity(l, from) {   // this listing's own shoot, or why it can't be told: never another home's booking through a shared street key (street and city, as the engine's photoDayRows_)
+  const o = photoHomeOf(l, from); if (o.why) return o; const { h, k, st } = o, sheet = from || S.sheet || {};
   const rows = (sheet.shoots || []).filter(r => r && String(r[0] || '') === k), bad = rows.find(r => photoStreet(r[1]) !== st), last = rows[rows.length - 1];
   if (bad) return { why: `A photo shoot under this street address is for ${bad[1] ? '“' + String(bad[1]).slice(0, 60) + '”' : 'an address that isn’t written down'}, so I can’t tell whose shoot it is. I won’t send a photo day email or set a countdown for it.` };
   const cityOf = r => { const m = photoCityName(r[12]), b = photoCity(r[1]); return m && b && m !== b ? '?' : m || b; }, other = rows.find(r => cityOf(r) && cityOf(r) !== h.c), lc = h.shown || '';   // M: the booking's own city (Rainier's booking email, or typed by Chris)
@@ -2371,7 +2369,7 @@ function shootSheet(a) {
   const k = KNOWN[hk(a)] || {}, l = listings().find(x => x.address === a) || {}, sh = a && shootFor(a);
   const day = n => { const t = new Date(); t.setDate(t.getDate() + n); t.setHours(10, 0, 0, 0); const p = x => String(x).padStart(2, '0'); return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T10:00`; };
   sheet(`<p class="date">Rainier Real Estate Photography</p><h3>${a ? 'Photo shoot · ' + esc(a) : 'Order a photo shoot'}</h3>
-  ${sh ? `<p class="s" style="margin:-4px 0 14px">${esc([sh.status, sh.pkg, sh.total, sh.ordered && 'ordered ' + sh.ordered].filter(Boolean).join(' · '))}${sh.page ? ` · <a href="${esc(sh.page)}" target="_blank" rel="noopener">Download page</a>` : ''}</p>` : ''}
+  ${!sh && a && shoots()[hk(a)] ? `<p class="s" style="margin:-4px 0 14px">A photo shoot under this street address is on your Photo shoots tab, but I can’t tell it’s this home’s, so I’m not showing it here. Check that tab before ordering another.</p>` : ''}${sh ? `<p class="s" style="margin:-4px 0 14px">${esc([sh.status, sh.pkg, sh.total, sh.ordered && 'ordered ' + sh.ordered].filter(Boolean).join(' · '))}${sh.page ? ` · <a href="${esc(sh.page)}" target="_blank" rel="noopener">Download page</a>` : ''}</p>` : ''}
   <form id="shootf">
     <div class="field"><label for="sa">Address</label><input id="sa" name="address" required value="${esc(a || '')}"></div>
     <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px"><div class="field"><label for="sc">City</label><input id="sc" name="city" value="${esc(k.city || l.city || '')}"></div><div class="field"><label for="sz">Zip</label><input id="sz" name="zip" inputmode="numeric" value="${esc(k.zip || '')}"></div></div>

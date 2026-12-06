@@ -269,13 +269,19 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   const keep = runs(start, [[{ kind: 'order', addr: SHOOT_AT, order: '555' }]]), lk = look(keep);
   check('syncPhotos: the same home’s own order: its photos stay', [lk.row[4], lk.keyed.length, lk.aside], [3, 3, 0]);
   const stray = runs(Object.assign({}, start, { pics: pics.concat([['4242 practice ln', '4242 Practice Ln E, Tacoma', 1, 'Tacoma photo', 'https://media.invalid/t.jpg']]) }), [[{ kind: 'order', addr: SHOOT_AT, order: '555' }]]), ls = look(stray);
-  check('syncPhotos: a photo under this key whose address names another city is set aside, never listed as this home’s, and the photo count is cleared so its own are listed again', [ls.keyed.length, ls.aside, ls.row[4]], [3, 1, '']);
+  check('syncPhotos: a photo under this key whose address names another city: the whole list is set aside (it can’t be trusted) and the photo count cleared', [ls.keyed.length, ls.aside, ls.row[4]], [0, 4, '']);
+  const re = runs(Object.assign({}, start, { pics: pics.concat([['4242 practice ln', '4242 Practice Ln E, Tacoma', 1, 'Tacoma photo', 'https://media.invalid/t.jpg']]) }), [[{ kind: 'order', addr: SHOOT_AT, order: '555' }, { kind: 'ready', addr: F.HOME }]]), lr = look(re);
+  check('syncPhotos: ...and its own delivery lists its photos again, once (no doubles)', [lr.keyed, lr.row[4], lr.aside], [[SHOOT_AT + ' | Front', SHOOT_AT + ' | Kitchen'], 2, 4]);
+  const own = runs(Object.assign({}, start, { at: F.HOME, city: '' }), [[{ kind: 'order', addr: SHOOT_AT, order: '555' }]]), lo = look(own);
+  check('syncPhotos: a row with no city whose own order (the same delivery link) names the city: not another home, its photos stay', [lo.row[0], lo.row[4], lo.keyed.length, lo.aside], [SHOOT_AT, 3, 3, 0]);
   const typo = runs(Object.assign({}, start, { city: 'Tehaleh' }), [[{ kind: 'order', addr: SHOOT_AT, order: '555' }]]), ly = look(typo);
   check('syncPhotos: a City (M) that differs from the row’s own address never makes its own order look like another home’s', [ly.row[4], ly.keyed.length, ly.aside], [3, 3, 0]);
   const amb = runs(Object.assign({}, start, { at: F.HOME, city: '', pics: pics.map(p => [p[0], F.HOME].concat(p.slice(2))) }), [[tac, tappt, { kind: 'ready', addr: F.HOME, d: 'B' }]]), la = look(amb);
   check('syncPhotos: a row with photos whose city was never known, then Tacoma books the street: those photos are set aside (whose they were can’t be told), and Tacoma’s own come in',
     [la.row[0], la.row[1], la.keyed, la.aside, amb.fetches], [F.HOME + ', Tacoma, WA 98402', 'Ready', [F.HOME + ', Tacoma, WA 98402 | Front', F.HOME + ', Tacoma, WA 98402 | Kitchen'], 3, 1]);
   const two = runs(start, [[{ kind: 'order', addr: SHOOT_AT, order: '555', d: 'C' }, { kind: 'ready', addr: F.HOME, d: 'C' }, { kind: 'ready', addr: F.HOME, d: 'E' }]]), l2 = look(two);
+  const both = runs(start, [[{ kind: 'order', addr: SHOOT_AT, order: '555', d: 'C' }, { kind: 'ready', addr: F.HOME, d: 'C' }, { kind: 'ready', addr: SHOOT_AT, d: 'E' }]]), wl = both.f.book.getSheetByName('What happened');
+  check('syncPhotos: two verified deliveries for the row (main photos, then add-ons): neither is written down as unmatched', wl ? wl.getDataRange().getValues().slice(1).filter(r => /^Photos ready/.test(String(r[2]))).length : 0, 0);
   check('syncPhotos: the row’s own verified "ready" email isn’t lost to a later unlinked one', [l2.row[1], l2.row[2], l2.row[3]], ['Ready', '2026-11-20', 'https://view.rainierrephoto.com/d/' + 'C'.repeat(32)]);
   { const held = runs({ at: '', city: '', appt: '' }, [[{ kind: 'ready', addr: '77 Oak Ave', d: 'C' }], [{ kind: 'ready', addr: '77 Oak Ave', d: 'C' }]]), wt = held.f.book.getSheetByName('What happened');
   const lines = wt ? wt.getDataRange().getValues().slice(1).filter(r => /^Photos ready from Rainier for “77 Oak Ave”/.test(String(r[2]))) : [];
@@ -287,6 +293,6 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   const hist = runs(start, [[{ kind: 'order', addr: SHOOT_AT, order: '555' }, { kind: 'appt', addr: F.HOME + ', Tacoma, WA 98402', day: 'December 19' }]]), hr = hist.f.book.getSheetByName('Photo shoots').getDataRange().getValues()[1];
   check('syncPhotos: Bonney Lake’s order, then Tacoma’s booking: none of Bonney Lake’s order facts are written on the row Tacoma now holds', [hr[1], hr[2], hr[3], hr[4], hr[5], hr[8]], [F.HOME + ', Tacoma, WA 98402', 'Scheduled', '', '', '', '']); }
 { const seen = o => { const f = fresh(o); f.book.getSheetByName('Photo shoots').getRange(2, 7).setValue('2026-11-01'); const E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' }), v = E.call('sellerView_', F.CODE); return (v.marketing || []).some(m => /photos ordered/i.test(m.what)); };
-  check('seller portal: "Photos ordered" shows for this home’s own shoot, never for the same street in another city', [seen({}), seen({ at: F.HOME + ', Tacoma, WA 98402', city: 'Tacoma' }), seen({ at: '4242 Practice Ln W, Bonney Lake, WA 98391' })], [true, false, false]); }
+  check('seller portal: "Photos ordered" shows for this home’s own shoot, never for the same street in another city', [seen({}), seen({ at: F.HOME + ', Tacoma, WA 98402', city: 'Tacoma' }), seen({ at: '4242 Practice Ln W, Bonney Lake, WA 98391' }), seen({ at: '4242 Practice Ln, Bonney Lake, WA 98391' })], [true, false, false, false]); }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

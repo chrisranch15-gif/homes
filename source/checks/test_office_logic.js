@@ -948,7 +948,7 @@ const photoDayTests = (async () => {
     D.pend = [];   // lateMark: records a running sync delivers only after this many Hub done reads
     const rows = range => /Photo shoots/.test(range) && W.shootFail ? null : /Hub done/.test(range) ? (D.pend = D.pend.filter(p => { if (--p.n > 0) return true; W.done.set(p.m.id, p.m); D.local.delete(p.m.id); D.seen.add(p.m.id); return false; }), o.hubFail ? null : [['Thread']].concat([...W.done.keys()].map(i => [i]))) : W.post({ op: 'tool', server: 'Google Sheets', name: 'get_values', input: { range } }).result.values;   // Hub done lives in W.done here
     const live = range => { const r = rows(range); return Array.isArray(r) ? r.slice(1) : []; };   // shoots and listings as the Sheet has them now (a fresh read assigns, and is the same)
-    D.S = { officeMode: true, sheet: { sellers: rows('Sellers!A1:G300').slice(1), get shoots() { return live("'Photo shoots'!A1:L200"); }, set shoots(v) { }, get listings() { return live('Listings!A1:J60'); }, set listings(v) { } } };
+    D.S = { officeMode: true, sheet: { sellers: rows('Sellers!A1:H').slice(1), get shoots() { return live("'Photo shoots'!A1:L200"); }, set shoots(v) { }, get listings() { return live('Listings!A1:J60'); }, set listings(v) { } } };
     const mkBox = h => { const ids = [...h.matchAll(/id="([^"]+)"/g)].map(m => m[1]), els = {};
       ids.forEach(id => { els['#' + id] = { id, textContent: (new RegExp('id="' + id + '"[^>]*>([^<]*)<').exec(h) || [])[1] || '', disabled: false }; });
       if (els['#ptf']) Object.assign(els['#ptf'], { to: { value: o.to == null ? 'sam@example.invalid' : o.to }, body: { value: 'Hi', defaultValue: 'Hi' } });
@@ -1392,9 +1392,9 @@ const photoDayTests = (async () => {
     check('photo day K3: an uncertain send survives the time moving away and back, and still blocks a new email', [st.unsure.length, st.told], [1, false]); }
   // review of round 5
   { const op = new Function(grab('photoUnit') + grab('photoStreet') + '; return photoStreet')(), Eg = require('../practice/gas_sim').loadEngine({ books: { P: new (require('../practice/gas_sim').Book)('P', require('../practice/fixture').data()) }, props: { SHEET_ID: 'P' }, me: 'a@practice.invalid' });
-    const xs = ['100 Main St, Unit 1, Tacoma, WA 98402', '100 Main St, Unit 2', '100 Main Street #2', '4242 Practice Lane East, Bonney Lake', '12 N 5th Ave, Apt B', '12 North 5th Avenue Apt B', '', null];
+    const xs = ['100 Main St, Unit 1, Tacoma, WA 98402', '100 Main St, Unit 2', '100 Main Street #2', '100 Main St, Miami, FL 33101', '100 Main St, 2nd Floor', '100 Main St, 3rd Floor', '100 Main St, Fl 2', '4242 Practice Lane East, Bonney Lake', '12 N 5th Ave, Apt B', '12 North 5th Avenue Apt B', '', null];
     check('photo day J6: the Office reads a street address exactly as the engine does (units after a comma kept)', xs.map(op), xs.map(x => Eg.call('photoStreet_', x)));
-    check('photo day J6: two condos at one street address differ', [op(xs[0]) === op(xs[1]), op(xs[1]) === op(xs[2])], [false, true]); }
+    check('photo day J6: two condos at one street address differ; a state isn’t a floor', [op(xs[0]) === op(xs[1]), op(xs[1]) === op(xs[2]), op(xs[3]), op(xs[4]) === op(xs[5]), op(xs[6])], [false, true, '100 main st', false, '100 main st fl 2']); }
   { const W = world(); W.book.getSheetByName('Photo shoots').getRange(2, 2).setValue(A + ', Unit 2, Bonney Lake, WA 98391');
     const st = device(W).api.photoState({ address: A, code: CODE });
     check('photo day J6: a shoot for a unit at this street address isn’t this home’s', [st.day, /is for “4242 Practice Ln E, Unit 2/.test(st.blocked)], ['', true]); }
@@ -1440,9 +1440,18 @@ const photoDayTests = (async () => {
   { const W = world(); W.book.getSheetByName('Listings').appendRow([A, 'Tacoma', 500000, 'Active', 'Pat Other', '', '', 'PX-OTHER01', '', '']);
     const so = device(W).api.photoState({ address: A, code: 'PX-OTHER01', city: 'Tacoma' });
     check('photo day L9: on the second home at this street, the warning names the first, never itself', /^4242 Practice Ln E, Bonney Lake \(Tehaleh\) shares this street address/.test(so.blocked), true); }
+  { const W = world(); W.book.getSheetByName('Sellers').appendRow(['OLD-CODE3', 'Old Owners', A, '', '', 'Listed', '', '2025-03-01', '', '']);
+    check('photo day L10: a seller row with a Closed on date (and no city): not another home, as in the engine', device(W).api.photoState({ address: A, code: CODE }).day, '2026-12-12'); }
+  { const W = world(), L = W.book.getSheetByName('Listings'), v = L.getDataRange().getValues(); L.getRange(2, 1, 1, 10).setValues([[A, '', 1, 'Removed', '', '', '', '', '', '']]); L.appendRow(v[1]);
+    const st = device(W).api.photoState({ address: A, code: CODE });
+    check('photo day L10: an old removed row with no city above the listing: still this home', st.day, '2026-12-12');
+    W.book.getSheetByName('Photo shoots').getRange(2, 2).setValue(A + ', Tacoma, WA 98402');
+    check('photo day L10: ...and the other-city warning names the listing’s own city', /but your Listings tab says Bonney Lake,/.test(device(W).api.photoState({ address: A, code: CODE }).blocked), true);
+    L.getRange(L.getLastRow(), 4).setValue('Removed'); L.getRange(L.getLastRow(), 2).setValue(''); W.book.getSheetByName('Sellers').getRange(2, 3).setValue('1 Other St');
+    const z = device(W).api.photoState({ address: A, code: CODE }).blocked; check('photo day L10: only removed rows with no city: says it can’t match, never crashes', /I can’t match this listing to one home/.test(z), true); }
   check('photo day F5: a cancelled shoot says cancelled, not unclear', /\/cancel\/i\.test\(sh\.status \|\| ''\) \? ' · cancelled' : !pst\.day/.test(html), true);
   check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
-  check('photo day: the Office loads the Sellers tab (A to G, no emails) with the Sheet', /sellers: 'Sellers!A1:G'/.test(html), true);
+  check('photo day: the Office loads the Sellers tab (A to H, no emails) with the Sheet', /sellers: 'Sellers!A1:H'/.test(html), true);
 })();
 Promise.all([inboxTests, clearTests, photoDayTests]).then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }

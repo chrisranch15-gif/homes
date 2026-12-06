@@ -553,45 +553,50 @@ function syncPhotos() {
     Object.keys(vals).forEach(c => { if (vals[c] !== '' && vals[c] != null) shoots.getRange(r, Number(c) + 1).setValue(vals[c]); });
     shoots.getRange(r, 11).setValue(stamp); return r;
   };
-  const home = (key, addr, o) => {   // the address a row should carry ('' keeps it), from one Rainier email. o: its order number, page or appointment
+  const home = (key, addr, setsTime) => {   // the address a row should carry ('' keeps it), from one new Rainier email (each is applied once)
     const r = row[key]; if (!r) return addr; const was = String(shoots.getRange(r, 2).getValue() || ''), c = photoCity_(addr), wc = photoCity_(was), same = photoStreet_(was) === photoStreet_(addr);
-    const replay = same && ((o.order && String(shoots.getRange(r, 4).getValue()) === String(o.order)) || (o.page && String(shoots.getRange(r, 9).getValue()) === o.page) || (o.appt && String(shoots.getRange(r, 12).getValue()).replace(/\s+/g, ' ') === o.appt));
-    if (replay) return wc || !c ? '' : addr;   // the same booking again (each sync reads 45 days): a city on the row, Chris's own included, stays
-    if (same && c && c === wc) return '';
-    if (same && !c) return o.appt && wc ? photoStreetLine_(was) : '';   // a new time that names no city: whose it is isn't known, so the row stops naming one (a "ready" email sets no time)
-    shoots.getRange(r, 12).setValue('');   // another street, another city, or a first city on a row that had none: a booking not shown to be this row's, so no home keeps the old time
+    if (same && (!c || c === wc)) return !c && setsTime && wc ? photoStreetLine_(was) : '';   // a new time whose email names no city: whose it is isn't known, so the row stops naming one
+    if (same && !wc) return setsTime ? addr : '';   // a row with no city gets one only from a booking that names it and sets the time (an order or "ready" email doesn't show the row's time is that city's)
+    shoots.getRange(r, 12).setValue('');   // another street or another named city: another home's booking takes the row, and no home keeps the old time
     return addr; };
+  const ADDR = /(\d+ [^,|]*?\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ct|Court|Pl|Place|Ln|Lane|Way|Blvd|Loop|Cir|Circle|Ter|Hwy|Pkwy)\b\.?(?: [NSEW]{1,2}\b)?(?:,? #\S+|,? (?:Unit|Apt) ?\S+)?),? ([A-Za-z .]+), WA (\d{5})/i;
+  const props = PropertiesService.getScriptProperties(), seen = {}; try { JSON.parse(props.getProperty('PHOTO_SEEN') || '[]').forEach(i => { seen[i] = 1; }); } catch (e) { }   // emails already applied: each sync reads 45 days, and a row changes only for a new one (so Chris's own fixes stay)
   const msgs = []; GmailApp.search('from:rainierrephoto.com newer_than:45d', 0, 60).forEach(t => t.getMessages().forEach(m => msgs.push(m)));
   msgs.sort((a, b) => a.getDate() - b.getDate());
   msgs.forEach(m => {
+    const mid = m.getId ? String(m.getId() || '') : '', fresh = !mid || !seen[mid];
     const subj = m.getSubject().replace(/\s+/g, ' '), body = m.getPlainBody(), when = Utilities.formatDate(m.getDate(), 'America/Los_Angeles', 'yyyy-MM-dd');
     const id = (/\/(?:m|d|h)\/([A-F0-9]{32})/i.exec(m.getBody()) || [])[1] || '';
     let o = /Order #\s*(\d+)/i.exec(subj);
     if (/thank you for your order/i.test(subj) && o) {
+      if (!fresh) return;
       const flat = body.replace(/\s+/g, ' ');
       const after = flat.slice(flat.indexOf('PROJECT DETAILS'));
-      const am = /(\d+ [^,|]*?\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ct|Court|Pl|Place|Ln|Lane|Way|Blvd|Loop|Cir|Circle|Ter|Hwy|Pkwy)\b\.?(?: [NSEW]{1,2}\b)?(?:,? #\S+|,? (?:Unit|Apt) ?\S+)?),? ([A-Za-z .]+), WA (\d{5})/i.exec(after.replace(/^PROJECT DETAILS\s+[^@]*@\S+\s+/, ''));
+      const am = ADDR.exec(after.replace(/^PROJECT DETAILS\s+[^@]*@\S+\s+/, ''));
       const addr = am ? am[1].trim() : '';
       console.log('order ' + o[1] + ' address: ' + (addr || 'NOT FOUND'));
       if (!addr) return;
       const pkg = ((/Packages\s+(.+?)\s+\$[\d,]+\.\d\d/.exec(flat) || [])[1] || '').replace(/\s*\*\s*/g, ' \u00b7 ').replace(/^\u00b7\s*/, '').trim();
       const total = (/(?<!SUB-)TOTAL\s*\|?\s*(\$[\d,]+\.\d\d)/.exec(flat) || [])[1] || '';
       const key = homeKey_(addr); const r = row[key], full = am[2] ? addr + ', ' + am[2].trim() + ', WA ' + am[3] : addr;   // the city Rainier names is kept: it tells two homes on one street apart
-      put(key, { 1: home(key, full, { order: o[1] }), 2: r && shoots.getRange(r, 3).getValue() === 'Ready' ? '' : 'Ordered', 3: o[1], 4: pkg.slice(0, 200), 5: total, 6: when, 8: id ? RAINIER + '/d/' + id : '' });
+      put(key, { 1: home(key, full, false), 2: r && shoots.getRange(r, 3).getValue() === 'Ready' ? '' : 'Ordered', 3: o[1], 4: pkg.slice(0, 200), 5: total, 6: when, 8: id ? RAINIER + '/d/' + id : '' });
       return;
     }
     const appt = /^Appointment Confirmation for (.+)$/i.exec(subj);   // Rainier's booking email: the shoot day and time
     if (appt) {
       const at = /Appointment Date\s*(?:&|&amp;|and)\s*Time\s*([A-Za-z]+,\s+[A-Za-z]+\s+\d{1,2},\s+\d{4}\s*@\s*\d{1,2}:\d{2}\s*[ap]m)/i.exec(body.replace(/\s+/g, ' '));
-      if (!at) return;
-      const addr = appt[1].trim(), key = homeKey_(addr), r = row[key], st = r ? String(shoots.getRange(r, 3).getValue()) : '';
+      if (!at || !fresh) return;
+      let addr = appt[1].trim(); const num = (addr.match(/^\d+/) || [])[0];   // the city, from the subject or else the email's own text (this street address, where it appears)
+      if (num && !photoCity_(addr)) { const flat = body.replace(/\s+/g, ' '), g = new RegExp('\\b' + num + '\\b', 'g'); let n; while ((n = g.exec(flat))) { const y = new RegExp(ADDR.source, 'iy'); y.lastIndex = n.index; const b = y.exec(flat); if (b && photoStreet_(b[1]) === photoStreet_(addr)) { addr = photoStreetLine_(addr) + ', ' + b[2].trim() + ', WA ' + b[3]; break; } } }
+      const key = homeKey_(addr), r = row[key], st = r ? String(shoots.getRange(r, 3).getValue()) : '';
       if (shoots.getRange(1, 12).getValue() !== 'Appointment') shoots.getRange(1, 12).setValue('Appointment');
-      put(key, { 1: home(key, addr, { appt: at[1].replace(/\s+/g, ' ') }), 2: /ready/i.test(st) ? '' : 'Scheduled', 11: at[1].replace(/\s+/g, ' ') });
+      put(key, { 1: home(key, addr, true), 2: /ready/i.test(st) ? '' : 'Scheduled', 11: at[1].replace(/\s+/g, ' ') });
       return;
     }
     const ready = /^(.*?)\s+is ready!?$/i.exec(subj);
     if (ready && id) {
-      const addr = ready[1].trim(), key = homeKey_(addr), r = put(key, { 1: home(key, addr, { page: RAINIER + '/d/' + id }), 2: 'Ready', 7: when, 8: RAINIER + '/d/' + id });
+      const addr = ready[1].trim(), key = homeKey_(addr); if (!fresh && !row[key]) return;
+      const r = fresh ? put(key, { 1: home(key, addr, false), 2: 'Ready', 7: when, 8: RAINIER + '/d/' + id }) : row[key];   // an email already applied only retries the photos
       if (String(shoots.getRange(r, 10).getValue()) !== '') return; // already listed, or Rainier asked for a browser
       try {
         const html = UrlFetchApp.fetch(RAINIER + '/h/' + id, { followRedirects: true, muteHttpExceptions: true }).getContentText();
@@ -602,6 +607,7 @@ function syncPhotos() {
       } catch (e) { console.log('photos ' + addr + ': ' + e); }
     }
   });
+  props.setProperty('PHOTO_SEEN', JSON.stringify(msgs.map(m => m.getId ? String(m.getId() || '') : '').filter(Boolean)));
 }
 function schedule_(home) {
   const k = homeKey_(home), now = Date.now();
@@ -1367,7 +1373,7 @@ function photoDayYmd_(v) {
   if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
   const x = new Date(t); return isNaN(x) ? '' : Utilities.formatDate(x, Session.getScriptTimeZone(), 'yyyy-MM-dd');
 }
-const PHOTO_UNIT_ = /^\s*(#|unit\b|apt\b|apartment\b|suite\b|ste\b|bldg\b|building\b|lot\b|space\b|spc\b|trlr\b|fl\b|floor\b)/i;   // the part of an address that is inside the home's street address (the Office's PHOTO_UNIT matches)
+const PHOTO_UNIT_ = /^\s*(#|(unit|apt|apartment|suite|ste|bldg|building|lot|space|spc|trlr)\b|(fl|floor)\.?\s*\d{1,3}\b|\d+(st|nd|rd|th)\s+(fl|floor)\b)/i;   // the part of an address that is inside the home's street address (the Office's PHOTO_UNIT matches)
 function photoStreet_(s) {   // a street address compared whole: the street line only, usual words shortened, unit kept (the Office's photoStreet matches)
   const ab = { street: 'st', avenue: 'ave', road: 'rd', drive: 'dr', court: 'ct', place: 'pl', lane: 'ln', boulevard: 'blvd', circle: 'cir', terrace: 'ter', highway: 'hwy', parkway: 'pkwy',
     north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', unit: '#', apt: '#', apartment: '#', suite: '#', ste: '#', building: 'bldg', space: 'spc', floor: 'fl' };

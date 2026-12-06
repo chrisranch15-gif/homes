@@ -424,7 +424,7 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D", sellers: 'Sellers!A1:G', shoots: "'Photo shoots'!A1:L", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D", sellers: 'Sellers!A1:H', shoots: "'Photo shoots'!A1:L", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
@@ -1235,7 +1235,7 @@ function photoHome(l) { return photoHomes(l)[0]; }
 function photoHash(t) { let h = 0x811c9dc5; for (const c of String(t)) { h ^= c.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36); }
 function photoAppt(sh) { const d = bookedDay(sh); if (!d) return ''; const m = /\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b/i.exec(String(sh.appt || ''));   // the appointment as the sellers hear it: its day and time
   return d + '@' + (m ? Number(m[1]) + (m[2] || '00') + m[3].toLowerCase() + 'm' : 'h' + photoHash(String(sh.appt || '').replace(/\s+/g, ' ').trim().toLowerCase())); }
-function photoUnit(p) { return /^\s*(#|unit\b|apt\b|apartment\b|suite\b|ste\b|bldg\b|building\b|lot\b|space\b|spc\b|trlr\b|fl\b|floor\b)/i.test(p); }   // the part of an address inside the home's street address (the engine's PHOTO_UNIT_ matches)
+function photoUnit(p) { return /^\s*(#|(unit|apt|apartment|suite|ste|bldg|building|lot|space|spc|trlr)\b|(fl|floor)\.?\s*\d{1,3}\b|\d+(st|nd|rd|th)\s+(fl|floor)\b)/i.test(p); }   // the part of an address inside the home's street address (the engine's PHOTO_UNIT_ matches)
 function photoStreet(t) {   // a street address compared whole: the street line only, usual words shortened, unit kept (the engine's photoStreet_ matches)
   const ab = { street: 'st', avenue: 'ave', road: 'rd', drive: 'dr', court: 'ct', place: 'pl', lane: 'ln', boulevard: 'blvd', circle: 'cir', terrace: 'ter', highway: 'hwy', parkway: 'pkwy',
     north: 'n', south: 's', east: 'e', west: 'w', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', unit: '#', apt: '#', apartment: '#', suite: '#', ste: '#', building: 'bldg', space: 'spc', floor: 'fl' };
@@ -1253,20 +1253,21 @@ function photoIdentity(l) {   // this listing's own shoot, or why it can't be to
   const all = (sheet.listings || []).filter(r => r && r[0] && r[0] !== 'Address'), ls = all.filter(r => hk(r[0]) === k);   // every row, removed ones too
   if (!ls.some(r => photoStreet(r[0]) === st)) return { why: 'I can’t find this listing on your Listings tab, so I won’t send a photo day email or set a countdown.' };
   const city = r => { const a = photoCity(r[0]), b = photoCityName(r[1]); return a && b && a !== b ? '' : a || b; }, homes = new Map();
-  const add = (st2, c, label) => { const key = st2 && c ? st2 + '|' + c : '?'; if (!homes.has(key)) homes.set(key, { st: st2, c, label }); };
-  ls.forEach(r => { const c = city(r); if (!c && /^removed$/i.test(r[3] || '')) return; add(photoStreet(r[0]), c, r[0] + (r[1] ? ', ' + r[1] : '')); });   // a removed listing with no city can't hold a current booking
+  const add = (st2, c, label, shown) => { const key = st2 && c ? st2 + '|' + c : '?'; if (!homes.has(key)) homes.set(key, { st: st2, c, label, shown }); };
+  ls.forEach(r => { const c = city(r); if (!c && /^removed$/i.test(r[3] || '')) return; add(photoStreet(r[0]), c, r[0] + (r[1] ? ', ' + r[1] : ''), String(r[1] || '').replace(/\s*\(.*$/, '').trim()); });   // a removed listing with no city can't hold a current booking
   (sheet.sellers || []).filter(r => r && r[2] && hk(r[2]) === k).forEach(r => {   // a seller is bound to its listing by portal code, or else by its listing page; its own address must not contradict it
     const li = all.find(x => x[7] && r[0] && String(x[7]).toUpperCase() === String(r[0]).toUpperCase()) || all.find(x => x[5] && r[3] && photoPage(x[5]) === photoPage(r[3])), s2 = photoStreet(r[2]), c = photoCity(r[2]);
-    if (li) return add(s2 === photoStreet(li[0]) && (!c || c === city(li)) ? s2 : '', city(li), r[2]);
+    if (li) return add(s2 === photoStreet(li[0]) && (!c || c === city(li)) ? s2 : '', city(li), r[2], String(li[1] || '').replace(/\s*\(.*$/, '').trim());
     if (!c && (r[7] || /closed|sold/i.test(r[5] || ''))) return;   // a closed sale with no city can't hold a current booking
     add(s2, c, r[2]); });
   const hs = [...homes.values()], mc = photoCity(l.address) || photoCityName(l.city);
   if (homes.has('?')) return { why: `I can’t tell which city “${String(homes.get('?').label).slice(0, 60)}” is in from your Sheet, so I can’t match its photo shoot. I won’t send a photo day email or set a countdown until its city is on the Listings tab (and its Sellers row matches).` };
+  if (!hs.length) return { why: 'I can’t match this listing to one home on your Sheet, so I won’t send a photo day email or set a countdown.' };
   if (hs.length !== 1) { const me = hs.find(h => h.st === st && (!mc || h.c === mc)) || hs.find(h => h.st === st) || hs[0], other = hs.find(h => h !== me); return { why: `${other.label} shares this street address on your Sheet, so I can’t tell whose photo shoot is whose. I won’t send a photo day email or set a countdown for either until the addresses differ.` }; }
   const h = hs[0]; if (h.st !== st || (mc && mc !== h.c)) return { why: 'I can’t match this listing to one home on your Sheet, so I won’t send a photo day email or set a countdown.' };
   const rows = (sheet.shoots || []).filter(r => r && String(r[0] || '') === k), bad = rows.find(r => photoStreet(r[1]) !== st);
   if (bad) return { why: `A photo shoot under this street address is for ${bad[1] ? '“' + String(bad[1]).slice(0, 60) + '”' : 'an address that isn’t written down'}, so I can’t tell whose shoot it is. I won’t send a photo day email or set a countdown for it.` };
-  const cityOf = r => photoCity(r[1]), other = rows.find(r => cityOf(r) && cityOf(r) !== h.c), nc = rows.find(r => !cityOf(r)), lc = String(ls.find(r => photoStreet(r[0]) === st)[1] || '').replace(/\s*\(.*$/, '');
+  const cityOf = r => photoCity(r[1]), other = rows.find(r => cityOf(r) && cityOf(r) !== h.c), nc = rows.find(r => !cityOf(r)), lc = h.shown || '';
   if (other) return { why: `Rainier has a photo shoot here for “${String(other[1]).slice(0, 60)}”, but your Listings tab says ${lc || 'another city'}, so I can’t be sure it’s this home’s. If it is, put the same city on both (on the Listings tab, or on the Photo shoots row) and I’ll match it. Until then I won’t send a photo day email or set a countdown.` };
   if (nc) return { why: `The photo shoot for “${String(nc[1]).slice(0, 60)}” doesn’t say which city it’s in, so I can’t be sure it’s this home’s. Add the city to its address on the Photo shoots tab (for example “${String(nc[1]).slice(0, 40)}, ${lc || 'City'}”), or wait for Rainier’s next email.` };
   const r = rows[rows.length - 1]; return { sh: r ? { address: r[1], status: r[2], order: r[3], appt: r[11] || '' } : undefined }; }
@@ -1302,7 +1303,7 @@ function photoInFlight(tx) { return !!PHOTO_LIVE[tx] || Date.now() - photoTxAt(t
 function photoAfter(tx) { return new Date(photoTxAt(tx) + PHOTO_FLIGHT).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
 function photoIdent(sh) { return sh && bookedDay(sh) ? [photoStreet(sh.address), photoCity(sh.address), String(sh.order || '').trim(), String(sh.appt || '').replace(/\s+/g, ' ').trim()].join(' | ') : ''; }   // the booked appointment the email describes: whose, Rainier's order, date and time
 async function photoShootNow(a) {   // the shoot, the listings and the sellers read fresh; a failed or malformed read throws, never falls back to the copy on screen
-  const [r, ls, sel] = await Promise.all([getRaw("'Photo shoots'!A1:L"), getRaw('Listings!A1:J'), getRaw('Sellers!A1:G')]), head = (x, h) => Array.isArray(x) && x.length && String((x[0] || [])[0]).trim() === h;
+  const [r, ls, sel] = await Promise.all([getRaw("'Photo shoots'!A1:L"), getRaw('Listings!A1:J'), getRaw('Sellers!A1:H')]), head = (x, h) => Array.isArray(x) && x.length && String((x[0] || [])[0]).trim() === h;
   if (!head(r, 'Key') || !head(ls, 'Address') || !head(sel, 'Code')) throw new Error('The Sheet didn’t return Photo shoots, Listings and Sellers.');
   if (S.sheet) { S.sheet.shoots = r.slice(1); S.sheet.listings = ls.slice(1); S.sheet.sellers = sel.slice(1); }
   return photoIdentity(listings().find(x => x.address === a)); }
@@ -1330,7 +1331,7 @@ function photoUnlock(k, tx) { if (PHOTO_SENDING[k] === tx) delete PHOTO_SENDING[
 async function photoDayWrite(code, address, day, base, wait) {   // the one countdown write: { ok, date } only when the engine confirmed it
   const n = PHOTO_SEQ[code] = (PHOTO_SEQ[code] || 0) + 1, newest = () => PHOTO_SEQ[code] === n;
   const end = o => { if (!newest()) return { ok: false, superseded: true, why: 'a newer photo day request replaced this one' }; if (o.ok) countdownSaw(code, day); return o; };
-  try { const [sel, sh] = await Promise.all([getRaw('Sellers!A1:G'), getRaw("'Photo shoots'!A1:L")]); if (S.sheet) { S.sheet.sellers = sel.slice(1); S.sheet.shoots = sh.slice(1); } } catch (e) { }   // fresh facts first; the one local copy follows the Sheet
+  try { const [sel, sh] = await Promise.all([getRaw('Sellers!A1:H'), getRaw("'Photo shoots'!A1:L")]); if (S.sheet) { S.sheet.sellers = sel.slice(1); S.sheet.shoots = sh.slice(1); } } catch (e) { }   // fresh facts first; the one local copy follows the Sheet
   const id = photoIdentity(listings().find(x => x.address === address)); if (id.why) return end({ ok: false, stale: true, why: id.why.replace(/\.$/, '') });   // never another home's shoot
   const now = bookedDay(id.sh); if (now !== day) return end({ ok: false, stale: true, shoot: now, why: now ? 'the shoot is booked for ' + niceDay(now) + ' now' : 'the shoot isn’t booked any more' });
   const cur = countdownOf(code); if (base == null) base = cur;

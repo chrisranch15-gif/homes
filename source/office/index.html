@@ -582,7 +582,7 @@ function shootFor(a) {   // this home's own shoot (its status, download page, ph
   const lr = ((S.sheet && S.sheet.listings) || []).filter(r => r && r[0] === a).pop();   // the listing itself, its City column included, as photo day
   const sh = shoots()[hk(a)], o = sh && photoHomeOf(lr ? { address: lr[0], city: lr[1] } : { address: a }); if (!sh || !o || o.why) return undefined;
   const m = photoCityName(sh.city), b = photoCity(sh.address), rc = m && b && m !== b ? '?' : m || b;
-  return photoStreet(sh.address) === o.h.st && (!rc || rc === o.h.c) ? sh : undefined; }
+  return photoStreet(sh.address) === o.h.st && !!rc && rc === o.h.c ? sh : undefined; }   // the row must name this home's city itself (its address or City column): one listing under the key isn't a binding
 const KNOWN = { '19917 145th st': { sqft: 2772, beds: 5, baths: 2.75, city: 'Bonney Lake', zip: '98391' } };
 function dealFor(a) { const n = (String(a).match(/^\d{3,6}/) || [])[0]; return n && (S.inbox || []).find(m => m.kind === 'deal' && !m.replied && (String(m.deal).indexOf(n) === 0 || (m.subject + m.snippet).indexOf(n) >= 0)); }
 function sameHome(x, a) { const n = (String(a || '').match(/^\d{1,6}/) || [])[0]; return n ? new RegExp('^\\s*' + n + '(?!\\d)').test(String(x || '')) : !!a && hk(x) === hk(a); }   // "100 Main" never matches "1001 Elm"

@@ -1268,7 +1268,7 @@ const photoDayTests = (async () => {
   check('photo day G8: Gmail itself must start by the deadline, checked last thing in tool(), and a late refusal means nothing went', [/if \(dl && Date\.now\(\) > dl\) throw new Error\('Too late to send it safely, so nothing went\.'\);\n  return payloadOf\(await caps\.mcp\.callTool/.test(html), /deadline: photoTxAt\(tx\) \+ PHOTO_SEND_BY/.test(html), /Too late to send it safely\)/.test(html)], [true, true, true]);
   check('photo day G9: a tx always has 5 characters after its time', /slice\(2, 7\)\.padEnd\(5, '0'\)/.test(html), true);
   { // H1 the Photo shoots tab as the Office really loads it: sheetRows drops the header, so shoots() must not drop another row
-    const tabRows = [SHOOT, ['4242 practice ln', A, 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', appt('December 12')], ['100 other st', '100 Other St', 'Ordered', 'R-2', 'Signature', 400, '', '', '', '', '', '']];
+    const tabRows = [SHOOT, ['4242 practice ln', A + ', Bonney Lake, WA 98391', 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', appt('December 12')], ['100 other st', '100 Other St', 'Ordered', 'R-2', 'Signature', 400, '', '', '', '', '', '']];
     const sheetRows = new Function('rows', 'tool', 'SHEET', 'return ' + /const sheetRows = ([^\n]*);\n/.exec(html)[1])(x => x.values, async () => ({ values: tabRows }), 'P');
     const S = { sheet: { shoots: await sheetRows("'Photo shoots'!A1:L200"), listings: [[A, 'Bonney Lake (Tehaleh)']] } };
     const api = new Function('S', [grab('hk'), grab('photoUnit'), grab('photoStreet'), grab('photoCityName'), grab('photoCity'), grab('photoPage'), grab('photoHomeOf'), grab('shoots'), grab('shootFor')].join('\n') + '; return { shoots, shootFor };')(S);
@@ -1282,7 +1282,7 @@ const photoDayTests = (async () => {
     const BL = [A, 'Bonney Lake (Tehaleh)'], TAC = [A, 'Tacoma'];
     check('photo day M1: the home’s own shoot (street and city) shows', at(row(A + ', Bonney Lake, WA 98391', 'Bonney Lake'), [BL]), true);
     check('photo day M2: the same street in another city never shows next to this home', [at(row(A + ', Tacoma, WA 98402'), [BL]), at(row(A, 'Tacoma'), [BL])], [false, false]);
-    check('photo day M3: a shoot naming no city shows only when no other home shares the street key', [at(row(A), [BL]), at(row(A), [BL, TAC])], [true, false]);
+    check('photo day M3 (round 9): a shoot naming no city never shows, even with one listing under the key (no binding)', [at(row(A), [BL]), at(row(A), [BL, TAC]), at(row(A, 'Bonney Lake'), [BL])], [false, false, true]);
     check('photo day M4: another street under the key, or a row whose address and City disagree: not shown', [at(row('4242 Practice Ln W, Bonney Lake'), [BL]), at(row(A + ', Bonney Lake', 'Tacoma'), [BL])], [false, false]);
     check('photo day M6: a shoot row written without the direction isn’t shown as this home’s (as photo day: it may be another home’s)', at(row('4242 Practice Ln, Bonney Lake, WA 98391'), [BL]), false);
     check('photo day M8: an old Listings row under the key with no city, or another seller at the street, makes it unclear: not shown (as the seller portal)', [at(row(A + ', Bonney Lake, WA 98391'), [BL, [A, '', 1, 'Active']]), at(row(A + ', Bonney Lake, WA 98391'), [BL, [A, '', 1, 'Removed']]), (S.sheet.sellers = [['PX-OTHER01', 'Pat', A + ', Tacoma']], at(row(A + ', Bonney Lake, WA 98391'), [BL]))], [false, true, false]); S.sheet.sellers = [];

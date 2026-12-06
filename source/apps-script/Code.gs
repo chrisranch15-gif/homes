@@ -589,7 +589,8 @@ function syncPhotos_(ev) {
   const sv = shoots.getDataRange().getValues(), row = {}; sv.slice(1).forEach((r, i) => { row[r[0]] = i + 2; });
   const stamp = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm');
   const put = (key, vals) => { // vals: {col index: value}; creates the row if needed
-    let r = row[key]; if (!r) { shoots.appendRow([key].concat(Array(SHOOT_HEADERS.length - 1).fill(''))); r = row[key] = shoots.getLastRow(); }
+    let r = row[key]; if (!r) { const f = fin[key] || {}, id = fin[key] ? ident(f) : { m: '', n: '' };   // a new row is made whole in one write: its home (address with city), time, city and booking come first, its facts after
+      shoots.appendRow([key, f.full || f.addr || vals[1] || ''].concat(Array(8).fill(''), [stamp, f.L || '', id.m, id.n])); r = row[key] = shoots.getLastRow(); vals = Object.assign({}, vals, { 1: '' }); }
     Object.keys(vals).forEach(c => { if (vals[c] !== '' && vals[c] != null) shoots.getRange(r, Number(c) + 1).setValue(vals[c]); });
     shoots.getRange(r, 11).setValue(stamp); return r;
   };
@@ -616,7 +617,7 @@ function syncPhotos_(ev) {
     if (e.kind === 'order') { f.nb = true; f.lastOrder = f.oid = String(e.order); if (e.id) f.links[e.id] = 1; }   // Rainier's order email links the delivery page its photos arrive on
     if (e.kind === 'appt') { f.nb = true; f.L = e.appt; f.Lc = c ? photoCityText_(e.addr) : ''; f.aid = e.mid || ''; if (!other && st === f.home.st && (c || !f.home.c)) f.addr = e.addr; } });   // a booking email naming no city never takes the city off the row's address
   // 2b. Whose photos: a "ready" email is this row's only when it names this street and city, or its delivery link is this booking's own (its order email's link, or the link already on the row for this same home)
-  Object.keys(fin).forEach(key => { const f = fin[key]; if (f.amb && !f.seg && Object.keys(f.links).some(id => D(id) === f.I0)) f.amb = false;   // its own order links the very delivery on the row: the same home after all
+  Object.keys(fin).forEach(key => { const f = fin[key]; if (f.amb && !f.seg && Object.keys(f.links).some(id => D(id) === f.I0)) { f.amb = false; f.linked = true; }   // its own order links the very delivery on the row: the same home after all
     const same0 = sameHome(f.first || f.h0, f.home) && !f.amb;   // the row's home as this sync found it (with any city its own emails added) against the home it ends with
     f.moved = !!(f.h0 && f.home && !same0);
     const ok = f.readies.filter(e => (e.c && e.c === f.home.c && e.st === f.home.st) || f.links[e.id] || (same0 && f.I0 === D(e.id)));
@@ -633,16 +634,17 @@ function syncPhotos_(ev) {
   if (Object.keys(fin).length && shoots.getRange(1, 14).getValue() !== 'Booking') shoots.getRange(1, 14).setValue('Booking');
   const pv = pics.getLastRow() > 1 ? pics.getRange(2, 1, pics.getLastRow() - 1, 2).getValues() : [];
   Object.keys(fin).forEach(key => { const f = fin[key], r = row[key]; if (!r || !f.home) return;
-    if (f.moved) {
-      shoots.getRange(r, 10).setValue('');   // no photo count while its list goes
-      pv.forEach((p, i) => { if (String(p[0]) === key) pics.getRange(i + 2, 1).setValue('set aside: ' + key); });
-      const id = ident(f), want = [f.addr || String(shoots.getRange(r, 2).getValue() || ''), '', '', '', '', '', '', '', '', stamp, f.L, id.m, id.n];
+    if (f.moved || (f.h0 && !f.h0.c && f.home.c)) {   // another home, or a row that never named its city now naming one: either way its identity is written (and read back) before anything is shown under it
+      const keepAll = !f.moved && f.linked, cur = keepAll ? shoots.getRange(r, 3, 1, 8).getValues()[0] : Array(8).fill('');   // its own order links the very delivery on it: its facts and photos are its own, so they stay, now with its city
+      if (!keepAll) { shoots.getRange(r, 10).setValue('');   // no photo count while its list goes
+        pv.forEach((p, i) => { if (String(p[0]) === key) pics.getRange(i + 2, 1).setValue('set aside: ' + key); }); }
+      const id = ident(f), want = [f.full || f.addr || String(shoots.getRange(r, 2).getValue() || '')].concat(cur, [stamp, f.L, id.m, id.n]);
       shoots.getRange(r, 2, 1, 13).setValues([want]); SpreadsheetApp.flush();
       const raw = shoots.getRange(r, 2, 1, 13).getValues()[0], got = raw.map(norm);
-      if (got.some((v, j) => j !== 9 && !(j === 10 && raw[j] instanceof Date) && v !== norm(want[j]))) {   // all but the time stamp: its address, cleared facts, time (unless the Sheet read it as a date), city and booking
+      if (got.some((v, j) => j !== 9 && !(keepAll && j >= 1 && j <= 8) && (j === 10 && raw[j] instanceof Date ? !photoApptSame_(raw[j], want[j]) : v !== norm(want[j])))) {   // all but the time stamp: its address, cleared facts, time (a time the Sheet stored as a date, by its value), city and booking
         f.hold = true; console.log('photo shoot row ' + key + ' didn’t read back as the new home: nothing of its is written this sync');
         const wt = tab_('What happened', WHAT_HEADERS), tag = 'held: ' + key + ' ' + want[12] + ' ' + stamp.slice(0, 10); if (!wt.getDataRange().getValues().some(x => String(x[3]) === tag)) wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), want[0], 'Photo shoot row “' + key + '” changed while I was moving it to ' + want[0] + ', so I’m leaving its status and photos off until it reads right. Check that row on the Photo shoots tab.', tag, 'Photo sync']); }
-      else console.log('photo shoot row ' + key + ' now holds another home: its old facts cleared');
+      else console.log('photo shoot row ' + key + ' now names its home (' + want[0] + '): its old facts cleared');
       return; }
     const mine = pv.map((p, i) => [p, i]).filter(x => String(x[0][0]) === key), stray = mine.some(x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c); });
     const off = x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c); }, all = stray && f.ready;
@@ -1471,7 +1473,10 @@ function photoDayHome_(addr) {   // the one home (street and city) the Sheet has
   const h = homes[ks[0]], c = photoCity_(addr); return photoStreet_(addr) === h.st && (!c || c === h.c) ? h : null; }
 function photoRowIsHome_(r, addr, h) {   // a Photo shoots row is this home's: the one home under its street key, the same street, and no other city named (never another home's shoot in a seller's portal)
   if (!h || !homeKey_(addr) || homeKey_(r[1]) !== homeKey_(addr)) return false; const m = photoCityName_(r[12]), b = photoCity_(r[1]), c = m && b && m !== b ? '?' : m || b;
-  return photoStreet_(r[1]) === h.st && (!c || c === h.c); }   // h: photoDayHome_(addr), read once by the caller. The same street exactly, as photo day: "Ln" may be another home's "Ln W"
+  return photoStreet_(r[1]) === h.st && !!c && c === h.c; }   // the row must name this home's city itself: one listing under the key isn't a binding. h: photoDayHome_(addr), read once by the caller. The same street exactly, as photo day: "Ln" may be another home's "Ln W"
+function photoApptSame_(d, text) {   // a time the Sheet stored as a date is the written appointment's day and time ("Saturday, December 12, 2026 @ 10:00 am"); anything it can't check isn't
+  const m = /([A-Za-z]+ \d{1,2}, \d{4})\s*@\s*(\d{1,2}:\d{2})\s*([ap]m)/i.exec(String(text || '')); if (!m || !(d instanceof Date) || isNaN(d)) return false;
+  return Utilities.formatDate(d, 'America/Los_Angeles', 'MMMM d, yyyy h:mm a').toLowerCase() === (m[1] + ' ' + m[2] + ' ' + m[3]).toLowerCase().replace(/\s+/g, ' '); }
 function norm_(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
 function photoDayRows_(addr) {   // this address's Photo shoots rows, or null when whose shoot it is can't be told (another home shares the street key, the city isn't known, or a row under it names another street or city, or none)
   const h = photoDayHome_(addr); if (!h) return null;

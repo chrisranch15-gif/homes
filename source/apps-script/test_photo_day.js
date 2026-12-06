@@ -339,6 +339,45 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
     const real = Date.now, t0 = real() - 60000; B.call('syncPhotos'); Object.assign(A.props, B.props); const after = JSON.stringify(tab(f, 'Photo shoots')) + JSON.stringify(tab(f, 'Shoot photos'));
     Date.now = () => t0; try { A.call('syncPhotos'); } finally { Date.now = real; }
     check('round 8: a run whose emails were read before another run’s write never writes its older emails over it', JSON.stringify(tab(f, 'Photo shoots')) + JSON.stringify(tab(f, 'Shoot photos')) === after, true); }
+  // Round 9: a row is shown only once it names its own city, and that city is written (and read back) before any status, link or photos go on it: a row that never had a city, and a new row
+  const engineFor = (f, list) => { const msgs = list.map(mk), E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid', gmail: { search: () => [{ getMessages: () => msgs }], getAliases: () => [] }, fetch: () => ({ getContentText: () => PAGE }) }); E.ctx.LockService = Lock; return E; };
+  const readAny = (f, E) => { const row = tab(f, 'Photo shoots')[1]; if (row && (row[8] || /ordered|ready|scheduled/i.test(String(row[2]))) && !(String(row[13] || '') && E.call('photoCity_', row[1]))) return { c: 'facts before identity', row };   // a booking's facts are never on a row before its home (with city) and booking are
+    if (!row) { S.sheet = { shoots: [], listings: tab(f, 'Listings').slice(1), sellers: tab(f, 'Sellers').slice(1) }; return { c: 'none', link: '', status: '', count: '', keyed: [], office: office.shootFor(F.HOME) ? '?' : null, portal: (E.call('sellerView_', F.CODE).marketing || []).some(m => /photos ordered/i.test(m.what)) }; } return read(f, E); };
+  const fine = (x, links) => !x.row && !(Number(x.count) > 0 && x.keyed.length !== Number(x.count)) && x.keyed.every(k => k === x.c)
+    && (x.c === 'none' ? x.office === null && !x.portal
+      : !x.c || x.c === '?' ? x.office === null && !x.portal && x.link === '' && !/ordered|ready/i.test(x.status)   // no city on the row: nothing shown, and nothing of a booking's on it
+      : (links[x.c] || ['']).includes(x.link) && (x.c === 'bonney lake' ? (x.office === null || x.office === x.link) : x.office === null && !x.portal));
+  const sweep = (name, setup, list, links, want) => {
+    const go = () => { const f = setup(); return { f, E: engineFor(f, list) }; };
+    const c0 = go(); c0.E.call('syncPhotos'); const clean = readAny(c0.f, c0.E);
+    check(name + ': the clean run ends whole', [clean.c, clean.link, clean.office, clean.portal], want);
+    let writes = 0; { const { f, E } = go(), t = f.book._touch.bind(f.book); f.book._touch = (n2, r) => { t(n2, r); writes++; }; E.call('syncPhotos'); }
+    const bad = [];
+    for (let k = 1; k <= writes; k++) { const { f, E } = go(), t = f.book._touch.bind(f.book); let w = 0;
+      f.book._touch = (n2, r) => { t(n2, r); if (++w === k) { const x = readAny(f, E); if (!fine(x, links)) bad.push('stopped after write ' + k + ': ' + JSON.stringify(x)); throw new Error('stopped'); } };
+      try { E.call('syncPhotos'); } catch (e) { }
+      f.book._touch = t; const E2 = engineFor(f, list); E2.call('syncPhotos'); const x = readAny(f, E2);
+      if (JSON.stringify(x) !== JSON.stringify(clean)) bad.push('after write ' + k + ', the next sync ended at ' + JSON.stringify(x)); }
+    { const { f, E } = go(), t = f.book._touch.bind(f.book); let second = null;
+      f.book._touch = (n2, r) => { t(n2, r); const x = readAny(f, E); if (!fine(x, links)) bad.push('read between writes: ' + JSON.stringify(x));
+        if (second === null) { const before = JSON.stringify(tab(f, 'Photo shoots')); f.book._touch = t; engineFor(f, list).call('syncPhotos'); second = before === JSON.stringify(tab(f, 'Photo shoots')); if (!second) bad.push('a second sync wrote meanwhile'); f.book._touch = (n3, r3) => { t(n3, r3); const y = readAny(f, E); if (!fine(y, links)) bad.push('read between writes: ' + JSON.stringify(y)); }; } };
+      E.call('syncPhotos'); }
+    check(name + ': stopped after any of its ' + writes + ' writes, or read between them with a second sync meanwhile: never shown before the row names its city, and the next sync recovers to the clean result', bad.slice(0, 3), []); };
+  const noCity = () => fresh({ at: F.HOME, city: '', appt: '', pics: [] }), noRow = () => { const f = fresh({ appt: '', pics: [] });   // the Shoot photos tab already there, as on the real Sheet
+   f.book.getSheetByName('Photo shoots').rows.splice(1); return f; };
+  const tacOrder = [{ kind: 'order', addr: F.HOME + ', Tacoma, WA 98402', order: '900', d: 'B' }, { kind: 'ready', addr: F.HOME, d: 'B' }], blOrder = [{ kind: 'order', addr: SHOOT_AT, order: '901', d: 'B' }, { kind: 'ready', addr: F.HOME, d: 'B' }];
+  sweep('round 9: a row with no city, then Tacoma’s order and delivery (only Bonney Lake is listed)', noCity, tacOrder, { tacoma: ['', NEW] }, ['tacoma', NEW, null, false]);
+  sweep('round 9: a row with no city, then this home’s own order and delivery', noCity, blOrder, { 'bonney lake': ['', NEW] }, ['bonney lake', NEW, NEW, true]);
+  sweep('round 9: no row yet, then Tacoma’s order and delivery', noRow, tacOrder, { tacoma: ['', NEW] }, ['tacoma', NEW, null, false]);
+  sweep('round 9: no row yet, then this home’s own order and delivery', noRow, blOrder, { 'bonney lake': ['', NEW] }, ['bonney lake', NEW, NEW, true]);
+  { const f = fresh({ at: F.HOME, city: '', status: 'Ready', page: OLD, photos: 2 }), E = engineFor(f, []); f.book.getSheetByName('Photo shoots').getRange(2, 7).setValue('2026-11-01'); const x = read(f, E);
+    check('round 9: a row that never named its city (status, link and photos on it): the Office and the seller portal refuse it, even with one listing under the key', [x.office, x.portal], [null, false]); }
+  { const E = engineFor(fresh(), []), d = new Date('2026-12-12T10:00:00-08:00');
+    check('round 9: a time the Sheet stored as a date is checked by its value', [E.call('photoApptSame_', d, appt('December 12')), E.call('photoApptSame_', d, appt('December 19')), E.call('photoApptSame_', d, 'Rainier will confirm'), E.call('photoApptSame_', 'x', appt('December 12'))], [true, false, false, false]);
+    const asDate = (same) => { const f = fresh(start), E2 = engineFor(f, [{ kind: 'order', addr: F.HOME + ', Tacoma, WA 98402', order: '900', d: 'B' }, { kind: 'appt', addr: F.HOME, day: 'December 19' }, { kind: 'ready', addr: F.HOME, d: 'B' }]), g = f.book.getSheetByName('Photo shoots'), gr = g.getRange.bind(g);
+      g.getRange = (a, b, c, dd) => { const R = gr(a, b, c, dd); if (a === 2 && b === 2 && c === 1 && dd === 13) { const gv = R.getValues.bind(R); R.getValues = () => { const v = gv(); v[0][10] = new Date(same ? '2026-12-19T10:00:00-08:00' : '2026-12-19T11:00:00-08:00'); return v; }; } return R; };
+      E2.call('syncPhotos'); g.getRange = gr; const x = readAny(f, E2); return [x.c, x.link, x.status]; };
+    check('round 9: the read-back after the change gets the time back as a date: the same time goes on; another time holds the row', [asDate(true), asDate(false)], [['tacoma', NEW, 'Ready'], ['tacoma', '', '']]); }
 }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

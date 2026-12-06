@@ -1598,14 +1598,19 @@ function recHomes_(listings, pool) { const out = [], gone = r => /removed/i.test
 // set aside), so a city written in A never hides the street. null for a header or a row too short to read.
 function recRowAt_(r) { if (!r[0] || /^address$/i.test(String(r[0]).trim())) return null; const parts = String(r[0]).split(','); let k = 1; while (k < parts.length && /^\s*(#|unit|apt|apartment|suite|ste)\b/i.test(parts[k])) k++;
   const s = recTok_(parts.slice(0, k).join(' ')); while (s.length > 2 && (s[s.length - 1] === 'wa' || /^\d{5}$/.test(s[s.length - 1]))) s.pop();
-  return s.length < 2 ? null : { s: s }; }
+  return s.length < 2 ? null : { s: s, unsure: (parts.length < 2 && !String(r[1] || '').trim()) || recLoose_(s) }; }   // unsure: where its street ends and a city begins can't be told (no comma and no city in B, or recLoose_)
+// whether a street's words may run into a city: no street type, or more words after its last one than a direction and a unit
+function recLoose_(s) { let li = -1; s.forEach((w, i) => { if (i && REC_TYPES.test(w)) li = i; }); if (li < 0) return true; const tail = s.slice(li + 1); let j = 0;
+  if (REC_DIRS.test(tail[j] || '')) j++; if (tail[j] === 'unit' && tail[j + 1]) j += 2; return j < tail.length; }
 // whether a row (recRowAt_) could be home h, on any spelling: the same house number, the street's name words of one inside the other's
-// (a street type, a direction or city words more or less, in any order), and no direction or unit that differs. Its city is never
-// used to rule a row out (a city can be written many ways), so this only ever finds more rows, never fewer.
-function recCould_(p, h) { if (!p) return false; const REC_DIR = /^(n|s|e|w|ne|nw|se|sw)$/, REC_TYPE = /^(st|ave|rd|ln|dr|ct|pl|blvd|hwy|pkwy|ter|cir|way|loop|trl|sq)$/;
-  const part = t => { const o = { num: t[0], name: [], dir: [], unit: [] }; for (let i = 1; i < t.length; i++) { const w = t[i]; if (w === 'unit') { if (t[i + 1]) o.unit.push(t[++i]); } else if (REC_DIR.test(w)) o.dir.push(w); else if (!REC_TYPE.test(w)) o.name.push(w); } return o; };
-  const x = part(p.s), y = part(h.a), sub = (u, v) => u.every(w => v.indexOf(w) >= 0), fits = (u, v) => !u.length || !v.length || (sub(u, v) && sub(v, u));
-  return x.num === y.num && (sub(x.name, y.name) || sub(y.name, x.name)) && fits(x.dir, y.dir) && fits(x.unit, y.unit); }
+// (a street type, a direction or city words more or less, in any order), and no unit that differs. Its city is never used to rule
+// a row out (a city can be written many ways). A direction rules a row out only when both sides state it clearly: the row is not
+// unsure (recRowAt_), the home's street is not loose (recLoose_) and the home has a city; otherwise "North Bend" could read as n.
+const REC_DIRS = /^(n|s|e|w|ne|nw|se|sw)$/, REC_TYPES = /^(st|ave|rd|ln|dr|ct|pl|blvd|hwy|pkwy|ter|cir|way|loop|trl|sq)$/;
+function recCould_(p, h) { if (!p) return false;
+  const part = t => { const o = { num: t[0], name: [], dir: [], unit: [] }; for (let i = 1; i < t.length; i++) { const w = t[i]; if (w === 'unit') { if (t[i + 1]) o.unit.push(t[++i]); } else if (REC_DIRS.test(w)) o.dir.push(w); else if (!REC_TYPES.test(w)) o.name.push(w); } return o; };
+  const x = part(p.s), y = part(h.a), sub = (u, v) => u.every(w => v.indexOf(w) >= 0), fits = (u, v) => !u.length || !v.length || (sub(u, v) && sub(v, u)), clear = !p.unsure && !recLoose_(h.a) && h.c.length;   // a direction rules a row out only when both sides state it clearly; a unit is always written as one
+  return x.num === y.num && (sub(x.name, y.name) || sub(y.name, x.name)) && fits(x.unit, y.unit) && (!clear || fits(x.dir, y.dir)); }
 // the listing a home is now: its one listing on the market, or its last one when none is; '' when two are on the market
 function recLive_(h) { return h.dup ? '' : h.cur.length === 1 ? h.cur[0] : h.cur.length ? '' : h.last; }
 // whose a row is (s: its address; tag: its Listing cell's tag, if any): { h, tag } a verified binding to one listing of home h;

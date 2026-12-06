@@ -1468,6 +1468,8 @@ const photoDayTests = (async () => {
   check('photo day: photoTell has no engine call before the tap handlers', /eng\(|photoDayWrite\(/.test(grab('photoTell').split('const setDay = ')[0]), false);
   check('photo day: the Office loads the Sellers tab (A to H, no emails) with the Sheet', /sellers: 'Sellers!A1:H'/.test(html), true);
 })();
+{ const day = new Function(grab('shootDate') + grab('bookedDay') + ' return bookedDay;')(), at = w => day({ status: 'Booked', appt: w + ' @ 10:00 am' });   // round 14: the Office reads a booked day exactly as the engine's photoDayReal_
+  check('round 14: the Office’s booked day is a real calendar day only (never "Bogusmonth", February 30 or April 31 rolled over)', ['Saturday, December 12, 2026', 'Monday, February 29, 2028', 'Thu, Dec 31, 2026', 'Saturday, Bogusmonth 12, 2026', 'Monday, February 30, 2026', 'Friday, April 31, 2026', 'Sunday, February 29, 2026', 'Ju 4, 2026'].map(at), ['2026-12-12', '2028-02-29', '2026-12-31', '', '', '', '', '']); }
 Promise.all([inboxTests, clearTests, photoDayTests]).then(() => {
 if (fails.length) { console.log('Office logic: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Office logic: all ' + checks + ' passed');

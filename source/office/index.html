@@ -1191,7 +1191,9 @@ function socialAsked(num) { return doneIds().has('socfresh:' + num + ':' + new D
 async function freshSocial(address, num) { queueJob('social', address, 'Fresh posts: make new drafts for this listing (three feed posts with different angles, a story and a Google update)');
   markStarted({ id: 'socfresh:' + num + ':' + new Date().toLocaleDateString('en-CA'), subject: address }, 'Fresh social posts asked'); }
 function shootAppt(sh) { if (!sh || !sh.appt) return ''; const m = /([A-Za-z]+),\s+([A-Za-z]+)\s+(\d{1,2}),\s+\d{4}\s*@\s*(\d{1,2}:\d{2}\s*[ap]m)/i.exec(sh.appt); return m ? `${m[1].slice(0, 3)}, ${m[2].slice(0, 3)} ${m[3]} at ${m[4].replace(/\s+/, ' ')}` : sh.appt; }
-function shootDate(sh) { const m = sh && /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(sh.appt || ''); const t = m ? Date.parse(m[1]) : NaN; return isNaN(t) ? '' : new Date(t).toLocaleDateString('en-CA'); }
+function shootDate(sh) {   // the written day as yyyy-mm-dd, only when it reads back as the same month, day and year (as the engine's photoDayReal_): never "Bogusmonth 12", never February 30 rolled into March
+  const m = sh && /([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})/.exec(sh.appt || ''), n = m ? m[1].toLowerCase() : '', mo = n.length >= 3 ? ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'].findIndex(x => x.indexOf(n) === 0) + 1 : 0;
+  const t = mo ? Date.parse(m[1] + ' ' + m[2] + ', ' + m[3]) : NaN, d = isNaN(t) ? '' : new Date(t).toLocaleDateString('en-CA'); return d && d === m[3] + '-' + ('0' + mo).slice(-2) + '-' + ('0' + Number(m[2])).slice(-2) ? d : ''; }
 /* ---------- photo day (R7, Dec 5, 2026) ----------
    The seller portal countdown (Sellers!G) has one home: the Sheet. The engine's ripple sets it when Rainier books or moves the shoot;
    from the Office, opening a sheet never writes it, a tap does (Send, Save to drafts, Set photo day), through the checked photoDay op:

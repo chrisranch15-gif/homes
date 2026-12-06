@@ -71,13 +71,13 @@ Ready means:
 - The listing must match by its whole address (`hk`), so another home with the same street number never borrows its files.
 - Gallery and files are as of the last Office build (`ship.sh`), like the Sites gallery and social sets; the kit says so.
 
-Note: `LISTING_FILES` names the published gallery file, and the public Office copy (homes.ranchpnw.com/office) carries it.
+Note: `LISTING_FILES` names the published gallery file, and the public Office copy (office.ranchpnw.com) carries it.
 Those tokens are already public in `source/listings/<key>.json` and `preview/` in this public repo (allowed by
 `private_paths.py`), so this adds no new exposure, but if galleries ever become private, drop `preview` from the injected data.
 
 ## 3. What still needs the Claude-hosted Office
 
-The web Office (office.ranchpnw.com, homes.ranchpnw.com/office) reaches the Sheet, Gmail and Calendar through the engine
+The web Office (office.ranchpnw.com) reaches the Sheet, Gmail and Calendar through the engine
 (`op: 'tool'` → `officeCall_` in `Code.gs`). These still work only in the claude.ai copy, so they can't move to a phone
 version yet:
 

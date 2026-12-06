@@ -463,7 +463,21 @@ async function loadCalendar() {
     S.cal = Object.values(byId).filter(e => e.start).sort((a, b) => new Date(a.start) - new Date(b.start));
   } catch (e) { S.cal = null; S.err.cal = e.message || String(e); }
 }
-const ME = { test: a => CALENDARS.some(c => String(a || '').toLowerCase().indexOf(c) >= 0) }; // his own addresses, from the calendar list
+// Who sent it is the sender's own mailbox: the address inside <...>, or the bare address. A name or address in the display
+// name never counts (a display name that holds his address, in front of someone else's mailbox, is that someone).
+function senderAddr(s) { const t = String(s || ''), m = /<([^<>]*)>\s*$/.exec(t); return (m ? m[1] : t).trim().replace(/^"+|"+$/g, '').toLowerCase(); }
+function isOwnerAddr(sender, own) { const a = senderAddr(sender); return !!a && (own || []).some(c => String(c || '').trim().toLowerCase() === a); }
+const ME = { test: a => isOwnerAddr(a, CALENDARS) }; // his own addresses, from the calendar list (filled at build, never in source)
+// A thread is answered only when his newest message is newer than the newest message from anyone else (automated notices
+// aside), by date, not by which message came last. With no readable date his message doesn't count as a reply and theirs
+// counts as newest, so the thread stays in view. theirs: the newest incoming message, the one a reply goes to.
+function lastWord(ms, isMine, AUTO) {
+  let mine = -Infinity, theirs = -Infinity, msg = null;
+  (ms || []).forEach(m => { const s = m.sender || '', d = Date.parse(m.date || '');
+    if (isMine(s)) { if (!isNaN(d)) mine = Math.max(mine, d); }
+    else if (!(AUTO && AUTO.test(s))) { const n = isNaN(d) ? Infinity : d; if (n >= theirs) { theirs = n; msg = m; } } });
+  return { answered: mine > -Infinity && mine > theirs, theirs: msg };
+}
 const DEAL_WORDS = '(offer OR offers OR "purchase and sale" OR PSA OR counteroffer OR counter OR addendum OR inspection OR escrow OR "earnest money" OR appraisal OR closing OR "mutual acceptance" OR repair OR contingency)';
 // The inbox sort, in ordinary code: what kind of email, how soon, and which listing. Testable on its own (source/checks/test_office_logic.js).
 function homeOf(text, ls) {   // a listing named by its house number and the first word of its street (a bare number could be a price)
@@ -510,8 +524,13 @@ async function loadInbox() {
     S.err.inbox = '';
     const seen = {}, th = [];
     [p2, p1].forEach(p => ((p && p.threads) || []).forEach(t => { if (seen[t.id]) return; seen[t.id] = 1;
-      const m = (t.messages || []).slice(-1)[0] || {}; if (!m.id) return;
-      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 0, url: t.viewUrl || m.viewUrl, replied: ME.test(m.sender || '') }); }));
+      const last = (t.messages || []).slice(-1)[0] || {}; if (!last.id) return;
+      // every message the summary carries, by date: the row and the reply point at the newest message a person wrote, wherever it sits
+      // in the summary (Codex @ 28787e0); his last word is settled only by the whole thread (a one-message thread is whole), so until
+      // a read confirms it the row stays open (Codex @ 8cdcafc: a summary can be out of order or leave out a newer message)
+      const w = lastWord(t.messages, ME.test, INBOX_AUTO), m = (w.theirs && w.theirs.id) ? w.theirs : last;
+      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || last.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 0, url: t.viewUrl || m.viewUrl || last.viewUrl, replied: false }); const row = th[th.length - 1];
+      if (w.answered) { if (row.count === 1 && t.messages.length === 1) row.replied = true; else row.ownerLast = true; } }));
     // threads Chris has answered since their last incoming message
     const sent = {}; ((sp && sp.threads) || []).forEach(t => { const ds = (t.messages || []).map(m => Date.parse(m.date)).filter(n => !isNaN(n)); sent[t.id] = ds.length ? Math.max(...ds) : Infinity; });
     th.forEach(t => { if (t.id in sent) { const got = Date.parse(t.date); if (isNaN(got) || sent[t.id] >= got) t.answered = true; } });
@@ -519,19 +538,19 @@ async function loadInbox() {
     // in a back-and-forth, the last word that counts is the last one a person wrote (auto-replies and archive notices don't count)
     const AUTO = INBOX_AUTO;
     const DEALISH = new RegExp(DEAL_WORDS.replace(/[()"]/g, '').split(' OR ').join('|') + (nums.length ? '|' + nums.join('|') : ''), 'i');
-    const recheck = th.filter(t => t.count !== 1 && (AUTO.test(t.from) || (t.answered && !t.replied))).slice(0, 15), early = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
+    const recheck = th.filter(t => t.ownerLast || (t.count !== 1 && (AUTO.test(t.from) || (t.answered && !t.replied)))).slice(0, 15), early = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
     // first screen: the summary's own answer, never hiding a thread that is still being checked (an unconfirmed "answered" stays open)
     // the sent search only says Chris wrote in the thread at some point: that alone never marks it replied. Not checked (over the
     // 15-thread cap, or a one-message summary) stays open as "may need a reply" until a read confirms it.
-    th.forEach(t => { if (t.answered && !t.replied && recheck.indexOf(t) < 0) t.unsure = true; t.checking = recheck.indexOf(t) >= 0 && (t.count > 1 || t.answered) ? 'recheck' : recheck.indexOf(t) >= 0 || early.indexOf(t) >= 0 ? 'read' : ''; });   // with no message count, an automated notice is checked but stays folded
+    th.forEach(t => { if ((t.answered || t.ownerLast) && !t.replied && recheck.indexOf(t) < 0) t.unsure = true; t.checking = recheck.indexOf(t) >= 0 && (t.count > 1 || t.answered || t.ownerLast) ? 'recheck' : recheck.indexOf(t) >= 0 || early.indexOf(t) >= 0 ? 'read' : ''; });   // with no message count, an automated notice is checked but stays folded
     S.inbox = sortInbox(th, AUTO); S.inboxAt = Date.now(); S.busy.inbox = false; render();
     // then, behind the list: read only what the summary couldn't settle
     await Promise.all(recheck.map(async t => { if (!mine()) return; try {
       const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'MINIMAL' });
       const ms = ((g && g.messages) || []).filter(m => !AUTO.test(m.sender || ''));
-      const last = ms[ms.length - 1]; if (last) { t.replied = ME.test(last.sender || ''); delete t.unsure; if (!t.replied) { t.msgId = last.id || t.msgId; t.from = last.sender || t.from; t.snippet = last.snippet || t.snippet; t.date = last.date || t.date; t.target = 1; } }   // the row and the reply point at the same message
-      else if (t.answered) t.unsure = true;   // only automated messages came back: not settled
-    } catch (e) { if (t.answered) t.unsure = true; } }));   // the read failed: say so, never assume (an automated notice he never wrote in stays where it was)
+      const w = lastWord(ms, ME.test), last = w.theirs; if (ms.length) { t.replied = w.answered; delete t.unsure; if (!t.replied && last) { t.msgId = last.id || t.msgId; t.from = last.sender || t.from; t.snippet = last.snippet || t.snippet; t.date = last.date || t.date; t.target = 1; } }   // the row and the reply point at the same message
+      else if (t.answered || t.ownerLast) t.unsure = true;   // only automated messages came back: not settled
+    } catch (e) { if (t.answered || t.ownerLast) t.unsure = true; } }));   // the read failed: say so, never assume (an automated notice he never wrote in stays where it was)
     if (!mine()) return;
     // read the back-and-forth on threads that look like deals, so the sort knows where each one stands and every home they name
     const dealish = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
@@ -1593,7 +1612,7 @@ function dictateMode(o) {   // pure: 'button' only when speech is verified to st
   if (o.hasAvailable && o.hasLocal && o.status === 'available') return 'button';
   return o.remoteAllowed === true ? 'button' : 'tip';   // remote speech: off unless Chris decides otherwise (not in any screen)
 }
-const DICT_HERE = () => !!S.officeMode;   // office.ranchpnw.com and homes.ranchpnw.com/office listen; the claude.ai copy shows the keyboard tip
+const DICT_HERE = () => !!S.officeMode;   // office.ranchpnw.com listens; the claude.ai copy shows the keyboard tip
 const DICT = { rec: null, field: null, wrap: null, st: null, pending: '', lost: [], msg: '', off: false, timer: 0, avail: '', next: null, seq: 0 };
 const DICT_LANG = 'en-US';
 const DICT_REMOTE_SPEECH_ALLOWED = false;   // Chris's decision alone, not in any screen: true would let browsers that send audio to their own servers show the button
@@ -1737,9 +1756,10 @@ function replySheet(m) {
     if (/\[\s*chris\b/i.test(body)) return toast('Fill in the [Chris …] spot first.');
     const b = f.querySelector('[type=submit]'); b.disabled = true; b.textContent = 'Saving…';
     try {
-      // every time: the newest message a person wrote must still be the one this composer shows, or nothing is drafted
-      const g = await tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'MINIMAL' }), hs = ((g && g.messages) || []).filter(x => !INBOX_AUTO.test(x.sender || '') && !ME.test(x.sender || ''));
-      const last = hs[hs.length - 1]; if (!last || !last.id) throw new Error('there’s no message from a person to reply to here. Open it in Gmail');
+      // every time: a fresh read of the whole thread; the newest message a person wrote (by date) must still be the one this composer
+      // shows, or nothing is drafted. A read that fails never falls back to the row's message.
+      let g; try { g = await tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'MINIMAL' }); } catch (e) { throw new Error('I couldn’t find the latest message in this thread. Open it in Gmail'); }
+      const last = lastWord((g && g.messages) || [], x => ME.test(x), INBOX_AUTO).theirs; if (!last || !last.id) throw new Error('there’s no message from a person to reply to here. Open it in Gmail');
       if (last.id !== snap.msgId) { const was = addr(snap.from), now = last.sender || snap.from; snap.msgId = last.id; snap.from = now; m.msgId = last.id; m.from = now; m.target = 1;
         const h = $('#rfrom'); if (h) h.textContent = now;
         throw new Error((addr(now) !== was ? 'the last person who wrote is now ' : 'there’s a newer message from ') + nm(now) + '. Read it and tap again'); }
@@ -2461,7 +2481,7 @@ async function prepSheet(a, keep) {
   if (!keep) sheet(`<p class="date">${esc(a)}</p><h3>Seller checklist</h3><p class="s">Loading…</p>`);
   let all;
   try { PREPLIST = PREPLIST || await loadPrepList(); all = (await eng({ op: 'prep' })).sellers; }
-  catch (e) { return sheet(`<p class="date">${esc(a)}</p><h3>Seller checklist</h3><p class="s" style="margin:-4px 0 16px">${/locked/.test(e.message) ? 'This opens in The Office at homes.ranchpnw.com/office, where your engine key is saved.' : 'Couldn’t load it — ' + esc(e.message)}</p><div class="acts"><button class="pill ghost" data-act="close">Done</button></div>`); }
+  catch (e) { return sheet(`<p class="date">${esc(a)}</p><h3>Seller checklist</h3><p class="s" style="margin:-4px 0 16px">${/locked/.test(e.message) ? 'This opens in The Office at office.ranchpnw.com, where your engine key is saved.' : 'Couldn’t load it — ' + esc(e.message)}</p><div class="acts"><button class="pill ghost" data-act="close">Done</button></div>`); }
   const mine = all.filter(x => hk(x.home) === hk(a));
   if (!mine.length) return sheet(`<p class="date">${esc(a)}</p><h3>Seller checklist</h3><p class="s" style="margin:-4px 0 16px">No seller portal for this home yet. It appears here once their portal code is set up.</p><div class="acts"><button class="pill ghost" data-act="close">Done</button></div>`);
   const master = []; PREPLIST.groups.filter(g => g.when === 'before').forEach(g => g.items.forEach(t => master.push({ key: g.id + '-' + prepKey(t), text: t, group: g.name })));

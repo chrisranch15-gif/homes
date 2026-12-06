@@ -5,7 +5,7 @@ import os, re, sys
 s = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'office', 'ship.sh')).read()
 lines = [l for l in s.splitlines() if l.strip() and not l.lstrip().startswith('#')]
 gate = max((i for i, l in enumerate(lines) if 'open_check.py' in l), default=-1)
-shipped = [r'"\$HOMES/office/index\.html"', r'"\$OFFICE/index\.html"', r'"\$OFFICE/desk/index\.html"', r'/home/claude/hub/index\.html']
+shipped = [r'"\$HOMES/office/index\.html"', r'"\$OFFICE/index\.html"', r'"\$OFFICE/desk/index\.html"', r'"\$OFFICE/stories\.html"', r'/home/claude/hub/index\.html']
 bad = []
 for i, l in enumerate(lines[:gate]):
     for p in shipped:

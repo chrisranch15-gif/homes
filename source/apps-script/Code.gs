@@ -93,9 +93,12 @@ function doPost_(e) {
     const ok = /^https:\/\/(homes\.ranchpnw\.com|gotehaleh\.com|live\.ranchpnw\.com|script\.google\.com)\//;
     const rows = (Array.isArray(d.rows) ? d.rows : []).slice(0, 60).filter(r => Array.isArray(r) && ok.test(String(r[1])))
       .map(r => [Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), clean_(r[0], 60), clean_(r[1], 200), /^ok$/i.test(r[2]) ? 'OK' : 'Problem', clean_(r[3], 200)]);
-    { const c = CacheService.getScriptCache(), n = Number(c.get('checkRows') || 0); if (n > 300) return out_({ ok: true, saved: 0 }); c.put('checkRows', String(n + rows.length), 3600); }   // a flood can't fill the Checks tab
+    { const c = CacheService.getScriptCache(), n = Number(c.get('checkRows') || 0); if (n > 300) return out_({ ok: true, saved: 0, throttled: true }); c.put('checkRows', String(n + rows.length), 3600); }   // a flood can't fill the Checks tab (or make the engine read the Sheet)
+    let engine, why = '';   // A5: the web app answers even when the 15-minute timer has stopped, so the nightly check can see a stale heartbeat. The reply is one word, never the detail
+    if (rows.length) { try { why = engineProblem_(); engine = why ? 'stale' : 'ok'; } catch (e) { engine = 'unknown'; console.log('engine heartbeat check: ' + e); } }   // an empty post never opens the Sheet
+    if (why) { const c = CacheService.getScriptCache(); if (!c.get('engineFlagged')) { c.put('engineFlagged', '1', 21600); rows.push([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), 'Engine', '', 'Problem', clean_(why, 200)]); } }   // one Checks row per 6 hours (the cache's longest hold), however often this is called
     if (rows.length) { const sh = tab_('Checks', ['When', 'Site', 'URL', 'Result', 'Detail']); sh.getRange(sh.getLastRow() + 1, 1, rows.length, 5).setValues(rows); }
-    return out_({ ok: true, saved: rows.length });
+    return out_({ ok: true, saved: rows.length, engine: engine });
   }
   if (d.website) return out_({ ok: true });               // hidden field: bots only
   if (/^buyer-(answer|home|take|pass)$/.test(type)) return out_(buyerPost_(type, d));
@@ -278,7 +281,7 @@ function syncShowings() {
   } finally { lock.releaseLock(); }
   try { syncPhotos(); } catch (e) { console.log('syncPhotos: ' + e); }
   { const l = LockService.getScriptLock(); if (l.tryLock(20000)) { try { recSettle_(); } catch (e) { console.log('recSettle_: ' + e); } finally { l.releaseLock(); } } }   // R6: saves that stopped part way finish before the queue reads them
-  try { watch_(); } catch (e) { console.log('watch: ' + e); }
+  try { watch_(); heartbeat_('Engine (watch)', 'ok'); } catch (e) { console.log('watch: ' + e); heartbeat_('Engine (watch)', 'error: ' + e); }   // A5: the urgent watch alarms when this row is over 60 minutes old
   try { titleWatch_(); } catch (e) { console.log('title: ' + e); }
   try { sendFollowerNotices_(); } catch (e) { console.log('notices: ' + e); }
   try { ohReminders_(); } catch (e) { console.log('oh reminders: ' + e); }
@@ -296,6 +299,26 @@ function parseDownloadPage_(html) { // owner-preview page (/h/<id>) embeds every
   const out = [], re = /"nMediaTypeID":(\d+),"sMediaName":"([^"]*)","sOrigMediaKey":"([^"]+)"[^{}]*?"sExtension":"([a-z0-9]+)"/gi; let m;
   while ((m = re.exec(html))) if (m[1] === '1') out.push({ title: m[2], url: 'https://media.hd.pics/' + m[3] + '.' + m[4] });
   return out;
+}
+/* Heartbeats (A5): one row per job, overwritten on every run (never appended twice), so a stopped engine shows as an old time.
+   The urgent-watch task alerts Chris when "Engine (watch)" is over 60 minutes old; the nightly site check flags it too.
+   A heartbeat problem never stops the job it reports on. */
+const HEARTBEAT_HEADERS = ['Name', 'Last run', 'Note', 'Last ok'];
+function heartbeat_(name, note) {   // an error run keeps the Last ok time it had
+  try {
+    const sh = tab_('Heartbeats', HEARTBEAT_HEADERS), i = sh.getDataRange().getValues().findIndex((r, j) => j > 0 && String(r[0]) === name), now = new Date(), ok = note === 'ok';
+    sh.getRange(i > 0 ? i + 1 : sh.getLastRow() + 1, 1, 1, ok ? 4 : 3).setValues([[name, now, clean_(note, 120)].concat(ok ? [now] : [])]);
+  } catch (e) { console.log('heartbeat: ' + e); }
+}
+function heartbeatAge_(name) {   // { min since the last ok run (Infinity if none), note } for the job's row, or null when it has never written one
+  const sh = book_().getSheetByName('Heartbeats'), r = sh ? sh.getDataRange().getValues().slice(1).filter(x => String(x[0]) === name)[0] : null; if (!r) return null;
+  const t = r[3] instanceof Date ? r[3].getTime() : Date.parse(r[3]);
+  return { min: isFinite(t) ? Math.floor((Date.now() - t) / 60000) : Infinity, note: String(r[2] || '') };
+}
+function engineProblem_() {   // '' when the 15-minute watch had an ok run within the hour (one failed run alone is not an alarm)
+  const h = heartbeatAge_('Engine (watch)'), err = /^error/i.test(h ? h.note : '') ? ' (last run: ' + h.note + ')' : '';
+  return !h ? 'The 15-minute engine watch has never written its heartbeat' : h.min <= 60 ? ''
+    : (isFinite(h.min) ? 'The 15-minute engine watch last ran ok ' + h.min + ' minutes ago' : 'The 15-minute engine watch has no ok run on record') + err;
 }
 /* ---------------- the watcher: free checks every 15 minutes; Claude only runs when the "To do" tab has work ----------------
    (Chris, Nov 26, 2026: "Is there a better way to do this where we don't eat up usage?") The hourly Claude task reads this tab

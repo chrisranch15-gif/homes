@@ -18,6 +18,16 @@ puts it at the top of Needs you, and hands the fix to the right job.
 8. Each deal gets its own line: "Audit clean: <address>" or its findings. One finding is logged once; repeats get "Seen again", no new push.
 9. Push only what can't wait: overnight findings due today push at once; everything else waits for the morning brief (7 AM).
 
+## Inputs first, then the calculator
+The auditor's value is checking the **inputs** (founder's mandate, Dec 2, 2026: "The auditor must verify critical inputs, not simply check
+calculations based on potentially incorrect inputs"). For every deal it reads the signed documents itself and writes down: the mutual
+acceptance date (the last signature or initial on any change), each period's number of days as printed, price, every percent and credit.
+Only then does it count each date from the signed text and cross-check with `node source/deadlines/deadline.js` (dates) and `deadline.js money`
+(dollars), comparing with every date and figure logged anywhere. The calculator is a cross-check until Chris signs off the worksheet `source/checks/deadline-cases.md` (its "Signed off by / date" line): a date
+is verified by the signed documents and Chris's confirmation, never by the calculator alone, and a disagreement is a finding for Chris, not
+an automatic correction. It knows only the default Form 21 rule: a contract's own date or time, an amendment, a county closure, or a
+statutory clock such as Form 17 (RCW 64.06) is checked by hand. A different input is a finding even when the arithmetic downstream is right.
+
 ## The watch list (Chris's past misses, Dec 1, 2026, first)
 | Miss | What the auditor does |
 |---|---|

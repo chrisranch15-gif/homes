@@ -104,6 +104,14 @@ From the inbox clerk's "Mutual acceptance" row and the paperwork clerk's dates:
 - If Deal history shows trouble with this lender, title company or inspector, say so early in a row.
 
 ## 4. Deadlines (every shift, every live deal)
+**Contract-day calculator: a cross-check until Chris signs off the worksheet** (A3, Dec 6, 2026). Read every date, number of days and time
+from the signed Form 21 and every addendum and amendment, count it, then cross-check with `node source/deadlines/deadline.js <event date> <days>`
+(add `possession` for possession; `closing <date>` for a named closing; `before <closing date> <days>` for days counted back from Closing) and
+`node source/deadlines/deadline.js money <price> <percent>`. The signed documents and Chris's confirmation decide, never the calculator. Until
+Chris signs off the worksheet `source/checks/deadline-cases.md` (its "Signed off by / date" line), no deadline reminder, verified date or workflow step relies on a calculator date:
+a mismatch is a row for Chris ("check: <step> count differs from the calculator"), not a correction. Form 17 (RCW 64.06) and other statutory
+clocks are not Form 21 periods: count them by hand. Where the contract names its own date or time, an amendment changed a period, or the
+calculator refuses an input, write "From the signed <form>, not the default rule" in the row so the auditor checks it by hand.
 Periods end at 9:00 PM on their last day. Track every clock, including the ones notices start: the seller's response to a 35R, the buyer's reply,
 22A and 22D notice windows, notices to perform, extensions; on our buyers' deals, their own inspection notice and 22A waiver dates (missing one
 can waive our client's contingency and put their earnest money at risk).

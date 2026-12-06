@@ -617,8 +617,8 @@ function syncPhotos_(ev) {
     if (e.kind === 'order') { f.nb = true; f.lastOrder = f.oid = String(e.order); if (e.id) f.links[e.id] = 1; (f.orders = f.orders || {})[f.oid] = f.seg; }   // Rainier's order email links the delivery page its photos arrive on
     if (e.kind === 'appt') { f.nb = true; f.L = e.appt; f.Lc = c ? photoCityText_(e.addr) : ''; f.aid = e.mid || ''; if (!other && st === f.home.st && (c || !f.home.c)) f.addr = e.addr; } });   // a booking email naming no city never takes the city off the row's address
   // 2b. Whose photos: a "ready" email is this row's only when it names this street and city, or its delivery link is this booking's own (its order email's link, or the link already on the row for this same home)
-  Object.keys(fin).forEach(key => { const f = fin[key]; const mine0 = !f.seg && ((f.D0 && f.orders && f.orders[f.D0] === 0) || (f.I0 && Object.keys(f.links).some(id => D(id) === f.I0)));   // this run's own order is the one on the row, or links the delivery on it
-    if (f.amb && mine0) f.amb = false; f.mine0 = mine0;   // its own order links the very delivery on the row: the same home after all
+  Object.keys(fin).forEach(key => { const f = fin[key]; const linked = !f.seg && !!f.I0 && Object.keys(f.links).some(id => D(id) === f.I0), mine0 = linked || (!f.seg && !!f.D0 && !!f.orders && f.orders[f.D0] === 0);   // this run's own order links the delivery on the row, or is the order on it
+    if (f.amb && linked) f.amb = false; f.mine0 = mine0;   // photos are ruled its own only through their delivery link; the order number alone keeps only status and order facts   // its own order links the very delivery on the row: the same home after all
     const same0 = sameHome(f.first || f.h0, f.home) && !f.amb;   // the row's home as this sync found it (with any city its own emails added) against the home it ends with
     f.moved = !!(f.h0 && f.home && !same0);
     const ok = f.readies.filter(e => (e.c && e.c === f.home.c && e.st === f.home.st) || f.links[e.id] || (same0 && f.I0 === D(e.id)));
@@ -1839,7 +1839,7 @@ function ripple_() {
   get('Offers').slice(1).forEach(r => { if (!r[1]) return; const k = homeKey_(r[1]); if (!now[k]) return;
     if (/accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || ''))) now[k].accepted = 1; });
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''); if (/closed|sold/i.test(st)) now[k].closed = 1; else if (/pending|contract|mutual/i.test(st)) now[k].accepted = 1; });   // one status per home: a deal marked pending counts too
-  get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) { now[k].appt = String(r[11]); now[k].ac = String(r[12] || ''); } if (/ready|deliver/i.test(r[2]) && photoRowIsHome_(r, now[k].a, photoDayHome_(now[k].a))) now[k].photos = 1; });   // photos in only from the listing's own shoot
+  const hm = {}; get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) { now[k].appt = String(r[11]); now[k].ac = String(r[12] || ''); } if (/ready|deliver/i.test(r[2]) && photoRowIsHome_(r, now[k].a, k in hm ? hm[k] : (hm[k] = photoDayHome_(now[k].a)))) now[k].photos = 1; });   // photos in only from the listing's own shoot
   Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
   if (first) { bigPut_(props, 'ripple', JSON.stringify(now)); return; }
   const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm"), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);

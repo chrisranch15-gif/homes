@@ -20,6 +20,41 @@ locked business or privacy rules · repository visibility or permissions · wide
 gets the label `needs-chris` and waits for his written OK (in a Claude conversation, not a GitHub comment, since every comment shows as
 his account).
 
+## 1c. Risk tiers, what blocks a release, and settled decisions (Chris, Dec 6, 2026)
+Review effort follows risk:
+
+| Tier | Covers | Review |
+|---|---|---|
+| 1 | security, privacy, permissions, money, contracts, transaction deadlines, client communications, critical data integrity | full flow below, about 3 rounds |
+| 2 | internal workflows, screens, integrations, operations | full flow below, about 3 rounds |
+| 3 | copy, styling, small presentation changes | Checks only, straight to main |
+
+Before coding, the pull request states its **acceptance criteria**. Complex matching or identity rules also get a **decision table**:
+inputs, expected outcome, and which outcomes are held for Chris. The reviewer reviews against that.
+
+A finding **blocks** a release only when the change:
+- writes wrong data;
+- loses information or reports a save that didn't happen;
+- exposes confidential information;
+- bypasses permissions or approvals;
+- sends anything unauthorized;
+- breaks existing critical functionality;
+- creates material contract or money risk.
+
+An unusual input that is safely held for Chris, with a clear internal note and no harmful action downstream, is a **tracked follow-up**,
+not a blocker. It still must not silently miss a contract deadline or hide a failed operation.
+
+Before acting on a finding, the builder asks how often it happens in Chris's real business. Rare cases that already fail safe get one
+line in the follow-up list, not a new round. Findings are answered together, once per round. A requirement already settled is not
+reopened by a later round.
+
+Settled by Chris (not reopened in review):
+- An offer Chris marks **Accepted** is his confirmation of mutual acceptance and may set Pending. Acceptance inferred by AI is not.
+- office.ranchpnw.com is the Office. Sheets and Apps Script stay until evidence justifies moving.
+
+Keep pull requests small: one workflow Chris can try, about 300 changed lines or fewer outside tests. Independent improvements ship separately
+rather than waiting on each other. Three rounds is a target, not permission to ship a real blocker (see step 7).
+
 ## 2. The flow for a significant change
 1. Claude builds on a branch named `claude/<short-name>`.
 2. The **Checks** GitHub Action (`.github/workflows/checks.yml`) runs on the pull request: Desk tests, engine tests, copy rules, answer pages,

@@ -603,25 +603,27 @@ function syncPhotos() {
       return; }
     const other = !f.home || !maybe || (c && f.home.c && c !== f.home.c); if (!other) fuller();
     if (other) { if (f.home) { if (!f.seg) f.first = { st: f.home.st, c: f.home.c }; f.L = ''; f.Lc = ''; f.oid = ''; f.aid = ''; f.lastOrder = null; f.seg++; f.links = {}; f.nb = true; f.full = ''; } f.home = { st, c }; f.addr = e.addr; f.readies = []; }   // another home from here on: nothing before this email is its
-    else if (c && !f.home.c && st === f.home.st) { f.home.c = c; f.addr = e.addr; if (!f.seg && f.h0 && !f.h0.c && f.med && !(e.id && f.I0 === D(e.id))) f.amb = true; }   // a row with photos or a link from a home whose city was never known: whose they were can't be told now
+    else if (c && !f.home.c && st === f.home.st) { f.home.c = c; f.addr = e.addr; if (!f.seg && f.h0 && !f.h0.c && f.med) f.amb = true; }   // a row with photos or a link from a home whose city was never known: whose they were can't be told now
     e.seg = f.seg; if (c && st === f.home.st) f.full = e.addr;   // this home written out with its city, for its photo list
     if (e.kind === 'order') { f.nb = true; f.lastOrder = f.oid = String(e.order); if (e.id) f.links[e.id] = 1; }   // Rainier's order email links the delivery page its photos arrive on
     if (e.kind === 'appt') { f.nb = true; f.L = e.appt; f.Lc = c ? photoCityText_(e.addr) : ''; f.aid = e.mid || ''; if (!other && st === f.home.st && (c || !f.home.c)) f.addr = e.addr; } });   // a booking email naming no city never takes the city off the row's address
   // 2b. Whose photos: a "ready" email is this row's only when it names this street and city, or its delivery link is this booking's own (its order email's link, or the link already on the row for this same home)
-  Object.keys(fin).forEach(key => { const f = fin[key], same0 = sameHome(f.first || f.h0, f.home) && !f.amb;   // the row's home as this sync found it (with any city its own emails added) against the home it ends with
+  Object.keys(fin).forEach(key => { const f = fin[key]; if (f.amb && !f.seg && Object.keys(f.links).some(id => D(id) === f.I0)) f.amb = false;   // its own order links the very delivery on the row: the same home after all
+    const same0 = sameHome(f.first || f.h0, f.home) && !f.amb;   // the row's home as this sync found it (with any city its own emails added) against the home it ends with
     f.moved = !!(f.h0 && f.home && !same0);
     const ok = f.readies.filter(e => (e.c && e.c === f.home.c && e.st === f.home.st) || f.links[e.id] || (same0 && f.I0 === D(e.id)));
     ok.forEach(e => { e.ok = 1; }); f.ready = ok.pop() || null; });   // the latest that is verified
   const held = readies.filter(e => !e.ok && !readies.some(x => x.ok && x.id === e.id));   // "ready" emails no row takes: Chris sees them, once each, rather than nowhere
-  const lk = held.length && LockService.getScriptLock(); if (lk && lk.tryLock(10000)) try { const wt = tab_('What happened', WHAT_HEADERS), had = {}; wt.getDataRange().getValues().forEach(r => { had[String(r[3])] = 1; });
-    held.forEach(e => { const u = D(e.id); if (had[u]) return; had[u] = 1; console.log('photos for ' + e.addr + ' not taken: no city and no link to a booking (' + e.key + ')'); wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), e.addr, 'Photos ready from Rainier for “' + e.addr + '”, but I can’t match them to one home’s booking, so they aren’t on the Photo shoots tab. Check that email before using them.', u, 'Photo sync']); }); } finally { lk.releaseLock(); }
+  const lk = held.length && LockService.getScriptLock(); if (lk && !lk.tryLock(10000)) console.log('photos not matched to a row: ' + held.length + ', written down next sync (busy)'); else if (lk) try { const wt = tab_('What happened', WHAT_HEADERS), had = {}; wt.getDataRange().getValues().forEach(r => { had[String(r[3])] = 1; });
+    held.forEach(e => { const u = D(e.id); if (had[u]) return; had[u] = 1; console.log('photos for ' + e.addr + ' not taken: no city and no link to a booking (' + e.key + ')'); wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), e.addr, 'Photos ready from Rainier for “' + e.addr + '” aren’t on the Photo shoots tab: I can’t match them to the booking a row holds now. Check that email before using them.', u, 'Photo sync']); }); } finally { lk.releaseLock(); }
   // 2c. A row that now holds another home: what it showed for the home before (status, order, package, dates, download page, photos) goes, and that home's photo list is set aside, never shown as this one's
   const pv = pics.getLastRow() > 1 ? pics.getRange(2, 1, pics.getLastRow() - 1, 2).getValues() : [];
   Object.keys(fin).forEach(key => { const f = fin[key], r = row[key]; if (!r || !f.home) return;
     if (f.moved) { shoots.getRange(r, 3, 1, 8).setValues([Array(8).fill('')]); console.log('photo shoot row ' + key + ' now holds another home: its old facts cleared'); }
     const mine = pv.map((p, i) => [p, i]).filter(x => String(x[0][0]) === key), stray = mine.some(x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c); });
-    if (f.moved || stray) mine.forEach(x => pics.getRange(x[1] + 2, 1).setValue('set aside: ' + key));   // under another key, nothing that looks photos up by Key finds them; with one stray, the list can't be trusted, so all of it goes
-    if (stray && !f.moved) shoots.getRange(r, 10).setValue(''); });   // and its own photos are listed again, fresh, from its own delivery
+    const off = x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return !photoSameStreet_(ps, f.home.st) || (pc && f.home.c && pc !== f.home.c); }, all = f.moved || (stray && f.ready);
+    mine.filter(x => all || off(x)).forEach(x => pics.getRange(x[1] + 2, 1).setValue('set aside: ' + key));   // under another key, nothing that looks photos up by Key finds them
+    if (stray && !f.moved) shoots.getRange(r, 10).setValue(f.ready ? '' : mine.filter(x => !off(x)).length || ''); });   // with its own delivery here, its list is made again fresh (never doubled); without it, the count is what's left
   // 3. The emails' other facts (status, order, package, dates, photos), from this row's own home only, then what step 2 decided
   ev.forEach(e => {
     const r = row[e.key];

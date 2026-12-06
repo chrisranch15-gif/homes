@@ -1286,6 +1286,7 @@ const photoDayTests = (async () => {
     check('photo day M4: another street under the key, or a row whose address and City disagree: not shown', [at(row('4242 Practice Ln W, Bonney Lake'), [BL]), at(row(A + ', Bonney Lake', 'Tacoma'), [BL])], [false, false]);
     check('photo day M6: a shoot row written without the direction isn’t shown as this home’s (as photo day: it may be another home’s)', at(row('4242 Practice Ln, Bonney Lake, WA 98391'), [BL]), false);
     check('photo day M8: an old Listings row under the key with no city, or another seller at the street, makes it unclear: not shown (as the seller portal)', [at(row(A + ', Bonney Lake, WA 98391'), [BL, [A, '', 1, 'Active']]), at(row(A + ', Bonney Lake, WA 98391'), [BL, [A, '', 1, 'Removed']]), (S.sheet.sellers = [['PX-OTHER01', 'Pat', A + ', Tacoma']], at(row(A + ', Bonney Lake, WA 98391'), [BL]))], [false, true, false]); S.sheet.sellers = [];
+    check('photo day M9: the listing’s City column says Tacoma: a Bonney Lake shoot isn’t shown next to it (as photo day)', at(row(A + ', Bonney Lake, WA 98391'), [[A, 'Tacoma']]), false);
     check('photo day M7: a listing whose city isn’t known: not shown (as the seller portal)', at(row(A + ', Bonney Lake, WA 98391'), [[A, '']]), false);
     check('photo day M5: a listing with no city, two homes on the Listings tab under the key: not shown', at(row(A + ', Tacoma, WA 98402'), [[A, ''], TAC.concat([]), [A + ', Bonney Lake', '']]), false); }
   // I the review of round 4: confirmations decided fresh; outcomes kept per listing and per appointment

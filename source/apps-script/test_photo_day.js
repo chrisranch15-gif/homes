@@ -269,11 +269,13 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   const keep = runs(start, [[{ kind: 'order', addr: SHOOT_AT, order: '555' }]]), lk = look(keep);
   check('syncPhotos: the same home’s own order: its photos stay', [lk.row[4], lk.keyed.length, lk.aside], [3, 3, 0]);
   const stray = runs(Object.assign({}, start, { pics: pics.concat([['4242 practice ln', '4242 Practice Ln E, Tacoma', 1, 'Tacoma photo', 'https://media.invalid/t.jpg']]) }), [[{ kind: 'order', addr: SHOOT_AT, order: '555' }]]), ls = look(stray);
-  check('syncPhotos: a photo under this key whose address names another city: the whole list is set aside (it can’t be trusted) and the photo count cleared', [ls.keyed.length, ls.aside, ls.row[4]], [0, 4, '']);
+  check('syncPhotos: a photo under this key whose address names another city is set aside, and the count is what’s left (no delivery here to list them again)', [ls.keyed.length, ls.aside, ls.row[4]], [3, 1, 3]);
   const re = runs(Object.assign({}, start, { pics: pics.concat([['4242 practice ln', '4242 Practice Ln E, Tacoma', 1, 'Tacoma photo', 'https://media.invalid/t.jpg']]) }), [[{ kind: 'order', addr: SHOOT_AT, order: '555' }, { kind: 'ready', addr: F.HOME }]]), lr = look(re);
-  check('syncPhotos: ...and its own delivery lists its photos again, once (no doubles)', [lr.keyed, lr.row[4], lr.aside], [[SHOOT_AT + ' | Front', SHOOT_AT + ' | Kitchen'], 2, 4]);
+  check('syncPhotos: ...with its own delivery here, the whole list is made again from it, once (no doubles)', [lr.keyed, lr.row[4], lr.aside], [[SHOOT_AT + ' | Front', SHOOT_AT + ' | Kitchen'], 2, 4]);
   const own = runs(Object.assign({}, start, { at: F.HOME, city: '' }), [[{ kind: 'order', addr: SHOOT_AT, order: '555' }]]), lo = look(own);
   check('syncPhotos: a row with no city whose own order (the same delivery link) names the city: not another home, its photos stay', [lo.row[0], lo.row[4], lo.keyed.length, lo.aside], [SHOOT_AT, 3, 3, 0]);
+  const own2 = runs(Object.assign({}, start, { at: F.HOME, city: '' }), [[{ kind: 'appt', addr: SHOOT_AT, day: 'December 19' }, { kind: 'order', addr: SHOOT_AT, order: '555' }]]), lo2 = look(own2);
+  check('syncPhotos: ...also when its booking email names the city first and the order with that link comes after', [lo2.row[4], lo2.keyed.length, lo2.aside], [3, 3, 0]);
   const typo = runs(Object.assign({}, start, { city: 'Tehaleh' }), [[{ kind: 'order', addr: SHOOT_AT, order: '555' }]]), ly = look(typo);
   check('syncPhotos: a City (M) that differs from the row’s own address never makes its own order look like another home’s', [ly.row[4], ly.keyed.length, ly.aside], [3, 3, 0]);
   const amb = runs(Object.assign({}, start, { at: F.HOME, city: '', pics: pics.map(p => [p[0], F.HOME].concat(p.slice(2))) }), [[tac, tappt, { kind: 'ready', addr: F.HOME, d: 'B' }]]), la = look(amb);

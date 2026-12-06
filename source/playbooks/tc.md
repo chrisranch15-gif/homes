@@ -120,9 +120,8 @@ just come inside 48 hours, or is due today or tomorrow, and isn't handled. Rows 
 "Check-in ready" row. Seller questions answered with a promise ("I'm checking with escrow") are yours: draft the check with escrow and, when escrow
 replies, log the new seller date. A deadline today or tomorrow that isn't handled is URGENT (push Chris).
 
-**Counting** (NWMLS Form 21, Computation of Time; holidays per RCW 1.16.050). The deadline calculator (roadmap item A3, `source/deadlines/`)
-is an independent cross-check, advisory only, until Chris signs off the worksheet in `source/checks/deadline-cases.md`; the signed documents
-win. If it and your count differ, a row for Chris with both dates and the rule.
+**Counting** (NWMLS Form 21, Computation of Time; holidays per RCW 1.16.050): how to count by hand. The calculator stays a cross-check only,
+as the paragraph at the top of this section says.
 - Day 1 is the day after mutual acceptance, or after the delivery or event that starts the clock (a 35R, Form 17, a notice). Day 0 never counts.
 - Counting back from Closing (Form 21 revised 2021, NWMLS Legal Bulletin 219), 6 days or more: calendar days back, day 1 being the day before
   Closing; a last day on a weekend or legal holiday moves forward to the next business day. 5 days or fewer before Closing: the form doesn't say

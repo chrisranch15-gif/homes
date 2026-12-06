@@ -112,14 +112,15 @@ function recRowAt_(r) { if (!r[0] || /^address$/i.test(String(r[0]).trim())) ret
 // direction run into A with no comma before it ("#5-E Wenatchee" or "Unit 5 E Wenatchee" with East Wenatchee: that direction could be
 // the unit's or the street's). Such a listing binds nothing on any path (its address, a tag, a tie or the memory) until Chris fixes the
 // row. A county, "City of" or "Unincorporated" in B or in A's city parts is 'unsure': which city it is can't be proved, so it's held too.
-// (A city in A with no comma and no direction, "100 Main St Seattle" with Tacoma, isn't read: where a street ends there can't be told.)
+// A street that, with only a proved city (B's, at its end) set aside, doesn't end in a street type word and at most a direction and a
+// unit is 'run' too (recStreetOk_): "100 Main St Seattle" with Tacoma, or "100 Broadway", can't be told from a longer street.
 const REC_TOWN = { mount: 'mt', fort: 'ft', saint: 'st', port: 'pt', point: 'pt', island: 'is', park: 'pk', heights: 'hts', harbor: 'hbr', lake: 'lk', valley: 'vly', beach: 'bch', springs: 'spgs', center: 'ctr', creek: 'crk', federal: 'fed' };
 function recClash_(r) {   // '' when they agree; 'city' when A names another city; 'run' when where A's street ends can't be told; 'unsure' when which city can't be proved
   const key = w => w.map(x => REC_TOWN[x] || x).join('');   // a city's words as one key (SeaTac and Sea-Tac alike)
   const place = x => { const w = recPlace_(recTok_(String(x || '').replace(/\([^)]*\)/g, ' ')));   // a part's city words: a part in brackets, a state, ZIP or country set aside
     return (w.length > 1 || w[0] !== 's') && w.every(v => ['wash', 'state', 'united', 'states', 'of', 'america', 'u', 's', 'a'].indexOf(v) >= 0) ? [] : w; };
   const B = String(r[1] || ''), A = String(r[0] || ''), parts = A.split(','); let k = 1; while (k < parts.length && /^\s*(#|(unit|apt|apartment|suite|ste)\b)/i.test(parts[k])) k++;
-  const bk = place((/\(([^)]*)\)/.exec(B) || [])[1] || ''), b0 = B.split(/,|\s-\s|\//).map(place).filter(w => w.length), bp = b0.length ? b0 : bk.length ? [bk] : []; if (!bp.length) return '';   // B's city parts ("Bonney Lake, Tehaleh", "Puyallup - South Hill", "East Wenatchee/Douglas")
+  const bk = place((/\(([^)]*)\)/.exec(B) || [])[1] || ''), b0 = B.split(/,|\s-\s|\//).map(place).filter(w => w.length), bp = b0.length ? b0 : bk.length ? [bk] : []; if (!bp.length) return recStreetOk_(recEnd_(recTok_(parts.slice(0, k).join(' ')), 2)) ? '' : 'run';   // B's city parts ("Bonney Lake, Tehaleh", "Puyallup - South Hill", "East Wenatchee/Douglas")
   if ([B].concat(parts.slice(k)).some(x => (w => w.some((v, i) => /^(county|co|cnty|cty|unincorporated)$/.test(v) || (v === 'city' && w[i + 1] === 'of')))(recTok_(x)))) return 'unsure';   // a county, "City of" or "Unincorporated" in its city: which city it is can't be proved, so it's held
   const bs = [[].concat.apply([], bp)].concat(bp), names = bs.concat([bk]).filter(v => v.length).map(key);   // B whole, each of its parts, or only the part in brackets ("Bonney Lake (Tehaleh)")
   const s = recEnd_(recTok_(parts.slice(0, k).join(' ')), 2), lone = x => (w => w.length === 1 && REC_DIRS.test(w[0]))(place(x)), dir = bs.some(v => REC_DIRS.test(v[0]));
@@ -128,9 +129,25 @@ function recClash_(r) {   // '' when they agree; 'city' when A names another cit
     && !/^(#|unit|lot|space|spc|sp|bldg|building|fl|floor|rm|room|no|trlr|trailer|upper|lower|rear|front|back|adu|ph|penthouse|basement|bsmt|cottage)$/.test(w[0]));   // the city parts after A's street (a unit, lot or other number after a city in the same part cut off: "\u2026, Seattle #5")
   const segs = A.split(',').filter(x => place(x).length), last = place(segs[segs.length - 1]).join(' '), full = recEnd_(recTok_(A), 2);
   const ran = (w, v) => w.length > v.length + 1 && recPre_(v, w.slice(w.length - v.length));   // words that end in a city with more before them
+  const st = (w => { for (let n = w.length - 2; n > 0; n--) if (names.indexOf(key(w.slice(w.length - n))) >= 0) return w.slice(0, w.length - n); return w; })(s);   // its street with only a city proved set aside: B's city, if A's street ends with it (a one-letter direction left right before it could be the city's: "100 Main St W Richland" with Richland, so it's held; NE, SW and the like never start a city)
   return (cs.length > 0 && names.indexOf(key(cs[cs.length - 1])) < 0 && names.indexOf(key([].concat.apply([], cs))) < 0)   // the city A ends with isn't B's
     || cs.some(c => names.indexOf(key(c)) < 0 && bs.some(v => REC_DIRS.test(v[0]) && v.length > 1 && key(c) === key(v.slice(1)))) ? 'city'   // B's city without its direction
-    : dir && bs.some(v => REC_DIRS.test(v[0]) && (ran(s, v) || (ran(full, v) && !(segs.length > 1 && last === v.join(' '))))) ? 'run' : ''; }   // B's city, starting with a direction, run into A with no comma before it
+    : dir && bs.some(v => REC_DIRS.test(v[0]) && (ran(s, v) || (ran(full, v) && !(segs.length > 1 && last === v.join(' '))))) || !recStreetOk_(st) || (st.length < s.length && /^[nsew]$/.test(st[st.length - 1])) ? 'run' : ''; }   // B's city, starting with a direction, run into A with no comma before it
+// whether a street's words end where a street ends: its street type words together (St, Ave, Rd, Way, Trail..., or a pair such as
+// "Ave Ct" or "Loop Rd"; a "St" right after its number, as in St Paul Ave, aside; never after a direction, as "E St" is a street), never after other words that follow a
+// numbered street ("320th Federal Way", "320 Federal Way"), then at most a route number after Hwy or SR, a direction (N.E. with its dots too) and a unit,
+// lot, space or building (a number or one letter, then at most one more: "Unit 5 E", "#5-A", "Space 12"). Like recLoose_, but no other
+// words, so a city left in it ("100 Main St Seattle", "100 Main St Federal Way") or a street with no type ("100 Broadway") can't be
+// told from a longer street, and its listing is held. (A city run into a street with no type of its own and no number, "100 Main
+// University Place", reads as a street named that: where it ends can't be told without the comma.)
+function recStreetOk_(s) { const ty = w => REC_TYPES.test(w) || /^(trail|square|route|sr)$/.test(w), first = REC_DIRS.test(s[1] || '') ? 2 : 1;
+  let at = s.map((w, i) => i && ty(w) ? i : -1).filter(i => i >= 0); if (at.length > 1 && at[0] === 1 && s[1] === 'st') at = at.slice(1);
+  if (!at.length || at[at.length - 1] - at[0] !== at.length - 1 || s.slice(first, at[0] - 1).some(w => /^\d+(st|nd|rd|th)?$/.test(w))) return false;
+  const t = at[at.length - 1]; let j = t + 1; if (/^(hwy|route|sr)$/.test(s[t]) && /^\d+$/.test(s[j] || '')) j++;
+  if (REC_DIRS.test(s[j] || '')) { j++; if (/^[ns]$/.test(s[j - 1]) && /^[ew]$/.test(s[j] || '')) j++; }
+  if (/^(lot|space|spc|sp|bldg|building|trlr|trailer)$/.test(s[j] || '') && s[j + 1] === 'unit') j++;   // "Space #12" (# reads as unit)
+  if (/^(unit|lot|space|spc|sp|bldg|building|trlr|trailer)$/.test(s[j] || '') && /\d|^[a-z]$/.test(s[j + 1] || '')) { j += 2; if (/^([a-z]|\d+)$/.test(s[j] || '') && /\d/.test(s[j - 1] + (s[j] || ''))) j++; }
+  return j === s.length; }
 // whether an address names a city after the comma that ends its street
 function recCityIn_(s) { const t = recTok_(s), p = recRowAt_([s, '']); return !!(p && recPre_(p.s, t) && recPlace_(t.slice(p.s.length)).length); }
 // a street's words without a state, ZIP (or its +4) or country at their end, never fewer than min words
@@ -198,7 +215,7 @@ function recEarlier_(h, cur, when) { return !!h && (h.rows > 1 || h.prior) && re
 // a Deals row's date for that rule: the earliest of Updated, Contract date and Closing date (a re-saved old deal keeps its contract date)
 function recDealDay_(r) { return [(r || [])[0], (r || [])[7], (r || [])[8]].map(recDay_).filter(d => /^\d{4}-\d\d-\d\d$/.test(d)).sort()[0] || ''; }
 // what Chris is told about a home whose own Listings row contradicts itself (recClash_)
-function recBadSay_(h) { const x = h.bad[0]; return 'The Listings tab has ' + x[0] + ' with the city ' + x[1] + (x[2] === 'run' ? ', and I can\u2019t tell where its street ends and its city begins' : x[2] === 'unsure' ? ', and I can\u2019t be sure which city it\u2019s in' : ', and they don\u2019t agree'); }
+function recBadSay_(h) { const x = h.bad[0]; return 'The Listings tab has ' + x[0] + ((w => (w.length === 1 && w[0] === 's') || w.some(v => ['wash', 'state', 'united', 'states', 'of', 'america', 'u', 's', 'a'].indexOf(v) < 0))(recPlace_(recTok_(x[1]))) ? ' with the city ' + x[1] : ' with no city') + (x[2] === 'run' ? ', and I can\u2019t tell where its street ends and its city begins' : x[2] === 'unsure' ? ', and I can\u2019t be sure which city it\u2019s in' : ', and they don\u2019t agree'); }
 // the listing a screen shows, from its own Listings address (and city, when it gives one): { h } or { amb: [homes] } or {}
 function recListing_(homes, address) { const t = recTok_(address);
   let st = homes.filter(h => h.live && recPre_(h.a, t) && t[h.a.length] !== 'unit'); const top = Math.max.apply(null, [0].concat(st.map(h => h.a.length))); st = st.filter(h => h.a.length === top);

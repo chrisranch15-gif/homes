@@ -42,6 +42,8 @@ jobs:
         run: for J in source/answers/*.json source/answers/tests/fixture.json; do if [ -f "$J" ]; then python3 source/answers/build_answers.py --check "$J"; fi; done
       - name: Golden Listing Test (a fictional home through the real page builder, checked on phone and desktop)
         run: python3 source/checks/golden_listing.py
+      - name: homes.ranchpnw.com/office is only a redirect to office.ranchpnw.com (no key, Sheet ID or engine URL; clears only Office keys)
+        run: python3 source/checks/test_office_redirect.py
       - name: Build the Desk and the Office from source and open them in a real browser
         run: |
           rm -rf /tmp/app && cp -r source/app /tmp/app && cd /tmp/app

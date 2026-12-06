@@ -1,8 +1,9 @@
 #!/bin/bash
 # Ship The Office and The Desk everywhere at once, so every copy always matches.
-#   1. homes.ranchpnw.com/office          (this repo, office/index.html)
-#   2. office.ranchpnw.com + /desk         (repo chrisranch15-gif/office: the licensable copy)
-#   3. Chris's private claude.ai copies    (Office artifact ba66a063…, Desk artifact 6a12fcfd…)
+#   1. office.ranchpnw.com + /desk         (repo chrisranch15-gif/office: the licensable copy, Chris's primary Office)
+#   2. Chris's private claude.ai copies    (Office artifact ba66a063…, Desk artifact 6a12fcfd…)
+# homes.ranchpnw.com/office is retired (Dec 6, 2026): this repo's office/index.html is only a redirect
+# (source/office/homes-redirect.html) that forgets the old Office keys there; the full Office is never built into this repo.
 # Usage: bash source/office/ship.sh [path to office repo clone]
 # Then: commit + push both repos, and publish /home/claude/hub/index.html and
 # /home/claude/app/index.html to the two claude.ai artifacts (the script prints the reminder).
@@ -40,10 +41,10 @@ python3 "$HOMES/source/marketing/build_assets.py"
 SRC=$(mktemp); python3 "$HOMES/source/office/inject_sites.py" "$HOMES/source/office/index.html" "$HOMES/source/office/sites.json" "$SRC"
 python3 "$HOMES/source/checks/kit_privacy.py" "$SRC" || { echo "NOT SHIPPING: the listing kit would share something private"; exit 1; }
 # Every page is built into a staging folder first; nothing shipped is touched until every check below passes
-STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT; mkdir -p "$STAGE/homes-office" "$STAGE/office/desk" "$STAGE/hub"
+STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT; mkdir -p "$STAGE/office/desk" "$STAGE/hub"
 
 # Office: public copies never hold Chris's addresses
-sed 's/__MY_EMAILS__/[]/' "$SRC" > "$STAGE/homes-office/index.html"
+sed 's/__MY_EMAILS__/[]/' "$SRC" > "$STAGE/office/index.html"
 # Private claude.ai copy keeps the CALENDARS line it already has (never committed)
 if [ -f /home/claude/hub/index.html ]; then
   LINE=$(grep -m1 -E '^(const|let) CALENDARS = ' /home/claude/hub/index.html | sed 's/^const /let /' || true)
@@ -73,21 +74,21 @@ mkdir -p "$OFFICE/desk/photos" "$OFFICE/desk/thumbs"; ln -sfn "$OFFICE/desk/phot
 python3 build_office.py "$STAGE/office"   # the Desk's index.html lands in staging; new photos and thumbnails go straight to the office repo (only ever added)
 
 # Every built page must parse: a broken script means a blank Office or Desk (caught Nov 30, 2026)
-for f in "$STAGE/hub/index.html" /home/claude/app/index.html "$STAGE/homes-office/index.html" "$STAGE/office/desk/index.html"; do
+for f in "$STAGE/hub/index.html" /home/claude/app/index.html "$STAGE/office/index.html" "$STAGE/office/desk/index.html"; do
   [ -f "$f" ] || continue
   python3 -c "import re,sys;h=open(sys.argv[1]).read();open('/tmp/_ship.js','w').write(chr(10).join(re.findall(r'<script(?: type=.module.)?>([\s\S]*?)</script>',h)))" "$f"
   node --check /tmp/_ship.js || { echo "SCRIPT ERROR in $f: not shipping"; exit 1; }
 done
 node -e "new Function(require('fs').readFileSync('$HOMES/source/apps-script/Code.gs','utf8'))" || { echo "SCRIPT ERROR in Code.gs"; exit 1; }
 # Open the built Office and Desk in a real browser: a page that errors or comes up blank never ships
-OPEN=(/home/claude/app/index.html "$STAGE/homes-office/index.html"); [ -f "$STAGE/hub/index.html" ] && OPEN+=("$STAGE/hub/index.html")
+OPEN=(/home/claude/app/index.html "$STAGE/office/index.html"); [ -f "$STAGE/hub/index.html" ] && OPEN+=("$STAGE/hub/index.html")
 python3 "$HOMES/source/checks/open_check.py" "${OPEN[@]}" || { echo "NOT SHIPPING: a page did not open (the Office and Desk pages were not changed)"; exit 1; }
 
 # Every check passed: now, and only now, put the built pages in place
-cp "$STAGE/homes-office/index.html" "$HOMES/office/index.html"
-cp "$STAGE/homes-office/index.html" "$OFFICE/index.html"
+cp "$HOMES/source/office/homes-redirect.html" "$HOMES/office/index.html"
+cp "$STAGE/office/index.html" "$OFFICE/index.html"
 cp "$STAGE/office/desk/index.html" "$OFFICE/desk/index.html"
 [ -f "$STAGE/hub/index.html" ] && cp "$STAGE/hub/index.html" /home/claude/hub/index.html
-cp "$HOMES/source/office/thumb.jpg" "$HOMES/office/thumb.jpg"; cp "$HOMES/source/office/thumb.jpg" "$OFFICE/thumb.jpg"; cp "$HOMES/source/office/thumb.jpg" /home/claude/hub/thumb.jpg 2>/dev/null || true
+cp "$HOMES/source/office/thumb.jpg" "$OFFICE/thumb.jpg"; cp "$HOMES/source/office/thumb.jpg" /home/claude/hub/thumb.jpg 2>/dev/null || true
 rm -rf "$STAGE"
 echo "Built. Publish both artifacts WITH thumbnails (Office: marketing/thumbs/site-*.jpg and guide-*.jpg; Desk: marketing/thumbs/<listing>*). Now: commit + push homes and office; publish /home/claude/hub/index.html → Office artifact ba66a063-8ba8-459c-8002-fc0ce149443d and /home/claude/app/index.html → Desk artifact 6a12fcfd-7e65-4e8d-8acd-573532aab862."

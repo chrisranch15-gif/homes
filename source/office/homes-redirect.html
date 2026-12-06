@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>The Office has moved</title>
+<!-- homes.ranchpnw.com/office is retired (Chris, Dec 6, 2026): the Office lives only at office.ranchpnw.com.
+     Source: source/office/homes-redirect.html, copied to office/index.html by source/office/ship.sh. -->
+<script>
+(function () {
+  // Forget what the old Office copy kept on this site. Its keys all start "ranch.", but so do listing-page and
+  // portal keys (ranch.v, ranch.seller.code, ranch.buyer.code, ranch.prepopen, ranch.by), so only the Office's own names go.
+  var EXACT = ['officeKey', 'sheet', 'inbox', 'bounces', 'theme', 'done', 'doneq', 'doneq.bad'];
+  var PREFIX = ['done.', 'doneq.op.', 'photosend.', 'draft.'];
+  try {
+    var s = window.localStorage, gone = [];
+    for (var i = 0; i < s.length; i++) {
+      var k = s.key(i); if (!k || k.indexOf('ranch.') !== 0) continue;
+      var n = k.slice(6), hit = EXACT.indexOf(n) >= 0;
+      for (var j = 0; !hit && j < PREFIX.length; j++) hit = n.indexOf(PREFIX[j]) === 0;
+      if (hit) gone.push(k);
+    }
+    for (var g = 0; g < gone.length; g++) s.removeItem(gone[g]);
+  } catch (e) { }
+  window.location.replace('https://office.ranchpnw.com/' + window.location.hash);
+})();
+</script>
+<noscript><meta http-equiv="refresh" content="0;url=https://office.ranchpnw.com/"></noscript>
+<style>
+:root { --ink: #1E2327; --ground: #F7F5F1; --link: #1E4F6B; }
+@media (prefers-color-scheme: dark) { :root { --ink: #EDEAE4; --ground: #16191B; --link: #9CC7E0; } }
+body { margin: 0; padding: 48px 16px; background: var(--ground); color: var(--ink); font: 17px/1.5 system-ui, -apple-system, sans-serif; text-align: center; }
+a { color: var(--link); }
+</style>
+</head>
+<body>
+<p>The Office has moved to <a id="go" href="https://office.ranchpnw.com/">office.ranchpnw.com</a>.</p>
+<script>try { document.getElementById('go').href = 'https://office.ranchpnw.com/' + window.location.hash; } catch (e) { }</script>
+</body>
+</html>

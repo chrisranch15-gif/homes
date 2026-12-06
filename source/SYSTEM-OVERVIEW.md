@@ -31,7 +31,7 @@ Full text: `CLAUDE.md` (map and standing rules) and `source/playbooks/locked-rul
 | Piece | What it is | Where |
 |---|---|---|
 | Public site | Listing pages, town guides, answer pages, sell page, Unlisted (off-market buyers), reviews | GitHub Pages, repo `chrisranch15-gif/homes` (public), homes.ranchpnw.com |
-| The Office | Chris's dashboard: Needs you, deals, listings, leads, marketing, approvals | `source/office/index.html`; three copies kept identical: homes.ranchpnw.com/office, office.ranchpnw.com (repo `chrisranch15-gif/office`, the licensable copy), and a private claude.ai artifact (the only one with his calendars) |
+| The Office | Chris's dashboard: Needs you, deals, listings, leads, marketing, approvals | `source/office/index.html`; two copies kept identical: office.ranchpnw.com (repo `chrisranch15-gif/office`, the licensable copy), and a private claude.ai artifact (the only one with his calendars); homes.ranchpnw.com/office only redirects to office.ranchpnw.com |
 | The Desk | One listing's workspace (deal, contacts, drafts, marketing, social) | `source/app/src/*.js`, built by `source/office/ship.sh`; a claude.ai artifact per listing and office.ranchpnw.com/desk |
 | Portals | Seller portal (timeline, showings, questions, marketing results) and buyer portal | served by the engine; pages in the homes repo |
 | The engine | Google Apps Script: form intake, portals' data, watching mail every 15 minutes, queuing work, rippling one change everywhere | `source/apps-script/Code.gs` (~1,600 lines), auto-deployed by the `engine-deploy` GitHub Action |

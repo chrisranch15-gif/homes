@@ -577,8 +577,15 @@ const PKGS = ['Essentials: HDR photos, 2D floor plan, aerial, marketing kit', 'H
 const ADDONS = ['Aerial photos', 'Twilight photos', 'Video', '3D tour', 'Floor plan'];
 function hk(s) { const m = String(s || '').toLowerCase().replace(/street/g, 'st').replace(/[^a-z0-9 ]/g, ' ').match(/^\s*(\d+)\s+(\S+)(?:\s+(\S+))?/); return m ? m.slice(1).filter(Boolean).join(' ') : ''; }
 function shoots() { const by = {}; ((S.sheet && S.sheet.shoots) || []).forEach(r => {   // the rows come without the header (sheetRows, and the fresh reads in photo day), so every row is a shoot
-  if (r[0]) by[r[0]] = { address: r[1], status: r[2], order: r[3], pkg: r[4], total: r[5], ordered: r[6], ready: r[7], page: r[8], photos: r[9], appt: r[11] || '' }; }); return by; }
-function shootFor(a) { return shoots()[hk(a)]; }
+  if (r[0]) by[r[0]] = { address: r[1], status: r[2], order: r[3], pkg: r[4], total: r[5], ordered: r[6], ready: r[7], page: r[8], photos: r[9], appt: r[11] || '', city: r[12] || '' }; }); return by; }
+function shootFor(a) {   // this home's own shoot (its status, download page, photos), never another home's under a shared street key: the same street, and no other city (rule 9)
+  const sh = shoots()[hk(a)]; if (!sh || !hk(a) || photoStreet(sh.address) !== photoStreet(a)) return undefined;
+  const m = photoCityName(sh.city), b = photoCity(sh.address), rc = m && b && m !== b ? '?' : m || b; if (rc === '?') return undefined;
+  const ls = ((S.sheet && S.sheet.listings) || []).filter(r => r && r[0] && r[0] !== 'Address' && hk(r[0]) === hk(a)), cityOf = r => photoCity(r[0]) || photoCityName(r[1]);
+  const mine = ls.filter(r => photoStreet(r[0]) === photoStreet(a)), lc = photoCity(a) || (mine.length ? cityOf(mine[mine.length - 1]) : '');
+  if (rc && lc) return rc === lc ? sh : undefined;   // both cities known: they must match
+  const cs = [...new Set(ls.map(cityOf).filter(Boolean))];   // a city unknown: only when no other home on the Listings tab shares the street key
+  return ls.every(r => photoStreet(r[0]) === photoStreet(a)) && cs.length <= 1 && (!rc || !cs.length || cs[0] === rc) ? sh : undefined; }
 const KNOWN = { '19917 145th st': { sqft: 2772, beds: 5, baths: 2.75, city: 'Bonney Lake', zip: '98391' } };
 function dealFor(a) { const n = (String(a).match(/^\d{3,6}/) || [])[0]; return n && (S.inbox || []).find(m => m.kind === 'deal' && !m.replied && (String(m.deal).indexOf(n) === 0 || (m.subject + m.snippet).indexOf(n) >= 0)); }
 function sameHome(x, a) { const n = (String(a || '').match(/^\d{1,6}/) || [])[0]; return n ? new RegExp('^\\s*' + n + '(?!\\d)').test(String(x || '')) : !!a && hk(x) === hk(a); }   // "100 Main" never matches "1001 Elm"

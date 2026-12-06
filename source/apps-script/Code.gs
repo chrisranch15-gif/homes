@@ -287,7 +287,7 @@ function syncShowings() {
 }
 
 /* ---------- Rainier Real Estate Photography (HD Photo Hub): orders and finished photos, from email ---------- */
-const SHOOT_HEADERS = ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment'];
+const SHOOT_HEADERS = ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment', 'City'];   // M: the city of the booking in L (Rainier's booking email, or typed by Chris); photo day needs it
 const SHOOT_PHOTO_HEADERS = ['Key', 'Address', 'N', 'Title', 'Original'];
 const RAINIER = 'https://view.rainierrephoto.com';
 function parseDownloadPage_(html) { // owner-preview page (/h/<id>) embeds every file as JSON; photos are media type 1
@@ -553,61 +553,70 @@ function syncPhotos() {
     Object.keys(vals).forEach(c => { if (vals[c] !== '' && vals[c] != null) shoots.getRange(r, Number(c) + 1).setValue(vals[c]); });
     shoots.getRange(r, 11).setValue(stamp); return r;
   };
-  const home = (key, addr, setsTime) => {   // the address a row should carry ('' keeps it), from one new Rainier email (each is applied once)
-    const r = row[key]; if (!r) return addr; const was = String(shoots.getRange(r, 2).getValue() || ''), c = photoCity_(addr), wc = photoCity_(was), same = photoStreet_(was) === photoStreet_(addr);
-    if (same && (!c || c === wc)) return !c && setsTime && wc ? photoStreetLine_(was) : '';   // a new time whose email names no city: whose it is isn't known, so the row stops naming one
-    if (same && !wc) return setsTime ? addr : '';   // a row with no city gets one only from a booking that names it and sets the time (an order or "ready" email doesn't show the row's time is that city's)
-    shoots.getRange(r, 12).setValue('');   // another street or another named city: another home's booking takes the row, and no home keeps the old time
-    return addr; };
-  const ADDR = /(\d+ [^,|]*?\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ct|Court|Pl|Place|Ln|Lane|Way|Blvd|Loop|Cir|Circle|Ter|Hwy|Pkwy)\b\.?(?: [NSEW]{1,2}\b)?(?:,? #\S+|,? (?:Unit|Apt) ?\S+)?),? ([A-Za-z .]+), WA (\d{5})/i;
-  const props = PropertiesService.getScriptProperties(), seen = {}; try { JSON.parse(props.getProperty('PHOTO_SEEN') || '[]').forEach(i => { seen[i] = 1; }); } catch (e) { }   // emails already applied: each sync reads 45 days, and a row changes only for a new one (so Chris's own fixes stay)
+  const ADDR = /(\d+ [^,|]*?\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ct|Court|Pl|Place|Ln|Lane|Way|Blvd|Loop|Cir|Circle|Ter|Hwy|Pkwy)\b\.?(?: (?:[NSEW]{1,2}|North|South|East|West|Northeast|Northwest|Southeast|Southwest)\b)?(?:,? #\S+|,? (?:Unit|Apt) ?\S+)?),? ([A-Za-z .]+), (?:WA|Washington) (\d{5})/i;
   const msgs = []; GmailApp.search('from:rainierrephoto.com newer_than:45d', 0, 60).forEach(t => t.getMessages().forEach(m => msgs.push(m)));
   msgs.sort((a, b) => a.getDate() - b.getDate());
-  msgs.forEach(m => {
-    const mid = m.getId ? String(m.getId() || '') : '', fresh = !mid || !seen[mid];
+  // 1. What each Rainier email says. Every sync reads all 45 days again, so what a row ends up saying is worked out from all of them (step 2), never from one email at a time.
+  const ev = msgs.map(m => {
     const subj = m.getSubject().replace(/\s+/g, ' '), body = m.getPlainBody(), when = Utilities.formatDate(m.getDate(), 'America/Los_Angeles', 'yyyy-MM-dd');
     const id = (/\/(?:m|d|h)\/([A-F0-9]{32})/i.exec(m.getBody()) || [])[1] || '';
-    let o = /Order #\s*(\d+)/i.exec(subj);
+    const o = /Order #\s*(\d+)/i.exec(subj);
     if (/thank you for your order/i.test(subj) && o) {
-      if (!fresh) return;
       const flat = body.replace(/\s+/g, ' ');
       const after = flat.slice(flat.indexOf('PROJECT DETAILS'));
       const am = ADDR.exec(after.replace(/^PROJECT DETAILS\s+[^@]*@\S+\s+/, ''));
       const addr = am ? am[1].trim() : '';
       console.log('order ' + o[1] + ' address: ' + (addr || 'NOT FOUND'));
-      if (!addr) return;
-      const pkg = ((/Packages\s+(.+?)\s+\$[\d,]+\.\d\d/.exec(flat) || [])[1] || '').replace(/\s*\*\s*/g, ' \u00b7 ').replace(/^\u00b7\s*/, '').trim();
+      if (!addr) return null;
+      const pkg = ((/Packages\s+(.+?)\s+\$[\d,]+\.\d\d/.exec(flat) || [])[1] || '').replace(/\s*\*\s*/g, ' · ').replace(/^·\s*/, '').trim();
       const total = (/(?<!SUB-)TOTAL\s*\|?\s*(\$[\d,]+\.\d\d)/.exec(flat) || [])[1] || '';
-      const key = homeKey_(addr); const r = row[key], full = am[2] ? addr + ', ' + am[2].trim() + ', WA ' + am[3] : addr;   // the city Rainier names is kept: it tells two homes on one street apart
-      put(key, { 1: home(key, full, false), 2: r && shoots.getRange(r, 3).getValue() === 'Ready' ? '' : 'Ordered', 3: o[1], 4: pkg.slice(0, 200), 5: total, 6: when, 8: id ? RAINIER + '/d/' + id : '' });
-      return;
+      const full = addr + ', ' + am[2].trim() + ', WA ' + am[3];   // the city Rainier names: it tells two homes on one street apart
+      return { kind: 'order', key: homeKey_(addr), addr: full, order: o[1], pkg, total, when, id };
     }
     const appt = /^Appointment Confirmation for (.+)$/i.exec(subj);   // Rainier's booking email: the shoot day and time
     if (appt) {
       const at = /Appointment Date\s*(?:&|&amp;|and)\s*Time\s*([A-Za-z]+,\s+[A-Za-z]+\s+\d{1,2},\s+\d{4}\s*@\s*\d{1,2}:\d{2}\s*[ap]m)/i.exec(body.replace(/\s+/g, ' '));
-      if (!at || !fresh) return;
-      let addr = appt[1].trim(); const num = (addr.match(/^\d+/) || [])[0];   // the city, from the subject or else the email's own text (this street address, where it appears)
+      if (!at) return null;
+      let addr = appt[1].trim(); const num = (addr.match(/^\d+/) || [])[0];   // the city, from the subject or else this street address where the email's own text names it
       if (num && !photoCity_(addr)) { const flat = body.replace(/\s+/g, ' '), g = new RegExp('\\b' + num + '\\b', 'g'); let n; while ((n = g.exec(flat))) { const y = new RegExp(ADDR.source, 'iy'); y.lastIndex = n.index; const b = y.exec(flat); if (b && photoStreet_(b[1]) === photoStreet_(addr)) { addr = photoStreetLine_(addr) + ', ' + b[2].trim() + ', WA ' + b[3]; break; } } }
-      const key = homeKey_(addr), r = row[key], st = r ? String(shoots.getRange(r, 3).getValue()) : '';
-      if (shoots.getRange(1, 12).getValue() !== 'Appointment') shoots.getRange(1, 12).setValue('Appointment');
-      put(key, { 1: home(key, addr, true), 2: /ready/i.test(st) ? '' : 'Scheduled', 11: at[1].replace(/\s+/g, ' ') });
-      return;
+      return { kind: 'appt', key: homeKey_(addr), addr, appt: at[1].replace(/\s+/g, ' '), when };
     }
     const ready = /^(.*?)\s+is ready!?$/i.exec(subj);
-    if (ready && id) {
-      const addr = ready[1].trim(), key = homeKey_(addr); if (!fresh && !row[key]) return;
-      const r = fresh ? put(key, { 1: home(key, addr, false), 2: 'Ready', 7: when, 8: RAINIER + '/d/' + id }) : row[key];   // an email already applied only retries the photos
-      if (String(shoots.getRange(r, 10).getValue()) !== '') return; // already listed, or Rainier asked for a browser
-      try {
-        const html = UrlFetchApp.fetch(RAINIER + '/h/' + id, { followRedirects: true, muteHttpExceptions: true }).getContentText();
-        if (/Just a moment/i.test(html)) { shoots.getRange(r, 10).setValue('Open download page'); return; }
-        const list = parseDownloadPage_(html); console.log('photos page ' + addr + ': ' + html.length + ' chars, ' + list.length + ' photos | ' + html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 400)); if (!list.length) return;
-        pics.getRange(pics.getLastRow() + 1, 1, list.length, 5).setValues(list.map((p, i) => [key, addr, i + 1, p.title, p.url]));
-        shoots.getRange(r, 10).setValue(list.length);
-      } catch (e) { console.log('photos ' + addr + ': ' + e); }
-    }
+    if (ready && id) return { kind: 'ready', key: homeKey_(ready[1].trim()), addr: ready[1].trim(), when, id };
+    return null;
+  }).filter(e => e && e.key);
+  // 2. Per row, the home and booking the emails add up to: an email for another street or another named city is another home's, and the time before it isn't that home's.
+  //    The City column (M) is the city of the booking in Appointment (L): only what Rainier's booking email names, or what Chris types there. It is reset when the time changes, so it's confirmed again for each booking.
+  const norm = v => String(v || '').replace(/\s+/g, ' ').trim(), fin = {};
+  ev.forEach(e => {
+    const r0 = sv[(row[e.key] || 0) - 1], f = fin[e.key] || (fin[e.key] = { home: r0 ? { st: photoStreet_(r0[1]), c: photoCityName_(r0[12]) || photoCity_(r0[1]) } : null, L: r0 ? norm(r0[11]) : '', L0: r0 ? norm(r0[11]) : '', M0: r0 ? String(r0[12] || '') : '', Lc: null, addr: '', ready: null });
+    const st = photoStreet_(e.addr), c = photoCity_(e.addr), other = !f.home || st !== f.home.st || (c && f.home.c && c !== f.home.c);
+    if (other) { if (f.home) { f.L = ''; f.Lc = ''; } f.home = { st, c }; f.addr = e.addr; f.ready = null; }   // (photos from before belong to the home before)
+    else if (c && !f.home.c) { f.home.c = c; f.addr = e.addr; }
+    if (e.kind === 'appt') { f.L = e.appt; f.Lc = c ? photoCityText_(e.addr) : ''; if (!other) f.addr = e.addr; }
+    if (e.kind === 'ready') f.ready = e; });
+  // 3. The emails' other facts, as before (status, order, package, dates, photos), then what step 2 decided
+  ev.forEach(e => {
+    const r = row[e.key];
+    if (e.kind === 'order') { put(e.key, { 1: r ? '' : e.addr, 2: r && shoots.getRange(r, 3).getValue() === 'Ready' ? '' : 'Ordered', 3: e.order, 4: e.pkg.slice(0, 200), 5: e.total, 6: e.when, 8: e.id ? RAINIER + '/d/' + e.id : '' }); return; }
+    if (e.kind === 'appt') { const st = r ? String(shoots.getRange(r, 3).getValue()) : ''; if (shoots.getRange(1, 12).getValue() !== 'Appointment') shoots.getRange(1, 12).setValue('Appointment'); put(e.key, { 1: r ? '' : e.addr, 2: /ready/i.test(st) ? '' : 'Scheduled' }); return; }
+    const rr = put(e.key, { 1: r ? '' : e.addr, 2: 'Ready', 7: e.when, 8: RAINIER + '/d/' + e.id }), f = fin[e.key];
+    if (f.ready !== e) return;   // only the row's own latest photos, never another home's under the same street key
+    if (String(shoots.getRange(rr, 10).getValue()) !== '') return; // already listed, or Rainier asked for a browser
+    try {
+      const html = UrlFetchApp.fetch(RAINIER + '/h/' + e.id, { followRedirects: true, muteHttpExceptions: true }).getContentText();
+      if (/Just a moment/i.test(html)) { shoots.getRange(rr, 10).setValue('Open download page'); return; }
+      const list = parseDownloadPage_(html); console.log('photos page ' + e.addr + ': ' + html.length + ' chars, ' + list.length + ' photos | ' + html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 400)); if (!list.length) return;
+      pics.getRange(pics.getLastRow() + 1, 1, list.length, 5).setValues(list.map((p, i) => [e.key, e.addr, i + 1, p.title, p.url]));
+      shoots.getRange(rr, 10).setValue(list.length);
+    } catch (err) { console.log('photos ' + e.addr + ': ' + err); }
   });
-  props.setProperty('PHOTO_SEEN', JSON.stringify(msgs.map(m => m.getId ? String(m.getId() || '') : '').filter(Boolean)));
+  if (Object.keys(fin).length && shoots.getRange(1, 13).getValue() !== 'City') shoots.getRange(1, 13).setValue('City');
+  Object.keys(fin).forEach(key => { const f = fin[key], r = row[key]; if (!r) return;
+    const b = String(shoots.getRange(r, 2).getValue() || ''); if (f.addr && (photoStreet_(f.addr) !== photoStreet_(b) || photoCity_(f.addr) !== photoCity_(b))) shoots.getRange(r, 2).setValue(f.addr);
+    if (norm(shoots.getRange(r, 12).getValue()) !== f.L) shoots.getRange(r, 12).setValue(f.L);
+    const m = f.L === f.L0 ? (f.M0 || f.Lc || '') : (f.Lc || '');   // the same booking keeps its city (Chris's included); a new one has only what its own email names
+    if (String(shoots.getRange(r, 13).getValue() || '') !== m) shoots.getRange(r, 13).setValue(m); });
 }
 function schedule_(home) {
   const k = homeKey_(home), now = Date.now();
@@ -1383,6 +1392,7 @@ function photoStreetLine_(s) { const parts = String(s || '').split(','); return 
 function photoCityName_(c) {   // a city compared whole: "Bonney Lake (Tehaleh)", "Bonney Lake, WA 98391" and "bonney lake" match; anything with a number left in it isn't a city
   const t = String(c || '').replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/\d{5}(-\d{4})?/g, ' ').replace(/\b(wa|washington)\b\.?\s*$/, ' ');
   return /\d/.test(t) ? '' : t.replace(/[^a-z]+/g, ' ').trim(); }
+function photoCityText_(s) { const parts = String(s || '').split(',').slice(1).filter(p => !PHOTO_UNIT_.test(p)); for (let i = 0; i < parts.length; i++) if (photoCityName_(parts[i])) return parts[i].trim(); return ''; }   // the city as written ("Bonney Lake")
 function photoCity_(s) {   // the city an address names after its street (and unit), or '' when it names none
   const parts = String(s || '').split(',').slice(1).filter(p => !PHOTO_UNIT_.test(p));
   for (let i = 0; i < parts.length; i++) { const c = photoCityName_(parts[i]); if (c) return c; } return ''; }
@@ -1399,12 +1409,16 @@ function photoDayHome_(addr) {   // the one home (street and city) the Sheet has
     if (l) return add(st === photoStreet_(l[0]) && (!c || c === city(l)) ? st : '', city(l));
     if (!c && (r[7] || /closed|sold/i.test(String(r[5] || '')))) return;   // a closed sale with no city can't hold a current booking
     add(st, c); });
+  if (!ls.some(r => r[0] && photoStreet_(r[0]) === photoStreet_(addr) && homeKey_(r[0]) === k)) return null;   // as the Office: the home must be on the Listings tab
   const ks = Object.keys(homes); if (ks.length !== 1 || ks[0] === '?') return null;   // none, two homes, or one whose city isn't known
   const h = homes[ks[0]], c = photoCity_(addr); return photoStreet_(addr) === h.st && (!c || c === h.c) ? h : null; }
+function norm_(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
 function photoDayRows_(addr) {   // this address's Photo shoots rows, or null when whose shoot it is can't be told (another home shares the street key, the city isn't known, or a row under it names another street or city, or none)
   const h = photoDayHome_(addr); if (!h) return null;
   const rows = tab_('Photo shoots', SHOOT_HEADERS).getDataRange().getValues().slice(1).filter(r => String(r[0] || '') === homeKey_(addr));
-  return rows.some(r => photoStreet_(r[1]) !== h.st || photoCity_(r[1]) !== h.c) ? null : rows; }
+  const city = r => { const m = photoCityName_(r[12]), b = photoCity_(r[1]); return m && b && m !== b ? '?' : m || b; }, last = rows[rows.length - 1];
+  if (rows.some(r => photoStreet_(r[1]) !== h.st || (city(r) && city(r) !== h.c))) return null;   // a row under the key for another street or city, or whose address and City column disagree
+  return last && norm_(last[11]) && photoCityName_(last[12]) !== h.c ? null : rows; }   // the booking's own city (column M) must be this home's: a booking whose email named no city isn't anyone's until Chris says
 function photoDayShoot_(addr) {   // the day of this address's currently booked shoot, or '' (none, cancelled, blank, unparseable, more than one date, or not clearly this home's)
   const rows = photoDayRows_(addr); if (!rows) return '';
   const row = rows[rows.length - 1];

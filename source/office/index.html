@@ -424,7 +424,7 @@ const I = {
 
 /* ---------- loading ---------- */
 async function loadSheet() {
-  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D", sellers: 'Sellers!A1:H', shoots: "'Photo shoots'!A1:L", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
+  const tabs = { leads: 'Leads!A1:J400', listings: 'Listings!A1:J', deals: 'Deals!A1:J300', checks: 'Checks!A1:E400', portals: 'Portals!A1:F200', marketing: 'Marketing!A1:E', docs: 'Documents!A1:F400', showings: "'Showing agents'!A1:J500", done: "'Hub done'!A1:D", sellers: 'Sellers!A1:H', shoots: "'Photo shoots'!A1:M", social: 'Social!A1:D3000', offers: 'Offers!A1:Q300', shadow: "'TC shadow'!A1:L1500", tcfb: "'TC feedback'!A1:E3000", sellertl: "'Seller timeline'!A1:E300", mchanges: "'Marketing changes'!A1:G400", buyers: 'Buyers!A1:M300', banswers: "'Buyer answers'!A1:G1500", bhomes: "'Buyer homes'!A1:H1500", dsources: "'Deal sources'!A1:G1000", spend: "'Marketing spend'!A1:D600", whathap: "'What happened'!A1:E800", ohs: "'Open houses'!A1:G1000", bdeals: "'Buyer deals'!A1:D500", dcontacts: "'Deal contacts'!A1:H500", fnotices: "'Follower notices'!A1:H", tcchats: "'TC chats'!A1:E", nmatch: "'Neighbor matches'!A1:M", nlog: "'Neighbor log'!A1:E" };
   const out = {};
   await Promise.all(Object.keys(tabs).map(async k => { try { out[k] = await sheetRows(tabs[k]); } catch (e) { out[k] = null; S.err.sheet = e.message || String(e); } }));
   S.sheet = out; S.at = Date.now();
@@ -1248,8 +1248,8 @@ function photoCity(t) {   // the city an address names after its street (and uni
   const parts = String(t || '').split(',').slice(1).filter(p => !photoUnit(p));
   for (const p of parts) { const c = photoCityName(p); if (c) return c; } return ''; }
 function photoPage(v) { return String(v || '').trim().replace(/\/+$/, '').split('/').pop().toLowerCase(); }   // "https://homes.ranchpnw.com/4242" and "4242" are the same page
-function photoIdentity(l) {   // this listing's own shoot, or why it can't be told: never another home's booking through a shared street key (street and city, as the engine's photoDayRows_)
-  const k = l && hk(l.address), st = l && photoStreet(l.address), sheet = S.sheet || {}; if (!k || !st) return { why: 'I can’t find this listing, so I won’t send a photo day email or set a countdown.' };
+function photoIdentity(l, from) {   // this listing's own shoot, or why it can't be told: never another home's booking through a shared street key (street and city, as the engine's photoDayRows_)
+  const k = l && hk(l.address), st = l && photoStreet(l.address), sheet = from || S.sheet || {}; if (!k || !st) return { why: 'I can’t find this listing, so I won’t send a photo day email or set a countdown.' };
   const all = (sheet.listings || []).filter(r => r && r[0] && r[0] !== 'Address'), ls = all.filter(r => hk(r[0]) === k);   // every row, removed ones too
   if (!ls.some(r => photoStreet(r[0]) === st)) return { why: 'I can’t find this listing on your Listings tab, so I won’t send a photo day email or set a countdown.' };
   const city = r => { const a = photoCity(r[0]), b = photoCityName(r[1]); return a && b && a !== b ? '' : a || b; }, homes = new Map();
@@ -1265,12 +1265,12 @@ function photoIdentity(l) {   // this listing's own shoot, or why it can't be to
   if (!hs.length) return { why: 'I can’t match this listing to one home on your Sheet, so I won’t send a photo day email or set a countdown.' };
   if (hs.length !== 1) { const me = hs.find(h => h.st === st && (!mc || h.c === mc)) || hs.find(h => h.st === st) || hs[0], other = hs.find(h => h !== me); return { why: `${other.label} shares this street address on your Sheet, so I can’t tell whose photo shoot is whose. I won’t send a photo day email or set a countdown for either until the addresses differ.` }; }
   const h = hs[0]; if (h.st !== st || (mc && mc !== h.c)) return { why: 'I can’t match this listing to one home on your Sheet, so I won’t send a photo day email or set a countdown.' };
-  const rows = (sheet.shoots || []).filter(r => r && String(r[0] || '') === k), bad = rows.find(r => photoStreet(r[1]) !== st);
+  const rows = (sheet.shoots || []).filter(r => r && String(r[0] || '') === k), bad = rows.find(r => photoStreet(r[1]) !== st), last = rows[rows.length - 1];
   if (bad) return { why: `A photo shoot under this street address is for ${bad[1] ? '“' + String(bad[1]).slice(0, 60) + '”' : 'an address that isn’t written down'}, so I can’t tell whose shoot it is. I won’t send a photo day email or set a countdown for it.` };
-  const cityOf = r => photoCity(r[1]), other = rows.find(r => cityOf(r) && cityOf(r) !== h.c), nc = rows.find(r => !cityOf(r)), lc = h.shown || '';
+  const cityOf = r => { const m = photoCityName(r[12]), b = photoCity(r[1]); return m && b && m !== b ? '?' : m || b; }, other = rows.find(r => cityOf(r) && cityOf(r) !== h.c), lc = h.shown || '';   // M: the booking's own city (Rainier's booking email, or typed by Chris)
   if (other) return { why: `Rainier has a photo shoot here for “${String(other[1]).slice(0, 60)}”, but your Listings tab says ${lc || 'another city'}, so I can’t be sure it’s this home’s. If it is, put the same city on both (on the Listings tab, or on the Photo shoots row) and I’ll match it. Until then I won’t send a photo day email or set a countdown.` };
-  if (nc) return { why: `The photo shoot for “${String(nc[1]).slice(0, 60)}” doesn’t say which city it’s in, so I can’t be sure it’s this home’s. Add the city to its address on the Photo shoots tab (for example “${String(nc[1]).slice(0, 40)}, ${lc || 'City'}”), or wait for Rainier’s next email.` };
-  const r = rows[rows.length - 1]; return { sh: r ? { address: r[1], status: r[2], order: r[3], appt: r[11] || '' } : undefined }; }
+  if (last && String(last[11] || '').trim() && photoCityName(last[12]) !== h.c) return { why: `Rainier’s booking email for “${String(last[1]).slice(0, 60)}” doesn’t say which city it’s in, so I can’t be sure it’s this home’s. If it is, type ${lc || 'its city'} in the City column of its row on the Photo shoots tab. I’ll ask again whenever the time changes.` };
+  return { sh: last ? { address: last[1], status: last[2], order: last[3], appt: last[11] || '', city: last[12] || '' } : undefined }; }
 function photoState(l, fresh) {   // the photo-day email and the countdown, separately, for this listing's own appointment booked now
   const id = photoIdentity(l), sh = id.sh, blocked = id.why || '', day = blocked ? '' : bookedDay(sh), appt = blocked ? '' : photoAppt(sh), homes = photoHomes(l), home = homes[0], k = home + ':' + appt;
   const cd = l.code ? countdownOf(l.code) : null, ids = fresh || doneIds(), own = cd !== null && ids.has('photoown:' + String(l.code).toUpperCase() + ':' + cd);
@@ -1301,9 +1301,9 @@ const PHOTO_FLIGHT = 15 * 60e3, PHOTO_START_MAX = 2 * 60e3, PHOTO_SEND_BY = 4 * 
 function photoTxAt(tx) { const t = parseInt(String(tx || '').slice(1, -5), 36); return isFinite(t) ? t : 0; }   // a tx is 't' + its tap time (base 36) + 5 random characters
 function photoInFlight(tx) { return !!PHOTO_LIVE[tx] || Date.now() - photoTxAt(tx) < PHOTO_FLIGHT; }
 function photoAfter(tx) { return new Date(photoTxAt(tx) + PHOTO_FLIGHT).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
-function photoIdent(sh) { return sh && bookedDay(sh) ? [photoStreet(sh.address), photoCity(sh.address), String(sh.order || '').trim(), String(sh.appt || '').replace(/\s+/g, ' ').trim()].join(' | ') : ''; }   // the booked appointment the email describes: whose, Rainier's order, date and time
+function photoIdent(sh) { return sh && bookedDay(sh) ? [photoStreet(sh.address), photoCityName(sh.city), String(sh.order || '').trim(), String(sh.appt || '').replace(/\s+/g, ' ').trim()].join(' | ') : ''; }   // the booked appointment the email describes: whose, Rainier's order, date and time
 async function photoShootNow(a) {   // the shoot, the listings and the sellers read fresh; a failed or malformed read throws, never falls back to the copy on screen
-  const [r, ls, sel] = await Promise.all([getRaw("'Photo shoots'!A1:L"), getRaw('Listings!A1:J'), getRaw('Sellers!A1:H')]), head = (x, h) => Array.isArray(x) && x.length && String((x[0] || [])[0]).trim() === h;
+  const [r, ls, sel] = await Promise.all([getRaw("'Photo shoots'!A1:M"), getRaw('Listings!A1:J'), getRaw('Sellers!A1:H')]), head = (x, h) => Array.isArray(x) && x.length && String((x[0] || [])[0]).trim() === h;
   if (!head(r, 'Key') || !head(ls, 'Address') || !head(sel, 'Code')) throw new Error('The Sheet didn’t return Photo shoots, Listings and Sellers.');
   if (S.sheet) { S.sheet.shoots = r.slice(1); S.sheet.listings = ls.slice(1); S.sheet.sellers = sel.slice(1); }
   return photoIdentity(listings().find(x => x.address === a)); }
@@ -1331,7 +1331,7 @@ function photoUnlock(k, tx) { if (PHOTO_SENDING[k] === tx) delete PHOTO_SENDING[
 async function photoDayWrite(code, address, day, base, wait) {   // the one countdown write: { ok, date } only when the engine confirmed it
   const n = PHOTO_SEQ[code] = (PHOTO_SEQ[code] || 0) + 1, newest = () => PHOTO_SEQ[code] === n;
   const end = o => { if (!newest()) return { ok: false, superseded: true, why: 'a newer photo day request replaced this one' }; if (o.ok) countdownSaw(code, day); return o; };
-  try { const [sel, sh] = await Promise.all([getRaw('Sellers!A1:H'), getRaw("'Photo shoots'!A1:L")]); if (S.sheet) { S.sheet.sellers = sel.slice(1); S.sheet.shoots = sh.slice(1); } } catch (e) { }   // fresh facts first; the one local copy follows the Sheet
+  try { const [sel, sh] = await Promise.all([getRaw('Sellers!A1:H'), getRaw("'Photo shoots'!A1:M")]); if (S.sheet) { S.sheet.sellers = sel.slice(1); S.sheet.shoots = sh.slice(1); } } catch (e) { }   // fresh facts first; the one local copy follows the Sheet
   const id = photoIdentity(listings().find(x => x.address === address)); if (id.why) return end({ ok: false, stale: true, why: id.why.replace(/\.$/, '') });   // never another home's shoot
   const now = bookedDay(id.sh); if (now !== day) return end({ ok: false, stale: true, shoot: now, why: now ? 'the shoot is booked for ' + niceDay(now) + ' now' : 'the shoot isn’t booked any more' });
   const cur = countdownOf(code); if (base == null) base = cur;
@@ -2590,9 +2590,9 @@ async function eng(body) {
   }
   if (body.op === 'photoDay' && (body.expect !== undefined || body.read === true)) {   // the checked write, as the engine's photoDayIf_ (no script lock here: the read-back decides)
     const date = String(body.date || ''), expect = String(body.expect || '');
-    const [sel, shs] = await Promise.all([getRaw('Sellers!A1:G300'), getRaw("'Photo shoots'!A1:L200")]), i = sel.findIndex((r, j) => j > 0 && String(r[0] || '').toUpperCase() === code); if (i < 1) throw new Error('No seller with that code');
-    let last = null; shs.slice(1).forEach(r => { if (hk(sel[i][2]) && String(r[0] || '') === hk(sel[i][2])) last = r; });
-    const shoot = last ? bookedDay({ appt: last[11] || '', status: last[2] || '' }) : '', cur = ymdOf(sel[i][6]);
+    const [sel, shs, lst] = await Promise.all([getRaw('Sellers!A1:H'), getRaw("'Photo shoots'!A1:M"), getRaw('Listings!A1:J')]), i = sel.findIndex((r, j) => j > 0 && String(r[0] || '').toUpperCase() === code); if (i < 1) throw new Error('No seller with that code');
+    const id = photoIdentity({ address: sel[i][2] }, { sellers: sel.slice(1), shoots: shs.slice(1), listings: lst.slice(1) });   // whose shoot it is, as everywhere else (street and city, never the street key alone)
+    const shoot = id.sh ? bookedDay(id.sh) : '', cur = ymdOf(sel[i][6]);
     if (body.read === true) return { ok: true, read: true, date: cur, shoot };   // read-only: never writes
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Bad request');
     const no = photoDayDecide(cur, shoot, date, expect); if (no) { if (!no.ok) throw new Error(no.reason); return no; }

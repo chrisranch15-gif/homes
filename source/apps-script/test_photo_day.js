@@ -5,13 +5,13 @@ const { loadEngine, Book } = require('../practice/gas_sim'), F = require('../pra
 const KEY = 'practice-office-key-0123456789abcdef';
 let n = 0; const fails = [];
 const check = (what, got, want) => { n++; const a = JSON.stringify(got), b = JSON.stringify(want); if (a !== b) fails.push(what + ': got ' + a + ', want ' + b); };
-const SHOOT = ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment'];
+const SHOOT = ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment', 'City'];
 const SHOOT_AT = F.HOME + ', Bonney Lake, WA 98391';   // Rainier names the city; the Listings tab says Bonney Lake (Tehaleh)
 const appt = day => 'Saturday, ' + day + ', 2026 @ 10:00 am';
 function fresh(opts) {
   opts = opts || {};
   const data = F.data(); data.Sellers[1][6] = opts.g === undefined ? '' : opts.g;
-  data['Photo shoots'] = [SHOOT, ['4242 practice ln', opts.at === undefined ? SHOOT_AT : opts.at, 'Booked', opts.order || 'R-1', 'Signature', 400, '', '', '', '', '', opts.appt === undefined ? appt('December 12') : opts.appt]];
+  data['Photo shoots'] = [SHOOT, ['4242 practice ln', opts.at === undefined ? SHOOT_AT : opts.at, 'Booked', opts.order || 'R-1', 'Signature', 400, '', '', '', '', '', opts.appt === undefined ? appt('December 12') : opts.appt, opts.city === undefined ? 'Bonney Lake' : opts.city]];
   const book = new Book('P', data);
   const E = loadEngine({ books: { P: book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
   const call = b => E.post(Object.assign({ type: 'office', key: KEY, op: 'photoDay', code: F.CODE }, b));
@@ -101,8 +101,8 @@ const mk = (sp, i) => { const order = sp.kind === 'order', ready = sp.kind === '
     getBody: () => ready ? 'https://x.invalid/d/' + 'A'.repeat(32) : '', getDate: () => new Date(Date.parse('2026-11-20T10:00:00-08:00') + i * 3600e3) }; };
 const runs = (o, specs, between) => {   // syncPhotos on a fresh Sheet, once per batch of Rainier emails (a batch repeats what earlier runs read: each sync reads 45 days)
   const f = fresh(Object.assign({ appt: '' }, o)), props = { SHEET_ID: 'P', OFFICE_KEY: KEY }, batches = Array.isArray(specs[0]) ? specs : [specs];
-  batches.forEach((b, n) => { if (n && between) between(f); const msgs = b.map(mk); const E = loadEngine({ books: { P: f.book }, props, me: 'agent@practice.invalid', gmail: { search: () => [{ getMessages: () => msgs }], getAliases: () => [] } }); E.call('syncPhotos'); Object.assign(props, E.props); });   // script properties last between runs
-  const r = f.book.getSheetByName('Photo shoots').getDataRange().getValues()[1]; return { addr: r[1], appt: r[11], read: f.call({ read: true }).shoot, f }; };
+  let fetches = 0; batches.forEach((b, n) => { if (n && between) between(f); const msgs = b.map(mk); const E = loadEngine({ books: { P: f.book }, props, me: 'agent@practice.invalid', gmail: { search: () => [{ getMessages: () => msgs }], getAliases: () => [] } }); E.call('syncPhotos'); fetches += E.log.fetches.length; });   // script properties last between runs
+  const r = f.book.getSheetByName('Photo shoots').getDataRange().getValues()[1]; return { addr: r[1], appt: r[11], city: r[12], read: f.call({ read: true }).shoot, f, fetches }; };
 const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is ready/.test(addr) ? 'ready' : 'appt', addr: addr.replace(/^order:/, '').replace(/ is ready!$/, '') }]);
 {
   const other = sync('4242 Practice Ln W, Bonney Lake, WA 98391'), same = sync('4242 Practice Ln East, Bonney Lake, WA 98391');
@@ -117,13 +117,14 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   book.getSheetByName('Listings').appendRow([F.HOME, 'Tacoma', 500000, 'Active', 'Pat Other', '', '', 'PX-OTHER01', '', '']);
   book.getSheetByName('Sellers').appendRow(['PX-OTHER01', 'Pat Other', F.HOME, '', '', 'Preparing', '', '', 'pat@example.invalid', '']);
   check('two homes, same street and number, different cities: both refused', [call({ date: '2026-12-12', expect: '' }).stale, call({ code: 'PX-OTHER01', date: '2026-12-12', expect: '' }).stale, call({ read: true }).shoot, g()], [true, true, '', '']); }
-{ const { call, g } = fresh({ at: F.HOME + ', Tacoma, WA 98402' });
+{ const { call, g } = fresh({ at: F.HOME + ', Tacoma, WA 98402', city: 'Tacoma' });
   check('one listing, a booking that names another city: refused', [call({ date: '2026-12-12', expect: '' }).stale, call({ read: true }).shoot, g()], [true, '', '']); }
-{ const { call, g } = fresh({ at: F.HOME });
-  check('a booking that names no city: refused (nothing verifies whose it is)', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
+{ const { call, g, book } = fresh({ city: '' }); check('a row naming Bonney Lake but with no booking city (column M): refused', call({ read: true }).shoot, ''); }
+{ const { call, g } = fresh({ at: F.HOME, city: '' });
+  check('a booking whose city isn’t known: refused (nothing verifies whose it is)', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
 { const { call, g, book } = fresh(); book.getSheetByName('Listings').getRange(2, 2).setValue('');
   check('a listing with no city: refused', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
-{ const { call, g, book } = fresh({ at: F.HOME + ', Tacoma, WA 98402' }); book.getSheetByName('Listings').getRange(2, 1).setValue(F.HOME + ', Tacoma, WA 98402');
+{ const { call, g, book } = fresh({ at: F.HOME + ', Tacoma, WA 98402', city: 'Tacoma' }); book.getSheetByName('Listings').getRange(2, 1).setValue(F.HOME + ', Tacoma, WA 98402');
   check('a listing whose address and city column disagree: refused, never the friendlier one', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
 { const { call, g, book } = fresh(); book.getSheetByName('Sellers').getRange(2, 3).setValue(F.HOME + ', Tacoma');
   check('a seller row naming another city than its listing: refused', [call({ date: '2026-12-12', expect: '' }).stale, g()], [true, '']); }
@@ -135,11 +136,11 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   check('syncPhotos: a "ready" email naming no city keeps the row’s city and day', [ready.addr, ready.appt, ready.read], [SHOOT_AT, appt('December 12'), '2026-12-12']);
   const moved = sync(F.HOME + ', Tacoma is ready!', { appt: appt('December 12') });
   check('syncPhotos: a "ready" email for the other city: the row moves to it and its old time is cleared', [moved.addr, moved.appt, moved.read], [F.HOME + ', Tacoma', '', '']); }
-{ const ord = sync('order:4242 Practice Ln E, Bonney Lake, WA 98391', { at: F.HOME, appt: appt('December 12') });
-  check('syncPhotos: an order naming a city doesn’t vouch for the time on a row with no city: it stays unknown', [ord.addr, ord.appt, ord.read], [F.HOME, appt('December 12'), '']);
+{ const ord = sync('order:4242 Practice Ln E, Bonney Lake, WA 98391', { at: F.HOME, city: '', appt: appt('December 12') });
+  check('syncPhotos: an order naming a city doesn’t vouch for the time already on the row: its booking city stays unknown', [ord.addr, ord.appt, ord.city, ord.read], [F.HOME + ', Bonney Lake, WA 98391', appt('December 12'), '', '']);
   const made = runs({ at: '' }, [{ kind: 'order', addr: '4242 Practice Ln E, Bonney Lake, WA 98391' }, { kind: 'appt', addr: F.HOME, body: 'Property 4242 Practice Ln E, Bonney Lake, WA 98391' }]);
   check('syncPhotos: an ordinary booking: the order names the city, the appointment’s own text names it too, and the day reads', [made.addr, made.read], [SHOOT_AT, '2026-12-19']); }
-{ const { call, book } = fresh({ at: F.HOME + ', Tacoma, WA 98402' });   // the shoot is the Tacoma home's; the Bonney Lake seller must never get it
+{ const { call, book } = fresh({ at: F.HOME + ', Tacoma, WA 98402', city: 'Tacoma' });   // the shoot is the Tacoma home's; the Bonney Lake seller must never get it
   book.getSheetByName('Listings').appendRow([F.HOME, 'Tacoma', 500000, 'Active', 'Pat Other', '', '', 'PX-OTHER01', '', '']);
   book.getSheetByName('Sellers').appendRow(['PX-OTHER01', 'Pat Other', F.HOME, '', '', 'Preparing', '', '', 'pat@example.invalid', '']);
   check('two homes, same street, the shoot names one city: neither gets it (the street key can’t say whose seller is whose)', [call({ read: true }).shoot, call({ code: 'PX-OTHER01', read: true }).shoot], ['', '']); }
@@ -153,17 +154,32 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
 { const { call, book } = fresh(); book.getSheetByName('Listings').appendRow([F.HOME, '', 600000, 'Removed', '', '', '', '', '', '']);
   check('a removed listing row with no city: not another home', call({ read: true }).shoot, '2026-12-12'); }
 { const lt = F.HOME + ', Lake Tapps', ord = [{ kind: 'order', addr: '4242 Practice Ln E, Bonney Lake, WA 98391' }, { kind: 'appt', addr: '4242 Practice Ln E, Bonney Lake, WA 98391', day: 'December 12' }];
-  const fix = runs({ at: '' }, [ord, ord], f => { f.book.getSheetByName('Photo shoots').getRange(2, 2).setValue(lt); f.book.getSheetByName('Listings').getRange(2, 2).setValue('Lake Tapps'); });
-  check('syncPhotos: Chris’s own city on the row survives the next sync reading the same emails', [fix.addr, fix.appt, fix.read], [lt, appt('December 12'), '2026-12-12']); }
+  const fix = runs({ at: '', city: '' }, [ord, ord], f => { f.book.getSheetByName('Photo shoots').getRange(2, 13).setValue('Lake Tapps'); f.book.getSheetByName('Listings').getRange(2, 2).setValue('Lake Tapps'); });
+  check('syncPhotos: a city Chris types is kept by the next sync, but where Rainier’s email names another city the two disagree, so it’s refused (the Listings city is the one to fix)', [fix.city, fix.appt, fix.read], ['Lake Tapps', appt('December 12'), '']);
+  const moved = runs({ at: '', city: '' }, [ord, ord.concat([{ kind: 'appt', addr: '4242 Practice Ln E', day: 'December 19' }])], f => f.book.getSheetByName('Photo shoots').getRange(2, 13).setValue('Bonney Lake'));
+  check('syncPhotos: ...until the time changes: a new booking whose email names no city needs it again', [moved.appt, moved.city, moved.read], ['Saturday, December 19, 2026 @ 10:00 am', '', '']); }
 { const nc = sync(F.HOME, { appt: appt('December 12') });
   check('syncPhotos: a new time whose email names no city: the row stops naming one, and nothing reads', [nc.addr, nc.appt, nc.read], [F.HOME, 'Saturday, December 19, 2026 @ 10:00 am', '']);
   const two = [{ kind: 'appt', addr: F.HOME, day: 'December 12' }, { kind: 'appt', addr: F.HOME, day: 'December 19' }];
-  const kept = runs({}, [two, two], f => f.book.getSheetByName('Photo shoots').getRange(2, 2).setValue(SHOOT_AT));
-  check('syncPhotos: Chris adds the city after a reschedule with no city: the next sync keeps it', [kept.addr, kept.read], [SHOOT_AT, '2026-12-19']);
+  const kept = runs({}, [two, two], f => f.book.getSheetByName('Photo shoots').getRange(2, 13).setValue('Bonney Lake'));
+  check('syncPhotos: Chris types the city after a reschedule with no city: the next sync keeps it', [kept.city, kept.read], ['Bonney Lake', '2026-12-19']);
   const tac = [{ kind: 'order', addr: '4242 Practice Ln E, Bonney Lake, WA 98391' }, { kind: 'appt', addr: F.HOME, day: 'December 19' }];
   const still = runs({ at: '', appt: '' }, [tac, tac]);
   check('syncPhotos: an order’s city never comes back over a later time that named none, on any later sync', [still.addr, still.read], [F.HOME, '']); }
 { const E = loadEngine({ books: { P: new Book('P', F.data()) }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' }), pc = x => E.call('photoCity_', x), ps = x => E.call('photoStreet_', x);
   check('a building, lot or space is part of the street address, never the city', [pc('100 Main St, Bldg 2, Tacoma'), pc('123 Pine Rd, Lot 5, Graham, WA 98338'), pc('9 Elm St, Space 12, Puyallup'), ps('100 Main St, Bldg 2') === ps('100 Main St, Bldg 3'), ps('100 Main St, Building 2'), pc('100 Main St, 2nd Floor, Tacoma'), ps('100 Main St, Miami, FL 33101'), ps('100 Main St, 2nd Floor') === ps('100 Main St, 3rd Floor')], ['tacoma', 'graham', 'puyallup', false, '100 main st bldg 2', 'tacoma', '100 main st', false]); }
+// Review of round 6, third pass: replays can't change the answer; addresses Rainier writes out in full; photos only for the row's own home
+{ const seq = [{ kind: 'order', addr: '4242 Practice Ln E, Bonney Lake, WA 98391' }, { kind: 'appt', addr: F.HOME, day: 'December 12', body: 'Property: 4242 Practice Ln E, Bonney Lake, WA 98391' }, { kind: 'appt', addr: F.HOME, day: 'December 19' }];
+  const a = runs({ at: '', city: '', appt: '' }, [seq]), b = runs({ at: '', city: '', appt: '' }, [seq, seq, seq]);
+  check('syncPhotos: three syncs over the same emails end exactly where one does (each reads 45 days)', [b.addr, b.appt, b.city, b.read], [a.addr, a.appt, a.city, a.read]);
+  check('syncPhotos: ...and a reschedule whose email names no city isn’t given the earlier booking’s city', [a.appt, a.city, a.read], ['Saturday, December 19, 2026 @ 10:00 am', '', '']); }
+{ const w = runs({ at: '', city: '', appt: '' }, [[{ kind: 'appt', addr: F.HOME, day: 'December 19', body: 'Your shoot at 4242 Practice Ln East, Bonney Lake, Washington 98391 is booked' }]]);
+  check('syncPhotos: the city from the email’s own text, written out ("Ln East", "Washington")', [w.city, w.read], ['Bonney Lake', '2026-12-19']); }
+{ const p = runs({ appt: '' }, [[{ kind: 'ready', addr: F.HOME }, { kind: 'appt', addr: F.HOME + ', Tacoma, WA 98402', day: 'December 19' }]]);
+  check('syncPhotos: a "ready" email under a street key another home has since taken: its photos aren’t fetched onto that row', [p.fetches, p.city], [0, 'Tacoma']);
+  const q = runs({ appt: '' }, [[{ kind: 'ready', addr: F.HOME }]]);
+  check('syncPhotos: the row’s own "ready" email still fetches its photos', q.fetches, 1); }
+{ const { call, book } = fresh(); const L = book.getSheetByName('Listings'); L.getRange(2, 1, 1, 10).setValues([Array(10).fill('')]); book.getSheetByName('Sellers').getRange(2, 3).setValue(F.HOME + ', Bonney Lake');
+  check('the seller’s home isn’t on the Listings tab (its Sellers row names the city): refused, as in the Office', call({ read: true }).shoot, ''); }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

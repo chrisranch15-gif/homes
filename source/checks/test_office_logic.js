@@ -928,7 +928,7 @@ const photoDayTests = (async () => {
   // one shared world: the practice Sheet behind the real engine, and Hub done (what every device reads on load)
   function world(o = {}) {
     const data = F.data(); data.Sellers[1][6] = '';
-    data['Photo shoots'] = [SHOOT, ['4242 practice ln', A + ', Bonney Lake, WA 98391', 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', appt('December 12')]];
+    data['Photo shoots'] = [SHOOT, ['4242 practice ln', A + ', Bonney Lake, WA 98391', 'Booked', 'R-1', 'Signature', 400, '', '', '', '', '', appt('December 12'), 'Bonney Lake']];
     const book = new Book('P', data), E = loadEngine({ books: { P: book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
     const W = { book, E, done: new Map(), writes: [], held: [], mailHeld: [], markFail: null, oldEngine: !!o.oldEngine, failNext: 0 };
     W.status = () => String(book.getSheetByName('Photo shoots').getDataRange().getValues()[1][2]); W.cancel = () => book.getSheetByName('Photo shoots').getRange(2, 3).setValue('Cancelled');
@@ -948,7 +948,7 @@ const photoDayTests = (async () => {
     D.pend = [];   // lateMark: records a running sync delivers only after this many Hub done reads
     const rows = range => /Photo shoots/.test(range) && W.shootFail ? null : /Hub done/.test(range) ? (D.pend = D.pend.filter(p => { if (--p.n > 0) return true; W.done.set(p.m.id, p.m); D.local.delete(p.m.id); D.seen.add(p.m.id); return false; }), o.hubFail ? null : [['Thread']].concat([...W.done.keys()].map(i => [i]))) : W.post({ op: 'tool', server: 'Google Sheets', name: 'get_values', input: { range } }).result.values;   // Hub done lives in W.done here
     const live = range => { const r = rows(range); return Array.isArray(r) ? r.slice(1) : []; };   // shoots and listings as the Sheet has them now (a fresh read assigns, and is the same)
-    D.S = { officeMode: true, sheet: { sellers: rows('Sellers!A1:H').slice(1), get shoots() { return live("'Photo shoots'!A1:L200"); }, set shoots(v) { }, get listings() { return live('Listings!A1:J60'); }, set listings(v) { } } };
+    D.S = { officeMode: true, sheet: { sellers: rows('Sellers!A1:H').slice(1), get shoots() { return live("'Photo shoots'!A1:M200"); }, set shoots(v) { }, get listings() { return live('Listings!A1:J60'); }, set listings(v) { } } };
     const mkBox = h => { const ids = [...h.matchAll(/id="([^"]+)"/g)].map(m => m[1]), els = {};
       ids.forEach(id => { els['#' + id] = { id, textContent: (new RegExp('id="' + id + '"[^>]*>([^<]*)<').exec(h) || [])[1] || '', disabled: false }; });
       if (els['#ptf']) Object.assign(els['#ptf'], { to: { value: o.to == null ? 'sam@example.invalid' : o.to }, body: { value: 'Hi', defaultValue: 'Hi' } });
@@ -1082,7 +1082,8 @@ const photoDayTests = (async () => {
   // C4 the claude.ai copy writes through the same rule as the engine
   { const decide = new Function(grab('photoDayDecide') + '; return photoDayDecide;')();
     check('photo day C4: the shared rule (same, stale, conflict, write)', [decide('2026-12-12', '2026-12-12', '2026-12-12', '').same, decide('', '2026-12-19', '2026-12-12', '').stale, decide('2026-12-14', '2026-12-12', '2026-12-12', '').conflict, decide('', '2026-12-12', '2026-12-12', ''), decide('', '', '2026-12-12', '').stale, decide('2026-12-12', '', '2026-12-12', '').stale], [true, true, true, null, true, true]);
-    const e = grab('eng'); check('photo day C4: the claude.ai path uses it, reads back, and never answers ok without the date', [/body\.op === 'photoDay' && \(body\.expect !== undefined \|\| body\.read === true\)[\s\S]*if \(body\.read === true\) return \{ ok: true, read: true, date: cur, shoot \};[\s\S]*photoDayDecide\(cur, shoot, date, expect\)[\s\S]*if \(back !== date\) throw[\s\S]*return \{ ok: true, date: back \}/.test(e)], [true]); }
+    const e = grab('eng'); check('photo day C4: the claude.ai path uses it, reads back, and never answers ok without the date', [/body\.op === 'photoDay' && \(body\.expect !== undefined \|\| body\.read === true\)[\s\S]*if \(body\.read === true\) return \{ ok: true, read: true, date: cur, shoot \};[\s\S]*photoDayDecide\(cur, shoot, date, expect\)[\s\S]*if \(back !== date\) throw[\s\S]*return \{ ok: true, date: back \}/.test(e)], [true]);
+    check('photo day L11: the claude.ai path finds the shoot by street and city too (never the street key alone)', [/const id = photoIdentity\(\{ address: sel\[i\]\[2\] \}, \{ sellers: sel\.slice\(1\), shoots: shs\.slice\(1\), listings: lst\.slice\(1\) \}\)/.test(e), /String\(r\[0\] \|\| ''\) === hk\(sel\[i\]\[2\]\)/.test(e)], [true, false]); }
   // C5 a hand-set date stays on Send or Save; only an explicit Set photo day replaces it
   { const W = world(); W.post({ op: 'photoDay', code: CODE, date: '2026-12-14' }); W.done.set('photoown:' + CODE + ':2026-12-14', { id: 'photoown' });
     const D = device(W); await D.api.photoTell(A);
@@ -1414,8 +1415,8 @@ const photoDayTests = (async () => {
     check('photo day L1: nothing opens, and the countdown write is refused before the engine', [D.cur, D.mails.length, r.ok, D.engCalls, W.g()], [null, 0, false, 0, '']); }
   { const W = world(); setShoot(W, A + ', Tacoma, WA 98402'); const D = device(W), st = D.api.photoState({ address: A, code: CODE }); await D.api.photoTell(A);
     check('photo day L2: one listing, a booking that names another city: blocked', [st.day, /^Rainier has a photo shoot here for “4242 Practice Ln E, Tacoma, WA 98402”, but your Listings tab says Bonney Lake/.test(st.blocked), D.cur, D.engCalls], ['', true, null, 0]); }
-  { const W = world(); setShoot(W, A); const D = device(W), st = D.api.photoState({ address: A, code: CODE }); await D.api.photoTell(A);
-    check('photo day L3: a booking that names no city: blocked, and says how to fix it', [st.day, /doesn’t say which city it’s in.*Add the city to its address on the Photo shoots tab \(for example “4242 Practice Ln E, Bonney Lake”\)/.test(st.blocked), D.cur], ['', true, null]); }
+  { const W = world(); setShoot(W, A); W.book.getSheetByName('Photo shoots').getRange(2, 13).setValue(''); const D = device(W), st = D.api.photoState({ address: A, code: CODE }); await D.api.photoTell(A);
+    check('photo day L3: a booking that names no city: blocked, and says how to fix it', [st.day, /^Rainier’s booking email for “4242 Practice Ln E” doesn’t say which city it’s in.*type Bonney Lake in the City column of its row on the Photo shoots tab\./.test(st.blocked), D.cur], ['', true, null]); }
   { const W = world(); W.book.getSheetByName('Listings').getRange(2, 2).setValue(''); const st = device(W).api.photoState({ address: A, code: CODE });
     check('photo day L4: a listing with no city: blocked', [st.day, /I can’t tell which city/.test(st.blocked)], ['', true]); }
   { const W = world(); W.book.getSheetByName('Listings').getRange(2, 1).setValue(A + ', Tacoma, WA 98402'); setShoot(W, A + ', Tacoma, WA 98402'); const st = device(W).api.photoState({ address: A + ', Tacoma, WA 98402', code: CODE });

@@ -34,6 +34,13 @@ jobs:
           node -e "new Function(require('fs').readFileSync('source/apps-script/Code.gs','utf8'))"
           # the engine deploy refuses non-ASCII Code.gs; catch it before merge, not after
           if LC_ALL=C grep -nP '[^\x00-\x7F]' source/apps-script/Code.gs; then echo "::error::Non-ASCII characters in Code.gs (write them as \\u escapes)"; exit 1; fi
+      - name: Ship-gate tests (same as ship.sh)
+        run: |
+          node source/checks/test_office_logic.js
+          python3 source/checks/test_print_pieces.py
+          python3 source/checks/test_ship_order.py
+          python3 source/checks/test_social_made.py
+          python3 source/checks/test_ship_guard.py
       - name: No private pages in the public repo
         run: python3 source/checks/private_paths.py
       - name: Copy rules (voice, Fair Housing, phone, no AI credit)
@@ -49,4 +56,5 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           python3 source/office/inject_sites.py source/office/index.html source/office/sites.json /tmp/office.html
           sed -i 's/__MY_EMAILS__/[]/' /tmp/office.html
+          python3 source/checks/kit_privacy.py /tmp/office.html
           python3 source/checks/open_check.py /tmp/app/index.html /tmp/office.html

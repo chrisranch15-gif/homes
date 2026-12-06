@@ -135,7 +135,7 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   const ready = sync(F.HOME + ' is ready!', { appt: appt('December 12') });
   check('syncPhotos: a "ready" email naming no city keeps the row’s city and day', [ready.addr, ready.appt, ready.read], [SHOOT_AT, appt('December 12'), '2026-12-12']);
   const moved = sync(F.HOME + ', Tacoma is ready!', { appt: appt('December 12') });
-  check('syncPhotos: a "ready" email for the other city: the row moves to it and its old time is cleared', [moved.addr, moved.appt, moved.read], [F.HOME + ', Tacoma', '', '']); }
+  check('syncPhotos: a "ready" email for another city never takes the row over, writes its status or fetches its photos', [moved.addr, moved.appt, moved.read, moved.f.book.getSheetByName('Photo shoots').getDataRange().getValues()[1][2], moved.fetches], [SHOOT_AT, appt('December 12'), '2026-12-12', 'Booked', 0]); }
 { const ord = sync('order:4242 Practice Ln E, Bonney Lake, WA 98391', { at: F.HOME, city: '', appt: appt('December 12') });
   check('syncPhotos: an order naming a city doesn’t vouch for the time already on the row: its booking city stays unknown', [ord.addr, ord.appt, ord.city, ord.read], [F.HOME + ', Bonney Lake, WA 98391', appt('December 12'), '', '']);
   const made = runs({ at: '' }, [{ kind: 'order', addr: '4242 Practice Ln E, Bonney Lake, WA 98391' }, { kind: 'appt', addr: F.HOME, body: 'Property 4242 Practice Ln E, Bonney Lake, WA 98391' }]);
@@ -181,5 +181,20 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   check('syncPhotos: the row’s own "ready" email still fetches its photos', q.fetches, 1); }
 { const { call, book } = fresh(); const L = book.getSheetByName('Listings'); L.getRange(2, 1, 1, 10).setValues([Array(10).fill('')]); book.getSheetByName('Sellers').getRange(2, 3).setValue(F.HOME + ', Bonney Lake');
   check('the seller’s home isn’t on the Listings tab (its Sellers row names the city): refused, as in the Office', call({ read: true }).shoot, ''); }
+// Review of round 6, fourth pass: the same home written with less isn't another home; cancellations stay; the city typed in reaches the countdown
+{ const base = [{ kind: 'order', addr: '4242 Practice Ln E, Bonney Lake, WA 98391' }, { kind: 'appt', addr: '4242 Practice Ln E, Bonney Lake, WA 98391', day: 'December 12' }];
+  const r1 = runs({ at: '', city: '', appt: '' }, [base.concat([{ kind: 'ready', addr: '4242 Practice Ln' }])]);
+  check('syncPhotos: a "ready" email without the direction keeps the booking', [r1.appt, r1.city, r1.read, r1.fetches], [appt('December 12'), 'Bonney Lake', '2026-12-12', 1]);
+  const r2 = runs({ at: '', city: '', appt: '' }, [base.concat([{ kind: 'order', addr: '4242 Practice Ln, Bonney Lake, WA 98391', order: '556' }])]);
+  check('syncPhotos: an add-on order written without the direction keeps the booking', [r2.addr, r2.appt, r2.read], [SHOOT_AT, appt('December 12'), '2026-12-12']);
+  const r3 = runs({ at: '', city: '', appt: '' }, [base, base], f => f.book.getSheetByName('Photo shoots').getRange(2, 3).setValue('Cancelled'));
+  check('syncPhotos: a cancellation Chris marks stays when the next sync reads the same emails', [r3.f.book.getSheetByName('Photo shoots').getDataRange().getValues()[1][2], r3.read], ['Cancelled', '']);
+  const r4 = runs({ at: '', city: '', appt: '' }, [{ kind: 'order', addr: '123 Main St North Bend, WA 98045' }]);
+  check('syncPhotos: a city that starts with a direction ("North Bend") stays the city', [r4.f.book.getSheetByName('Photo shoots').getDataRange().getValues().slice(1).map(r => r[1]).filter(a => /Main/.test(a))[0]], ['123 Main St, North Bend, WA 98045']); }
+{ const f = fresh({ city: '' }), E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
+  E.call('ripple_'); f.shoot('December 19'); E.call('ripple_'); const before = f.g();
+  f.book.getSheetByName('Photo shoots').getRange(2, 13).setValue('Bonney Lake'); E.call('ripple_');
+  const rows = f.book.getSheetByName('What happened').getDataRange().getValues().slice(1).map(r => String(r[2]) + ' | ' + String(r[3]));
+  check('ripple_: the booking’s city typed in (column M) sets the countdown, with no new time needed', [before, f.g(), rows.some(r => /^Photo shoot city confirmed: .*December 19.*seller portal countdown$/.test(r))], ['', '2026-12-19', true]); }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

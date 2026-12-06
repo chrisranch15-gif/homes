@@ -1497,6 +1497,8 @@ function photoDayHome_(addr) {   // the one home (street and city) the Sheet has
 function photoRowIsHome_(r, addr, h) {   // a Photo shoots row is this home's: the one home under its street key, the same street, and no other city named (never another home's shoot in a seller's portal)
   if (!h || !homeKey_(addr) || homeKey_(r[1]) !== homeKey_(addr)) return false; const m = photoCityName_(r[12]), b = photoCity_(r[1]), c = m && b && m !== b ? '?' : m || b;
   return photoStreet_(r[1]) === h.st && !!c && c === h.c; }   // the row must name this home's city itself: one listing under the key isn't a binding. h: photoDayHome_(addr), read once by the caller. The same street exactly, as photo day: "Ln" may be another home's "Ln W"
+function photoApptFor_(r, addr, h) {   // a Photo shoots row's booking (its Appointment, column L) for this listing: 'ok' (the listing's own row, and the booking names its city), 'wait' (its own row, but the booking names no city), or '' (none, or not clearly this home's). One check for every reader (ripple_ and its notices)
+  if (!norm_(r[11]) || !photoRowIsHome_(r, addr, h)) return ''; const m = photoCityName_(r[12]); return m ? 'ok' : 'wait'; }   // (a row that is this home's names its city in M only when it's this home's)
 function photoApptSame_(d, text) {   // a time the Sheet stored as a date is the written appointment's day and time ("Saturday, December 12, 2026 @ 10:00 am"), in the Sheet's own time zone; anything it can't check isn't
   const m = /([A-Za-z]+) (\d{1,2}), (\d{4})\s*@\s*(\d{1,2}):(\d{2})\s*([ap]m)/i.exec(String(text || '')); if (!m || !(d instanceof Date) || isNaN(d)) return false;
   let tz = ''; try { tz = book_().getSpreadsheetTimeZone(); } catch (e) { } tz = tz || Session.getScriptTimeZone() || 'America/Los_Angeles';
@@ -1859,7 +1861,10 @@ function ripple_() {
   get('Offers').slice(1).forEach(r => { if (!r[1]) return; const k = homeKey_(r[1]); if (!now[k]) return;
     if (/accept|mutual|pending|under contract/i.test(String(r[9] || '')) && !/not accepted|unaccepted/i.test(String(r[9] || ''))) now[k].accepted = 1; });
   get('Deals').slice(1).forEach(r => { const k = homeKey_(r[1] || r[0]); if (!now[k]) return; const st = String(r[3] || ''); if (/closed|sold/i.test(st)) now[k].closed = 1; else if (/pending|contract|mutual/i.test(st)) now[k].accepted = 1; });   // one status per home: a deal marked pending counts too
-  const hm = {}; get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; if (r[11]) { now[k].appt = String(r[11]); now[k].ac = String(r[12] || ''); } if (/ready|deliver/i.test(r[2]) && photoRowIsHome_(r, now[k].a, k in hm ? hm[k] : (hm[k] = photoDayHome_(now[k].a)))) now[k].photos = 1; });   // photos in only from the listing's own shoot
+  const hm = {}; get('Photo shoots').slice(1).forEach(r => { const k = String(r[0] || ''); if (!now[k]) return; const h = k in hm ? hm[k] : (hm[k] = photoDayHome_(now[k].a)), ap = photoApptFor_(r, now[k].a, h);
+    if (ap) { now[k].appt = String(r[11]); now[k].ac = String(r[12] || ''); now[k].ok = ap === 'ok' ? 1 : 0; } else if (norm_(r[11])) now[k].unm = [r[11], r[1], r[12]].map(norm_).join(' | ');   // the shoot time only from the listing's own booking; any other under its key is one Chris settles
+    if (/ready|deliver/i.test(r[2]) && photoRowIsHome_(r, now[k].a, h)) now[k].photos = 1; });   // photos in only from the listing's own shoot
+  Object.values(now).forEach(o => { if (o.unm) { delete o.appt; delete o.ac; delete o.ok; } });   // a booking under the key that isn't clearly this home's: no shoot time is the listing's (as photo day)
   Object.values(now).forEach(o => { o.pending = !!(o.accepted || /pending|contract/i.test(o.status)) ; o.closed = !!(o.closed || /sold|closed/i.test(o.status)); });
   if (first) { bigPut_(props, 'ripple', JSON.stringify(now)); return; }
   const log = (a, what, where) => tab_('What happened', WHAT_HEADERS).appendRow(["'" + Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm"), a, what, where.filter(Boolean).join(' \u00b7 '), 'Ripple']);
@@ -1887,7 +1892,10 @@ function ripple_() {
     }
     const acNow = photoCityName_(o.ac), acWas = p.ac === undefined ? null : photoCityName_(p.ac);
     const cityStep = !!o.appt && o.appt === p.appt && ((acWas !== null && acNow !== acWas) || (acWas === null && !!acNow && !!sr && !sv[sr - 1][6]));   // the booking's city (column M) changed; the first pass after this ships only fills a blank countdown
-    if (o.appt && (o.appt !== p.appt || cityStep)) {   // Rainier booked or moved the shoot, or its city was filled in or changed
+    const unmatched = (what, stale) => log('Photo shoots row “' + k + '”', 'A Rainier booking (' + what + ') ' + (stale === 'city' ? 'names no city, so I can’t tell which home it’s for' : 'on the Photo shoots row under “' + k + '” doesn’t match one listing: its street or city isn’t clearly any one home’s') + '. I haven’t set a countdown or asked you to tell anyone. ' + (stale === 'city' ? 'If you know the home, type its city in that row’s City column (M).' : 'Check that row on the Photo shoots tab.') + (stale === true || (stale === 'city' && p.ok && sr && sv[sr - 1][6]) ? ' A seller portal countdown set from this row before still shows a date: check it.' : ''), ['Photo shoots tab']);   // no claim that it's any listing's shoot (round 12)
+    if (o.unm && o.unm !== p.unm) unmatched(o.unm.split(' | ')[0], !!(p.appt && p.ok && sr && sv[sr - 1][6]));
+    if (o.appt && !o.ok && (o.appt !== p.appt || cityStep) && !(cityStep && acWas === null)) unmatched(o.appt, 'city');   // the listing's own row, but a booking naming no city: not this home's until Chris says
+    if (o.appt && o.ok && (o.appt !== p.appt || cityStep)) {   // Rainier booked or moved the shoot, or its city was filled in or changed
       const where = ['Office: Tell the sellers'], m = /([A-Za-z]+\s+\d{1,2},\s+\d{4})/.exec(o.appt), d = m ? new Date(m[1] + ' 12:00') : null;
       const mine = sr && photoStreet_(sv[sr - 1][2]) === photoStreet_(a) && !!photoDayRows_(sv[sr - 1][2]);   // this seller's own shoot, and no other home shares the street key
       const own = mine && d && !isNaN(d) && photoDayShoot_(sv[sr - 1][2]) === Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');

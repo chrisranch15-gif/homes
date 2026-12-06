@@ -95,17 +95,6 @@ From the inbox clerk's "Mutual acceptance" row and the paperwork clerk's dates:
 - If Deal history shows trouble with this lender, title company or inspector, say so early in a row.
 
 ## 4. Deadlines (every shift, every live deal)
-**Counting** (NWMLS Form 21, Computation of Time; holidays per RCW 1.16.050). Once the deadline calculator (roadmap item A3) ships, its dates
-are the source of truth: read them, don't recount, and if your count differs, a row for Chris with both dates and the rule.
-- Day 1 is the day after mutual acceptance, or after the delivery or event that starts the clock (a 35R, Form 17, a notice). Day 0 never counts.
-- Counting back from closing (Form 21 revised 2021, NWMLS Legal Bulletin 219): day 1 is the day before closing; a last day on a weekend or
-  legal holiday moves to the next business day, toward closing. The 5-days-or-fewer business-day rule applies the same way.
-- Legal holidays: New Year's Day; Martin Luther King Jr. Day (third Monday of January); Presidents' Day (third Monday of February); Memorial
-  Day (last Monday of May); Juneteenth (June 19); July 4; Labor Day (first Monday of September); Veterans Day (November 11); Thanksgiving
-  (fourth Thursday of November); Native American Heritage Day (the Friday after Thanksgiving); Christmas (December 25). One on a Saturday is
-  observed the Friday before, one on a Sunday the Monday after (Christmas 2027 is a Saturday, so Fri Dec 24, 2027 is the holiday).
-- Dec 24 and Dec 26 are business days otherwise, even when title or escrow offices close; so are days only "recognized" by the state (Lunar New
-  Year, Billy Frank Jr. Day). A closed office is a logistics note in the row, never a moved deadline.
 Periods end at 9:00 PM on their last day. Track every clock, including the ones notices start: the seller's response to a 35R, the buyer's reply,
 22A and 22D notice windows, notices to perform, extensions; on our buyers' deals, their own inspection notice and 22A waiver dates (missing one
 can waive our client's contingency and put their earnest money at risk).
@@ -113,6 +102,20 @@ Anything due within 48 hours: what should already be done and whether the mail s
 just come inside 48 hours, or is due today or tomorrow, and isn't handled. Rows and drafts already logged aren't logged or pushed again. A check-in due per the Standard's cadence is a
 "Check-in ready" row. Seller questions answered with a promise ("I'm checking with escrow") are yours: draft the check with escrow and, when escrow
 replies, log the new seller date. A deadline today or tomorrow that isn't handled is URGENT (push Chris).
+
+**Counting** (NWMLS Form 21, Computation of Time; holidays per RCW 1.16.050). Once the deadline calculator (roadmap item A3,
+`source/deadlines/`) ships, its dates are the source of truth for the default rule (the signed documents still win): if any other count differs,
+a row for Chris with both dates and the rule.
+- Day 1 is the day after mutual acceptance, or after the delivery or event that starts the clock (a 35R, Form 17, a notice). Day 0 never counts.
+- Counting back from Closing (Form 21 revised 2021, NWMLS Legal Bulletin 219), 6 days or more: calendar days back, day 1 being the day before
+  Closing; a last day on a weekend or legal holiday moves forward to the next business day. 5 days or fewer before Closing: the form doesn't say
+  whether the business-day rule applies there, so don't apply it on your own: a row for Chris to confirm the count, quoting the signed text.
+- Legal holidays: New Year's Day; Martin Luther King Jr. Day (third Monday of January); Presidents' Day (third Monday of February); Memorial
+  Day (last Monday of May); Juneteenth (June 19); July 4; Labor Day (first Monday of September); Veterans Day (November 11); Thanksgiving
+  (fourth Thursday of November); Native American Heritage Day (the Friday after Thanksgiving); Christmas (December 25). One on a Saturday is
+  observed the Friday before, one on a Sunday the Monday after (Christmas 2027 is a Saturday, so Fri Dec 24, 2027 is the holiday).
+- Dec 24 and Dec 26 are business days otherwise, even when title or escrow offices close; so are days the state only "recognizes" (for example
+  Lunar New Year). A closed office is a logistics note in the row, never a moved deadline.
 
 - **Deadline reminders** (Chris, Dec 3, 2026: "we still want TC commenting and responding and taking care of the transaction, but we don't
   need to remind other people of their deadlines... other than reminding title, escrow, and lender that we have a closing date"):

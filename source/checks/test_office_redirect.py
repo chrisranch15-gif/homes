@@ -4,8 +4,9 @@ office.ranchpnw.com that forgets the old Office's keys on this site. This checks
   2. holds no key, Sheet ID or engine URL,
   3. covers every storage name the built Office uses (read from an inject_sites.py build, so a new key can't be missed),
   4. in a real browser: with no unsent work it removes only the Office's keys (listing-page, portal and Desk keys stay) and
-     lands on office.ranchpnw.com with the #hash kept; with unsent clears or drafts it clears nothing and shows them, on this
-     device only, until he taps "clear and continue".
+     lands on office.ranchpnw.com with the #hash kept; with unsent clears or drafts, or storage it can't read, it clears
+     nothing, writes nothing, shows none of the content and stays put with a plain link. (A write from another tab while it
+     runs can't lose work: that path never deletes anything.)
 Usage: python3 source/checks/test_office_redirect.py [--ship]"""
 import json, os, re, subprocess, sys, tempfile
 R = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
@@ -36,13 +37,14 @@ for pat, what in [(r'script\.google(usercontent)?\.com|/macros/s/|AKfyc', 'engin
     check(not re.search(pat, page), 'no ' + what)
 check('https://office.ranchpnw.com/' in page and 'location.replace' in page and 'location.hash' in page, 'redirects to office.ranchpnw.com, keeping the #hash')
 check(re.search(r'<a [^>]*href="https://office\.ranchpnw\.com/"', page) is not None, 'visible plain link fallback')
+check(not re.search(r'<button|<textarea|<input|\.value\b|textContent|innerText', page), 'no button, box or text copied from storage onto the page')
 
 # 3. every storage name the built Office uses (source/office/index.html plus what inject_sites.py adds: records.js,
 #    improve.js, social.js) is either cleared, or is work not yet sent and kept on purpose
 exact = re.findall(r"'([^']+)'", re.search(r'var EXACT = \[([^\]]*)\]', page).group(1))
 prefix = re.findall(r"'([^']+)'", re.search(r'var PREFIX = \[([^\]]*)\]', page).group(1))
 cleared = lambda n: n in exact or any(n.startswith(x) for x in prefix)
-WORK = ['ranch.doneq', 'ranch.doneq.bad', 'ranch.doneq.op.', 'ranch.draft.']   # unsent clears and drafts: shown before they are cleared
+WORK = ['ranch.doneq', 'ranch.doneq.bad', 'ranch.doneq.op.', 'ranch.draft.']   # unsent clears and drafts: never shown, never deleted here
 check(re.findall(r"'([^']+)'", re.search(r'var WORK = \[([^\]]*)\], WORKP = \[([^\]]*)\]', page).group(0)) == WORK, 'the page knows the unsent-work names')
 fd, tmp = tempfile.mkstemp(suffix='.html'); os.close(fd)
 subprocess.run([sys.executable, os.path.join(R, 'source/office/inject_sites.py'), os.path.join(R, 'source/office/index.html'),
@@ -64,7 +66,7 @@ names |= {'ranch.' + m + '.' for m in re.findall(r"function draftKey\(.*?return 
 check(len(names) >= 15 and {'ranch.officeKey', 'ranch.socdrafts', 'ranch.socsched', 'imp:', 'ranch.doneq.op.', 'ranch.draft.'} <= names,
       'found the built Office storage names (%d)' % len(names))
 miss = sorted(n for n in names if not cleared(n) and n not in WORK)
-check(not miss, 'redirect clears every Office name (unsent work after it is shown)' + (' (missing: %s)' % ', '.join(miss) if miss else ''))
+check(not miss, 'redirect clears every Office name (unsent work only when empty)' + (' (missing: %s)' % ', '.join(miss) if miss else ''))
 hit = sorted(n for n in WORK if cleared(n) or cleared(n + 'x'))
 check(not hit, 'unsent work (ranch.doneq, ranch.doneq.bad, ranch.doneq.op.*, ranch.draft.*) is never cleared unseen' + (' (would clear: %s)' % ', '.join(hit) if hit else ''))
 check(not re.search(r'sessionStorage|indexedDB|document\.cookie|caches\.', build), 'the built Office keeps nothing outside localStorage')
@@ -87,6 +89,8 @@ def seed(extra): return '<script>%s;sessionStorage.setItem("ranch.by","x")</scri
 SEED = {}
 def serve(route):
     u = route.request.url
+    if u.startswith('https://homes.ranchpnw.com/office/?blocked'):   # a browser that refuses storage: reading it throws
+        return route.fulfill(status=200, content_type='text/html', body=page.replace('<head>', '<head><script>Object.defineProperty(window, "localStorage", { get() { throw new Error("blocked"); } })</script>', 1))
     if u.startswith('https://homes.ranchpnw.com/office/'): return route.fulfill(status=200, content_type='text/html', body=page)
     if u.startswith('https://homes.ranchpnw.com/seed'): return route.fulfill(status=200, content_type='text/html', body=seed(SEED))
     if u.startswith('https://homes.ranchpnw.com/'): return route.fulfill(status=200, content_type='text/html', body='<p>listing</p>')
@@ -107,18 +111,18 @@ with sync_playwright() as p:
     check(l == sorted(KEEP), 'no unsent work: Office keys and empty work removed, listing-page, portal and Desk keys kept (%s)' % ', '.join(l))
     pg2 = ctx.new_page(); pg2.goto('https://homes.ranchpnw.com/office/'); pg2.wait_for_url('https://office.ranchpnw.com/**', timeout=5000)
     check(pg2.url == 'https://office.ranchpnw.com/', 'no hash: lands on https://office.ranchpnw.com/'); ctx.close()
-    # unsent work: shown on this device, nothing cleared, no redirect
-    ctx, pg = fresh(WORK_ITEMS)
-    pg.goto('https://homes.ranchpnw.com/office/#listing=19917'); pg.wait_for_timeout(1500)
-    check(pg.url.startswith('https://homes.ranchpnw.com/office/'), 'unsent work: stays on the page (%s)' % pg.url)
-    msg, clr, boxes = pg.inner_text('#msg'), pg.inner_text('#clr'), pg.eval_on_selector_all('textarea', 'a => a.map(x => [x.value, x.readOnly])')
-    check('has 2 unsent items' in msg and '1 pending clear' in clr and 'mark them again' in clr, 'unsent work: says 2 unsent items and 1 pending clear')
-    check(boxes == [['Inspection\n\n' + DRAFT, True]] and pg.locator('b').count() == 0, 'unsent work: draft text shown as plain text in a read-only box')
-    check(left(ctx) == sorted(OFFICE_KEYS + KEEP + list(WORK_ITEMS)), 'unsent work: nothing cleared before the tap')
-    pg.click('#done'); pg.wait_for_url('https://office.ranchpnw.com/**', timeout=5000)
-    check(pg.url == 'https://office.ranchpnw.com/#listing=19917', 'after the tap: lands on office.ranchpnw.com with the #hash')
-    l = left(ctx)
-    check(l == sorted(KEEP), 'after the tap: Office keys and the unsent work cleared, other keys kept (%s)' % ', '.join(l)); ctx.close()
+    # unsent work, or storage it can't read: nothing cleared, nothing shown, no redirect
+    HELD = 'This old copy of the Office has unsent work saved on this device. Nothing has been deleted.'
+    for name, extra, url in [('unsent draft', {'ranch.draft.19917.tehaleh.seller': WORK_ITEMS['ranch.draft.19917.tehaleh.seller']}, '/office/#listing=19917'),
+                             ('queued clear', {'ranch.doneq.op.x1': WORK_ITEMS['ranch.doneq.op.x1']}, '/office/#listing=19917'),
+                             ('unreadable storage (no work in it)', {}, '/office/?blocked#listing=19917')]:
+        ctx, pg = fresh(extra)
+        pg.goto('https://homes.ranchpnw.com' + url); pg.wait_for_timeout(1500)
+        body = pg.inner_text('body'); html = pg.content()
+        check(pg.url.startswith('https://homes.ranchpnw.com/office/'), name + ': stays on the page, no redirect (%s)' % pg.url)
+        check(HELD in body and 'tell Claude' in body and pg.locator('a[href="https://office.ranchpnw.com/"]').count() >= 1, name + ': says work is saved and nothing deleted, with a plain link')
+        check('Inspection' not in html and 'Friday' not in html and 'm1' not in body, name + ': none of the work is shown')
+        check(left(ctx) == sorted(OFFICE_KEYS + KEEP + list(extra)), name + ': nothing cleared, the key stays with the work'); ctx.close()
     check(not errs, 'no page errors' + (': ' + '; '.join(errs) if errs else ''))
     b.close()
 print('PASS: homes.ranchpnw.com/office is only a redirect' if not bad else 'FAIL: %d check(s)' % len(bad))

@@ -13,53 +13,44 @@
 @media (prefers-color-scheme: dark) { :root { --ink: #EDEAE4; --ground: #16191B; --link: #9CC7E0; } }
 body { margin: 0; padding: 48px 16px; background: var(--ground); color: var(--ink); font: 17px/1.5 system-ui, -apple-system, sans-serif; text-align: center; }
 a { color: var(--link); }
-#held { max-width: 640px; margin: 0 auto; text-align: left; }
-textarea { box-sizing: border-box; width: 100%; min-height: 140px; margin: 0 0 16px; font: 15px/1.4 system-ui, sans-serif; }
-button { font: inherit; padding: 10px 16px; }
+#held { max-width: 640px; margin: 0 auto; }
 </style>
 </head>
 <body>
-<p>The Office has moved to <a id="go" href="https://office.ranchpnw.com/">office.ranchpnw.com</a>.</p>
-<section id="held" hidden>
-<p id="msg"></p>
-<p id="clr" hidden></p>
-<div id="drafts"></div>
-<button id="done" type="button">I've copied what I need – clear and continue</button>
-</section>
+<p id="moved">The Office has moved to <a id="go" href="https://office.ranchpnw.com/">office.ranchpnw.com</a>.</p>
+<p id="held" hidden>This old copy of the Office has unsent work saved on this device. Nothing has been deleted. Open
+<a href="https://office.ranchpnw.com/">office.ranchpnw.com</a> to keep working, and tell Claude so it can recover these items with you.</p>
 <script>
 (function () {
   // The old Office copy's keys on this site. Listing-page and portal keys also start "ranch." (ranch.v, ranch.seller.code,
-  // ranch.buyer.code, ranch.prepopen, ranch.by), so only the Office's own names go. WORK is unsent work: if any has
-  // something in it, nothing is cleared until he has seen it here (on this device only, no network) and taps the button.
+  // ranch.buyer.code, ranch.prepopen, ranch.by), so only the Office's own names go. Unsent work (queued clears, drafts with
+  // text) is never shown and never deleted here: if any is on this device, or storage can't be read, nothing is cleared,
+  // nothing is written and the page stays put (recovered by hand with Chris). The stored key stays with the work.
   var EXACT = ['ranch.officeKey', 'ranch.sheet', 'ranch.inbox', 'ranch.bounces', 'ranch.theme', 'ranch.done', 'ranch.socdrafts', 'ranch.socsched'];
   var PREFIX = ['ranch.done.', 'ranch.photosend.', 'imp:'];
   var WORK = ['ranch.doneq', 'ranch.doneq.bad'], WORKP = ['ranch.doneq.op.', 'ranch.draft.'];
-  var GO = 'https://office.ranchpnw.com/' + window.location.hash, $ = function (id) { return document.getElementById(id); };
-  $('go').href = GO;
-  function keys() { var out = []; try { for (var i = 0; i < localStorage.length; i++) out.push(localStorage.key(i)); } catch (e) { } return out; }
-  function get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  var GO = 'https://office.ranchpnw.com/' + window.location.hash;
+  document.getElementById('go').href = GO;
   function starts(k, list) { for (var j = 0; j < list.length; j++) if (k.indexOf(list[j]) === 0) return true; return false; }
-  function go() {
-    keys().forEach(function (k) { if (k && (EXACT.indexOf(k) >= 0 || WORK.indexOf(k) >= 0 || starts(k, PREFIX) || starts(k, WORKP))) try { localStorage.removeItem(k); } catch (e) { } });
-    window.location.replace(GO);
+  function work(k, v) {   // true: unsent work, or something that can't be read as empty
+    var d = null; if (!v || !v.trim()) return false;
+    try { d = JSON.parse(v); } catch (e) { return true; }
+    if (k.indexOf('ranch.draft.') === 0) { if (!d || typeof d !== 'object') return true;
+      return ['subject', 'body', 'note', 'answer'].some(function (f) { return typeof d[f] === 'string' && d[f].trim() !== ''; }); }
+    return !(Array.isArray(d) && !d.length);
   }
-  var drafts = [], clears = 0;
-  keys().forEach(function (k) {
-    if (!k) return; var v = get(k), d = null;
-    if (k.indexOf('ranch.draft.') === 0) {
-      try { d = JSON.parse(v); } catch (e) { d = { body: v }; }
-      var t = ['subject', 'body', 'note', 'answer'].map(function (f) { return d && typeof d[f] === 'string' ? d[f].trim() : ''; }).filter(Boolean).join('\n\n');
-      if (t) drafts.push(t);
-    } else if (k.indexOf('ranch.doneq.op.') === 0) { if (v.trim()) clears++; }
-    else if (WORK.indexOf(k) >= 0) { try { d = JSON.parse(v); } catch (e) { } clears += Array.isArray(d) ? d.length : (v.trim() ? 1 : 0); }
-  });
-  var n = drafts.length + clears;
-  if (!n) return go();
-  $('msg').textContent = 'This old copy of the Office has ' + n + ' unsent item' + (n === 1 ? '' : 's') + '. Copy anything you need, then continue to office.ranchpnw.com.';
-  if (clears) { $('clr').hidden = false; $('clr').textContent = clears + ' pending clear' + (clears === 1 ? '' : 's') + ': these were marking items done; open office.ranchpnw.com and mark them again.'; }
-  drafts.forEach(function (t) { var a = document.createElement('textarea'); a.readOnly = true; a.textContent = t; $('drafts').appendChild(a); });
-  $('done').onclick = go;
-  $('held').hidden = false;
+  var gone = [], pending = false;
+  try {
+    var s = window.localStorage;
+    for (var i = 0; i < s.length; i++) {
+      var k = s.key(i); if (!k) continue;
+      if (WORK.indexOf(k) >= 0 || starts(k, WORKP)) { if (work(k, s.getItem(k))) pending = true; else gone.push(k); }
+      else if (EXACT.indexOf(k) >= 0 || starts(k, PREFIX)) gone.push(k);
+    }
+  } catch (e) { pending = true; }   // unreadable storage: fail closed
+  if (pending) { document.getElementById('held').hidden = false; document.getElementById('moved').hidden = true; return; }
+  try { for (var g = 0; g < gone.length; g++) s.removeItem(gone[g]); } catch (e) { }
+  window.location.replace(GO);
 })();
 </script>
 </body>

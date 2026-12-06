@@ -524,11 +524,13 @@ async function loadInbox() {
     S.err.inbox = '';
     const seen = {}, th = [];
     [p2, p1].forEach(p => ((p && p.threads) || []).forEach(t => { if (seen[t.id]) return; seen[t.id] = 1;
-      const m = (t.messages || []).slice(-1)[0] || {}; if (!m.id) return;
-      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 0, url: t.viewUrl || m.viewUrl, replied: false }); const row = th[th.length - 1];
-      // every message the summary carries, by date; his last word is settled only by the whole thread (a one-message thread is whole):
-      // until a read confirms it the row stays open (Codex @ 8cdcafc: a summary can be out of order or leave out a newer message)
-      if (lastWord(t.messages, ME.test, INBOX_AUTO).answered) { if (row.count === 1 && t.messages.length === 1) row.replied = true; else row.ownerLast = true; } }));
+      const last = (t.messages || []).slice(-1)[0] || {}; if (!last.id) return;
+      // every message the summary carries, by date: the row and the reply point at the newest message a person wrote, wherever it sits
+      // in the summary (Codex @ 28787e0); his last word is settled only by the whole thread (a one-message thread is whole), so until
+      // a read confirms it the row stays open (Codex @ 8cdcafc: a summary can be out of order or leave out a newer message)
+      const w = lastWord(t.messages, ME.test, INBOX_AUTO), m = (w.theirs && w.theirs.id) ? w.theirs : last;
+      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || last.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 0, url: t.viewUrl || m.viewUrl || last.viewUrl, replied: false }); const row = th[th.length - 1];
+      if (w.answered) { if (row.count === 1 && t.messages.length === 1) row.replied = true; else row.ownerLast = true; } }));
     // threads Chris has answered since their last incoming message
     const sent = {}; ((sp && sp.threads) || []).forEach(t => { const ds = (t.messages || []).map(m => Date.parse(m.date)).filter(n => !isNaN(n)); sent[t.id] = ds.length ? Math.max(...ds) : Infinity; });
     th.forEach(t => { if (t.id in sent) { const got = Date.parse(t.date); if (isNaN(got) || sent[t.id] >= got) t.answered = true; } });
@@ -1754,9 +1756,10 @@ function replySheet(m) {
     if (/\[\s*chris\b/i.test(body)) return toast('Fill in the [Chris …] spot first.');
     const b = f.querySelector('[type=submit]'); b.disabled = true; b.textContent = 'Saving…';
     try {
-      // every time: the newest message a person wrote must still be the one this composer shows, or nothing is drafted
-      const g = await tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'MINIMAL' }), hs = ((g && g.messages) || []).filter(x => !INBOX_AUTO.test(x.sender || '') && !ME.test(x.sender || ''));
-      const last = hs[hs.length - 1]; if (!last || !last.id) throw new Error('there’s no message from a person to reply to here. Open it in Gmail');
+      // every time: a fresh read of the whole thread; the newest message a person wrote (by date) must still be the one this composer
+      // shows, or nothing is drafted. A read that fails never falls back to the row's message.
+      let g; try { g = await tool('Gmail', 'get_thread', { threadId: m.id, messageFormat: 'MINIMAL' }); } catch (e) { throw new Error('I couldn’t find the latest message in this thread. Open it in Gmail'); }
+      const last = lastWord((g && g.messages) || [], x => ME.test(x), INBOX_AUTO).theirs; if (!last || !last.id) throw new Error('there’s no message from a person to reply to here. Open it in Gmail');
       if (last.id !== snap.msgId) { const was = addr(snap.from), now = last.sender || snap.from; snap.msgId = last.id; snap.from = now; m.msgId = last.id; m.from = now; m.target = 1;
         const h = $('#rfrom'); if (h) h.textContent = now;
         throw new Error((addr(now) !== was ? 'the last person who wrote is now ' : 'there’s a newer message from ') + nm(now) + '. Read it and tap again'); }

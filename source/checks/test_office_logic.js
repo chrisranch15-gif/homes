@@ -518,12 +518,16 @@ const inboxTests = (async () => {
     const sum = (id, n, ms) => ({ id, messageCount: n, viewUrl: '', messages: ms }), shown = t => !t.replied && t.urgency !== 'fyi';
     S1 = await run({ inbox: [sum('rv', 2, [msg('rv1', P, 14), msg('rv2', C, 13)])], deal: [], sent: [], threads: {} });
     check('inbox: a reversed-order summary (his reply older than the question) is not "replied"', [!!S1.inbox[0].replied, shown(S1.inbox[0])], [false, true]);
+    check('inbox: reversed summary, no sent match: the row and reply target are the newest incoming message', [S1.inbox[0].msgId, S1.inbox[0].from, S1.inbox[0].date], ['rv1', P, '2026-12-04T14:00:00Z']);
+    S1 = await run({ inbox: [sum('fr', 3, [msg('fr1', P, 14), msg('fr2', C, 13)])], deal: [], sent: [{ id: 'fr', messageCount: 3, messages: [msg('fr2', C, 13)] }], readFail: { fr: 1 }, threads: {} });
+    check('inbox: reversed summary, failed read: still the newest incoming message, open and flagged', [S1.inbox[0].msgId, S1.inbox[0].from, !!S1.inbox[0].replied, shown(S1.inbox[0])], ['fr1', P, false, true]);
     S1 = await run({ inbox: [sum('ic', 3, [msg('ic1', P, 10), msg('ic2', C, 13)])], deal: [], sent: [], threads: { ic: { messages: [msg('ic1', P, 10), msg('ic2', C, 13), msg('ic3', P, 14)] } } });
     check('inbox: an incomplete summary ending with his reply is read; a newer question in the thread stays open, reply aimed at it', [!!S1.inbox[0].replied, S1.inbox[0].msgId, shown(S1.inbox[0])], [false, 'ic3', true]);
     S1 = await run({ inbox: [sum('ok', 3, [msg('ok1', P, 10), msg('ok2', C, 13)])], deal: [], sent: [], threads: { ok: { messages: [msg('ok0', P, 9), msg('ok1', P, 10), msg('ok2', C, 13)] } } });
     check('inbox: his last word, confirmed by the whole thread, is folded as replied', !!S1.inbox[0].replied, true);
     S1 = await run({ inbox: [sum('rf', 3, [msg('rf1', P, 10), msg('rf2', C, 13)])], deal: [], sent: [], readFail: { rf: 1 }, threads: {} });
     check('inbox: his last word in the summary with a failed read stays open, flagged unsure', [!!S1.inbox[0].replied, !!S1.inbox[0].unsure, shown(S1.inbox[0])], [false, true, true]);
+    check('inbox: …and its reply target is the person\u2019s message, never his own', [S1.inbox[0].msgId, S1.inbox[0].from], ['rf1', P]);
     const cap = Array.from({ length: 16 }, (_, i) => sum('cp' + i, 2, [msg('cp' + i + 'a', P, 10), msg('cp' + i + 'b', C, 13)]));
     S1 = await run({ inbox: cap, deal: [], sent: [], threads: {} });
     check('inbox: over the read cap, his summary last word stays open, flagged unsure', [S1.inbox.filter(t => t.replied).length, S1.inbox.filter(t => shown(t) && t.unsure).length], [0, 16]);
@@ -544,7 +548,7 @@ const inboxTests = (async () => {
   check('inbox: the error shows even over an older list', /const warn = S\.err\.inbox \?/.test(grab('inboxHtml')), true);
   // the reply composer, driven for real against a pretend Gmail (Codex P1s @ 0b86616 and 4e7b537): it only saves drafts; sending is in Gmail
   {
-    const RS = new Function('sheet', '$', 'tool', 'mail', 'markDone', 'render', 'close', 'toast', 'esc', 'INBOX_AUTO', 'ME', grab('replySheet') + '; return replySheet;');
+    const RS = new Function('sheet', '$', 'tool', 'mail', 'markDone', 'render', 'close', 'toast', 'esc', 'INBOX_AUTO', 'ME', grab('lastWord') + grab('replySheet') + '; return replySheet;');
     const open = (m, gm) => {
       const log = { drafts: [], tools: [], toasts: [], sheets: [] }, save = { disabled: false, textContent: '' }, ta = { value: 'Thanks, Pat. Tuesday works.', defaultValue: '' }, el = { '#rfrom': { textContent: '' } };
       const form = { body: ta, querySelector: () => save }; el['#replyf'] = form;
@@ -570,6 +574,13 @@ const inboxTests = (async () => {
     g = { thread: [{ sender: A.sender }] }; c = open({ id: 't1', subject: 'Re', msgId: 'a1', from: A.sender, target: 1 }, g);
     await c.save(); await c.tick();
     check('reply: a message with no id is never treated as confirmed', c.log.drafts, []);
+    // a fresh read every time, by date (Codex @ 28787e0): a newer message listed earlier still wins; a failed read drafts nothing
+    g = { thread: [{ id: 'n2', sender: B.sender, date: '2026-12-04T14:00:00Z' }, { id: 'n1', sender: A.sender, date: '2026-12-04T10:00:00Z' }] }; c = open({ id: 't1', subject: 'Re', msgId: 'n1', from: A.sender }, g);
+    await c.save(); await c.tick();
+    check('reply: the newest message by date is the target, not the last one listed', [c.log.drafts, /Lou/.test(c.log.toasts.pop()), c.el['#rfrom'].textContent], [[], true, B.sender]);
+    g = { get thread() { throw new Error('down'); } }; c = open({ id: 't1', subject: 'Re', msgId: 'a1', from: A.sender }, g);
+    await c.save(); await c.tick();
+    check('reply: a failed read says it can\u2019t find the latest message and drafts nothing', [c.log.drafts, /couldn.t find the latest message/.test(c.log.toasts.pop() || '')], [[], true]);
     check('reply: the source has no send call left', /send_message|how === 'send'/.test(grab('replySheet')), false);
   }
 

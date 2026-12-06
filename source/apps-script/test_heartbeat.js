@@ -72,10 +72,23 @@ function fresh() {
   let asked = 0; E.ctx.engineProblem_ = () => { asked++; return 'x'; };
   const a = E.post({ type: 'check', rows: [] }), b = E.post({ type: 'check', rows: [['x', 'https://evil.example/', 'OK', '']] });
   check('empty and invalid posts: no engine check, no engine field, nothing written', [asked, a.engine, b.engine, a.saved, b.saved, !!book.getSheetByName('Checks') && book.getSheetByName('Checks').getLastRow() > 1], [0, undefined, undefined, 0, 0, false]); }
-{ const { E, run, checkPost, engineRows, age } = fresh();   // the flood guard still answers with the engine state
-  run(); age(120); E.cache.set('checkRows', { v: '999', exp: Date.now() + 3600000 });
-  const r = checkPost();
-  check('flood guard: nothing saved, but the reply still says stale', [r.saved, r.engine, engineRows().length], [0, 'stale', 0]); }
+{ const { E, book, run, engineRows, age } = fresh();   // an adversarial flood of valid rows: once the guard trips, no Sheet read at all
+  run(); age(120);
+  const sixty = Array.from({ length: 60 }, (_, i) => ['Homes', 'https://homes.ranchpnw.com/' + i, 'OK', 'Loads']);
+  let asked = 0, reads = 0; const realProblem = E.ctx.engineProblem_; E.ctx.engineProblem_ = () => { asked++; return realProblem(); };
+  const replies = []; for (let i = 0; i < 6; i++) replies.push(E.post({ type: 'check', rows: sixty }));
+  check('flood: posts until the guard trips are saved and say stale', replies.map(r => [r.saved, r.engine]),
+    [[61, 'stale'], [60, 'stale'], [60, 'stale'], [60, 'stale'], [60, 'stale'], [60, 'stale']]);
+  const before = asked; book.getSheetByName = n => { reads++; return null; };
+  const t = E.post({ type: 'check', rows: sixty }), t2 = E.post({ type: 'check', rows: sixty });
+  check('flood: once the guard trips, no engine check and no Sheet read', [asked - before, reads], [0, 0]);
+  check('flood: the throttled reply has no engine field', [t, t2], [{ ok: true, saved: 0 }, { ok: true, saved: 0 }]);
+  delete book.getSheetByName;   // back to the simulator's own
+  check('flood: still only one Engine row in Checks', engineRows().length, 1); }
+{ const { E, run } = fresh();   // the reply is one coarse word, never the error text
+  run(); E.ctx.engineProblem_ = () => { throw new Error('secret detail 4242 Practice Ln'); };
+  const r = E.post({ type: 'check', rows: [['Homes', 'https://homes.ranchpnw.com/', 'OK', 'Loads']] });
+  check('an unreadable heartbeat: the reply is just ok/saved/engine:unknown', r, { ok: true, saved: 1, engine: 'unknown' }); }
 { const { E, run, checkPost } = fresh();
   run(); E.ctx.engineProblem_ = () => { throw new Error('Sheets is busy'); };
   const r = checkPost();

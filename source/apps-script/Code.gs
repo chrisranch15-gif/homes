@@ -93,9 +93,9 @@ function doPost_(e) {
     const ok = /^https:\/\/(homes\.ranchpnw\.com|gotehaleh\.com|live\.ranchpnw\.com|script\.google\.com)\//;
     const rows = (Array.isArray(d.rows) ? d.rows : []).slice(0, 60).filter(r => Array.isArray(r) && ok.test(String(r[1])))
       .map(r => [Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), clean_(r[0], 60), clean_(r[1], 200), /^ok$/i.test(r[2]) ? 'OK' : 'Problem', clean_(r[3], 200)]);
-    let engine, why = '';   // A5: the web app answers even when the 15-minute timer has stopped, so the nightly check can see a stale heartbeat
+    { const c = CacheService.getScriptCache(), n = Number(c.get('checkRows') || 0); if (n > 300) return out_({ ok: true, saved: 0 }); c.put('checkRows', String(n + rows.length), 3600); }   // a flood can't fill the Checks tab (or make the engine read the Sheet)
+    let engine, why = '';   // A5: the web app answers even when the 15-minute timer has stopped, so the nightly check can see a stale heartbeat. The reply is one word, never the detail
     if (rows.length) { try { why = engineProblem_(); engine = why ? 'stale' : 'ok'; } catch (e) { engine = 'unknown'; console.log('engine heartbeat check: ' + e); } }   // an empty post never opens the Sheet
-    { const c = CacheService.getScriptCache(), n = Number(c.get('checkRows') || 0); if (n > 300) return out_({ ok: true, saved: 0, engine: engine }); c.put('checkRows', String(n + rows.length), 3600); }   // a flood can't fill the Checks tab
     if (why) { const c = CacheService.getScriptCache(); if (!c.get('engineFlagged')) { c.put('engineFlagged', '1', 21600); rows.push([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), 'Engine', '', 'Problem', clean_(why, 200)]); } }   // one Checks row per 6 hours (the cache's longest hold), however often this is called
     if (rows.length) { const sh = tab_('Checks', ['When', 'Site', 'URL', 'Result', 'Detail']); sh.getRange(sh.getLastRow() + 1, 1, rows.length, 5).setValues(rows); }
     return out_({ ok: true, saved: rows.length, engine: engine });

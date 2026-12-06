@@ -20,14 +20,24 @@ for c in json.load(open(os.path.join(HERE, 'checks.json'))):
         rows.append([c['site'], c['url'], 'Problem', f'Did not load: {e}'[:190]])
 print(json.dumps(rows, indent=1))
 req = urllib.request.Request(API, data=json.dumps({'type': 'check', 'rows': rows}).encode(), headers={'Content-Type': 'text/plain;charset=utf-8'})
-reply = urllib.request.urlopen(req, timeout=60).read().decode()
+try: reply = urllib.request.urlopen(req, timeout=60).read().decode()
+except Exception as e: reply = f'(no reply: {e})'
 print(reply[:200])
-# A5: the engine answers with its own 15-minute heartbeat (no key needed; it writes the detail to the Checks tab itself)
+# A5: the engine answers with one word about its own 15-minute heartbeat (no key needed; it writes the detail to the Checks tab itself)
 try: answer = json.loads(reply)
 except Exception: answer = None
 engine = answer.get('engine') if isinstance(answer, dict) else None
-if isinstance(answer, dict) and answer.get('ok') and engine in ('unknown', None):
-    print('::warning::The engine did not report its 15-minute heartbeat (an older engine version, or the Heartbeats tab could not be read).')
-if engine == 'stale':
-    print('::error::The engine\'s 15-minute watch has stopped or is failing (Heartbeats tab, "Engine (watch)"). Details are in the Checks tab.')
+if not isinstance(answer, dict) or answer.get('ok') is not True:
+    problem = 'The engine did not answer the nightly check (no reply, not JSON, or ok:false). It may be down or mid-deploy.'
+elif engine is None:
+    problem = None
+    print('::warning::The engine did not report its 15-minute heartbeat (an engine version from before A5).')
+elif engine == 'stale':
+    problem = 'The engine\'s 15-minute watch has stopped or is failing (Heartbeats tab, "Engine (watch)"). Details are in the Checks tab.'
+elif engine != 'ok':
+    problem = 'The engine could not read its own heartbeat (Heartbeats tab, "Engine (watch)").'
+else:
+    problem = None
+if problem:
+    print('::error::' + problem)
     raise SystemExit(1)

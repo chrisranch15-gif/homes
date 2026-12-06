@@ -102,7 +102,7 @@ function fresh(opts) {
 const mk = (sp, i) => { const order = sp.kind === 'order', ready = sp.kind === 'ready', day = sp.day || 'December 19';
   return { getId: () => sp.id || 'm' + i, getSubject: () => order ? 'Thank you for your order! Order #' + (sp.order || '555') : ready ? sp.addr + ' is ready!' : 'Appointment Confirmation for ' + sp.addr,
     getPlainBody: () => order ? 'PROJECT DETAILS Pat pat@x.invalid ' + sp.addr + ' Packages Signature $400.00 TOTAL $400.00' : 'Appointment Date & Time Saturday, ' + day + ', 2026 @ 10:00 am' + (sp.body ? ' ' + sp.body : ''),
-    getBody: () => ready || order ? 'https://x.invalid/d/' + (sp.d || 'A').repeat(32) : '', getDate: () => new Date(Date.parse('2026-11-20T10:00:00-08:00') + i * 3600e3) }; };
+    getBody: () => sp.nolink ? '' : ready || order ? 'https://x.invalid/d/' + (sp.d || 'A').repeat(32) : '', getDate: () => new Date(Date.parse('2026-11-20T10:00:00-08:00') + i * 3600e3) }; };
 const PAGE = '"nMediaTypeID":1,"sMediaName":"Front","sOrigMediaKey":"k1","sExtension":"jpg"} {"nMediaTypeID":1,"sMediaName":"Kitchen","sOrigMediaKey":"k2","sExtension":"jpg"}';   // a pretend delivery page with two photos
 const runs = (o, specs, between) => {   // syncPhotos on a fresh Sheet, once per batch of Rainier emails (a batch repeats what earlier runs read: each sync reads 45 days)
   const f = fresh(Object.assign({ appt: '' }, o)), props = { SHEET_ID: 'P', OFFICE_KEY: KEY }, batches = Array.isArray(specs[0]) ? specs : [specs];
@@ -234,7 +234,7 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   check('syncPhotos: a cancellation stays through a sync that reads two older orders again', [c.f.book.getSheetByName('Photo shoots').getDataRange().getValues()[1][2], c.read], ['Cancelled', '']); }
 { const seq = [{ kind: 'ready', addr: '4242 Practice Ln E, Tacoma' }, { kind: 'order', addr: '4242 Practice Ln W, Bonney Lake, WA 98391' }];
   const r = runs({ at: '4242 Practice Ln, Bonney Lake', city: 'Bonney Lake', appt: appt('December 12') }, [seq]);
-  check('syncPhotos: another home’s "ready" email doesn’t change which street the row is (and the new order needs the city again)', [r.appt, r.city], [appt('December 12'), '']); }
+  check('syncPhotos: another home’s "ready" email doesn’t change which street the row is; an order for "Ln W" on a row written "Ln" is another home (round 10: nothing proves it’s this one)', [r.appt, r.city, r.f.book.getSheetByName('Photo shoots').getDataRange().getValues()[1][1]], ['', '', '4242 Practice Ln W, Bonney Lake, WA 98391']); }
 { const E = loadEngine({ books: { P: new Book('P', F.data()) }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' }), same = (a, b) => E.call('photoSameStreet_', E.call('photoStreet_', a), E.call('photoStreet_', b));
   check('photoSameStreet_: one direction left out (leading, trailing, before a unit) is the same street; a unit or another direction never is', [same('4242 E Practice Ln', '4242 Practice Ln'), same('4242 Practice Ln E, Unit 2', '4242 Practice Ln, Unit 2'), same('4242 Practice Ln', '4242 Practice Ln E'), same('4242 Practice Ln E', '4242 Practice Ln W'), same('100 Main St', '100 Main St, Unit 3'), same('4242 Practice Ln E #2', '4242 Practice Ln #3')], [true, true, true, false, false, false]); }
 // Round 7: Chris's city belongs to one booking (column N), never to the time; photos only ever next to their own home
@@ -375,6 +375,37 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   { const OLDL = 'https://view.rainierrephoto.com/d/' + 'C'.repeat(32), f = fresh({ at: F.HOME, city: '', appt: '', status: 'Ready', order: '555', page: OLDL, photos: 1, pics: [['4242 practice ln', F.HOME, 1, 'Unknown photo', 'https://media.invalid/u.jpg']] }), E = engineFor(f, [{ kind: 'order', addr: F.HOME + ', Tacoma, WA 98402', order: '555', d: 'B' }]); E.call('syncPhotos');
     const r = tab(f, 'Photo shoots')[1], keyed = tab(f, 'Shoot photos').slice(1).filter(p => p[0] === '4242 practice ln');
     check('round 9: a city-less row with photos, then an order with the same number but another delivery link names a city: those photos aren’t ruled its own (set aside), the link is the order’s', [r[8], r[9], keyed.length], ['https://view.rainierrephoto.com/d/' + 'B'.repeat(32), '', 0]); }
+  // Round 10: a street written with or without its direction is this home only when its order proves it (the same order number, or a delivery link the row already has)
+  { const SHORT = '4242 Practice Ln, Bonney Lake, WA 98391', start10 = { at: SHORT, city: 'Bonney Lake', status: 'Ready', ready: '2026-11-18', order: '555', page: OLD, photos: 3, pics: [1, 2, 3].map(i => ['4242 practice ln', SHORT, i, 'Short-street photo ' + i, 'https://media.invalid/s' + i + '.jpg']) };
+    const read10 = (f, E) => { const row = tab(f, 'Photo shoots')[1], keyed = tab(f, 'Shoot photos').slice(1).filter(p => p[0] === '4242 practice ln');
+      S.sheet = { shoots: tab(f, 'Photo shoots').slice(1), listings: tab(f, 'Listings').slice(1), sellers: tab(f, 'Sellers').slice(1) }; const sh = office.shootFor(F.HOME);
+      return { st: E.call('photoStreet_', row[1]), link: String(row[8] || ''), status: String(row[2] || ''), count: row[9], keyed: keyed.map(p => E.call('photoStreet_', p[1])), office: sh ? String(sh.page || '') : null }; };
+    const ok10 = (x, allowed, own) => !(Number(x.count) > 0 && x.keyed.length !== Number(x.count)) && x.keyed.every(k => k === x.st || (own && x.office === null && ['4242 practice ln', '4242 practice ln e'].includes(k)))   // the row's own proven photos may carry either spelling while the row is relabeled, unseen
+      && (x.st === '4242 practice ln' ? x.office === null && [OLD, ''].concat(own ? allowed : []).includes(x.link) : allowed.includes(x.link) && (x.office === null || x.office === x.link));
+    const sweep10 = (name, list, allowed, want, own) => {
+      const c0 = fresh(start10), E0 = engineFor(c0, list); E0.call('syncPhotos'); const clean = read10(c0, E0);
+      check(name + ': the clean run', [clean.st, clean.link, clean.status, clean.count, clean.keyed.length, clean.office], want);
+      let writes = 0; { const f = fresh(start10), E = engineFor(f, list), t = f.book._touch.bind(f.book); f.book._touch = (a, b) => { t(a, b); writes++; }; E.call('syncPhotos'); }
+      const bad = [];
+      for (let k = 1; k <= writes; k++) { const f = fresh(start10), E = engineFor(f, list), t = f.book._touch.bind(f.book); let w = 0;
+        f.book._touch = (a, b) => { t(a, b); const x = read10(f, E); if (!ok10(x, allowed, own)) bad.push('read after write ' + (w + 1) + ': ' + JSON.stringify(x)); if (++w === k) throw new Error('stopped'); };
+        try { E.call('syncPhotos'); } catch (e) { }
+        f.book._touch = t; const E2 = engineFor(f, list); E2.call('syncPhotos'); const x = read10(f, E2); if (JSON.stringify(x) !== JSON.stringify(clean)) bad.push('after write ' + k + ', the next sync ended at ' + JSON.stringify(x)); }
+      check(name + ': read after every one of its ' + writes + ' writes, and stopped after each then recovered: ' + (own ? 'nothing half-moved is ever shown' : 'the short street’s link, Ready and photos never show under "Ln E"'), bad.slice(0, 3), []); };
+    const E10 = F.HOME + ', Bonney Lake, WA 98391';
+    sweep10('round 10: a Ready row written "Ln", then another order for "Ln E" with no delivery link', [{ kind: 'order', addr: E10, order: '900', nolink: true }], [''], ['4242 practice ln e', '', 'Ordered', '', 0, '']);
+    sweep10('round 10: ...the same, with a new delivery link and its "ready" email', [{ kind: 'order', addr: E10, order: '900', d: 'B' }, { kind: 'ready', addr: F.HOME, d: 'B' }], ['', NEW], ['4242 practice ln e', NEW, 'Ready', 2, 2, NEW]);
+    sweep10('round 10: the row’s own order (the same number and delivery link) written with the direction: the same home, its link, Ready and photos stay, relabeled', [{ kind: 'order', addr: E10, order: '555' }], [OLD], ['4242 practice ln e', OLD, 'Ready', 3, 3, OLD], true);
+    sweep10('round 10: its own delivery link with another order number, written with the direction: the same home', [{ kind: 'order', addr: E10, order: '901' }], [OLD], ['4242 practice ln e', OLD, 'Ready', 3, 3, OLD], true);
+    sweep10('round 10: the row’s own order number with a new delivery link: the old delivery’s Ready, count and photos go first', [{ kind: 'order', addr: E10, order: '555', d: 'B' }, { kind: 'ready', addr: F.HOME, d: 'B' }], ['', NEW], ['4242 practice ln e', NEW, 'Ready', 2, 2, NEW], true);
+    { const f = fresh(start10), E = engineFor(f, [{ kind: 'order', addr: E10, order: '555', nolink: true }]); E.call('syncPhotos'); const x = read10(f, E);
+      check('round 10: the row’s own order number (its Order column), written with the direction and no link: the same home, its photos stay', [x.st, x.link, x.status, x.count], ['4242 practice ln e', OLD, 'Ready', 3]); }
+    { const f = fresh(Object.assign({}, start10, { order: 'R-9', n: 'o:555 a:' })), E = engineFor(f, [{ kind: 'order', addr: E10, order: '555', nolink: true }]); E.call('syncPhotos'); const x = read10(f, E);
+      check('round 10: the order number the row’s Booking names, written with the direction and no link: the same home, its photos stay', [x.st, x.link, x.status, x.count], ['4242 practice ln e', OLD, 'Ready', 3]); }
+    { const f = fresh(Object.assign({}, start10, { at: SHOOT_AT })), E = engineFor(f, [{ kind: 'order', addr: SHOOT_AT, order: '555' }, { kind: 'ready', addr: SHOOT_AT }]); E.call('syncPhotos'); const x = read10(f, E);
+      check('round 10: a row at "Ln E" whose photo list says "Ln": that list may be another home’s, so it’s set aside and the delivery listed again', [x.st, x.count, x.keyed.join('|')], ['4242 practice ln e', 2, '4242 practice ln e|4242 practice ln e']); }
+    { const f = fresh(start10), E = engineFor(f, [{ kind: 'ready', addr: F.HOME }, { kind: 'order', addr: E10, order: '555', d: 'B' }]); E.call('syncPhotos'); const x = read10(f, E);
+      check('round 10: the old delivery’s "ready" email, then a new delivery link on the row’s own order: the old Ready doesn’t come back', [x.st, x.link, x.status, x.count, x.keyed.length], ['4242 practice ln e', NEW, 'Ordered', '', 0]); } }
   { const inn = o => { const f = fresh(o), E = engineFor(f, []); E.call('ripple_'); f.book.getSheetByName('Photo shoots').getRange(2, 3).setValue('Ready'); E.call('ripple_'); return tab(f, 'What happened').some(r => /^Photos are in/.test(String(r[2]))); };
     check('round 9: ripple_ says "Photos are in" for the listing only from its own shoot, never another city’s or an unbound row under the key', [inn({}), inn({ at: F.HOME + ', Tacoma, WA 98402', city: 'Tacoma' }), inn({ at: F.HOME, city: '' })], [true, false, false]); }
   { const f = fresh({ at: F.HOME, city: '', appt: '', status: 'Cancelled', order: '555', pics: [] }), E = engineFor(f, [{ kind: 'order', addr: SHOOT_AT, order: '555' }]); E.call('syncPhotos'); const r = tab(f, 'Photo shoots')[1];

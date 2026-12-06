@@ -604,9 +604,9 @@ function syncPhotos_(ev) {
   ev.forEach(e => {
     const r0 = sv[(row[e.key] || 0) - 1]; let f = fin[e.key];
     if (!f) { const n0 = r0 ? norm(r0[13]) : '', p = /^o:(\S*) a:(\S*)$/.exec(n0) || [], h0 = r0 ? { st: photoStreet_(r0[1]), c: photoCity_(r0[1]) || photoCityName_(r0[12]) } : null;   // the home: its address's city first (City, M, is the booking's)
-      f = fin[e.key] = { h0, home: h0 && { st: h0.st, c: h0.c }, L: r0 ? norm(r0[11]) : '', L0: r0 ? norm(r0[11]) : '', M0: r0 ? String(r0[12] || '') : '', Lc: null, N0: n0, oid: p[1] || '', aid: p[2] || '', I0: r0 ? String(r0[8] || '') : '', addr: '', ready: null, D0: r0 ? String(r0[3] || '') : '', lastOrder: null, seg: 0, links: {}, nb: false, full: '', readies: [], med: !!(r0 && (String(r0[7] || '') || String(r0[8] || '') || String(r0[9] || ''))) }; }
+      f = fin[e.key] = { h0, home: h0 && { st: h0.st, c: h0.c }, L: r0 ? norm(r0[11]) : '', L0: r0 ? norm(r0[11]) : '', M0: r0 ? String(r0[12] || '') : '', Lc: null, N0: n0, oid: p[1] || '', aid: p[2] || '', aid0: p[2] || '', I0: r0 ? String(r0[8] || '') : '', addr: '', ready: null, D0: r0 ? String(r0[3] || '') : '', lastOrder: null, seg: 0, links: {}, nb: false, full: '', readies: [], med: !!(r0 && (String(r0[7] || '') || String(r0[8] || '') || String(r0[9] || ''))) }; }
     const st = photoStreet_(e.addr), c = photoCity_(e.addr), loose = f.home && photoSameStreet_(st, f.home.st);   // "4242 Practice Ln" may be "4242 Practice Ln E", or another home
-    const proven = e.kind === 'appt' ? !!(f.home && e.mid && e.mid === f.aid)   // a booking email: only the very one the row's Booking names
+    const proven = e.kind === 'appt' ? !!(f.home && (st.length < f.home.st.length || (!f.seg && e.mid && e.mid === f.aid0)))   // a booking email (it carries no photos): one writing the row's street shorter, or the one the row's Booking names
       : e.kind === 'order' && f.home && ((e.id ? !!(f.links[e.id] || (!f.seg && f.I0 === D(e.id)))   // an order with a delivery link: only a link this row already has
       : !!((f.oid && String(e.order) === f.oid) || (!f.seg && f.D0 && String(e.order) === f.D0)))   // one with no link: the order number the row already has
       || (!f.seg && !f.D0 && !f.lastOrder && !f.med && !listed[e.key]));   // or the first order for a row that holds only its booking (no order, link, photos or count yet): nothing of another home's can come with it
@@ -645,6 +645,8 @@ function syncPhotos_(ev) {
       const keepAll = !f.moved && f.mine0;   // the same home now naming its city, through its own order (the order number or delivery link on the row): its facts stay, and only its identity is written; facts nothing ties to it go
       if (!keepAll) { shoots.getRange(r, 10).setValue('');   // no photo count while its list goes
         pv.forEach((p, i) => { if (String(p[0]) === key) pics.getRange(i + 2, 1).setValue('set aside: ' + key); }); }
+      const short = !f.moved && !f.seg && f.h0 && f.h0.st !== f.home.st ? f.h0.st : null;   // its own photos, listed under the street as written before its order proved the fuller one: relabeled first
+      if (keepAll && short && f.full) pv.forEach((p, i) => { if (String(p[0]) === key && photoStreet_(p[1]) === short) pics.getRange(i + 2, 2).setValue(f.full); });
       const id = ident(f), want = [f.full || f.addr || String(shoots.getRange(r, 2).getValue() || '')].concat(Array(8).fill(''), [stamp, f.L, id.m, id.n]);
       if (keepAll) { shoots.getRange(r, 11, 1, 4).setValues([want.slice(9)]); shoots.getRange(r, 2).setValue(want[0]); }   // its time, city and booking, then its address: never over a fact Chris has just typed
       else shoots.getRange(r, 2, 1, 13).setValues([want]);
@@ -656,7 +658,7 @@ function syncPhotos_(ev) {
       else console.log('photo shoot row ' + key + ' now names its home (' + want[0] + ')' + (keepAll ? '' : ': its old facts cleared'));
       return; }
     const short = !f.seg && f.h0 && f.h0.st !== f.home.st ? f.h0.st : null;   // the row's street as written before its own order (same number or link) proved the fuller one
-    const off = x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return (f.ready ? ps !== f.home.st && ps !== short : !photoSameStreet_(ps, f.home.st)) || (pc && f.home.c && pc !== f.home.c); };   // with its delivery here to list again, the exact street (a list written without the direction may be another home's); without it, a list already kept stays
+    const off = x => { const ps = photoStreet_(x[0][1]), pc = photoCity_(x[0][1]); return (f.ready || f.readies.length ? ps !== f.home.st && ps !== short : !photoSameStreet_(ps, f.home.st)) || (pc && f.home.c && pc !== f.home.c); };   // with a delivery email here, the exact street (a list written without the direction may be another home's); with none, a list already kept stays
     const mine = pv.map((p, i) => [p, i]).filter(x => String(x[0][0]) === key), stray = mine.some(off), all = stray && f.ready;
     if (short && f.full && !all) mine.filter(x => !off(x) && photoStreet_(x[0][1]) === short).forEach(x => pics.getRange(x[1] + 2, 2).setValue(f.full));   // its own photos, relabeled with the street its order proved before the row is
     mine.filter(x => all || off(x)).forEach(x => pics.getRange(x[1] + 2, 1).setValue('set aside: ' + key));   // under another key, nothing that looks photos up by Key finds them

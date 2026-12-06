@@ -638,8 +638,8 @@ function syncPhotos_(ev) {
       pv.forEach((p, i) => { if (String(p[0]) === key) pics.getRange(i + 2, 1).setValue('set aside: ' + key); });
       const id = ident(f), want = [f.addr || String(shoots.getRange(r, 2).getValue() || ''), '', '', '', '', '', '', '', '', stamp, f.L, id.m, id.n];
       shoots.getRange(r, 2, 1, 13).setValues([want]); SpreadsheetApp.flush();
-      const got = shoots.getRange(r, 2, 1, 13).getValues()[0].map(norm);
-      if (got.some((v, j) => j !== 9 && v !== norm(want[j]))) {   // all but the time stamp: its address, cleared facts, time, city and booking
+      const raw = shoots.getRange(r, 2, 1, 13).getValues()[0], got = raw.map(norm);
+      if (got.some((v, j) => j !== 9 && !(j === 10 && raw[j] instanceof Date) && v !== norm(want[j]))) {   // all but the time stamp: its address, cleared facts, time (unless the Sheet read it as a date), city and booking
         f.hold = true; console.log('photo shoot row ' + key + ' didn’t read back as the new home: nothing of its is written this sync');
         const wt = tab_('What happened', WHAT_HEADERS), tag = 'held: ' + key + ' ' + want[12] + ' ' + stamp.slice(0, 10); if (!wt.getDataRange().getValues().some(x => String(x[3]) === tag)) wt.appendRow(["'" + Utilities.formatDate(new Date(), 'America/Los_Angeles', "yyyy-MM-dd'T'HH:mm"), want[0], 'Photo shoot row “' + key + '” changed while I was moving it to ' + want[0] + ', so I’m leaving its status and photos off until it reads right. Check that row on the Photo shoots tab.', tag, 'Photo sync']); }
       else console.log('photo shoot row ' + key + ' now holds another home: its old facts cleared');

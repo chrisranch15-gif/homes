@@ -71,6 +71,14 @@ eq(D('2026-12-18', 7), '2026-12-28', '7 calendar days landing on Christmas (Fri)
 eq(D('2026-12-23', 5), '2026-12-31', '5 business days across Christmas');
 eq(D('2026-11-20', 7), '2026-11-30', '7 calendar days landing on Native American Heritage Day move to Mon');
 refuses(() => D('2021-06-17', 2), 'dates before 2022 are refused (the holiday list is checked from 2022)');
+// Review round 1 (Dec 6, 2026): 0-day periods are not defined by Form 21, and an answer outside the checked years is refused.
+refuses(() => D('2026-12-05', 0), 'a 0-day period is refused (Form 21 does not define it)');
+refuses(() => D('2026-12-05', '0', { possession: true }), 'a 0-day possession period is refused (possession on Closing is the Closing Date)');
+refuses(() => D('2099-12-28', 10), 'an answer that lands in 2100 is refused');
+refuses(() => D('2099-12-31', 1), 'a business-day count that runs into 2100 is refused');
+refuses(() => D('2099-12-01', 60, { possession: true }), 'a possession date in 2100 is refused');
+refuses(() => F.beforeClosing_('2022-01-05', 10), 'counting back into 2021 is refused');
+eq(D('2099-12-01', 10), '2099-12-11', 'an answer inside 2099 is still given');
 // Counting backward from Closing (NWMLS Legal Bulletin 219): start the day before Closing; a weekend or holiday last day moves FORWARD.
 eq(F.beforeClosing_('2026-12-14', 10).date, '2026-12-04', '10 days before Mon Dec 14 is Fri Dec 4');
 eq(F.beforeClosing_('2026-12-15', 10).date, '2026-12-07', '10 days before Tue Dec 15 is Sat Dec 5, moved forward to Mon Dec 7');
@@ -84,7 +92,11 @@ let code = 0; try { cp.execFileSync('node', [cli, '2026-02-30', '3'], { stdio: '
 const rows = require('fs').readFileSync(require('path').join(__dirname, '../checks/deadline-cases.md'), 'utf8').split('\n').filter(l => /^\| \d+ \|/.test(l));
 eq(rows.length >= 10, true, 'the hand-check table has at least 10 cases');
 rows.forEach(l => { const c = l.split('|').map(s => s.trim()), args = c[3].replace(/`/g, '').split(/\s+/);
-  const out = cp.execFileSync('node', [cli].concat(args)).toString().split('\n')[0];
+  if (c[3] === 'by hand') return eq(/^\d{4}-\d{2}-\d{2}$/.test(c[4]) && /RCW/.test(c[5]), true, 'case ' + c[1] + ': a by-hand row names its date and its statute');
+  if (c[4] === 'refused') { let st = 0; try { cp.execFileSync('node', [cli].concat(args), { stdio: 'pipe' }); } catch (e) { st = e.status; } return eq(st, 1, 'case ' + c[1] + ' (' + c[3] + '): must be refused'); }
+  let out; try { out = cp.execFileSync('node', [cli].concat(args), { stdio: 'pipe' }).toString().split('\n')[0]; } catch (e) { out = 'refused: ' + String(e.stderr).trim(); }
   eq(out.indexOf(c[4]) === 0 || out.indexOf(' ' + c[4]) === 3, true, 'case ' + c[1] + ' (' + c[3] + '): expected ' + c[4] + ', printed ' + out); });
+eq(rows.filter(l => / refused \|/.test(l)).length >= 3 && rows.filter(l => /Form 17/.test(l)).length >= 2, true, 'the worksheet keeps its refusal and Form 17 cases');
+eq(/Signed off by \/ date:/.test(require('fs').readFileSync(require('path').join(__dirname, '../checks/deadline-cases.md'), 'utf8')), true, 'the worksheet has its sign-off line');
 if (bad) { console.error(bad + ' failed'); process.exit(1); }
 console.log('PASS: Form 21 day counting, WA legal holidays and money to the cent');

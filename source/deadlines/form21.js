@@ -1,5 +1,7 @@
-// Contract days and money in tested code (roadmap A3, Tier 1). NOT wired into the engine, the Office or the Desk yet: workers use it from
-// the command line (deadline.js) as a check on arithmetic. Plain ASCII, no Node-only calls, so it can be pasted into Code.gs when it is wired.
+// Contract days and money in tested code (roadmap A3, Tier 1). NOT wired into the engine, the Office or the Desk. Advisory only: workers
+// use the command line (deadline.js) as an independent cross-check, and nothing relies on its dates until Chris signs off the worksheet
+// source/checks/deadline-cases.md. Wording checked: Form 21 Computation of Time in the (c)2021 and (c)2022 copies; latest revision found
+// in public copies is Rev. 7/23, not yet confirmed against Chris's signed contracts. Plain ASCII, no Node-only calls, so it can be pasted into Code.gs when it is wired.
 // Tests: node source/deadlines/test_deadlines.js. Hand-check table for Chris: source/checks/deadline-cases.md.
 //
 // Rules and where they come from:
@@ -24,7 +26,10 @@ function dayOf_(s) {
   if (+m[1] < 2022 || +m[1] > 2099) throw new Error('Dates from 2022 to 2099 only (the WA holiday list is checked for those years): ' + s);
   return d;
 }
-function wholeDays_(n) { const t = String(n == null ? '' : n).trim(); if (!/^\d{1,3}$/.test(t)) throw new Error('Days must be a whole number from 0 to 999: ' + n); return Number(t); }
+// 1 to 999 days. Form 21 does not define a 0-day period, so 0 is refused (count it by hand from the signed text).
+function wholeDays_(n) { const t = String(n == null ? '' : n).trim(); if (!/^\d{1,3}$/.test(t) || Number(t) < 1) throw new Error('Days must be a whole number from 1 to 999 (Form 21 does not define a 0-day period): ' + n); return Number(t); }
+// A result that lands outside 2022-2099 after the arithmetic is refused too, never answered from an unchecked holiday year.
+function inRange_(d) { const y = d.getUTCFullYear(); if (y < 2022 || y > 2099) throw new Error('The answer falls outside 2022 to 2099 (the WA holiday list is checked for those years only): ' + ymd_(d)); return d; }
 function nthWeekday_(y, mon, wd, n) { const d = new Date(Date.UTC(y, mon, 1)); while (d.getUTCDay() !== wd) d.setUTCDate(d.getUTCDate() + 1); d.setUTCDate(d.getUTCDate() + 7 * (n - 1)); return d; }
 function lastWeekday_(y, mon, wd) { const d = new Date(Date.UTC(y, mon + 1, 0)); while (d.getUTCDay() !== wd) d.setUTCDate(d.getUTCDate() - 1); return d; }
 function waHolidays_(y) {
@@ -37,7 +42,7 @@ function waHolidays_(y) {
   const tg = nthWeekday_(y, 10, 4, 4); add(tg); add(new Date(Date.UTC(y, 10, tg.getUTCDate() + 1)));
   return out;
 }
-function isBusinessDay_(d) { const wd = d.getUTCDay(); return wd !== 0 && wd !== 6 && !waHolidays_(d.getUTCFullYear())[ymd_(d)]; }
+function isBusinessDay_(d) { inRange_(d); const wd = d.getUTCDay(); return wd !== 0 && wd !== 6 && !waHolidays_(d.getUTCFullYear())[ymd_(d)]; }
 function nextBusinessDay_(d) { const x = new Date(d.getTime()); while (!isBusinessDay_(x)) x.setUTCDate(x.getUTCDate() + 1); return x; }
 const NOTE_ = ' (default Form 21 rule; the signed documents win)';
 function form21Deadline_(eventDate, days, opts) {
@@ -45,7 +50,7 @@ function form21Deadline_(eventDate, days, opts) {
   if (opts.possession) { d.setUTCDate(d.getUTCDate() + n); rule = 'possession: calendar days, never moved'; }
   else if (n <= 5) { let left = n; while (left > 0) { d.setUTCDate(d.getUTCDate() + 1); if (isBusinessDay_(d)) left--; } rule = n + ' business days (5 or fewer: no weekends or WA legal holidays)'; }
   else { d.setUTCDate(d.getUTCDate() + n); const moved = !isBusinessDay_(d); d = nextBusinessDay_(d); rule = n + ' calendar days' + (moved ? ', last day moved to the next business day' : ''); }
-  return { date: ymd_(d), ends: opts.possession ? '' : '9:00 PM Pacific', rule: rule + NOTE_, basis: form21Basis_() };
+  inRange_(d); return { date: ymd_(d), ends: opts.possession ? '' : '9:00 PM Pacific', rule: rule + NOTE_, basis: form21Basis_() };
 }
 // "N days before Closing" (Legal Bulletin 219). Only for 6 days or more: whether the 5-days-or-less business-day count also applies
 // backward is not spelled out, so short backward periods are refused and counted by hand from the signed text.
@@ -54,9 +59,9 @@ function beforeClosing_(closingDate, days) {
   let d = dayOf_(closingDate); d.setUTCDate(d.getUTCDate() - n); const moved = !isBusinessDay_(d); d = nextBusinessDay_(d);
   return { date: ymd_(d), ends: '9:00 PM Pacific', rule: n + ' calendar days before Closing' + (moved ? ', moved forward to the next business day' : '') + NOTE_, basis: form21Basis_() };
 }
-function form21Basis_() { return 'Default calculation from the NWMLS Form 21 computation-of-time rule and RCW 1.16.050 (form revision not yet broker-confirmed); verify against the signed contract'; }
+function form21Basis_() { return 'Advisory cross-check from the NWMLS Form 21 computation-of-time rule and RCW 1.16.050 (form revision not yet broker-confirmed; worksheet not yet signed off by Chris); the signed contract and Chris decide'; }
 // A Closing Date on a weekend or WA legal holiday moves to the next business day. County recording-office closures aren't known here.
-function namedClosingDate_(date) { const d = dayOf_(date), b = nextBusinessDay_(d); return { date: ymd_(b), moved: ymd_(b) !== ymd_(d) }; }
+function namedClosingDate_(date) { const d = dayOf_(date), b = inRange_(nextBusinessDay_(d)); return { date: ymd_(b), moved: ymd_(b) !== ymd_(d) }; }
 // Money to the cent with whole-number arithmetic: price "650000" / "$650,000.00", percent "2.5" / "2.5%" (up to 4 decimals), rounded half
 // up to the cent. A percent under 0.1 or over 20 is refused (0.025 and 25 are the slips we've seen): confirm it with Chris, never reinterpret.
 function percentOfCents_(price, percent) {

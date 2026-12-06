@@ -82,7 +82,7 @@ function fresh() {
   const before = asked; book.getSheetByName = n => { reads++; return null; };
   const t = E.post({ type: 'check', rows: sixty }), t2 = E.post({ type: 'check', rows: sixty });
   check('flood: once the guard trips, no engine check and no Sheet read', [asked - before, reads], [0, 0]);
-  check('flood: the throttled reply has no engine field', [t, t2], [{ ok: true, saved: 0 }, { ok: true, saved: 0 }]);
+  check('flood: a tripped guard says throttled, with no engine field', [t, t2], [{ ok: true, saved: 0, throttled: true }, { ok: true, saved: 0, throttled: true }]);
   delete book.getSheetByName;   // back to the simulator's own
   check('flood: still only one Engine row in Checks', engineRows().length, 1); }
 { const { E, run } = fresh();   // the reply is one coarse word, never the error text

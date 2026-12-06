@@ -29,6 +29,8 @@ except Exception: answer = None
 engine = answer.get('engine') if isinstance(answer, dict) else None
 if not isinstance(answer, dict) or answer.get('ok') is not True:
     problem = 'The engine did not answer the nightly check (no reply, not JSON, or ok:false). It may be down or mid-deploy.'
+elif 'throttled' in answer:   # an anonymous flood can use up the budget: never read that as a healthy or legacy engine
+    problem = 'The engine check was throttled (too many check posts this hour), so the engine\'s health can\'t be confirmed.'
 elif engine is None:
     problem = None
     print('::warning::The engine did not report its 15-minute heartbeat (an engine version from before A5).')

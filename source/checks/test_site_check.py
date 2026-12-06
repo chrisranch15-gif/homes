@@ -20,7 +20,8 @@ cases = [  # (engine reply, exit code, error lines, warning lines)
     ('{"ok":true,"saved":3,"engine":"stale"}', 1, 1, 0),
     ('{"ok":true,"saved":3,"engine":"unknown"}', 1, 1, 0),   # the engine couldn't read its own heartbeat
     ('{"ok":true,"saved":3}', 0, 0, 1),                      # an engine from before A5
-    ('{"ok":true,"saved":0}', 0, 0, 1),                      # throttled by the flood guard
+    ('{"ok":true,"saved":0,"throttled":false}', 1, 1, 0),    # any throttled field at all is never read as a legacy engine
+    ('{"ok":true,"saved":0,"throttled":true}', 1, 1, 0),     # flood guard tripped: health can't be confirmed, so it fails safe
     ('{"ok":false,"maint":true,"reason":"Down"}', 1, 1, 0),
     ('<html>Sign in</html>', 1, 1, 0),
     ('', 1, 1, 0),

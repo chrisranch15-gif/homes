@@ -823,6 +823,12 @@ const grab0 = (src, name) => { const i = src.indexOf('function ' + name + '('); 
       const SR = F.data().Sellers.filter(r0 => r0[0] === F.CODE)[0], y = fresh(d => { d.Listings[1][7] = ''; d.Listings[1][8] = '2026-11-19'; d.Listings[1][4] = 'John Smith'; d.Sellers = d.Sellers.filter(r0 => r0[0] !== F.CODE); d.Offers = d.Offers.slice(0, 1); });
       y.E.call('ripple_'); y.E.call('ripple_'); y.raw('Listings')[1][4] = 'Mary Jones'; y.raw('Listings')[1][7] = F.CODE; y.raw('Sellers').push(SR.slice()); y.raw('Listings')[1][3] = 'Active'; y.E.call('ripple_');
       check('round 10 review: the row reused in place for another sale (sellers changed) as it gets its code: a fresh start, told once', told(y, /isn’t the listing I tracked/), 1); }
+    { // a shoot row that isn't counted while the seller portal countdown already has a date: the notice asks Chris to check it; nothing is written to it
+      const run = date => { const x = fresh(d => { d.Sellers.forEach(r0 => { if (r0[0] === F.CODE) r0[6] = date; }); }); x.E.call('ripple_'); const key = x.E.call('homeKey_', HOME), ps = x.E.call('tab_', 'Photo shoots', ['Key', 'Address', 'Status', 'Order', 'Package', 'Total', 'Ordered', 'Ready', 'Download page', 'Photos', 'Updated', 'Appointment', 'City']);
+        ps.appendRow([key, HOME + ', Tacoma', 'Booked', '', '', '', '', '', '', '', '', 'Saturday, December 19, 2026 @ 10:00 am', 'Tacoma']); x.E.call('ripple_'); x.E.call('ripple_');
+        const lines = x.tab('What happened').slice(1).map(r0 => String(r0[2]) + ' | ' + String(r0[3])), last = lines.filter(l => /isn’t counted for/.test(l));
+        return [last.length, last.some(l => /check the seller portal countdown, it still shows a date/.test(l)), String(x.tab('Sellers').filter(r0 => r0[0] === F.CODE)[0][6]), lines.some(l => /confirmed|Photos booked|Photo shoot moved/.test(l))]; };
+      check('a shoot row in another city, not counted: with a countdown date, the notice asks Chris to check it (never set or confirmed); without one, it doesn’t', [run('2026-12-12'), run('')], [[1, true, '2026-12-12', false], [1, false, '', false]]); }
     { // a "listing tag moved" line for another home never speaks for this one
       const x = fresh(); x.E.call('ripple_'); const nt = Records.tag(['', '', '', '', '', '', '', 'PX-HAND0001']);
       x.raw('Hub done').push(['2026-12-06 10:00', 'code:9999 Other St, Tacoma', 'listing tag moved', TAG + ' > ' + nt]); x.raw('Listings')[1][7] = 'PX-HAND0001'; x.raw('Sellers').forEach(r0 => { if (r0[0] === F.CODE) r0[0] = 'PX-HAND0001'; }); x.E.call('ripple_');

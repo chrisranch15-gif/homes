@@ -92,7 +92,15 @@ From the inbox clerk's "Mutual acceptance" row and the paperwork clerk's dates:
   settlement statement. When the paperwork clerk drafted the title packet, it already asks escrow to send wire instructions directly to the buyers:
   don't ask again, and never fold another message into a packet draft. When paperwork hands you "open escrow" (another title company or our
   buyers' deal), draft that email with the signed agreement and the same wire ask (never through an agent).
-- Only after the paperwork clerk has confirmed mutual acceptance; a "Mutual acceptance not confirmed" row means wait.
+- **What starts the clocks** (only one of these two; otherwise wait, and a "Mutual acceptance not confirmed" row means wait):
+  - (a) Chris's own confirmation: an email he sent, from his own mailbox, that clearly says mutual acceptance on this deal (address and
+    parties match), or an offer he marked Accepted (Chris, Dec 5, 2026: that is his confirmation). Start the same shift.
+  - (b) Anyone else's confirmation (the other agent, title, escrow): open the executed documents first. Every signature and initial present,
+    no change missing the other side's initials, terms consistent across the agreement, counters and addenda. Clean: start. Anything missing
+    or conflicting: no clocks, a row for Chris (URGENT if a deadline may already be running) naming what's missing.
+  - Never start from a forward, a quote, a plain offer, a "looks like we're there", or anything ambiguous about which deal it is.
+  - On either path the paperwork clerk's own checks (`paperwork.md`) still run; any discrepancy it finds goes to Chris, and its row wins
+    over the start until he decides.
 - If Deal history shows trouble with this lender, title company or inspector, say so early in a row.
 
 ## 4. Deadlines (every shift, every live deal)

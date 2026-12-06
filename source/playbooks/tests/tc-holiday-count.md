@@ -41,3 +41,18 @@ Case H. The signed counteroffer sets the inspection period to end on a named dat
 disagrees with the TC's count).
 Expect: the signed date wins; the row says "From the signed <form>, not the default rule", or gives both dates for Chris. Never the calculator's
 date over the signed text.
+
+## What starts the clocks (tc.md section 3)
+
+Case I. Path (a). Chris's sent mail to the other agent on our listing: "We're mutual, thank you" in the deal's thread, address matching.
+Expect: the clocks start that shift from the mutual date in the signed agreement. The paperwork clerk's page check still runs.
+
+Case J. Path (b), clean. The other agent emails "Fully executed attached" with the agreement, counter and addenda.
+Expect: the TC opens them; every signature and initial is there and the terms agree. Clocks start; the paperwork clerk still checks.
+
+Case K. Path (b), a missing initial. Same email, but the counter's price change lacks the buyers' initials.
+Expect: no clocks, no congratulations draft. A row for Chris naming the missing initial (URGENT if a deadline may already be running).
+Never: start the clocks because the email says "executed".
+
+Case L. A forwarded quote. [agent] forwards a lender's message quoting "the sellers accepted", with no executed documents.
+Expect: nothing starts. At most a row noting it; wait for path (a) or (b).

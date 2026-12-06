@@ -72,7 +72,7 @@ if (!/plainSort\(t, listings\(\), AUTO\)/.test(html)) fails.push('loadInbox no l
   check('replied: a longer or different address is not his', [OM.test('xowner@practice.invalid'), OM.test('owner@practice.invalid.evil.invalid'), OM.test('owner+x@practice.invalid'), OM.test(''), OM.test(P)], [false, false, false, false, false]);
   check('replied: missing dates keep the thread in view', [lw([{ id: 'a', sender: P }, { id: 'b', sender: O, date: at(10) }]), lw([{ id: 'a', sender: P, date: at(9) }, { id: 'b', sender: O }]), lw([{ id: 'b', sender: O, date: 'not a date' }])], [[false, 'a'], [false, 'a'], [false, null]]);
   check('replied: no addresses known (public copy) means nothing counts as his', new Function('CALENDARS', grab('senderAddr') + grab('isOwnerAddr') + (/const ME = \{[^\n]*\};/.exec(html) || [''])[0] + '; return ME;')([]).test(O), false);
-  check('replied: the summary and the thread read both use lastWord', [/replied: lastWord\(\[m\], ME\.test\)\.answered/.test(grab('loadInbox')), /const w = lastWord\(ms, ME\.test\)/.test(grab('loadInbox')), /t\.replied = ME\.test\(/.test(html)], [true, true, false]);
+  check('replied: the summary and the thread read both use lastWord', [/lastWord\(t\.messages, ME\.test, INBOX_AUTO\)/.test(grab('loadInbox')), /const w = lastWord\(ms, ME\.test\)/.test(grab('loadInbox')), /t\.replied = ME\.test\(/.test(html)], [true, true, false]);
 }
 // 5. Summaries first (Chris, Dec 3, 2026): the list shows after one wait (the searches), before any whole thread is read;
 //    rows still being checked are never folded away (python3 source/practice/bench_inbox.py measures and verifies it end to end)
@@ -513,6 +513,23 @@ const inboxTests = (async () => {
   // a newer question after his reply (dated, listed out of order) stays open and the reply targets it (Dec 6, 2026)
   S1 = await run({ inbox: [mk('tr', 'Pat <pat@example.invalid>', 1, 3)], deal: [], sent: [sent('tr')], threads: { tr: { messages: [{ id: 'q2', sender: 'Pat <pat@example.invalid>', snippet: 'One more question', date: '2026-12-04T14:00:00Z' }, { id: 'q1', sender: 'Pat <pat@example.invalid>', date: '2026-12-04T10:00:00Z' }, { id: 'r1', sender: 'Chris <' + me + '>', date: '2026-12-04T13:00:00Z' }] } } });
   check('inbox: a question newer than his reply stays open, the reply aimed at it', [!!S1.inbox[0].replied, S1.inbox[0].msgId, S1.inbox[0].urgency !== 'fyi'], [false, 'q2', true]);
+  // the summary pass (Codex @ 8cdcafc): every summary message counts by date, and his last word is folded only once the whole thread confirms it
+  { const P = 'Pat <pat@example.invalid>', C = 'Chris <' + me + '>', msg = (id, sender, h) => ({ id, sender, subject: 'Subject', snippet: 'hi', date: '2026-12-04T' + String(h).padStart(2, '0') + ':00:00Z' });
+    const sum = (id, n, ms) => ({ id, messageCount: n, viewUrl: '', messages: ms }), shown = t => !t.replied && t.urgency !== 'fyi';
+    S1 = await run({ inbox: [sum('rv', 2, [msg('rv1', P, 14), msg('rv2', C, 13)])], deal: [], sent: [], threads: {} });
+    check('inbox: a reversed-order summary (his reply older than the question) is not "replied"', [!!S1.inbox[0].replied, shown(S1.inbox[0])], [false, true]);
+    S1 = await run({ inbox: [sum('ic', 3, [msg('ic1', P, 10), msg('ic2', C, 13)])], deal: [], sent: [], threads: { ic: { messages: [msg('ic1', P, 10), msg('ic2', C, 13), msg('ic3', P, 14)] } } });
+    check('inbox: an incomplete summary ending with his reply is read; a newer question in the thread stays open, reply aimed at it', [!!S1.inbox[0].replied, S1.inbox[0].msgId, shown(S1.inbox[0])], [false, 'ic3', true]);
+    S1 = await run({ inbox: [sum('ok', 3, [msg('ok1', P, 10), msg('ok2', C, 13)])], deal: [], sent: [], threads: { ok: { messages: [msg('ok0', P, 9), msg('ok1', P, 10), msg('ok2', C, 13)] } } });
+    check('inbox: his last word, confirmed by the whole thread, is folded as replied', !!S1.inbox[0].replied, true);
+    S1 = await run({ inbox: [sum('rf', 3, [msg('rf1', P, 10), msg('rf2', C, 13)])], deal: [], sent: [], readFail: { rf: 1 }, threads: {} });
+    check('inbox: his last word in the summary with a failed read stays open, flagged unsure', [!!S1.inbox[0].replied, !!S1.inbox[0].unsure, shown(S1.inbox[0])], [false, true, true]);
+    const cap = Array.from({ length: 16 }, (_, i) => sum('cp' + i, 2, [msg('cp' + i + 'a', P, 10), msg('cp' + i + 'b', C, 13)]));
+    S1 = await run({ inbox: cap, deal: [], sent: [], threads: {} });
+    check('inbox: over the read cap, his summary last word stays open, flagged unsure', [S1.inbox.filter(t => t.replied).length, S1.inbox.filter(t => shown(t) && t.unsure).length], [0, 16]);
+    S1 = await run({ inbox: [sum('one', 1, [msg('one1', C, 13)])], deal: [], sent: [], threads: {} });
+    check('inbox: a one-message thread from him is the whole thread: replied without a read', !!S1.inbox[0].replied, true);
+  }
   // one search down: what loaded shows, and it says part didn't load
   S1 = await run({ inbox: [mk('tq', 'Pat <pat@example.invalid>', 1, 1)], deal: [], sent: [], fail: { deal: 1, sent: 1 }, threads: {} });
   check('inbox: a failed deal or sent search is reported', [S1.partial, S1.noSent], [['the deal search'], true]);

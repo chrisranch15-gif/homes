@@ -525,7 +525,10 @@ async function loadInbox() {
     const seen = {}, th = [];
     [p2, p1].forEach(p => ((p && p.threads) || []).forEach(t => { if (seen[t.id]) return; seen[t.id] = 1;
       const m = (t.messages || []).slice(-1)[0] || {}; if (!m.id) return;
-      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 0, url: t.viewUrl || m.viewUrl, replied: lastWord([m], ME.test).answered }); }));
+      th.push({ id: t.id, msgId: m.id, from: m.sender || '', subject: m.subject || '(no subject)', snippet: m.snippet || '', date: m.date, count: t.messageCount || 0, url: t.viewUrl || m.viewUrl, replied: false }); const row = th[th.length - 1];
+      // every message the summary carries, by date; his last word is settled only by the whole thread (a one-message thread is whole):
+      // until a read confirms it the row stays open (Codex @ 8cdcafc: a summary can be out of order or leave out a newer message)
+      if (lastWord(t.messages, ME.test, INBOX_AUTO).answered) { if (row.count === 1 && t.messages.length === 1) row.replied = true; else row.ownerLast = true; } }));
     // threads Chris has answered since their last incoming message
     const sent = {}; ((sp && sp.threads) || []).forEach(t => { const ds = (t.messages || []).map(m => Date.parse(m.date)).filter(n => !isNaN(n)); sent[t.id] = ds.length ? Math.max(...ds) : Infinity; });
     th.forEach(t => { if (t.id in sent) { const got = Date.parse(t.date); if (isNaN(got) || sent[t.id] >= got) t.answered = true; } });
@@ -533,19 +536,19 @@ async function loadInbox() {
     // in a back-and-forth, the last word that counts is the last one a person wrote (auto-replies and archive notices don't count)
     const AUTO = INBOX_AUTO;
     const DEALISH = new RegExp(DEAL_WORDS.replace(/[()"]/g, '').split(' OR ').join('|') + (nums.length ? '|' + nums.join('|') : ''), 'i');
-    const recheck = th.filter(t => t.count !== 1 && (AUTO.test(t.from) || (t.answered && !t.replied))).slice(0, 15), early = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
+    const recheck = th.filter(t => t.ownerLast || (t.count !== 1 && (AUTO.test(t.from) || (t.answered && !t.replied)))).slice(0, 15), early = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);
     // first screen: the summary's own answer, never hiding a thread that is still being checked (an unconfirmed "answered" stays open)
     // the sent search only says Chris wrote in the thread at some point: that alone never marks it replied. Not checked (over the
     // 15-thread cap, or a one-message summary) stays open as "may need a reply" until a read confirms it.
-    th.forEach(t => { if (t.answered && !t.replied && recheck.indexOf(t) < 0) t.unsure = true; t.checking = recheck.indexOf(t) >= 0 && (t.count > 1 || t.answered) ? 'recheck' : recheck.indexOf(t) >= 0 || early.indexOf(t) >= 0 ? 'read' : ''; });   // with no message count, an automated notice is checked but stays folded
+    th.forEach(t => { if ((t.answered || t.ownerLast) && !t.replied && recheck.indexOf(t) < 0) t.unsure = true; t.checking = recheck.indexOf(t) >= 0 && (t.count > 1 || t.answered || t.ownerLast) ? 'recheck' : recheck.indexOf(t) >= 0 || early.indexOf(t) >= 0 ? 'read' : ''; });   // with no message count, an automated notice is checked but stays folded
     S.inbox = sortInbox(th, AUTO); S.inboxAt = Date.now(); S.busy.inbox = false; render();
     // then, behind the list: read only what the summary couldn't settle
     await Promise.all(recheck.map(async t => { if (!mine()) return; try {
       const g = await tool('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'MINIMAL' });
       const ms = ((g && g.messages) || []).filter(m => !AUTO.test(m.sender || ''));
       const w = lastWord(ms, ME.test), last = w.theirs; if (ms.length) { t.replied = w.answered; delete t.unsure; if (!t.replied && last) { t.msgId = last.id || t.msgId; t.from = last.sender || t.from; t.snippet = last.snippet || t.snippet; t.date = last.date || t.date; t.target = 1; } }   // the row and the reply point at the same message
-      else if (t.answered) t.unsure = true;   // only automated messages came back: not settled
-    } catch (e) { if (t.answered) t.unsure = true; } }));   // the read failed: say so, never assume (an automated notice he never wrote in stays where it was)
+      else if (t.answered || t.ownerLast) t.unsure = true;   // only automated messages came back: not settled
+    } catch (e) { if (t.answered || t.ownerLast) t.unsure = true; } }));   // the read failed: say so, never assume (an automated notice he never wrote in stays where it was)
     if (!mine()) return;
     // read the back-and-forth on threads that look like deals, so the sort knows where each one stands and every home they name
     const dealish = th.filter(t => DEALISH.test(t.subject + ' ' + t.snippet)).slice(0, 6);

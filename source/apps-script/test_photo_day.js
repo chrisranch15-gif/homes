@@ -214,11 +214,20 @@ const sync = (addr, o) => runs(o, [{ kind: /^order:/.test(addr) ? 'order' : /is 
   const n0 = lines().length; M('bonney lake');
   check('ripple_: the same city retyped (case or spacing) logs nothing', lines().length, n0);
   M('Tacoma');
-  check('ripple_: the city changed to another home’s: says so and asks for the countdown to be checked, never "confirmed"', [lines().length, /^Photo shoot city now Tacoma: .*check the seller portal countdown/.test(lines().slice(-1)[0])], [n0 + 1, true]); }
+  check('ripple_: the city changed to another home’s: says so and asks for the countdown to be checked, never "confirmed"', [lines().length, /^Photo shoot city now Tacoma: .*the seller portal countdown still shows a date: check it/.test(lines().slice(-1)[0])], [n0 + 1, true]); }
 { const f = fresh({ g: '' }), E = loadEngine({ books: { P: f.book }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' });
   E.call('ripple_'); const key = Object.keys(E.props).find(k => /^ripple#0$/.test(k)) || 'ripple';
   E.props[key] = E.props[key].replace(/,"ac":"[^"]*"/g, '');   // a snapshot from before this change: no city recorded
   E.call('ripple_');
   check('ripple_: the first pass after this ships catches up a blank countdown it can set, once', f.g(), '2026-12-12'); }
+// Review of round 6, sixth pass
+{ const base = [{ kind: 'order', addr: '4242 Practice Ln E, Bonney Lake, WA 98391', order: '111' }, { kind: 'order', addr: '4242 Practice Ln E, Bonney Lake, WA 98391', order: '777' }, { kind: 'appt', addr: '4242 Practice Ln E, Bonney Lake, WA 98391', day: 'December 12' }];
+  const c = runs({ at: '', city: '', appt: '' }, [base, base], f => f.book.getSheetByName('Photo shoots').getRange(2, 3).setValue('Cancelled'));
+  check('syncPhotos: a cancellation stays through a sync that reads two older orders again', [c.f.book.getSheetByName('Photo shoots').getDataRange().getValues()[1][2], c.read], ['Cancelled', '']); }
+{ const seq = [{ kind: 'ready', addr: '4242 Practice Ln E, Tacoma' }, { kind: 'order', addr: '4242 Practice Ln W, Bonney Lake, WA 98391' }];
+  const r = runs({ at: '4242 Practice Ln, Bonney Lake', city: 'Bonney Lake', appt: appt('December 12') }, [seq]);
+  check('syncPhotos: another home’s "ready" email doesn’t change which street the row is', [r.appt, r.city], [appt('December 12'), 'Bonney Lake']); }
+{ const E = loadEngine({ books: { P: new Book('P', F.data()) }, props: { SHEET_ID: 'P', OFFICE_KEY: KEY }, me: 'agent@practice.invalid' }), same = (a, b) => E.call('photoSameStreet_', E.call('photoStreet_', a), E.call('photoStreet_', b));
+  check('photoSameStreet_: one direction left out (leading, trailing, before a unit) is the same street; a unit or another direction never is', [same('4242 E Practice Ln', '4242 Practice Ln'), same('4242 Practice Ln E, Unit 2', '4242 Practice Ln, Unit 2'), same('4242 Practice Ln', '4242 Practice Ln E'), same('4242 Practice Ln E', '4242 Practice Ln W'), same('100 Main St', '100 Main St, Unit 3'), same('4242 Practice Ln E #2', '4242 Practice Ln #3')], [true, true, true, false, false, false]); }
 if (fails.length) { console.log('Photo day engine: ' + fails.length + ' failed'); fails.forEach(f => console.log('  ' + f)); process.exit(1); }
 console.log('Photo day engine: all ' + n + ' passed');

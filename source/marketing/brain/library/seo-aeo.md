@@ -72,6 +72,12 @@ Sources: Housingwire "Your next client may ask ChatGPT for an agent" (2026, citi
 7. **Never:** link exchanges, bought links, parasite SEO, keyword stuffing, fake reviews, review gating, AI-spun pages.
 
 ## Weekly scan log (newest first)
+- **Dec 8, 2026.** Instagram now holds back unlabeled realistic AI images and video from recommendations (Dec 2);
+  repeat offenders lose recommendations for the whole profile. Our Runway films count: platforms.md updated, weekly
+  review item added. Google's December 2026 core update is still pre-announced, not yet rolling out (SEJ, Dec 8).
+  No new NWMLS rule or form change or Google Business Profile rule change turned up in this week's search. Sources: creators.instagram.com/blog/evolving-our-approach-to-labeling-ai-generated-content;
+  searchenginejournal.com/google-december-2026-core-update/. AI-visibility measure not run this week (no browser in
+  the scheduled run; last week's web-search proxy stands as the baseline).
 - **Dec 1, 2026.** Google pre-announced a December 2026 core update (Search Status Dashboard, Nov 24) aimed at longer,
   more complex questions and personal results: deep guides that answer a place's full cluster of questions fit it
   (rule 2); expect ranking swings in December. The November core update (from Nov 10) is reported finished. Search

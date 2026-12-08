@@ -18,6 +18,16 @@ platform said. Paraphrased, never copied. When a platform changes its guidance, 
   photos and carousels, not just Reels. Original = your own photos/video/design, or someone else's material you
   materially changed with information, context or a point of view. A border, watermark, subtitles or a caption credit
   is not enough. ([Rewarding original creators](https://creators.instagram.com/blog/rewarding-original-creators-on-instagram), Apr 30, 2026)
+- **AI label (from Dec 2, 2026):** realistic AI images, video or audio, anything someone could mistake for a real
+  recording, must carry Instagram's AI label. Unlabeled, the post can't be recommended to new people until the label
+  is added, and an account that keeps doing it can lose recommendations for the whole profile. Minor AI edits and
+  clearly stylized work are exempt; camera media with only minor edits can show "Captured with a camera".
+  Our Runway listing films are mostly AI-generated shots of real rooms (19917 full film: 16 of 20 shots; vertical:
+  6 of 8), so they count: turn on the label every time one is posted (Metricool: Instagram presets → "AI-generated
+  content"; also offered for TikTok and YouTube; Facebook has no toggle, so say it in the caption or on the video).
+  Our real listing photos and still-camera moves need no label.
+  ([Instagram: Evolving our approach to labeling AI-generated content](https://creators.instagram.com/blog/evolving-our-approach-to-labeling-ai-generated-content), Dec 2, 2026;
+  [Metricool help: labeling AI-generated content](https://help.metricool.com/how-to-label-ai-generated-content-for-eu-ai-act-compliance-8a1j8))
 - **Trial Reels:** a toggle shows a Reel to non-followers first; results after about 24 hours; you can then share it
   to followers. Good for testing a hook without spending the main feed.
   ([Trial reels](https://creators.instagram.com/blog/instagram-trial-reels), Dec 10, 2024)

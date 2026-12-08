@@ -106,6 +106,7 @@ sites = [
     {'g': 'Sites', 't': 'Reviews', 's': 'What clients say', 'u': SITE + 'reviews', 'th': site_thumb('marketing/og-reviews.jpg', 'reviews')},
     {'g': 'Sites', 't': 'Selling with us', 's': 'What happens when we take your listing', 'u': SITE + 'sell', 'th': site_thumb('marketing/og-sell.jpg', 'sell')},
     {'g': 'Sites', 't': 'Seller portal', 's': 'Sellers sign in to follow their sale', 'u': SITE + 'sellers', 'th': site_thumb('marketing/ph-portal-2.webp', 'sellers')},
+    {'g': 'Sites', 't': 'The Retreat', 's': "Tehaleh's new clubhouse, kept current. Add ?for=Name to the link for a personal note", 'u': SITE + 'retreat', 'th': site_thumb('marketing/og-retreat.jpg', 'retreat')},
     {'g': 'Town guides', 't': 'Tehaleh', 's': 'Live at gotehaleh.com', 'u': 'https://gotehaleh.com', 'th': site_thumb('photos/og-tehaleh.jpg', 'tehaleh')},
 ]
 for f in sorted(glob.glob(os.path.join(R, 'source', 'guides', '*.json'))):

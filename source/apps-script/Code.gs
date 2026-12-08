@@ -19,6 +19,7 @@ const TYPES = {
   'valuation':           { label: 'Home value request',         needs: ['name', 'phone', 'email', 'address'] },
   'follow':              { label: 'Following the home',         needs: ['name', 'phone', 'email'] },
   'question':            { label: 'Question about the home',    needs: ['name', 'phone', 'email', 'question'] },
+  'introduction':        { label: 'Introduction from a friend', needs: ['name', 'phone', 'email', 'question'] },   // someone introducing a friend: the receipt goes to them, never to the friend
   'alerts':              { label: 'Wants new Tehaleh listings', needs: ['name', 'phone', 'email'] },
   'updates':             { label: 'Wants Retreat clubhouse news', needs: ['name', 'phone', 'email'] },
   'community-tour':      { label: 'Tehaleh community tour',     needs: ['name', 'phone', 'email'] },
@@ -1111,10 +1112,11 @@ function confirm_(type, v) {
     'tour': ['Your tour of ' + home, 'Thank you for asking to see ' + home + '. I\u2019ll confirm a time with you personally. If anything changes, just reply to this email.'],
     'valuation': ['Your home value request', 'Thank you for asking. I prepare every valuation personally \u2014 real recent sales, your home\u2019s upgrades and today\u2019s buyers, never an automated estimate. I\u2019ll be in touch shortly about your home.'],
     'follow': ['You\u2019re following ' + home, 'I\u2019ll personally let you know when the price changes, an open house is set, or the status changes. Nothing else.'],
-    'question': ['Your question about ' + home, 'Thanks for your question. I\u2019ll reply personally, usually the same day.'],   // never repeats what a stranger typed
+    'question': [home === 'the home' ? 'Your question' : 'Your question about ' + home, 'Thanks for your question. I\u2019ll reply personally, usually the same day.'],   // never repeats what a stranger typed
     'alerts': ['New Tehaleh listings', 'You\u2019re on my list for new homes in Tehaleh. When one of ours comes on the market, I\u2019ll send it to you first.'],
-    'updates': ['The Retreat at Glacier Pointe', 'I\u2019ll write when there\u2019s real news on the clubhouse opening \u2014 and only then.'],
-    'community-tour': ['Your Tehaleh tour', 'I\u2019d love to show you around \u2014 trails, parks and neighborhoods. I\u2019ll reach out to plan a time.'],
+    'updates': ['The Retreat at Glacier Pointe', 'I\u2019ll write when there\u2019s real news on the clubhouse opening, and only then.'],
+    'introduction': ['Thank you for the introduction', 'Thank you for thinking of me. I\u2019ll reach out to them personally and take good care of them.'],
+    'community-tour': ['Your Tehaleh tour', 'I\u2019d love to show you around the trails, parks and neighborhoods. I\u2019ll reach out to plan a time.'],
     'open-house-reminder': ['Open house reminder', 'You\u2019re set. I\u2019ll send one reminder before the open house.'],
     'open-house': ['Thanks for visiting ' + home, 'It was great having you at the open house today.' + (v.offmarket ? ' I\u2019ll also reach out about a consult for Unlisted, our off-market buyer program. Most agents wait for the right home to come on the market; we go hunting for it.' : '') + (v.value && v.address ? ' I\u2019ll prepare your updated home value report personally.' : '') + ' If a question comes up about the home, just reply here.'],
     'off-market': ['Your Unlisted consult', 'Thank you for reaching out. Most agents wait for the right home to come on the market. We don\u2019t. We go hunting, investing our own time and funds, and every year we help clients secure their dream homes before anyone else knows they\u2019re available. It starts with an in-person consult (or video if that\u2019s easier) to get very clear on what you want, where, and how you\u2019re buying. I\u2019ll reach out personally to set a time.'],
@@ -1281,7 +1283,7 @@ function setup() {
 function details_(type, v) {
   if (type === 'tour') return 'Agent: ' + v.agent + ' \u00b7 Buying: ' + v.financing + (v.when ? ' \u00b7 When: ' + v.when : '');
   if (type === 'valuation') return 'Home: ' + v.address;
-  if (type === 'question') return v.question;
+  if (type === 'question' || type === 'introduction') return v.question;
   if (type === 'home-edit') return 'Help with: ' + v.category;
   if (type === 'open-house') return 'Agent: ' + v.agent + (v.offmarket ? ' \u00b7 Wants Unlisted consult' : '') + (v.value ? ' \u00b7 Value report' + (v.address ? ': ' + v.address : '') : '');
   if (type === 'off-market') return 'Unlisted consult \u00b7 ' + (v.meeting || 'In person') + (v.when ? ' \u00b7 ' + v.when : '') + ' \u00b7 Wants: ' + (v.wants || '\u2014') + ' \u00b7 Areas: ' + (v.areas || '\u2014');

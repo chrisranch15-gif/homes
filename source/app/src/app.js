@@ -301,7 +301,7 @@ function story() {
   <section class="chapter wrap" id="s-hood"><div class="head"><h2>Life beyond the front door</h2></div>
     ${img('aerial-mountains', 'ph t', 'loading="lazy"')}
     <div class="stats"><div><div class="v">40+</div><div class="k">miles of Tehaleh trails</div></div><div><div class="v">18</div><div class="k">community parks</div></div>
-      <div><div class="v" style="font-size:clamp(26px,2.6vw,32px)">${/Post & Pour/.test(V('amenities') || '') ? 'Post &amp; Pour' : 'The Post'}</div><div class="k">neighborhood café</div></div><div><div class="v" style="font-size:clamp(26px,2.6vw,32px)">The Retreat</div><div class="k">clubhouse, planned for 2027</div></div></div>
+      <div><div class="v" style="font-size:clamp(26px,2.6vw,32px)">${/Post & Pour/.test(V('amenities') || '') ? 'Post &amp; Pour' : 'The Post'}</div><div class="k">neighborhood café</div></div><div><div class="v" style="font-size:clamp(26px,2.6vw,32px)"><a href="https://homes.ranchpnw.com/retreat" style="color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:6px">The Retreat</a></div><div class="k">clubhouse, planned for 2027</div></div></div>
     <p class="muted small" style="margin-top:28px">${esc(V('nearby'))} nearby · ${esc(V('school_district'))}</p>
     <a class="btn ghost" href="${SITE ? SITE.guideUrl : '#tehaleh'}" style="margin-top:28px">Explore life in Tehaleh <span aria-hidden="true">→</span></a></section>
 

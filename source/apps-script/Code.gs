@@ -148,7 +148,7 @@ function doPost_(e) {
   if (type === 'open-house' && d.update) { const u = openHouseUpdate_(v, d); if (u) return out_(u); }
 
   // the same person pressing twice within two minutes counts once
-  const cache = CacheService.getScriptCache(), key = 'dup:' + type + ':' + v.email;
+  const cache = CacheService.getScriptCache(), key = 'dup:' + type + ':' + v.email + (type === 'question' || type === 'introduction' ? ':' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, v.question)).slice(0, 12) : '');   // two different questions or introductions both count
   if (cache.get(key) && !d.update) return out_({ ok: true, duplicate: true });   // a guest correcting their details always goes through
   cache.put(key, '1', 120);
 
@@ -1078,7 +1078,7 @@ function notifyAgent_(type, label, v) {
   if (type === 'off-market') { rows.push(['Meet', esc_(v.meeting || 'In person')]); rows.push(['Likely fit', /Under \$750K/.test(v.wants) ? 'Inside Track (under $750K)' : /\$/.test(v.wants) ? 'By Invitation candidate ($750K+, owner outreach)' : 'Price not given yet']); if (v.wants) rows.push(['Looking for', esc_(v.wants)]); if (v.areas) rows.push(['Areas', esc_(v.areas)]); }
   if (v.when) rows.push(['Preferred time', esc_(v.when)]);
   if (v.address) rows.push(['Their home', esc_(v.address)]);
-  if (v.question && type !== 'open-house' && type !== 'off-market') rows.push(['Question', esc_(v.question)]);
+  if (v.question && type !== 'open-house' && type !== 'off-market') rows.push([type === 'introduction' ? 'Introduction' : 'Question', esc_(v.question)]);
   if (v.category) rows.push(['Help with', esc_(v.category)]);
   rows.push(['Home', esc_(v.listing || '\u2014')], ['Came from', esc_(v.source || 'direct') + ' \u00b7 ' + esc_(v.page || '')]);
   const html = shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">' + esc_(label) + '</p>' +

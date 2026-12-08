@@ -24,7 +24,7 @@ platform said. Paraphrased, never copied. When a platform changes its guidance, 
   clearly stylized work are exempt; camera media with only minor edits can show "Captured with a camera".
   Our Runway listing films are mostly AI-generated shots of real rooms (19917 full film: 16 of 20 shots; vertical:
   6 of 8), so they count: turn on the label every time one is posted (Metricool: Instagram presets → "AI-generated
-  content"; also offered for TikTok and YouTube; Facebook has no toggle, so say it in the caption or on the video).
+  content"; also offered for TikTok and YouTube; Facebook has no toggle; a caption mention would clash with CLAUDE.md rule 16, so that is Chris's call).
   Our real listing photos and still-camera moves need no label.
   ([Instagram: Evolving our approach to labeling AI-generated content](https://creators.instagram.com/blog/evolving-our-approach-to-labeling-ai-generated-content), Dec 2, 2026;
   [Metricool help: labeling AI-generated content](https://help.metricool.com/how-to-label-ai-generated-content-for-eu-ai-act-compliance-8a1j8))

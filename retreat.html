@@ -56,6 +56,8 @@ p{text-wrap:pretty;margin:0 0 14px}
 @media(max-width:720px){.fg{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .lead{background:var(--night);color:#F7F5F1;padding:6px 0 clamp(40px,5vw,60px)}.lead p.big{font-family:var(--serif);font-size:clamp(24px,2.8vw,32px);line-height:1.35;margin:0}
 .hi{border-left:3px solid var(--gold);padding:2px 0 2px 18px;margin:0 0 26px}.hi b{display:block;font-family:var(--serif);font-weight:400;font-size:clamp(26px,3vw,34px);line-height:1.15;color:var(--gold)}.hi p{margin:8px 0 0;font-size:18px;line-height:1.6;color:#F1ECE4}.hi .sig{font-family:var(--serif);font-style:italic;color:var(--gold);margin-top:10px}
+.pass{background:var(--sand);padding:clamp(40px,5vw,60px) 0}.pass .pg{display:grid;grid-template-columns:1.3fr 1fr;gap:clamp(24px,4vw,56px);align-items:center}.pass .pg>div{min-width:0}.pass h2{margin:6px 0 10px}.pass p{margin:0;color:#3A3F43}.pass .tb{margin-top:0;flex-direction:column;align-items:stretch}.pass .btn{text-align:center}.pass .btn.line{background:transparent}#shok{margin:4px 0 0;font-size:14px;color:var(--brass);min-height:1.2em;word-break:break-all}@media(max-width:700px){.pass .pg{grid-template-columns:1fr}}
+#ofx:not([hidden]){display:grid;gap:12px}#ofx[hidden]{display:none}
 .lead .lsub{font-size:18px;line-height:1.6;color:#D9D3C8;margin:16px 0 0}
 .tb{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:22px}
 .btn{display:inline-block;background:var(--gold);color:var(--night);text-decoration:none;font-weight:600;border-radius:999px;padding:13px 22px;font-size:16px;line-height:1.3}
@@ -196,6 +198,12 @@ dialog#od{border:0;border-radius:14px;padding:0;width:min(460px,92vw);background
 </div>
 </div></section>
 
+<section class="pass" id="share"><div class="wrap"><div class="pg">
+<div><p class="eb" style="color:var(--brass)">Know someone eyeing Tehaleh?</p><h2>Pass it along, or introduce us.</h2>
+<p>If a friend or neighbor has been asking about the clubhouse, send them this page. And if someone you know is thinking about buying or selling in Tehaleh, introduce us. I'll reach out personally and take good care of them.</p></div>
+<div><div class="tb"><button type="button" class="btn" id="shr">Send this page to a friend</button><button type="button" class="btn line" data-f="intro">Introduce me to someone</button></div><p id="shok" role="status"></p></div>
+</div></div></section>
+
 <section class="s" id="faq"><div class="wrap narrow">
 <p class="eb">Questions we hear</p><h2>The Retreat, answered</h2>
 <details><summary>When does The Retreat open?</summary><p>The HOA's 2027 budget gives an anticipated grand opening of August 2027. It calls the timeline an estimate, so it could move. If it does, I'll update this page.</p></details>
@@ -220,6 +228,7 @@ dialog#od{border:0;border-radius:14px;padding:0;width:min(460px,92vw);background
 
 <dialog id="od" aria-labelledby="odh"><form id="of" novalidate><h3 id="odh"></h3><p class="fs" id="ods"></p>
 <label>Name<input id="f-name" name="name" autocomplete="name" required></label><label>Mobile<input id="f-phone" name="phone" type="tel" autocomplete="tel" required></label><label>Email<input id="f-email" name="email" type="email" autocomplete="email" required></label>
+<div id="ofx" hidden><label>Your friend's first name<input id="f-fn" name="fname" autocomplete="off"></label><label>Best way to reach them, phone or email<input id="f-fc" name="fcontact" autocomplete="off"></label></div>
 <label id="oql">Anything you'd like me to know? (optional)<textarea id="f-q" name="question" rows="3"></textarea></label>
 <input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
 <button class="btn" id="ogo">Send</button><p class="fer" id="oer" role="alert"></p><p class="fs">Your info goes only to Chris Ranch. No automated texts, never shared or sold.</p>
@@ -233,16 +242,22 @@ const u=document.querySelector('.lead [data-f="updates"]'),t=document.querySelec
 </script>
 <script>
 (()=>{const $=q=>document.querySelector(q),od=$('#od'),of=$('#of');let mode='updates';
+const Q=new URLSearchParams(location.search),ok=n=>/^[A-Za-z][A-Za-z' .-]{0,23}$/.test(n)?n:'',FOR=ok((Q.get('for')||'').trim()),REF=ok((Q.get('ref')||'').trim());
+const SRC=REF?('shared by '+REF).slice(0,40):(Q.get('src')||'direct');
+$('#shr').onclick=async()=>{const who=FOR||REF,url=location.origin+location.pathname+(who?'?ref='+encodeURIComponent(who):''),m=$('#shok');m.textContent='';
+ try{if(navigator.share){await navigator.share({title:'The Retreat at Glacier Pointe',text:"Everything known so far about Tehaleh's new clubhouse.",url});return}}catch(e){if(e&&e.name==='AbortError')return}
+ try{await navigator.clipboard.writeText(url);m.textContent='Link copied. Paste it into a text or email.'}catch(e){m.textContent=url}};
 const M={updates:['Retreat news from Chris',"I'll write when there's real news on tour dates, the café, hours and the opening, and nothing else.",'updates','Wants Retreat news.'],
  tour:['Tour Tehaleh with me',"Tell me how to reach you and I'll set up a time to show you the site and the rest of Tehaleh.",'community-tour','Wants a Tehaleh tour (Retreat page).'],
+ intro:['Introduce me to someone',"Tell me who they are and how to reach them. I'll get in touch personally and mention that you sent me.",'question','Introduction from the Retreat page.'],
  ask:['Ask me anything',"What would you like to know about The Retreat or Tehaleh? I'll answer personally.",'question','Question from the Retreat page.']};
-document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{mode=b.dataset.f;$('#odh').textContent=M[mode][0];$('#ods').textContent=M[mode][1];$('#oql').firstChild.textContent=mode==='ask'?'Your question':"Anything you'd like me to know? (optional)";od.showModal();of.elements.name.focus()});
+document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{mode=b.dataset.f;$('#odh').textContent=M[mode][0];$('#ods').textContent=M[mode][1];$('#oql').firstChild.textContent=mode==='ask'?'Your question':mode==='intro'?'What are they looking for? (optional)':"Anything you'd like me to know? (optional)";$('#ofx').hidden=mode!=='intro';od.showModal();of.elements.name.focus()});
 od.querySelector('.fx').onclick=()=>od.close();od.addEventListener('click',e=>{if(e.target===od)od.close()});
 of.onsubmit=async e=>{e.preventDefault();const v=n=>(of.elements[n]?of.elements[n].value.trim():''),b=$('#ogo');
- if(!v('name')||v('phone').replace(/\D/g,'').length<10||!/^\S+@\S+\.\S+$/.test(v('email'))||(mode==='ask'&&!v('question'))){$('#oer').textContent=mode==='ask'?'Please add your name, a mobile number, an email and your question.':'Please add your name, a mobile number and an email.';return}
+ if(!v('name')||v('phone').replace(/\D/g,'').length<10||!/^\S+@\S+\.\S+$/.test(v('email'))||(mode==='ask'&&!v('question'))||(mode==='intro'&&(!v('fname')||v('fcontact').length<5))){$('#oer').textContent=mode==='ask'?'Please add your name, a mobile number, an email and your question.':mode==='intro'?"Please add your name, mobile and email, plus your friend's first name and how to reach them.":'Please add your name, a mobile number and an email.';return}
  b.disabled=true;b.textContent='Sending';$('#oer').textContent='';
- try{const r=await fetch('https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_TPJ3DIXYYRiLP7RiNlBvv5HfQMxfy82jS88ihRab7Duu/exec',{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({type:M[mode][2],listing:'The Retreat at Glacier Pointe',page:'retreat',source:(new URLSearchParams(location.search).get('src')||'direct'),name:v('name'),phone:v('phone'),email:v('email'),question:(M[mode][3]+' '+v('question')).trim(),website:v('website')})}).then(r=>r.json());
-  if(!r.ok)throw new Error(r.reason||'');of.style.display='none';$('#ook').textContent=mode==='updates'?"You're on the list. I'll write when there's real news on The Retreat.":"Thank you. I'll reach out personally soon.";$('#ook').style.display='block';$('#ook').focus()}
+ try{const r=await fetch('https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_TPJ3DIXYYRiLP7RiNlBvv5HfQMxfy82jS88ihRab7Duu/exec',{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({type:M[mode][2],listing:'The Retreat at Glacier Pointe',page:'retreat',source:SRC,name:v('name'),phone:v('phone'),email:v('email'),question:(mode==='intro'?M[mode][3]+' Friend '+v('fname')+', reach them at '+v('fcontact')+'. Looking for '+(v('question')||'not said')+'.':M[mode][3]+' '+v('question')).trim(),website:v('website')})}).then(r=>r.json());
+  if(!r.ok)throw new Error(r.reason||'');of.style.display='none';$('#ook').textContent=mode==='intro'?"Thank you for the introduction. I'll reach out to them personally and take good care of them.":mode==='updates'?"You're on the list. I'll write when there's real news on The Retreat.":"Thank you. I'll reach out personally soon.";$('#ook').style.display='block';$('#ook').focus()}
  catch(x){b.disabled=false;b.textContent='Send';$('#oer').textContent=(x.message||"That didn't go through.")+' You can also text (253) 335-5630.'}};})();
 </script>
 </body></html>

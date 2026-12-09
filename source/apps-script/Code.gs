@@ -1640,6 +1640,12 @@ function checkRecipients_(list) {   // same check as the Office and the Desk: a 
     if (hard) throw new Error('Wrong address: ' + e + ' isn\u2019t in your email, but ' + hard + ' is. Use ' + hard + '.');
     if (soft && !cache.get('addrok:' + e)) { cache.put('addrok:' + e, '1', 600); throw new Error('Check the address: did you mean ' + soft + '? If ' + e + ' is right, tap again and it goes.'); } });
 }
+// Drafts saved through Claude's Gmail connection have every link swapped for a Google link that expires in a day (Chris, Dec 9, 2026:
+// "Don't let me send out links that are temporary"). Only the new message counts, not the older email quoted under it.
+function checkLinks_(text) {
+  const own = String(text || '').split(/<blockquote|class="?[^">]*gmail_quote/i)[0];
+  if (/google\.com\/url\?[^"'\s<>]*(?:&|&amp;)ust=\d/i.test(own)) throw new Error('Not sent: this email has a temporary link that stops working after a day. Open it in Gmail, paste the real link in, and send.');
+}
 function threadOut_(t) {
   const ms = t.getMessages(), last = ms[ms.length - 1], first = ms[0], url = 'https://mail.google.com/mail/u/0/#all/' + t.getId();
   const mOut = m => ({ id: m.getId(), sender: m.getFrom(), subject: m.getSubject(), snippet: m.getPlainBody().replace(/\s+/g, ' ').slice(0, 400), date: m.getDate().toISOString(), viewUrl: url });
@@ -1688,6 +1694,7 @@ function officeCall_(server, name, a) {
       if (a.draftId) { const m = GmailApp.getDraft(String(a.draftId)).getMessage(); list = [m.getTo(), m.getCc(), m.getBcc()].join(',').split(','); }
       checkRecipients_(list);
     }
+    if (name === 'send_message') checkLinks_(a.draftId ? GmailApp.getDraft(String(a.draftId)).getMessage().getBody() : [a.htmlBody, a.body].join('\n'));
     if (name === 'send_message') {                        // only ever called by the agent's own Send tap in the Office
       if (a.replyToMessageId) { const m = GmailApp.getMessageById(String(a.replyToMessageId)), to = (a.to || []).filter(x => /@/.test(x));
         if (!to.length) throw new Error('No recipient');

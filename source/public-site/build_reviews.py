@@ -92,6 +92,7 @@ main section.grp{{padding:clamp(64px,8vw,112px) 0 0}}
 <footer class="foot"><div class="wrap"><p><strong>Keller Williams Realty Puget Sound</strong> · 33434 8th Ave S, Suite 103, Federal Way, WA 98003 · Each Office Is Independently Owned and Operated. Equal Housing Opportunity.</p>
 <p>Chris Ranch, The Ranch Real Estate Group, is a licensed real estate broker with Keller Williams Realty Puget Sound. © 2026 The Ranch Real Estate Group.</p></div></footer>
 <div class="mbar"><a class="btn" href="tel:+12533355630">Call Chris</a><a class="btn line" href="sms:+12533355630">Text</a></div>
+<script src="/visits.js" data-page="reviews" defer></script>
 </body></html>'''
 open(os.path.join(ROOT, 'reviews.html'), 'w').write(page)
 print('reviews.html', len(R), 'reviews')

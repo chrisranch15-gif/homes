@@ -141,7 +141,8 @@ footer{{background:var(--night);color:#8f887d;font-size:12px;padding:0 0 110px}}
   if('IntersectionObserver' in window){{var io=new IntersectionObserver(function(es){{es.forEach(function(en){{if(en.isIntersecting){{en.target.classList.add('in');io.unobserve(en.target)}}}})}},{{threshold:.12}});document.querySelectorAll('.reveal,.room').forEach(function(el){{el.classList.add('reveal');io.observe(el)}})}}
   paint();
 }})();
-</script></body></html>'''
+</script><script src="/visits.js" data-page="preview-{key}" defer></script>
+</body></html>'''
 os.makedirs(f'{ROOT}/preview', exist_ok=True)
 out = f'{ROOT}/preview/{key}-{L["preview_token"]}.html'
 open(out, 'w').write(page)

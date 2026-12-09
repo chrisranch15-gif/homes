@@ -1,12 +1,12 @@
 /* Counts a visit to this page (Activity tab in the Sheet). Each public page that doesn't already count its own visits loads this:
    <script src="/visits.js" data-page="retreat" defer></script>
-   A personal link (?for=Jeri or #for=Jeri) is counted as "link for Jeri"; a shared one (?ref=Jeri) as "shared by Jeri". Never sends portal codes. */
+   A personal link (?for=Jeri) is counted as "link for Jeri"; a shared one (?ref=Jeri) as "shared by Jeri". Never reads the #part of the address. */
 (function () {
   try {
     var me = document.currentScript, page = me && me.getAttribute('data-page');
     if (!page || navigator.webdriver || location.hostname !== 'homes.ranchpnw.com') return;   // real visitors only: not our own browser tests
-    var q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
-    var name = function (k) { var n = (q.get(k) || h.get(k) || '').trim(); return /^[A-Za-z][A-Za-z' .-]{0,23}$/.test(n) ? n : ''; };
+    var q = new URLSearchParams(location.search);   // never the #part: portal codes and sellers' names live there and stay in the browser
+    var name = function (k) { var n = (q.get(k) || '').trim(); return /^[A-Za-z][A-Za-z' .-]{0,23}$/.test(n) ? n : ''; };
     var who = name('for'), ref = name('ref'), from = document.referrer ? new URL(document.referrer).hostname : '';
     var src = who ? 'link for ' + who : ref ? 'shared by ' + ref : (q.get('src') || (from !== location.hostname && from) || 'direct');
     var v = '';

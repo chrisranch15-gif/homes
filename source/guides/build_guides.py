@@ -273,6 +273,7 @@ class Page:
 <p class="notes">{e(d.get('fine'))} Sources were checked on {checked}.</p><ol>{srcs}</ol></div></section>
 </main>
 {FOOT}
+<script src="/visits.js" data-page="guide-{e(slug)}" defer></script>
 </body>
 </html>
 """
@@ -316,7 +317,7 @@ def index_page(pub):
 <body><header class="hero"><div class="top"><a class="mark" href="{SITE}/">{TEAM}</a><a class="cta" href="tel:{TEL}">Call or text {PHONE}</a></div>
 <div class="wrap c"><p class="badge">Puget Sound, Washington</p><h1>Town guides</h1><p class="sub">Know the place before you live there.</p></div></header>
 <main><section class="ch"><div class="wrap"><div class="list">{cards}</div></div></section></main>
-{FOOT}</body></html>
+{FOOT}<script src="/visits.js" data-page="guides" defer></script></body></html>
 """
 
 

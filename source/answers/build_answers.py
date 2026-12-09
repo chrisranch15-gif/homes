@@ -103,7 +103,7 @@ def page(d, draft):
 <section class="ch"><div class="wrap narrow"><p class="eyebrow">Questions people ask</p>{faq}</div></section>
 <section class="ch stone"><div class="wrap narrow"><p class="eyebrow">Sources</p><ol class="notes">{srcs}</ol>
 <p class="notes">Want the version for your situation? Call or text {AGENT} at <a href="tel:{TEL}">{PHONE}</a>.</p></div></section></main>
-{FOOT}</body></html>
+{FOOT}<script src="/visits.js" data-page="{("answer-" + slug)[:30].rstrip("-")}" defer></script></body></html>
 """
 
 
@@ -117,7 +117,7 @@ def index_page(pub):
 <body><header class="hero"><div class="top"><a class="mark" href="{SITE}/">{TEAM}</a><a class="cta" href="tel:{TEL}">Call or text {PHONE}</a></div>
 <div class="wrap c"><p class="badge">Puget Sound, Washington</p><h1>Answers</h1><p class="sub">Straight answers, with sources.</p></div></header>
 <main><section class="ch"><div class="wrap"><div class="list">{cards}</div></div></section></main>
-{FOOT}</body></html>
+{FOOT}<script src="/visits.js" data-page="answers" defer></script></body></html>
 """
 
 

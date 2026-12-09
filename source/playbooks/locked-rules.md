@@ -41,6 +41,14 @@ in a build session; the change is recorded here with the date and his words.
 - Every draft and send in the Office and the Desk (on claude.ai and on office.ranchpnw.com), including sending a draft the TC made, runs an address check first: if Chris's email holds the same address with different dots or a +tag, it's refused and the real address is named. Gmail addresses are exempt because Gmail ignores dots.
 - If an address can't be confirmed, write "[Chris: check address]" instead of guessing.
 
+## Links (Chris, Dec 9, 2026)
+"Don't let me send out links that are temporary."
+- Claude's Gmail connection (create_draft, update_draft, reply, send_message) swaps every web address, even one typed as plain text,
+  for a google.com/url link that expires in a day. So an email with a link is never saved through it. The job puts the finished text and
+  the real link in the row or chat Chris reviews, and he pastes it; or the draft is made from office.ranchpnw.com, which keeps real links.
+- The Office on office.ranchpnw.com refuses to send an email with one of these links. A draft sent from Gmail or the phone isn't checked,
+  so never leave one there: if a draft already has one, tell Chris.
+
 ## Inspection reports (Chris, Nov 30, 2026, his words)
 "If another TC or another agent or another party to the transaction, even if the seller requests that you send it to them, you do not do it without my specific consent, with either on the buy side or the sell side."
 - No inspection report, or any part of one, is sent, forwarded, attached, quoted or put in a portal for anyone without Chris's specific yes for that send. Buy side and sell side. A request for it goes to Chris.

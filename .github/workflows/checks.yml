@@ -41,6 +41,7 @@ jobs:
           python3 source/checks/test_ship_order.py
           python3 source/checks/test_social_made.py
           python3 source/checks/test_ship_guard.py
+          python3 source/checks/test_visits.py
       - name: Nightly site check reads the engine's reply (A5)
         run: python3 source/checks/test_site_check.py
       - name: No private pages in the public repo

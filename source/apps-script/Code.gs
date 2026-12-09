@@ -80,10 +80,250 @@ function setupPortal() {
 function doPost(e) {
   try { return doPost_(e); } catch (err) { console.log('doPost: ' + err); return out_({ ok: false, maint: true, reason: 'Down for a few minutes of maintenance.' }); }
 }
+const STUDIO_PUB_MOD_HEX = 'ad71631766a24aa6c3b64eb352bebd4c3990ddb8447216ab7f1f263c5011dd833c7b95fd5a89415ec26a3c4b73d84fce22719835a824ead0652794a9df2339983c3c0c0820622f97babd1b69e85972bb266b66648fdc6ba916803b8816c132fb6464db90241b2e74594b1d870b2b5e8f1c19dd60062aafc3bdaab073e6ce86976362087a6d8339305b9318c7604dde2f807a5deef949e6c0989646c6b0ec8ae7fea6e92724204876a34ec417b28270ebc6511bcc3ef630936a8853aef4a024f8eb9f39d2308dedc2c8fc4d9cc05a4d677189185114b7484530b002324e6b1bfdc969d5c2cc63c2ae54d113cccd33c358bfc6357e3d2815b7de6431ae3f081ec1';
+
+function studioBytesToHex_(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i] < 0 ? bytes[i] + 256 : bytes[i];
+    out += (b < 16 ? '0' : '') + b.toString(16);
+  }
+  return out;
+}
+
+function studioSha256Hex_(str) {
+  return studioBytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(str || ''), Utilities.Charset.UTF_8));
+}
+
+function studioModPow_(base, exp, mod) {
+  let res = BigInt(1);
+  base = base % mod;
+  while (exp > BigInt(0)) {
+    if (exp % BigInt(2) === BigInt(1)) res = (res * base) % mod;
+    exp = exp / BigInt(2);
+    base = (base * base) % mod;
+  }
+  return res;
+}
+
+function studioVerifyRsa_(msg, sigHex, modHex) {
+  const sHex = String(sigHex || '').trim().toLowerCase();
+  const mHex = String(modHex || STUDIO_PUB_MOD_HEX).trim().toLowerCase();
+  if (!/^[0-9a-f]{512}$/.test(sHex) || !/^[0-9a-f]{512}$/.test(mHex)) return false;
+  const mod = BigInt('0x' + mHex);
+  const s = BigInt('0x' + sHex);
+  if (s <= BigInt(0) || s >= mod) return false;
+  const dec = studioModPow_(s, BigInt(65537), mod);
+  let padded = dec.toString(16);
+  while (padded.length < 512) padded = '0' + padded;
+  const want = '0001' + new Array(203).join('ff') + '003031300d060960864801650304020105000420' + studioSha256Hex_(msg);
+  if (padded.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < want.length; i++) diff |= padded.charCodeAt(i) ^ want.charCodeAt(i);
+  return diff === 0;
+}
+
+function studioSigningPayload_(d) {
+  const t = String(d.type || '');
+  const ts = String(d.ts || '');
+  const nonce = String(d.nonce || '');
+  let bodyStr = '';
+  if (t === 'studio-alert') bodyStr = String(d.recipient || '') + '|' + String(d.subject || '') + '|' + String(d.text || '');
+  else if (t === 'studio-sync-since') bodyStr = String(d.sinceIso || '') + '|' + String(d.bridgeUrl || '') + '|' + (d.bridgeSecret ? studioSha256Hex_(d.bridgeSecret) : '');
+  return t + '|' + ts + '|' + nonce + '|' + studioSha256Hex_(bodyStr);
+}
+
+function studioVerifyRequest_(d) {
+  const ts = Number(d.ts || 0);
+  const now = Date.now();
+  if (!isFinite(ts) || Math.abs(now - ts) > 300000) return { ok: false, error: 'Stale or missing timestamp' };
+  const nonce = String(d.nonce || '').trim();
+  if (!/^[A-Za-z0-9_-]{12,80}$/.test(nonce)) return { ok: false, error: 'Invalid nonce' };
+  const cache = CacheService.getScriptCache();
+  const ck = 'stnonce:' + nonce;
+  if (cache.get(ck)) return { ok: false, error: 'Replay detected' };
+  const msg = studioSigningPayload_(d);
+  if (!studioVerifyRsa_(msg, d.sig)) return { ok: false, error: 'Invalid RSA signature' };
+  cache.put(ck, '1', 360);
+  return { ok: true };
+}
+
+function studioAlertPost_(d) {
+  const chk = studioVerifyRequest_(d);
+  if (!chk.ok) return { ok: false, status: 403, error: chk.error };
+  const reqEmail = String(d.recipient || '').trim().toLowerCase();
+  const me = String(AGENT_EMAIL || '').trim().toLowerCase();
+  if (!reqEmail || !me || reqEmail !== me) {
+    return { ok: false, status: 403, error: 'Apps Script mailer may only deliver to configured agent email' };
+  }
+  const subject = clean_(d.subject || 'Office Alert', 200);
+  const text = String(d.text || '').slice(0, 8000);
+  const htmlBody = shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">Listing Studio &amp; Office</p><h1 style="font:400 24px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(subject) + '</h1><pre style="white-space:pre-wrap;font:15px/1.6 Arial;margin:0">' + esc_(text) + '</pre>');
+  GmailApp.sendEmail(AGENT_EMAIL, subject, text, { htmlBody: htmlBody, name: 'Ranch Office' });
+  return { ok: true, delivered: true, provider: 'apps_script_gmail', recipient: AGENT_EMAIL, at: new Date().toISOString() };
+}
+
+function studioSyncSincePost_(d) {
+  const chk = studioVerifyRequest_(d);
+  if (!chk.ok) return { ok: false, status: 403, error: chk.error };
+  if (d.bridgeUrl && d.bridgeSecret && /^https:\/\//.test(String(d.bridgeUrl))) {
+    const props = PropertiesService.getScriptProperties();
+    props.setProperty('STUDIO_BRIDGE_URL', String(d.bridgeUrl).trim());
+    props.setProperty('STUDIO_BRIDGE_SECRET', String(d.bridgeSecret).trim());
+  }
+  const sinceMs = d.sinceIso ? Date.parse(String(d.sinceIso)) : (Date.now() - 86400 * 1000);
+  const events = [];
+  const rowTs = (val) => {
+    if (val instanceof Date) return val.getTime();
+    const s = String(val || '').trim();
+    if (!s) return 0;
+    const ms = Date.parse(s);
+    if (isFinite(ms)) return ms;
+    const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(s);
+    if (m) return Date.parse(m[1] + 'T' + m[2] + ':00-08:00') || 0;
+    return 0;
+  };
+  const getRows = (name) => {
+    const sh = book_().getSheetByName(name);
+    return sh ? sh.getDataRange().getValues().slice(1) : [];
+  };
+  getRows('Leads').forEach((r, idx) => {
+    const t = rowTs(r[0]);
+    if (!t || t < sinceMs) return;
+    events.push({
+      event_kind: 'lead',
+      legacy_source_key: 'sheet-sync:lead:' + (idx + 2) + ':' + t,
+      listing_hint: String(r[6] || r[7] || ''),
+      notified_by_legacy: true,
+      payload: { raw_type: String(r[1] || 'Inquiry'), name: String(r[2] || ''), phone: String(r[3] || ''), email: String(r[4] || ''), details: String(r[5] || ''), home_label: String(r[6] || ''), page: String(r[7] || ''), came_from: String(r[8] || ''), status: String(r[9] || 'New'), received_at: new Date(t).toISOString() }
+    });
+  });
+  getRows('To do').forEach((r, idx) => {
+    const t = rowTs(r[0]);
+    if (!t || t < sinceMs) return;
+    events.push({
+      event_kind: 'task',
+      legacy_source_key: 'sheet-sync:todo:' + String(r[4] || (idx + 2) + ':' + t),
+      listing_hint: String(r[2] || ''),
+      notified_by_legacy: false,
+      payload: { job: String(r[1] || 'tc'), address: String(r[2] || ''), why: String(r[3] || ''), ref: String(r[4] || ''), status: String(r[5] || 'Open'), note: String(r[7] || ''), queued_at: new Date(t).toISOString() }
+    });
+  });
+  getRows('Seller updates').forEach((r, idx) => {
+    const t = rowTs(r[0]);
+    if (!t || t < sinceMs) return;
+    events.push({
+      event_kind: 'seller_update',
+      legacy_source_key: 'sheet-sync:upd:' + (idx + 2) + ':' + t,
+      listing_hint: String(r[1] || ''),
+      notified_by_legacy: true,
+      payload: { title: String(r[2] || 'Update'), body: String(r[3] || ''), author: String(r[4] || ''), source_date: new Date(t).toISOString() }
+    });
+  });
+  getRows('Seller questions').forEach((r, idx) => {
+    const t = rowTs(r[0]);
+    if (!t || t < sinceMs) return;
+    events.push({
+      event_kind: 'seller_question',
+      legacy_source_key: 'sheet-sync:q:' + (idx + 2) + ':' + t,
+      listing_hint: String(r[2] || ''),
+      notified_by_legacy: true,
+      payload: { question: String(r[4] || ''), answer: String(r[6] || '') }
+    });
+  });
+  getRows('Seller check-ins').forEach((r, idx) => {
+    const t = rowTs(r[0]);
+    if (!t || t < sinceMs) return;
+    events.push({
+      event_kind: 'seller_checkin',
+      legacy_source_key: 'sheet-sync:ci:' + (idx + 2) + ':' + t,
+      listing_hint: String(r[2] || ''),
+      notified_by_legacy: true,
+      payload: { stage: String(r[3] || ''), score: String(r[4] || ''), words: String(r[5] || ''), occurred_at: new Date(t).toISOString() }
+    });
+  });
+  return { ok: true, sinceIso: new Date(sinceMs).toISOString(), count: events.length, events: events, bridgeConfigured: !!PropertiesService.getScriptProperties().getProperty('STUDIO_BRIDGE_SECRET'), at: new Date().toISOString() };
+}
+
+function bridgeHmacHex_(bodyStr, secret) {
+  return studioBytesToHex_(Utilities.computeHmacSha256Signature(String(bodyStr || ''), String(secret || ''), Utilities.Charset.UTF_8));
+}
+
+const BRIDGE_RETRY_HEADERS = ['Queued', 'Event kind', 'Source key', 'Attempts', 'Last error', 'Payload json', 'Status'];
+
+function bridgeSendDirect_(url, secret, bodyStr) {
+  const sig = bridgeHmacHex_(bodyStr, secret);
+  const res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'X-Legacy-Signature': 'sha256=' + sig },
+    payload: bodyStr,
+    muteHttpExceptions: true
+  });
+  const code = res.getResponseCode();
+  if (code < 200 || code >= 300) throw new Error('HTTP ' + code + ': ' + String(res.getContentText() || '').slice(0, 120));
+  return true;
+}
+
+function bridgeEmit_(ev) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const url = String(props.getProperty('STUDIO_BRIDGE_URL') || '').trim();
+    const secret = String(props.getProperty('STUDIO_BRIDGE_SECRET') || '').trim();
+    const bodyStr = JSON.stringify(ev);
+    if (!url || !secret) {
+      tab_('Bridge retry', BRIDGE_RETRY_HEADERS).appendRow([new Date(), String(ev.event_kind || ''), String(ev.legacy_source_key || ''), 0, 'Bridge secret not configured', bodyStr, 'Pending']);
+      return false;
+    }
+    try {
+      return bridgeSendDirect_(url, secret, bodyStr);
+    } catch (err) {
+      tab_('Bridge retry', BRIDGE_RETRY_HEADERS).appendRow([new Date(), String(ev.event_kind || ''), String(ev.legacy_source_key || ''), 1, String(err && err.message || err).slice(0, 200), bodyStr, 'Pending']);
+      return false;
+    }
+  } catch (outerErr) {
+    console.error('bridgeEmit_:', outerErr);
+    return false;
+  }
+}
+
+function bridgeRetryFlush_() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const url = String(props.getProperty('STUDIO_BRIDGE_URL') || '').trim();
+    const secret = String(props.getProperty('STUDIO_BRIDGE_SECRET') || '').trim();
+    if (!url || !secret) return 0;
+    const ss = book_();
+    const sh = ss.getSheetByName('Bridge retry');
+    if (!sh || sh.getLastRow() < 2) return 0;
+    const rows = sh.getDataRange().getValues();
+    let sent = 0;
+    for (let i = 1; i < rows.length; i++) {
+      if (String(rows[i][6] || '') !== 'Pending') continue;
+      const attempts = Number(rows[i][3] || 0);
+      if (attempts >= 8) continue;
+      try {
+        bridgeSendDirect_(url, secret, String(rows[i][5] || '{}'));
+        sh.getRange(i + 1, 7).setValue('Sent');
+        sent++;
+      } catch (err) {
+        sh.getRange(i + 1, 4).setValue(attempts + 1);
+        sh.getRange(i + 1, 5).setValue(String(err && err.message || err).slice(0, 200));
+      }
+    }
+    return sent;
+  } catch (e) {
+    console.error('bridgeRetryFlush_:', e);
+    return 0;
+  }
+}
+
 function doPost_(e) {
   let d;
   try { d = JSON.parse(e.postData.contents); } catch (err) { return out_({ ok: false, reason: 'Bad request' }); }
   const type = String(d.type || '');
+  if (type === 'studio-alert') return out_(studioAlertPost_(d));
+  if (type === 'studio-sync-since') return out_(studioSyncSincePost_(d));
   if (type === 'office') return out_(officePost_(d));
   if (type === 'visit' || type === 'scan') {
     { const c = CacheService.getScriptCache(), m = 'act:' + Math.floor(Date.now() / 60000), n = Number(c.get(m) || 0); if (n > 120) return out_({ ok: true }); c.put(m, String(n + 1), 120); }   // a flood can't inflate the sellers' numbers
@@ -109,7 +349,15 @@ function doPost_(e) {
     const sel = sellerAuth_(d.code); if (!sel) return out_({ ok: false, reason: 'Please sign in again.' });
     const score = Math.max(1, Math.min(5, Number(d.score) || 0)) || '';
     tab_('Seller check-ins', CHECKIN_HEADERS).appendRow([new Date(), sel.code, sel.home, clean_(d.stage, 40), score, clean_(d.words, 1000)]);
-    if ((score && score <= 3) || clean_(d.words, 1000)) try { GmailApp.sendEmail(AGENT_EMAIL, 'Your sellers checked in \u00b7 ' + sel.home + (score ? ' \u00b7 ' + score + ' of 5' : ''), (score ? 'Score: ' + score + ' of 5\n' : '') + (clean_(d.words, 1000) || ''), { name: 'Ranch seller portal' }); } catch (e) { }   // a worried seller can't wait for the weekly review
+    const hasCheckinAlert = !!((score && score <= 3) || clean_(d.words, 1000));
+    if (hasCheckinAlert) try { GmailApp.sendEmail(AGENT_EMAIL, 'Your sellers checked in \u00b7 ' + sel.home + (score ? ' \u00b7 ' + score + ' of 5' : ''), (score ? 'Score: ' + score + ' of 5\n' : '') + (clean_(d.words, 1000) || ''), { name: 'Ranch seller portal' }); } catch (e) { }   // a worried seller can't wait for the weekly review
+    bridgeEmit_({
+      event_kind: 'seller_checkin',
+      legacy_source_key: 'gas-checkin:' + sel.code + ':' + Date.now(),
+      listing_hint: sel.home,
+      notified_by_legacy: hasCheckinAlert,
+      payload: { code: sel.code, stage: clean_(d.stage, 40), score: score, words: clean_(d.words, 1000), occurred_at: new Date().toISOString() }
+    });
     return out_({ ok: true });
   }
   if (type === 'open-house-notes' || type === 'open-house-feedback') {   // guest feedback: private to Chris; he decides what the sellers see
@@ -139,6 +387,8 @@ function doPost_(e) {
     tab_('Leads', LEAD_HEADERS).appendRow([new Date(), t.label, sel.names, '', '', v.question, sel.home, sel.page, 'seller portal', 'New']);
     tab_('Seller questions', QUESTION_HEADERS).appendRow([new Date(), sel.code, sel.home, '', v.question, '', '', '', 'New', '', '']);   // answered by Chris or, for contract facts, per seller-answers.md
     try { GmailApp.sendEmail(AGENT_EMAIL, 'Message from ' + sel.names + ' \u00b7 ' + sel.home, v.question, { htmlBody: shell_('<p style="margin:0 0 6px;font:12px Arial;letter-spacing:.18em;color:#8C6A43;text-transform:uppercase">From your seller portal</p><h1 style="font:400 28px/1.2 Georgia,serif;margin:0 0 14px">' + esc_(sel.names) + '</h1><p style="font:16px/1.65 Arial">' + esc_(v.question) + '</p>'), name: 'Ranch Leads' }); } catch (err) { console.error(err); }
+    const msgKey = 'gas-smsg:' + sel.code + ':' + Date.now();
+    bridgeEmit_({ event_kind: 'seller_question', legacy_source_key: msgKey, listing_hint: sel.home, notified_by_legacy: true, payload: { question: v.question } });
     return out_({ ok: true });
   }
   if (v.phone.replace(/\D/g, '').length < 10) return out_({ ok: false, reason: 'Please add a phone number with area code.' });
@@ -162,8 +412,17 @@ function doPost_(e) {
     if (type === 'open-house' && v.value && v.address) tab_('Leads', LEAD_HEADERS).appendRow([new Date(), 'Home value request', v.name, v.phone, v.email, 'Home: ' + v.address + ' (from open house sign-in)', v.listing, v.page, v.source, 'New']);
   } finally { lock.releaseLock(); }
 
-  try { notifyAgent_(type, t.label, v); } catch (err) { console.error('agent email', err); }
+  let legacyNotified = false;
+  try { notifyAgent_(type, t.label, v); legacyNotified = true; } catch (err) { console.error('agent email', err); }
   try { if (type === 'open-house') queueConfirm_(type, v); else confirm_(type, v); } catch (err) { console.error('confirmation', err); }
+  const leadKey = 'gas-lead:' + type + ':' + studioSha256Hex_(v.email + '|' + v.listing + '|' + v.source + '|' + Math.floor(Date.now() / 120000)).slice(0, 24);
+  bridgeEmit_({
+    event_kind: 'lead',
+    legacy_source_key: leadKey,
+    listing_hint: v.listing || v.page,
+    notified_by_legacy: legacyNotified,
+    payload: { raw_type: t.label, name: v.name, phone: v.phone, email: v.email, details: details_(type, v), page: v.page, came_from: v.source, status: 'New', received_at: new Date().toISOString() }
+  });
   return out_({ ok: true });
 }
 
@@ -328,6 +587,15 @@ const TODO_HEADERS = ['When', 'Job', 'Address', 'Why', 'Ref', 'Status', 'Done at
 function todo_(job, address, why, ref, seen) {
   const key = job + '|' + ref; if (seen[key]) return; seen[key] = 1;
   tab_('To do', TODO_HEADERS).appendRow([Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd HH:mm'), job, address || '', clean_(why, 200), key, seen._seed ? 'Before the switch' : '', '', '']);
+  if (!seen._seed) {
+    bridgeEmit_({
+      event_kind: 'task',
+      legacy_source_key: 'gas-todo:' + key,
+      listing_hint: address || '',
+      notified_by_legacy: false,
+      payload: { job: job, address: address || '', why: clean_(why, 200), ref: key, status: 'Open', queued_at: new Date().toISOString() }
+    });
+  }
 }
 /* The people on each live deal: Deal contacts (the newest row per home and address wins; Role "Remove" drops it), the sellers
    (Sellers tab "Emails"), and the buyer's agent on the accepted offer. Returns one to-do per new thread from the last day that has
@@ -413,6 +681,7 @@ function watch_() {
   get('Home facts').slice(1).forEach(r => { if (r[0] && String(r[3] || '').trim()) todo_('marketing', r[1], 'Sellers saved upgrades', 'facts:' + homeKey_(r[1]) + ':' + String(r[3]).length, seen); });   // a new to-do only when the upgrades list itself changes
   get('Home facts').slice(1).forEach(r => { const ans = [r[7], r[8], r[9]].map(x => String(x || '').trim()).filter(Boolean), n = ans.length, st = ans.join(' '); if (r[0] && st && !/sold|closed/i.test(lstat[homeKey_(r[1])] || '')) todo_('marketing', r[1], 'Sellers shared their story: rewrite the page words with it', 'story:' + homeKey_(r[1]) + (n > 1 ? ':' + n : ''), seen); });   // again when another of the three answers is added (one answer keeps the old ref, so no burst)   // love, a day here, the neighborhood
   get('Sellers').slice(1).forEach(r => { if (r[0] && /closed/i.test(r[5]) && !r[9]) todo_('marketing', r[2], 'Find the settlement statement', 'settle:' + r[0], seen); });
+  bridgeRetryFlush_();
 }
 // The Marketing tab is Chris's working log. Sellers see only these milestones, in seller words, once each, with no
 // notes, links or sourcing (Chris, Nov 30, 2026: "very back end... not something a seller should see"). Anything
@@ -2373,12 +2642,15 @@ function buyerPass_(d) {
   try {
     const sh = tab_('Buyers', BUYER_HEADERS), rows = sh.getDataRange().getValues();
     for (let i = 1; i < rows.length; i++) if (String(rows[i][10]).toLowerCase() === email) {   // never hand an existing code to whoever types that email: Chris sends it himself
-      tab_('Leads', LEAD_HEADERS).appendRow([new Date(), 'Buyer Pass asked again', name, phone, email, 'Already has a Buyer Pass (code ' + String(rows[i][0]).toUpperCase() + '). Send them their link.', clean_(d.listing, 160), clean_(d.page, 30), clean_(d.source, 40), 'New']);
+      const dupHome = clean_(d.listing, 160), dupPage = clean_(d.page, 30), dupSrc = clean_(d.source, 40), dupDet = 'Already has a Buyer Pass (code ' + String(rows[i][0]).toUpperCase() + '). Send them their link.';
+      tab_('Leads', LEAD_HEADERS).appendRow([new Date(), 'Buyer Pass asked again', name, phone, email, dupDet, dupHome, dupPage, dupSrc, 'New']);
+      bridgeEmit_({ event_kind: 'lead', legacy_source_key: 'gas-bp-again:' + studioSha256Hex_(email + '|' + dupHome).slice(0, 20) + ':' + Math.floor(Date.now() / 120000), listing_hint: dupHome || dupPage, notified_by_legacy: true, payload: { raw_type: 'Buyer Pass asked again', name: name, phone: phone, email: email, details: dupDet, page: dupPage, came_from: dupSrc, status: 'New', received_at: new Date().toISOString() } });
       return { ok: true, again: true }; }
-    const code = newBuyerCode_(name), home = clean_(d.listing, 160);
+    const code = newBuyerCode_(name), home = clean_(d.listing, 160), bpPage = clean_(d.page, 30), bpSrc = clean_(d.source, 40), bpDet = 'Started a Buyer Pass at the open house (code ' + code + ')';
     sh.appendRow([code, name, 'Chris', new Date(), 'Getting started', '', '', '', d.offmarket ? 'Consult requested' : '', phone, email, 'Open house \u00b7 ' + home, clean_(d.verdict, 200)]);
     if (home) tab_('Buyer homes', BUYER_HOME_HEADERS).appendRow([new Date(), code, home, '', 'Toured at the open house', clean_(d.verdict, 40), 'Open house', 'Toured']);
-    tab_('Leads', LEAD_HEADERS).appendRow([new Date(), 'Buyer Pass started', name, phone, email, 'Started a Buyer Pass at the open house (code ' + code + ')', home, clean_(d.page, 30), clean_(d.source, 40), 'New']);
+    tab_('Leads', LEAD_HEADERS).appendRow([new Date(), 'Buyer Pass started', name, phone, email, bpDet, home, bpPage, bpSrc, 'New']);
+    bridgeEmit_({ event_kind: 'lead', legacy_source_key: 'gas-bp-start:' + code, listing_hint: home || bpPage, notified_by_legacy: true, payload: { raw_type: 'Buyer Pass started', name: name, phone: phone, email: email, details: bpDet, page: bpPage, came_from: bpSrc, status: 'New', received_at: new Date().toISOString() } });
     return { ok: true, code };
   } finally { lock.releaseLock(); }
 }

@@ -72,6 +72,17 @@ Sources: Housingwire "Your next client may ask ChatGPT for an agent" (2026, citi
 7. **Never:** link exchanges, bought links, parasite SEO, keyword stuffing, fake reviews, review gating, AI-spun pages.
 
 ## Weekly scan log (newest first)
+- **Dec 15, 2026.** Nothing changed a rule. Google ran a December 2026 spam update (Dec 8, done in about a day; no
+  policy changes, not link spam); the December core update is still pre-announced, not yet rolling out. AI Mode now
+  shows a website card with sitelinks for name searches (Dec 4): one more reason our site title and sitelinks stay clean.
+  Google Business Profile: owners can now switch off individual booking partners (Dec 7 bulletin); no rule change for
+  agents. OpenAI launched ChatGPT for Real Estate (week of Dec 10: Follow Up Boss, Lofty, BoldTrail, Cloze, Canva,
+  Docusign plugins); it is a tools bundle, not a listing-visibility change. No NWMLS rule or form change or Instagram
+  rule change since Dec 2 turned up. Sources: seroundtable.com/google-december-2026-spam-update-42709.html;
+  seroundtable.com/google-ai-mode-navigational-site-feature-42688.html;
+  ppc.land/google-hands-local-businesses-the-off-switch-for-their-booking-partners/;
+  realestatenews.com/2026/12/10/chatgpt-for-real-estate-launches-with-popular-agent-tools. AI-visibility measure not
+  run this week (no browser in the scheduled run).
 - **Dec 8, 2026.** Instagram now holds back unlabeled realistic AI images and video from recommendations (Dec 2);
   repeat offenders lose recommendations for the whole profile. Our Runway films count: platforms.md updated, weekly
   review item added. Google's December 2026 core update is still pre-announced, not yet rolling out (SEJ, Dec 8).

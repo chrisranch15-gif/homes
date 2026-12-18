@@ -1,7 +1,7 @@
 """Builds a listing page for any home from source/listings/<key>.json and its photos in photos/<key>/.
    python3 source/public-site/listing.py 11532   ->  <key>.html at the site root (homes.ranchpnw.com/<key>)
    Agent details come from AGENT, never from the page, so other agents can reuse it."""
-import html, json, os, sys
+import html, json, os, shutil, sys
 R = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 API = 'https://script.google.com/macros/s/AKfycbz0ALnuwyuwKaRkr2sGS7N_TPJ3DIXYYRiLP7RiNlBvv5HfQMxfy82jS88ihRab7Duu/exec'
 AGENT = {'name': 'Chris Ranch', 'team': 'The Ranch Real Estate Group', 'phone': '(253) 335-5630', 'tel': '2533355630',
@@ -56,9 +56,13 @@ def build(key):
                      'address': {'@type': 'PostalAddress', 'streetAddress': addr, 'addressLocality': L['city'], 'addressRegion': L['state']},
                      **({} if land else {'numberOfRooms': L['beds'], **({'floorSize': {'@type': 'QuantitativeValue', 'value': sq, 'unitCode': 'FTK'}} if sq else {})}),
                      'image': f"{A['origin']}/photos/{key}/{L['hero']}.jpg"})
+    analytics = ''
+    if not soon:
+        shutil.copyfile(os.path.join(os.path.dirname(__file__), 'listing-analytics.js'), os.path.join(R, 'listing-analytics.js'))
+        analytics = '<script src="/listing-analytics.js"></script>'
     page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{E(addr)}, {E(place)} · {price} · {E(A['team'])}</title>
-<meta name="description" content="{E(desc)}"><link rel="canonical" href="{url}">{'<meta name="robots" content="noindex,nofollow">' if soon else ''}
+<meta name="description" content="{E(desc)}"><link rel="canonical" href="{url}">{'<meta name="robots" content="noindex,nofollow">' if soon else ''}{analytics}
 <meta property="og:type" content="website"><meta property="og:site_name" content="{E(A['team'])}"><meta property="og:title" content="{E(addr)} · {price}">
 <meta property="og:description" content="{E(desc)}"><meta property="og:url" content="{url}">{('<meta property="og:image" content="' + A['origin'] + '/photos/og-' + key + '.jpg?v=' + __import__('hashlib').md5(open(os.path.join(R, 'photos', 'og-' + key + '.jpg'), 'rb').read()).hexdigest()[:8] + '"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">') if os.path.exists(os.path.join(R, 'photos', 'og-' + key + '.jpg')) else ('<meta property="og:image" content="' + A['origin'] + '/photos/' + key + '/' + L['hero'] + '.jpg">')}
 <meta name="twitter:card" content="summary_large_image">

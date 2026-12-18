@@ -23,6 +23,10 @@ jobs:
         with: { node-version: '20' }
       - name: Install builder software
         run: pip install -q -r source/requirements.txt playwright && python -m playwright install --with-deps chromium
+      - name: Verify public listing analytics and open listing pages offline
+        run: |
+          node source/checks/test_listing_analytics.js
+          RANCH_OFFLINE_CHECK=1 python3 source/checks/open_check.py "$PWD"/[0-9]*.html "$PWD"/sedgwick.html
       - name: Desk logic tests
         run: |
           cd source/app

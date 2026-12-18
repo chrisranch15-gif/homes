@@ -23,7 +23,9 @@ for site, domain in [('homes', 'homes.ranchpnw.com'), ('gotehaleh', 'gotehaleh.c
     out = f'{ROOT}/{site}'; os.makedirs(out, exist_ok=True)
     for d in ['photos', 'thumbs']: shutil.copytree(f'{APP}/{d}', f'{out}/{d}', dirs_exist_ok=True)
     open(f'{out}/CNAME', 'w').write(domain + '\n'); open(f'{out}/robots.txt', 'w').write('User-agent: *\nAllow: /\n'); open(f'{out}/.nojekyll', 'w').write('')
+shutil.copyfile(os.path.join(os.path.dirname(__file__), 'listing-analytics.js'), f'{ROOT}/homes/listing-analytics.js')
 for m in PAGES:
+    analytics = '<script src="/listing-analytics.js"></script>' if m['site'] == 'homes' else ''
     cfg = dict(api=API, page=m['page'], url=f'{HOMES}/19917', homeUrl=f'{HOMES}/19917', guideUrl=GUIDE, state='market_engagement', listedAt=1795132800000, openHouse=None)
     img = f"{m['origin']}/{m['image']}"
     head = f'''<!DOCTYPE html>
@@ -31,7 +33,7 @@ for m in PAGES:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{m['title']}</title>
 <meta name="description" content="{m['desc']}">
-<link rel="canonical" href="{m['url']}">
+<link rel="canonical" href="{m['url']}">{analytics}
 <meta property="og:type" content="website"><meta property="og:site_name" content="The Ranch Real Estate Group">
 <meta property="og:title" content="{m['title']}"><meta property="og:description" content="{m['desc']}">
 <meta property="og:url" content="{m['url']}"><meta property="og:image" content="{img}"><meta property="og:image:secure_url" content="{img}">

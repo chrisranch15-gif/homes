@@ -42,6 +42,9 @@ jobs:
           python3 source/checks/test_social_made.py
           python3 source/checks/test_ship_guard.py
           python3 source/checks/test_visits.py
+          node source/checks/test_listing_analytics.js
+      - name: Open public listing pages in a browser
+        run: python3 source/checks/open_check.py "$PWD"/[0-9]*.html "$PWD"/sedgwick.html
       - name: Nightly site check reads the engine's reply (A5)
         run: python3 source/checks/test_site_check.py
       - name: No private pages in the public repo
